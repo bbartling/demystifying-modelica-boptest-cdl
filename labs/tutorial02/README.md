@@ -4,7 +4,7 @@ This Day 2 lab follows [Tutorial 01](../tutorial01/README.md), but is self-conta
 
 ## Windows quick start
 
-Prerequisites: EnergyPlus (for example C:\EnergyPlusV26-1-0), OpenModelica (omc on PATH or OMC_EXE), and Python 3.10+. The original Day 1 Windows experiment ran on OpenModelica 1.26.3, EnergyPlus 26.1.0, and Python 3.14. Day 2's new integrated scripts have not yet been executed on Windows.
+Prerequisites: EnergyPlus (for example C:\EnergyPlusV26-1-0), OpenModelica (omc on PATH or OMC_EXE), and Python 3.10+. The original Day 1 Windows experiment ran on OpenModelica 1.26.3, EnergyPlus 26.1.0, and Python 3.14. Day 2 was run end to end on Windows with the same versions (Python 3.14, pandas 3.1.2).
 
 From the cloned repo root, use PowerShell:
 
@@ -17,7 +17,7 @@ If needed:
     $env:ENERGYPLUS_DIR = "C:\EnergyPlusV26-1-0"
     $env:OMC_EXE = "C:\Program Files\OpenModelica1.26.3-64bit\bin\omc.exe"
 
-For an already cloned repository, merge the pull request and run git pull, or check out its branch before running Day 2.
+For an already cloned repository, run git pull on main.
 
 ## Step-by-step debugging
 
