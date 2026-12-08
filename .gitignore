@@ -1,0 +1,81 @@
+# ---------------------------------------------------------------
+# OpenModelica (omc) build and simulation outputs
+# ---------------------------------------------------------------
+# Generated C sources / headers
+*.c
+*.h
+*.o
+*.obj
+*.a
+*.libs
+*.makefile
+*.bin
+
+# Compiled simulation executables and scripts
+*.exe
+*.dll
+*.so
+*.dylib
+ModelicaMatIO.*
+
+# Model metadata written by omc
+*_info.json
+*_init.xml
+*_JacA.bin
+*.xml.bak
+
+# Simulation results
+*_res.mat
+*_res.csv
+*_res.plt
+*.mat
+
+# Logs and profiler output
+*.log
+*.stackdump
+omc_*.txt
+
+# FMUs and other export packages
+*.fmu
+*.zip
+
+# ---------------------------------------------------------------
+# EnergyPlus outputs
+# ---------------------------------------------------------------
+**/energyplus/output/
+eplusout.*
+eplustbl.*
+eplusmtr.*
+sqlite.err
+
+# ---------------------------------------------------------------
+# Lab result tables and plots (regenerate by running the scripts)
+# ---------------------------------------------------------------
+labs/**/comparison.csv
+labs/**/energyplus/weather.csv
+labs/**/*.png
+
+# ---------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.ipynb_checkpoints/
+.pytest_cache/
+
+# ---------------------------------------------------------------
+# Editors, OS, and AI-agent tool folders
+# ---------------------------------------------------------------
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.claude/
+.codex/
+.cursor/
+
+# Windows run scripts written by omc next to each executable
+*.bat

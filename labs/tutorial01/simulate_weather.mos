@@ -1,0 +1,20 @@
+loadFile("WeatherData.mo");
+getErrorString();
+
+loadFile("RoomWeather.mo");
+getErrorString();
+
+checkModel(RoomWeather);
+getErrorString();
+
+simulate(
+    RoomWeather,
+    startTime=0,
+    stopTime=601200,
+    numberOfIntervals=10020,
+    tolerance=1e-6,
+    method="dassl",
+    outputFormat="csv"
+);
+
+getErrorString();

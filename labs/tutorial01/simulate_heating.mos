@@ -1,0 +1,17 @@
+loadFile("RoomHeating.mo");
+getErrorString();
+
+checkModel(RoomHeating);
+getErrorString();
+
+simulate(
+    RoomHeating,
+    startTime=0,
+    stopTime=14400,
+    numberOfIntervals=240,
+    tolerance=1e-6,
+    method="dassl",
+    outputFormat="csv"
+);
+
+getErrorString();
