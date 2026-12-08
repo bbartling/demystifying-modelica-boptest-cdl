@@ -46,7 +46,8 @@ def main():
     reference = df["zone_C"].to_numpy(dtype=float)
     if not np.allclose(np.diff(times), 3600):
         raise RuntimeError("Expected 3600-second intervals")
-    cal = df["dataset"].eq("calibration").to_numpy()
+    # copy=True: pandas >= 3 hands out read-only arrays (Copy-on-Write).
+    cal = df["dataset"].eq("calibration").to_numpy(copy=True)
     cal[0] = False
     val = df["dataset"].eq("validation").to_numpy()
     history = []

@@ -152,7 +152,8 @@ Output:Variable,
 
 TARGET_IDF.write_text(
     ";\n\n".join(objects) + ";\n",
-    encoding="utf-8"
+    encoding="utf-8",
+    newline="\n",  # keep LF so git stays clean on Windows
 )
 
 print(f"Generated IDF: {TARGET_IDF}")
@@ -304,7 +305,8 @@ end WeatherData;
 
 (ROOT / "WeatherData.mo").write_text(
     weather_model,
-    encoding="utf-8"
+    encoding="utf-8",
+    newline="\n",  # keep LF so git stays clean on Windows
 )
 
 
