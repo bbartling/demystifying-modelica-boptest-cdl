@@ -1,8 +1,10 @@
 """Run all of Lesson 2 from any working directory.
 
-Steps: cooling and heating simulations in OpenModelica, analytical validation,
-and (when EnergyPlus is installed) the Chicago-week EnergyPlus comparison.
-Set OMC_EXE or put omc on PATH; set ENERGYPLUS_DIR if EnergyPlus is not found.
+Steps: derive the house UA and C, simulate cooling and heating in OpenModelica,
+check them against the closed-form answer, then run the free-floating house in
+EnergyPlus for a Chicago week and compare it with the Modelica 1R1C house.
+Set OMC_EXE or put omc on PATH; set ENERGYPLUS_DIR or OPENSTUDIO_DIR if those
+are not found.
 """
 import os
 import shutil
@@ -11,8 +13,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT))
-from energyplus_paths import find_energyplus_dir  # noqa: E402
 
 omc = os.environ.get("OMC_EXE") or shutil.which("omc")
 if not omc:
@@ -34,20 +34,16 @@ def simulate(script, result):
     run(f"omc {script}", omc, script, results=(result,))
 
 
+run("house_rc.py (UA and C from the house envelope)", sys.executable, "house_rc.py",
+    results=("house_rc.json", "HouseData.mo"))
 simulate("simulate.mos", "RoomCooling_res.csv")
 simulate("simulate_heating.mos", "RoomHeating_res.csv")
 run("validate.py (analytical check)", sys.executable, "validate.py")
-
-try:
-    find_energyplus_dir()
-except FileNotFoundError:
-    print("\nEnergyPlus not found: skipping the weather comparison. "
-          "Install EnergyPlus or set ENERGYPLUS_DIR to run it.")
-else:
-    run("validate_energyplus.py", sys.executable, "validate_energyplus.py")
-    run("generate_energyplus.py", sys.executable, "generate_energyplus.py")
-    simulate("simulate_weather.mos", "RoomWeather_res.csv")
-    run("compare_models.py", sys.executable, "compare_models.py")
+run("validate_energyplus.py", sys.executable, "validate_energyplus.py")
+run("generate_energyplus.py (free-floating house, Jan 1-7)", sys.executable, "generate_energyplus.py",
+    results=("WeatherData.mo",))
+simulate("simulate_weather.mos", "RoomWeather_res.csv")
+run("compare_models.py", sys.executable, "compare_models.py")
 
 print("\nPASS: Lesson 2 complete. Plots: labs/tutorial02/temperature_comparison.png, "
       "model_error.png")

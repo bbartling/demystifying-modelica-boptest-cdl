@@ -2,11 +2,16 @@
 
 Run it with the Python that ships inside the OpenStudio CLI, so no pip install is needed:
 
-    openstudio execute_python_script build_model.py <box|house> <epw> <out_dir>
+    openstudio execute_python_script build_model.py <box|house|freefloat> <epw> <out_dir> [days]
 
-box   = Lesson 00's calibrated box (0.40 ACH, 8 W/m2): flat roof, no windows.
-house = the same box plus a gable roof over an unconditioned attic, one south
-        window and one north door. The ceiling keeps the RSI 3.5 insulation.
+box       = Lesson 00's calibrated box (0.40 ACH, 8 W/m2): flat roof, no windows.
+house     = the same box plus a gable roof over an unconditioned attic, one south
+            window and one north door. The ceiling keeps the RSI 3.5 insulation.
+freefloat = the house with no HVAC, no thermostat and no lights or plugs, run for
+            the first [days] days of January with hourly temperatures. Lessons 02
+            and 03 use it as their EnergyPlus reference.
+
+All numbers come from labs/house.json, the one building used by every lesson.
 """
 import json
 import sys
@@ -15,9 +20,12 @@ from pathlib import Path
 import openstudio
 
 VARIANT, EPW, OUT = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
-L, W, H = 10.0, 8.0, 3.0      # Lesson 00 box, metres
-RIDGE = 2.0                   # ridge height above the ceiling, metres
-ACH, LIGHTS, EQUIP = 0.40, 8.0, 6.0
+DAYS = int(sys.argv[4]) if len(sys.argv) > 4 else 14
+HOUSE = json.loads((Path(__file__).resolve().parent.parent / "house.json").read_text(encoding="utf-8"))
+L, W, H = HOUSE["length_m"], HOUSE["width_m"], HOUSE["height_m"]   # Lesson 00 box, metres
+RIDGE = HOUSE["ridge_height_m"]   # ridge height above the ceiling, metres
+ACH, LIGHTS, EQUIP = HOUSE["infiltration_ach"], HOUSE["lights_w_m2"], HOUSE["equipment_w_m2"]
+WITH_ROOF = VARIANT in ("house", "freefloat")
 P = openstudio.Point3d
 
 m = openstudio.model.Model()
@@ -47,9 +55,11 @@ def construction(name, *layers):
     return c
 
 
-wall = nomass("Wall RSI 2.0", 2.0)
-roof_insulation = nomass("Roof or ceiling RSI 3.5", 3.5)
-concrete = openstudio.model.StandardOpaqueMaterial(m, "MediumRough", 0.1, 1.73, 2240, 837)
+wall = nomass(f"Wall RSI {HOUSE['wall_rsi']}", HOUSE["wall_rsi"])
+roof_insulation = nomass(f"Roof or ceiling RSI {HOUSE['ceiling_rsi']}", HOUSE["ceiling_rsi"])
+fc = HOUSE["floor_concrete"]
+concrete = openstudio.model.StandardOpaqueMaterial(
+    m, "MediumRough", fc["thickness_m"], fc["conductivity_w_mk"], fc["density_kg_m3"], fc["specific_heat_j_kgk"])
 concrete.setName("Concrete 100 mm")
 floor = construction("Floor concrete", concrete)
 
@@ -82,37 +92,50 @@ infil.setVelocitySquaredTermCoefficient(0.0)
 infil.setSchedule(m.alwaysOnContinuousSchedule())
 infil.setSpace(room)
 
-lights_def = openstudio.model.LightsDefinition(m)
-lights_def.setWattsperSpaceFloorArea(LIGHTS)
-lights_def.setReturnAirFraction(0.0)
-lights_def.setFractionRadiant(0.2)
-lights_def.setFractionVisible(0.2)
-lights = openstudio.model.Lights(lights_def)
-lights.setSchedule(m.alwaysOnContinuousSchedule())
-lights.setSpace(room)
+if VARIANT == "freefloat":
+    # Free-floating: no HVAC and no internal gains, so only weather and sun drive the room.
+    rp = m.getRunPeriod()
+    rp.setBeginMonth(1)
+    rp.setBeginDayOfMonth(1)
+    rp.setEndMonth(1)
+    rp.setEndDayOfMonth(DAYS)
+    for var in ("Site Outdoor Air Drybulb Temperature", "Zone Mean Air Temperature",
+                "Enclosure Windows Total Transmitted Solar Radiation Rate"):
+        ov = openstudio.model.OutputVariable(var, m)
+        ov.setReportingFrequency("Hourly")
 
-equip_def = openstudio.model.ElectricEquipmentDefinition(m)
-equip_def.setWattsperSpaceFloorArea(EQUIP)
-equip = openstudio.model.ElectricEquipment(equip_def)
-equip.setSchedule(m.alwaysOnContinuousSchedule())
-equip.setSpace(room)
+if VARIANT != "freefloat":
+    lights_def = openstudio.model.LightsDefinition(m)
+    lights_def.setWattsperSpaceFloorArea(LIGHTS)
+    lights_def.setReturnAirFraction(0.0)
+    lights_def.setFractionRadiant(0.2)
+    lights_def.setFractionVisible(0.2)
+    lights = openstudio.model.Lights(lights_def)
+    lights.setSchedule(m.alwaysOnContinuousSchedule())
+    lights.setSpace(room)
 
-heat_sp = openstudio.model.ScheduleConstant(m)
-heat_sp.setValue(21.0)
-cool_sp = openstudio.model.ScheduleConstant(m)
-cool_sp.setValue(24.0)
-tstat = openstudio.model.ThermostatSetpointDualSetpoint(m)
-tstat.setHeatingSetpointTemperatureSchedule(heat_sp)
-tstat.setCoolingSetpointTemperatureSchedule(cool_sp)
-zone.setThermostatSetpointDualSetpoint(tstat)
+    equip_def = openstudio.model.ElectricEquipmentDefinition(m)
+    equip_def.setWattsperSpaceFloorArea(EQUIP)
+    equip = openstudio.model.ElectricEquipment(equip_def)
+    equip.setSchedule(m.alwaysOnContinuousSchedule())
+    equip.setSpace(room)
 
-ideal = openstudio.model.ZoneHVACIdealLoadsAirSystem(m)
-ideal.setDehumidificationControlType("None")
-ideal.setHeatingFuelType("NaturalGas")    # same fuels as Lesson 00
-ideal.setCoolingFuelType("Electricity")
-ideal.addToThermalZone(zone)
+    heat_sp = openstudio.model.ScheduleConstant(m)
+    heat_sp.setValue(HOUSE["heating_setpoint_c"])
+    cool_sp = openstudio.model.ScheduleConstant(m)
+    cool_sp.setValue(HOUSE["cooling_setpoint_c"])
+    tstat = openstudio.model.ThermostatSetpointDualSetpoint(m)
+    tstat.setHeatingSetpointTemperatureSchedule(heat_sp)
+    tstat.setCoolingSetpointTemperatureSchedule(cool_sp)
+    zone.setThermostatSetpointDualSetpoint(tstat)
 
-if VARIANT == "house":
+    ideal = openstudio.model.ZoneHVACIdealLoadsAirSystem(m)
+    ideal.setDehumidificationControlType("None")
+    ideal.setHeatingFuelType("NaturalGas")    # same fuels as Lesson 00
+    ideal.setCoolingFuelType("Electricity")
+    ideal.addToThermalZone(zone)
+
+if WITH_ROOF:
     # Unconditioned attic under a gable roof. The ridge runs east-west.
     attic_zone = openstudio.model.ThermalZone(m)
     attic_zone.setName("ATTIC")
@@ -120,8 +143,8 @@ if VARIANT == "house":
     attic.setName("Attic")
     attic.setThermalZone(attic_zone)
     attic.setPartofTotalFloorArea(False)   # an attic is not floor area
-    deck = nomass("Roof deck RSI 0.15", 0.15)
-    gable = nomass("Gable end RSI 0.5", 0.5)
+    deck = nomass(f"Roof deck RSI {HOUSE['roof_deck_rsi']}", HOUSE["roof_deck_rsi"])
+    gable = nomass(f"Gable end RSI {HOUSE['gable_rsi']}", HOUSE["gable_rsi"])
     top = H + RIDGE
     for name, kind, pts, cons in [
         ("AtticFloor", "Floor", [P(0, 0, H), P(0, W, H), P(L, W, H), P(L, 0, H)], roof_insulation),
@@ -139,7 +162,7 @@ if VARIANT == "house":
 
     vent = openstudio.model.SpaceInfiltrationDesignFlowRate(m)
     vent.setName("Attic venting")
-    vent.setAirChangesperHour(1.0)
+    vent.setAirChangesperHour(HOUSE["attic_vent_ach"])
     vent.setConstantTermCoefficient(1.0)
     vent.setTemperatureTermCoefficient(0.0)
     vent.setVelocityTermCoefficient(0.0)
@@ -147,20 +170,25 @@ if VARIANT == "house":
     vent.setSchedule(m.alwaysOnContinuousSchedule())
     vent.setSpace(attic)
 
-    glass = openstudio.model.SimpleGlazing(m, 2.8, 0.40)   # U W/m2K, SHGC
-    glass.setName("Double glazing U 2.8 SHGC 0.40")
-    glass.setVisibleTransmittance(0.6)
+    win, dr = HOUSE["window"], HOUSE["door"]
+    glass = openstudio.model.SimpleGlazing(m, win["u_w_m2k"], win["shgc"])   # U W/m2K, SHGC
+    glass.setName(f"Double glazing U {win['u_w_m2k']} SHGC {win['shgc']}")
+    glass.setVisibleTransmittance(win["vt"])
     window_c = construction("Window", glass)
-    door_c = nomass("Door RSI 0.4", 0.4)
+    door_c = nomass(f"Door RSI {HOUSE['door_rsi']}", HOUSE["door_rsi"])
     surfaces = {s.nameString(): s for s in room.surfaces()}
     # Vertices counterclockwise seen from outside, starting upper left. The door sits
     # 2 cm above the floor edge so EnergyPlus sees it fully inside its wall.
-    window = openstudio.model.SubSurface([P(3.5, 0, 2.4), P(3.5, 0, 0.9), P(6.5, 0, 0.9), P(6.5, 0, 2.4)], m)
+    x0, x1 = L / 2 - win["width_m"] / 2, L / 2 + win["width_m"] / 2
+    z0, z1 = win["sill_m"], win["sill_m"] + win["height_m"]
+    window = openstudio.model.SubSurface([P(x0, 0, z1), P(x0, 0, z0), P(x1, 0, z0), P(x1, 0, z1)], m)
     window.setName("SouthWindow")
     window.setSubSurfaceType("FixedWindow")
     window.setSurface(surfaces["SouthWall"])
     window.setConstruction(window_c)
-    door = openstudio.model.SubSurface([P(5.5, W, 2.12), P(5.5, W, 0.02), P(4.5, W, 0.02), P(4.5, W, 2.12)], m)
+    x0, x1 = L / 2 - dr["width_m"] / 2, L / 2 + dr["width_m"] / 2
+    z0, z1 = dr["bottom_m"], dr["bottom_m"] + dr["height_m"]
+    door = openstudio.model.SubSurface([P(x1, W, z1), P(x1, W, z0), P(x0, W, z0), P(x0, W, z1)], m)
     door.setName("NorthDoor")
     door.setSubSurfaceType("Door")
     door.setSurface(surfaces["NorthWall"])
@@ -168,6 +196,8 @@ if VARIANT == "house":
 
 for meter in ("Electricity:Facility", "NaturalGas:Facility", "Cooling:Electricity",
               "Heating:NaturalGas", "InteriorLights:Electricity", "InteriorEquipment:Electricity"):
+    if VARIANT == "freefloat":
+        break     # nothing is metered in a free-floating house
     om = openstudio.model.OutputMeter(m)
     om.setName(meter)
     om.setReportingFrequency("Monthly")

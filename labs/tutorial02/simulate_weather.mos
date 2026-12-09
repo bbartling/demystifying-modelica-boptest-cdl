@@ -1,3 +1,6 @@
+loadFile("HouseData.mo");
+getErrorString();
+
 loadFile("WeatherData.mo");
 getErrorString();
 

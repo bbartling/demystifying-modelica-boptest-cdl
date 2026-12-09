@@ -1,10 +1,14 @@
 # Lesson 03 — EnergyPlus, Modelica and SciPy thermal calibration
 
-[Course home](../../README.md) | [Previous: Lesson 02](../tutorial02/README.md)
+[Course home](../../README.md) | [Previous: Lesson 02](../tutorial02/README.md) | [Next: Lesson 04](../tutorial04/README.md)
+
+![The little house: a 10 m x 8 m x 3 m box with a gable roof over an attic, a south window and a north door, shown in the OpenStudio Application](../tutorial01/images/openstudio_app_house.png)
+
+*This lesson's building: the Lesson 01 house (Chicago O'Hare TMY3 weather). Every lesson uses the same house, defined once in [labs/house.json](../house.json).*
 
 ## Learning objectives
 
-In Lesson 2 we chose thermal parameters by hand and compared a simple room against EnergyPlus. Now we estimate the identifiable thermal time constant from a simulated reference dataset, evaluate performance on a separate week, and independently verify the calibrated model in OpenModelica.
+In Lesson 2 we derived the house's UA and C from its envelope and compared the one-state model against the same house in EnergyPlus. Now we start from that physics time constant, calibrate it against two weeks of the free-floating house in EnergyPlus, evaluate performance on a held-out second week, and independently verify the calibrated model in OpenModelica.
 
 This is a self-contained native Modelica physics lab, not ASHRAE CDL. The Buildings Library is not required.
 
@@ -30,13 +34,16 @@ After a successful full run, the following key generated files should also exist
 ~~~text
 tutorial03/
   energyplus/
-    RoomCalibration.idf
-    output/
-      eplusout.csv
-      eplusout.err
+    house/
+      freefloat.osm
+      run/
+        eplusout.sql
+        eplusout.err
   data/
     weather.csv
     WeatherData.mo
+    house_rc.json
+    HouseData.mo
     calibration.json
     python_predictions.csv
   build/
@@ -63,9 +70,10 @@ Additional compiler artifacts are normal inside build/. All four generated direc
 
 ~~~mermaid
 flowchart TD
-    A["EnergyPlus example IDF + Chicago EPW"] --> B["generate_energyplus.py"]
+    A["Lesson 01 house (freefloat) + Chicago EPW"] --> B["generate_energyplus.py"]
+    P["Lesson 02 house_rc.py: UA, C, tau"] --> B
     B --> C["336 hourly samples"]
-    B --> D["WeatherData.mo"]
+    B --> D["WeatherData.mo + HouseData.mo"]
     C --> E["calibrate.py: exact RC solver + SciPy"]
     E --> F["calibration.json + Python predictions"]
     F --> G["run_modelica.py"]
@@ -82,7 +90,7 @@ EnergyPlus supplies the reference. Python fits a reduced-order model. OpenModeli
 
 ## 2. Windows setup and quick start
 
-The repository documents successful end-to-end Windows testing using OpenModelica 1.26.3, EnergyPlus 26.1.0, Python 3.14 and pandas 3.1.2. Python 3.10+ is the intended minimum. Install the tools as described in Lesson 2.
+The repository documents successful end-to-end Windows testing using OpenModelica 1.26.3, EnergyPlus 26.1.0, OpenStudio 3.11.0, Python 3.14 and pandas 3.1.2. Python 3.10+ is the intended minimum. Install the tools as described in Lessons 01 and 02. This lesson reuses Lesson 02's house_rc.py and house_energyplus.py, so keep the whole repository together.
 
 From your chosen workspace:
 
@@ -100,6 +108,7 @@ $env:ENERGYPLUS_DIR = "C:\EnergyPlusV26-1-0"
 $env:OPENMODELICAHOME = "C:\Program Files\OpenModelica1.26.3-64bit"
 $env:Path = "$env:OPENMODELICAHOME\bin;$env:Path"
 $env:OMC_EXE = "$env:OPENMODELICAHOME\bin\omc.exe"
+$env:OPENSTUDIO_DIR = "C:\openstudio-3.11.0"
 omc --version
 & "$env:ENERGYPLUS_DIR\energyplus.exe" --version
 .\.venv\Scripts\python.exe -m pip show scipy pandas
@@ -113,7 +122,7 @@ Run the whole lab:
 .\.venv\Scripts\python.exe labs\tutorial03\run_all.py
 ~~~
 
-Or work through each step below. The one-command runner executes those same four scripts sequentially and stops on failure.
+Expected final line: `PASS: Lesson 3 complete. Review labs/tutorial03/results/.` The run takes about 27 seconds on the reference machine. Or work through each step below. The one-command runner executes those same four scripts sequentially and stops on failure.
 
 ## 3. Generate a 14-day reference dataset
 
@@ -122,16 +131,17 @@ Or work through each step below. The one-command runner executes those same four
 Import-Csv .\labs\tutorial03\data\weather.csv | Select-Object -First 5
 ~~~
 
-The script copies the installed ExampleFiles/1ZoneUncontrolled.idf, modifies the run period to January 1–14, uses Chicago O'Hare TMY3 weather, and requests hourly zone and outdoor temperatures. It runs six zone timesteps per hour. The original IDF is untouched.
+The script first saves the Lesson 02 house physics (data/house_rc.json and data/HouseData.mo: UA = 116.03 W/K, C = 15,288,480 J/K, tau = 131,759 s or 36.60 h). It then builds the free-floating Lesson 01 house (no heating, cooling, lights or plugs) for January 1–14 with Chicago O'Hare TMY3 weather, runs it with the OpenStudio CLI, and reads the hourly outdoor, room and attic temperatures and the window solar gain from eplusout.sql.
 
-Expect PASS: Generated 336 hourly records. The generated files include energyplus/RoomCalibration.idf, energyplus/output/eplusout.csv, data/weather.csv and data/WeatherData.mo.
+Expect PASS: Generated 336 hourly records. The reference run reported outdoor temperatures from −22.57 to 4.21°C and room temperatures from −15.43 to 4.06°C.
 
 | CSV field | Meaning |
 |---|---|
 | time | Seconds from first hourly record |
 | datetime | Original EnergyPlus report label |
 | outdoor_C | Hourly outdoor dry-bulb average |
-| zone_C | Hourly zone mean air temperature average |
+| zone_C | Hourly room (zone) mean air temperature average |
+| solar_W | Hourly solar radiation transmitted through the south window |
 | dataset | calibration or validation |
 
 | Period | Record indices (zero-based) | Samples used for scoring |
@@ -143,17 +153,19 @@ Record zero initializes the model and is excluded from calibration error. Valida
 
 ## 4. Why fit a time constant rather than C and UA?
 
-Recall the energy balance:
+Recall the energy balance of the free-floating house, where the only heat input is the sun through the window:
 
-$$C\frac{dT}{dt}=Q_{heater}-UA(T-T_{out}).$$
+$$C\frac{dT}{dt}=Q_{sun}-UA(T-T_{out}).$$
 
-Our reduced-order model assumes no explicit heating input. Dividing by C gives
+Dividing by C gives
 
-$$\frac{dT}{dt}=\frac{T_{out}-T}{\tau},\qquad \tau=\frac{C}{UA}.$$
+$$\frac{dT}{dt}=\frac{T_{out}-T}{\tau}+\frac{Q_{sun}}{C},\qquad \tau=\frac{C}{UA}.$$
 
-The baseline is 5,000 seconds (1.389 hours). With only this equation and indoor/outdoor temperature observations, C and UA cannot be separately identified. For example, C = 1,000,000 J/K and UA = 200 W/K give the same response as C = 2,000,000 J/K and UA = 400 W/K. Both have tau = 5,000 s.
+The baseline is the physics value from Lesson 02: tau = 15,288,480 / 116.03 = 131,759 seconds (36.60 hours). We hold C at its physics value, so the sun term keeps its size, and fit only tau. Changing tau is then the same as changing UA: the implied conductance is C / tau.
 
-This is structural non-identifiability. More samples alone cannot fix it. A known, sufficiently informative heat input and an adequate physical model can help identify the separate coefficients. This motivates future simulated functional testing.
+Why not fit C and UA freely? Without a known heat input, C and UA cannot be separately identified: C = 15.3 MJ/K with UA = 116 W/K gives the same response as C = 30.6 MJ/K with UA = 232 W/K. Both have tau = 36.6 h. The sun is a heat input, but its value in the room depends on how much of it the slab and room absorb, which this one-state model does not resolve, so we do not lean on it to identify C.
+
+This is structural non-identifiability. More samples alone cannot fix it. A known, sufficiently informative heat input, such as Lesson 04's heater, and an adequate physical model can help identify the separate coefficients. This motivates future simulated functional testing.
 
 A fitted tau is an effective parameter for this model and dataset, not a direct measurement of envelope conductance or building thermal mass.
 
@@ -168,6 +180,12 @@ Solve the linear differential equation over one interval using an integrating fa
 $$T_{k+1}=u_1-m\tau+(T_k-u_0+m\tau)e^{-h/\tau}.$$
 
 When the outdoor temperature is constant, m = 0 and this reduces to the exponential solution from Lesson 2.
+
+The sun term does not change this. Writing the equation as dT/dt = (T_eff − T)/tau with an effective outdoor temperature T_eff = T_out + Q_sun × tau / C, T_eff is still piecewise linear between hours, so the same exact recurrence applies with T_eff in place of the outdoor temperature. [calibrate.py](scripts/calibrate.py) does exactly that before the loop:
+
+~~~python
+outdoor = np.asarray(outdoor) + np.asarray(solar)*tau/CAPACITANCE
+~~~
 
 The implementation in [calibrate.py](scripts/calibrate.py) is:
 
@@ -204,7 +222,7 @@ The objective converts log_tau back using exp(log_tau). This keeps tau positive 
 
 The pandas compatibility fix uses to_numpy(copy=True) for the mutable calibration mask before setting cal[0] = False. This preserves the tested pandas 3 behavior.
 
-Read calibration.json for baseline and optimal tau, calibration/validation RMSE in Celsius, and optimizer evaluation count. The fitted value is computed from your run, not hard-coded in this tutorial.
+Read calibration.json for baseline (physics) and optimal tau, the capacitance used, the physics UA and the UA implied by the fitted tau, calibration/validation RMSE in Celsius, and optimizer evaluation count. The fitted value is computed from your run, not hard-coded in the scripts.
 
 Open the objective plot:
 
@@ -219,11 +237,13 @@ The plot sweeps 100 logarithmically spaced candidate values. Look for the minimu
 The handwritten [RoomWeather.mo](models/RoomWeather.mo) implements the same ODE:
 
 ~~~modelica
-der(TRoomC) = (TOutC-TRoomC)/tau;
+parameter Real tau(unit="s", min=1) = HouseData.C/HouseData.UA;
+parameter Real C(unit="J/K") = HouseData.C;
+der(TRoomC) = (TOutC-TRoomC)/tau + QSolar/C;
 TRoomF = 1.8*TRoomC+32;
 ~~~
 
-It reads the generated weather package, interpolates outdoor temperatures, and initializes the room from the first hourly zone value. Python uses an exact interval recurrence; Modelica uses DASSL numerical integration.
+It reads the generated house and weather packages, interpolates the outdoor temperature and window solar gain, and initializes the room from the first hourly room value. Python uses an exact interval recurrence; Modelica uses DASSL numerical integration.
 
 ~~~powershell
 .\.venv\Scripts\python.exe labs\tutorial03\scripts\run_modelica.py
@@ -233,10 +253,10 @@ Get-ChildItem .\labs\tutorial03\build
 The runner generates separate simulate.mos scripts and launches OMC with each build directory as its working directory. Both runs use the same source model and different runtime parameter overrides:
 
 ~~~modelica
-simflags="-override=tau=5000"
+simflags="-override=tau=131759.096915"
 ~~~
 
-The calibrated run substitutes the fitted tau. Stop time is 1,206,000 seconds (335 hours), with 20,100 requested one-minute output intervals and tolerance 1e-8. The solver may use different internal steps or output event records.
+That is the baseline (physics) tau; the calibrated run substitutes the fitted tau. Stop time is 1,206,000 seconds (335 hours), with 20,100 requested one-minute output intervals and tolerance 1e-8. The solver may use different internal steps or output event records.
 
 Each run removes its previous result CSV, captures compiler output, checks LOG_SUCCESS and verifies the final timestamp. Expect PASS messages for baseline and calibrated variants.
 
@@ -272,21 +292,23 @@ Next, the script computes four sets of physical approximation metrics:
 
 Error is Modelica minus EnergyPlus. MAE measures typical absolute error, RMSE emphasizes larger deviations, bias measures signed systematic error, and MaxError is the largest absolute error. The metrics CSV reports Fahrenheit differences; calibration.json reports RMSE in Celsius.
 
-Reference results from the Windows test run (OpenModelica 1.26.3, EnergyPlus 26.1.0, Python 3.14, pandas 3.1.2; the whole run_all.py takes about 17 seconds). Your numbers should be very close:
+Results from the reference Windows run (OpenModelica 1.26.3, EnergyPlus 26.1.0, OpenStudio 3.11.0, Python 3.14, pandas 3.1.2; the whole run_all.py takes about 27 seconds). Your numbers should be very close:
 
-| Quantity | Baseline (tau = 5,000 s) | Calibrated |
+| Quantity | Baseline (house physics) | Calibrated |
 |---|---:|---:|
-| tau | 5,000 s (1.39 h) | 241,265 s (67.0 h) |
-| Calibration-week RMSE | 5.39°C | 0.99°C |
-| Held-out validation RMSE | 4.57°C | 2.40°C |
-| Validation bias | -0.02°F | -3.77°F |
-| Python vs Modelica maximum difference | 7.4e-7°C | 1.15e-6°C |
+| tau | 131,759 s (36.60 h) | 118,472 s (32.91 h) |
+| UA (C / tau, C = 15,288,480 J/K) | 116.03 W/K | 129.05 W/K |
+| Calibration-week RMSE | 1.463°C (2.634°F) | 1.431°C (2.576°F) |
+| Held-out validation RMSE | 2.816°C (5.069°F) | 2.788°C (5.018°F) |
+| Calibration-week bias | −0.422°F | −0.773°F |
+| Validation bias | −3.430°F | −3.567°F |
+| Python vs Modelica maximum difference | 1.44e-6°C | 1.35e-6°C |
 
-The optimizer used 14 objective evaluations. Notice that calibration lowers the validation RMSE but makes the validation bias worse, which is exactly why the lesson asks you to compare more than one metric.
+The optimizer used 11 objective evaluations. The headline is how little calibration has to do: the physics tau is already within 10% of the best fit, and calibration improves the week-1 RMSE by only 0.03°C. The fit nudges tau down, which is the same as saying the house loses heat about 11% faster than the envelope arithmetic suggests. Notice that the bias gets slightly worse in both weeks even as the RMSE improves, which is exactly why the lesson asks you to compare more than one metric.
 
-A lower calibration RMSE is desirable but not enough. Compare the held-out validation RMSE, bias and maximum error. The calibrated model is not guaranteed to improve every metric or the validation week. Do not tune against the holdout repeatedly and then call it independent validation.
+The held-out week is the real test. Its RMSE is about twice week 1's, with a cold bias of about −3.5°F (−1.9°C) for both tau values. A single time constant cannot fix a systematic error like that: in week 2 the weather and sun differ, and physics the one-state model leaves out (the sun-warmed attic, sky radiation, layered slab storage) matter more. Do not tune against the holdout repeatedly and then call it independent validation.
 
-The original Lesson 2 RMSE of roughly 9.66°F is historical context; the periods and initial-record scoring differ. Compare baseline and calibrated results within this run for a fair assessment.
+Lesson 2's single-week RMSE of 1.460°C used the same house and the same week 1, so it matches this lesson's baseline calibration-week RMSE of 1.463°C; the tiny difference is that this lesson excludes the initial record from scoring.
 
 ## 9. Interpret the plots
 
@@ -334,8 +356,9 @@ All four generated directories are gitignored. Run git status --short after the 
 
 | Symptom | Action |
 |---|---|
-| Cannot find EnergyPlus | Set ENERGYPLUS_DIR; check example IDF and Chicago EPW |
-| EnergyPlus fails | Read labs/tutorial03/energyplus/output/eplusout.err |
+| Cannot find EnergyPlus | Set ENERGYPLUS_DIR; check the Chicago EPW in WeatherData |
+| Cannot find OpenStudio | Set OPENSTUDIO_DIR to the SDK folder (for example C:\openstudio-3.11.0) |
+| EnergyPlus fails | Read labs/tutorial03/energyplus/house/run/eplusout.err |
 | Expected 336 hourly records | Check run period, report frequency and simulation diagnostics |
 | Read-only NumPy array | Pull the tested pandas 3 fix on main |
 | Cannot find omc | Check PATH and OMC_EXE |
@@ -345,15 +368,15 @@ All four generated directories are gitignored. Run git status --short after the 
 
 ## 12. Limitations and engineering exercises
 
-EnergyPlus reports hourly averages, which this introductory lab treats as instantaneous boundary samples. The first hourly zone average is not the true initial state. The 1R1C model omits solar input, detailed wall heat storage, surface radiation and other effects. A one-week holdout within the same TMY file does not establish real-building generalization.
+EnergyPlus reports hourly averages, which this introductory lab treats as instantaneous boundary samples. The first hourly zone average is not the true initial state. The 1R1C model includes the sun through the window but omits the attic as a separate zone, solar on opaque surfaces, layered slab and wall heat storage, surface radiation and other effects. A one-week holdout within the same TMY file does not establish real-building generalization.
 
 - [ ] Run all four stages and verify numerical parity.
-- [ ] Compare baseline and fitted tau in hours and explain the physical effect.
+- [ ] Compare baseline (physics) and fitted tau in hours, convert both to UA, and explain the physical effect.
 - [ ] Explain why scaling C and UA by the same factor leaves the free-floating model unchanged.
 - [ ] Examine the objective curve and discuss parameter uncertainty.
 - [ ] Compare the two validation RMSE values without assuming improvement.
 - [ ] Explain how known heating excitation could help identify C and UA separately.
-- [ ] Propose an improved experiment using instantaneous aligned outputs, solar input, distinct weather periods and a 2R2C model.
+- [ ] Propose an improved experiment using instantaneous aligned outputs, distinct weather periods and a 2R2C model with the attic as a second node.
 
 ## Engineering deep dive — from heat transfer to system identification
 
@@ -361,9 +384,9 @@ EnergyPlus reports hourly averages, which this introductory lab treats as instan
 
 C is thermal capacitance (J/K), the effective ability of the building to store heat. UA is thermal conductance (W/K), the rate of heat transfer per degree of indoor/outdoor difference. U is heat-transfer coefficient (W/m² K), A is area (m²), and R = 1/UA is thermal resistance (K/W).
 
-With C = 1 MJ/K, UA = 200 W/K and indoor/outdoor temperatures 21°C and 0°C, the initial heat loss is 4.2 kW. The initial cooling slope is -4200/1000000 = -0.0042 K/s. This slope decreases in magnitude as the room cools.
+For the house, C = 15.3 MJ/K and UA = 116.03 W/K. With indoor/outdoor temperatures 21°C and 0°C, the initial heat loss is 2.44 kW and the initial cooling slope is −2,437 / 15,288,480 = −1.59 × 10⁻⁴ K/s (−0.57 K/h). This slope decreases in magnitude as the room cools.
 
-Without known heat input, dividing the energy balance by C leaves only UA/C. Scaling both parameters by the same factor leaves the entire trajectory unchanged. This is structural non-identifiability, not a limitation of SciPy. A fitted tau of 67 hours could correspond to many C and UA combinations; it cannot tell us either separately.
+Without known heat input, dividing the energy balance by C leaves only UA/C. Scaling both parameters by the same factor leaves the entire trajectory unchanged. This is structural non-identifiability, not a limitation of SciPy. A fitted tau of 32.9 hours could correspond to many C and UA combinations; we report UA = 129.05 W/K only because we chose to hold C at its physics value.
 
 ### Derive the exact Python interval solver, step by step
 
@@ -381,7 +404,7 @@ $T_{k+1}=u_1-m\tau+(T_k-u_0+m\tau)e^{-h/\tau}.$
 
 Every term is a temperature: m has units K/s, m tau has units K, and h/tau is dimensionless. For constant outdoor temperature m=0, the equation reduces to Lesson 2's exponential decay.
 
-Worked example (illustrative, not Chicago data): T_k=21°C, u0=0°C, u1=4°C, h=3600 s, tau=5000 s. The slope is 4/3600 K/s and m tau=5.556 K. Substitution gives approximately 11.37°C at the next hour. Python repeats this calculation 335 times, carrying each predicted temperature into the next interval. It does not reset the state to the EnergyPlus measurement at every hour.
+Worked example (illustrative, not Chicago data, no sun): T_k=21°C, u0=0°C, u1=4°C, h=3600 s, and the house's physics tau=131,759 s. The slope is 4/3600 K/s and m tau=146.40 K. Substitution gives approximately 20.49°C at the next hour: the slab-heavy house loses only about half a degree in an hour even with 21 K of temperature difference. Python repeats this calculation 335 times, carrying each predicted temperature into the next interval. It does not reset the state to the EnergyPlus measurement at every hour.
 
 ### What SciPy actually does
 
@@ -398,13 +421,13 @@ flowchart TD
 
 SciPy is the optimizer, not the building simulator. The Python function rc_solution is the simulator. The objective function converts log_tau to tau, calls rc_solution, computes calibration RMSE, records the trial in optimization_history.csv, and returns a single number. The bounded scalar optimizer chooses its next trial based on objective evaluations. It does not need a gradient or recompile OpenModelica.
 
-Why log space? The search spans 600 to 2,592,000 seconds, a factor of 4320. Equal changes in log(tau) represent equal multiplicative changes in tau. The 100-point plot sweep is separate from the optimizer's 14 evaluations in the reference run.
+Why log space? The search spans 600 to 2,592,000 seconds, a factor of 4320. Equal changes in log(tau) represent equal multiplicative changes in tau. The 100-point plot sweep is separate from the optimizer's 11 evaluations in the reference run.
 
 For a tiny illustrative residual vector [1,-2,2]°C, RMSE = sqrt((1+4+4)/3) = 1.732°C, while mean bias = 0.333°C. RMSE cannot cancel positive and negative errors; bias can. This explains why both metrics matter.
 
 ### Interpret the actual calibration
 
-The documented Windows run changed tau from 1.39 h to 67.0 h, reducing calibration RMSE from 5.39°C to 0.99°C and holdout RMSE from 4.57°C to 2.40°C. The fitted model responds much more slowly. However, validation bias worsened from -0.02°F to -3.77°F. A single effective time constant is compensating for omitted physics; it is not a measured material property.
+The reference run changed tau from the physics value of 36.60 h to 32.91 h, reducing calibration RMSE from 1.463°C to 1.431°C and holdout RMSE from 2.816°C to 2.788°C. The fitted house responds slightly faster than the envelope arithmetic predicts. The validation bias stayed near −3.5°F with either tau. A single effective time constant cannot remove a systematic error caused by omitted physics; the useful finding is that the hand-derived UA and C were already close to the best one-state fit.
 
 EnergyPlus supplies simulated reference data, Python supplies a fast exact interval solver, SciPy selects a parameter, and OpenModelica independently integrates the same reduced equation. Numerical parity tests implementation; reference error tests model adequacy.
 
@@ -414,10 +437,10 @@ With known heating Q, the equation contains two coefficients:
 
 $T'=aQ+b(T_{out}-T),\qquad a=1/C,\quad b=UA/C.$
 
-If a sufficiently informative heating experiment and adequate measurements allow a and b to be identified, then C=1/a and UA=b/a. In real buildings, commanded heater percentage is not necessarily delivered thermal power. Measurement uncertainty, solar gains, airflow, safety constraints and model structure must be addressed. This is a motivation for controlled functional testing, not authorization to override live equipment.
+If a sufficiently informative heating experiment and adequate measurements allow a and b to be identified, then C=1/a and UA=b/a. Lesson 04 switches the house's 5 kW heater on and off, which is exactly that kind of excitation in simulation. In real buildings, commanded heater percentage is not necessarily delivered thermal power. Measurement uncertainty, solar gains, airflow, safety constraints and model structure must be addressed. This is a motivation for controlled functional testing, not authorization to override live equipment.
 
 ## Next lesson
 
-Lesson 04 will introduce ASHRAE CDL thermostat logic and elementary control blocks. We will first test the controller independently, then connect it to building physics in Lesson 05. The physics model does not need to be CDL compliant; the portable control sequence does.
+[Lesson 04](../tutorial04/README.md) introduces ASHRAE CDL thermostat logic and elementary control blocks. It first tests the controller on its own at the house setpoint, then closes the loop with the house's 1R1C model and its 5 kW heater. The physics model does not need to be CDL compliant; the portable control sequence does.
 
 References: [SciPy minimize_scalar](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.minimize_scalar.html), [OpenModelica user guide](https://openmodelica.org/doc/OpenModelicaUsersGuide/latest/), [EnergyPlus documentation](https://bigladdersoftware.com/epx/docs/).

@@ -57,12 +57,12 @@ def main():
     split = float(df.loc[df["dataset"].eq("validation"), "time"].iloc[0])/3600
     fig, ax = plt.subplots(figsize=(13, 6))
     ax.plot(hours, df["outdoor_C"]*1.8+32, label="Chicago outdoor", linestyle="--")
-    ax.plot(hours, df["zone_C"]*1.8+32, label="EnergyPlus zone", linewidth=2)
+    ax.plot(hours, df["zone_C"]*1.8+32, label="EnergyPlus house (free-floating)", linewidth=2)
     for name in ("baseline", "calibrated"):
         ax.plot(hours, df[f"modelica_{name}_C"]*1.8+32, label=f"Modelica {name}")
     ax.axvline(split, linestyle=":", label="Hold-out validation begins")
     ax.set(xlabel="Hours from first hourly record", ylabel="Temperature (F)",
-           title="EnergyPlus vs Modelica: thermal time constant calibration")
+           title="Lesson 01 house: EnergyPlus vs Modelica, time constant calibration")
     ax.grid(alpha=.3)
     ax.legend()
     fig.tight_layout()

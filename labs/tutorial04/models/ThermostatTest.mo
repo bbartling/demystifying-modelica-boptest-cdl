@@ -1,14 +1,15 @@
 model ThermostatTest
+  "Open-loop check: feed the CDL thermostat a staircase of room temperatures around the house setpoint"
   HeatingThermostat ctl;
-  Real TSet = 21;
+  parameter Real TSet = HouseData.TSetC "House heating setpoint, C";
   Real TRoom;
   Boolean heating;
 equation
-  TRoom = if time < 60 then 21 else if time < 120 then 20
-    else if time < 180 then 21 else if time < 240 then 22
-    else if time < 300 then 21 else if time < 360 then 20.5
-    else if time < 420 then 20 else if time < 480 then 21.5
-    else 22;
+  TRoom = TSet + (if time < 60 then 0 else if time < 120 then -1
+    else if time < 180 then 0 else if time < 240 then 1
+    else if time < 300 then 0 else if time < 360 then -0.5
+    else if time < 420 then -1 else if time < 480 then 0.5
+    else 1);
   ctl.TSet = TSet;
   ctl.TRoom = TRoom;
   heating = ctl.heating;

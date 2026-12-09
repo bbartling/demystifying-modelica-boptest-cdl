@@ -1,3 +1,6 @@
+loadFile("HouseData.mo");
+getErrorString();
+
 loadFile("RoomCooling.mo");
 getErrorString();
 
@@ -7,8 +10,8 @@ getErrorString();
 simulate(
     RoomCooling,
     startTime=0,
-    stopTime=14400,
-    numberOfIntervals=240,
+    stopTime=259200,
+    numberOfIntervals=432,
     tolerance=1e-6,
     method="dassl",
     outputFormat="csv"

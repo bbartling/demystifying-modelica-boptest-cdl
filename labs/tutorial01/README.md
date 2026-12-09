@@ -20,7 +20,7 @@ There is no Modelica here either. Lesson 02 starts the Modelica part of the cour
 tutorial01/
   README.md
   paths.py          finds the OpenStudio CLI and the Lesson 00 weather file
-  build_model.py    builds the box or the house with the OpenStudio SDK
+  build_model.py    builds the box, the house or the free-floating house (Lessons 02-03) from ../house.json
   compare.py        reads the results and compares them with Lesson 00
   run_all.py
 ~~~
@@ -76,7 +76,7 @@ $epw = & $py -c "import sys; sys.path.insert(0, 'labs/tutorial01'); import paths
 & $os execute_python_script labs\tutorial01\build_model.py box $epw labs\tutorial01\openstudio\box
 ~~~
 
-[build_model.py](build_model.py) is one flat script. For the box it uses the calibrated inputs Lesson 00 found (0.40 ACH, 8 W/m² lights) and Lesson 00's other inputs: a 10 m by 8 m by 3 m room, RSI 2.0 walls, an RSI 3.5 flat roof, an adiabatic 100 mm concrete floor, 6 W/m² plug load, 21 °C heating and 24 °C cooling.
+[build_model.py](build_model.py) is one flat script. It reads every dimension, construction, load and setpoint from [labs/house.json](../house.json), the one file that defines the house for the whole course. For the box it uses the calibrated inputs Lesson 00 found (0.40 ACH, 8 W/m² lights) and Lesson 00's other inputs: a 10 m by 8 m by 3 m room, RSI 2.0 walls, an RSI 3.5 flat roof, an adiabatic 100 mm concrete floor, 6 W/m² plug load, 21 °C heating and 24 °C cooling.
 
 | Lesson 00 IDF object | OpenStudio Python call |
 |---|---|
@@ -246,6 +246,6 @@ The runner prints the OpenStudio and EnergyPlus versions, builds and runs the bo
 
 ## Next lesson
 
-[Lesson 02 — Modelica and building physics](../tutorial02/README.md) goes the other direction: one room, one differential equation, checked against an analytical solution.
+[Lesson 02 — Modelica and building physics](../tutorial02/README.md) goes the other direction: this same house reduced to one differential equation, with UA and C derived from the walls, window, door, ceiling, attic and slab above, checked against an analytical solution and against this house run free-floating in EnergyPlus. For that run, build_model.py has a third variant, `freefloat`: the house with no heating, cooling, lights or plugs, run for the first N days of January (`build_model.py freefloat <epw> <out_dir> <days>`) with hourly temperatures and window solar gain.
 
 References: [OpenStudio releases](https://github.com/NatLabRockies/OpenStudio/releases), [openstudio-mcp](https://github.com/NatLabRockies/openstudio-mcp), [EnergyPlus documentation](https://bigladdersoftware.com/epx/docs/).

@@ -1,11 +1,14 @@
 model RoomWeather
-  "Single state building thermal response (1R1C)."
-  parameter Real tau(unit="s", min=1) = 5000;
+  "The Lesson 01 house as one thermal state (1R1C), calibrated through tau."
+  parameter Real tau(unit="s", min=1) = HouseData.C/HouseData.UA
+    "Time constant C/UA; the physics value from Lesson 02 until calibrated";
+  parameter Real C(unit="J/K") = HouseData.C "Capacitance, fixed from the house";
   parameter Integer N = WeatherData.N;
   parameter Real dt(unit="s") = WeatherData.dt;
   Real TRoomC(start=WeatherData.TInitialC, fixed=true);
   Real TRoomF;
   Real TOutC;
+  Real QSolar(unit="W") "Sun through the south window";
   Integer idx;
   Real fraction;
 equation
@@ -13,6 +16,8 @@ equation
   fraction = time/dt-(idx-1);
   TOutC = WeatherData.TOutdoorC[idx]
     + fraction*(WeatherData.TOutdoorC[idx+1]-WeatherData.TOutdoorC[idx]);
-  der(TRoomC) = (TOutC-TRoomC)/tau;
+  QSolar = WeatherData.QSolarW[idx]
+    + fraction*(WeatherData.QSolarW[idx+1]-WeatherData.QSolarW[idx]);
+  der(TRoomC) = (TOutC-TRoomC)/tau + QSolar/C;
   TRoomF = 1.8*TRoomC+32;
 end RoomWeather;

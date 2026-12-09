@@ -29,9 +29,12 @@ def run_variant(executable, name, tau, stop_time):
     work.mkdir(parents=True, exist_ok=True)
     csv = work/"RoomWeather_res.csv"
     csv.unlink(missing_ok=True)
+    house_path = (DATA/"HouseData.mo").resolve().as_posix()
     weather_path = (DATA/"WeatherData.mo").resolve().as_posix()
     model_path = MODEL.resolve().as_posix()
-    mos = f'''loadFile("{weather_path}");
+    mos = f'''loadFile("{house_path}");
+getErrorString();
+loadFile("{weather_path}");
 getErrorString();
 loadFile("{model_path}");
 getErrorString();
