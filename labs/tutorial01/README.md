@@ -159,7 +159,13 @@ To see each effect alone, comment out the door, the window or the attic block in
 
 ## 6. Open the model in the OpenStudio Application
 
-`openstudio/house/house.osm` is a normal OpenStudio model, so you can open it in the free [OpenStudio Application](https://github.com/openstudiocoalition/OpenStudioApplication) to look at the geometry, constructions and loads, or keep editing it there. Pick the application release built on the same SDK; for SDK 3.11.0 that is OpenStudio Application 1.11.x. The 1.11.x Windows installers are on the OpenStudio Coalition website, which asks you to create a free account first.
+`openstudio/house/house.osm` is a normal OpenStudio model, so you can open it in the free [OpenStudio Application](https://github.com/openstudiocoalition/OpenStudioApplication) to look at the geometry, constructions and loads, or keep editing it there. For SDK 3.11.0, OpenStudio Application 1.12.0-rc2 was run with this lesson's house model. It is a free download from the [OpenStudioApplication releases](https://github.com/openstudiocoalition/OpenStudioApplication/releases): download the `-Windows.zip` asset and extract it anywhere you can write, with no admin rights needed. It is a release candidate. The stable 1.11.x Windows installers, which are also built on SDK 3.11.0, are on the OpenStudio Coalition website, which asks you to create a free account first.
+
+Open `labs\tutorial01\openstudio\house\house.osm` and go to the Geometry tab to see the gable roof, the south window and the north door:
+
+![The Lesson 01 house model in the 3D geometry view of OpenStudio Application 1.12.0-rc2: gable roof, attic, and the south window](images/openstudio_app_house.png)
+
+*The Lesson 01 house model (`house.osm`) in the Geometry tab of OpenStudio Application 1.12.0-rc2.*
 
 ## 7. Drive the model from an AI agent with the OpenStudio MCP server
 
