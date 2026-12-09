@@ -8,6 +8,34 @@ Build a portable HVAC control sequence using elementary blocks from the LBNL Mod
 
 Unlike Lessons 1 and 2, this lesson focuses on the controller rather than building physics. No EnergyPlus installation is required. The lab was run on Windows with OpenModelica 1.26.3, Buildings Library 13.0.1 and Python 3.14: all nine checkpoints and all four transition times passed, and the whole runner took 10 to 20 seconds.
 
+## Directory checklist — before and after running
+
+Immediately after cloning:
+
+~~~text
+tutorial03/
+  .gitignore
+  README.md
+  install.mos
+  run_all.py
+  models/
+    HeatingThermostat.mo
+    ThermostatTest.mo
+~~~
+
+After running the simulation:
+
+~~~text
+tutorial03/
+  build/
+    simulate.mos
+    compiler.log
+    ThermostatTest_res.csv
+    ... additional compiler-generated files
+~~~
+
+The Buildings Library is installed in OpenModelica's library location, not copied into this lesson. The plotting examples display figures interactively; they do not automatically save PNG files. build/ is ignored.
+
 ## 1. What is CDL?
 
 Control Description Language (CDL) is a restricted Modelica-based language for expressing control sequences, standardized in ANSI/ASHRAE Standard 231. The goal is to represent sequences in a form that can be simulated, exchanged and translated without tying their meaning to one BAS vendor.
@@ -251,6 +279,61 @@ The lesson-local .gitignore excludes build/. Do not commit compiler-generated ar
 - [ ] Predict the result if hysteresis is widened to ±1 K; adjust the test vectors and expectations before running.
 - [ ] Explain why the same temperature can yield different outputs.
 - [ ] Identify what extra safeguards would be needed for real equipment.
+
+## Engineering deep dive — from a BAS sequence to executable CDL
+
+### Why a thermostat needs memory
+
+A simple comparison heating = (T_room < T_set) can chatter as noise moves the temperature across the setpoint. Hysteresis creates two thresholds and remembers the last output. It is a two-state controller, not a PI loop or a thermal model.
+
+For e = T_set - T_room, positive error means the room is too cold. The subtraction direction matters: reversing the inputs reverses the control action. With 21°C setpoint, the room must be strictly colder than 20.5°C to turn on and strictly warmer than 21.5°C to turn off. At equality the previous state is retained. The total band is 1 K, not 0.5 K.
+
+| Previous heating | e below -0.5 | e between -0.5 and +0.5 inclusive | e above +0.5 |
+|---|---|---|---|
+| OFF | OFF | OFF | ON |
+| ON | OFF | ON | ON |
+
+The initial previous state is false, but a sufficiently cold initial input can still cause heating to be true at initialization. Our test starts at zero error, so the expected initial output is false.
+
+### Read the Modelica controller like a wiresheet
+
+RealInput and BooleanOutput are typed interfaces. Reals.Subtract is a reusable arithmetic block. Reals.Hysteresis is a reusable stateful block. connect links the ports. The library supplies the block behavior; our composite describes how they are assembled. Unlike a native physics equation, this composition is intended to be portable across control platforms.
+
+For intuition only, equivalent sampled logic in Python would be:
+
+~~~python
+def thermostat(setpoint, room, previous):
+    error = setpoint - room
+    if error > 0.5:
+        return True
+    if error < -0.5:
+        return False
+    return previous
+~~~
+
+This is explanatory pseudocode, not the actual CDL source or a tested translator. A BAS adapter must preserve previous state between scans. A continuous-time Modelica event and a discrete BAS scan can detect a threshold at different times.
+
+### What the test harness and Python verifier do
+
+The native Modelica harness is a signal generator, not a building. It supplies nine fixed temperature plateaus to the controller. There is no feedback from heating to room temperature yet. The Python runner compiles and simulates the harness, then checks the CSV against an independently written expected Boolean vector.
+
+At t=90 s, room=20°C, error=1 K, so heating must be true. At t=150 s, room=21°C, error=0, so heating stays true. At t=270 s, room is again 21°C, but heating is false because it previously turned off. This demonstrates why memory is essential.
+
+The runner also scans successive CSV rows for every change of heating state and checks that there are exactly four changes, within 0.001 s of 60, 180, 360 and 480 seconds. Midpoint assertions tolerate event-row duplication; transition checks intentionally retain the event rows. Do not deduplicate these rows before checking transitions.
+
+~~~mermaid
+flowchart LR
+    A["Synthetic temperatures"] --> B["CDL controller"]
+    B --> C["OpenModelica CSV"]
+    C --> D["Python: nine checkpoints"]
+    C --> E["Python: four transitions"]
+~~~
+
+The documented Windows run passed both checks. This verifies the selected test cases, not all possible inputs or formal Standard 231 conformance. A future translation to Normal Framework JavaScript or Niagara wiresheets should run the same test vectors and compare state, equality and initialization semantics.
+
+### What changes in Lesson 4?
+
+A closed-loop simulation feeds heating back into a room energy balance. The Boolean output can select zero or a known heating power, and the room model produces the next temperature. Unlike Lesson 3's synthetic test, controller action then affects the future sensor value. C and UA must be separately assumed or identified before predicting a known heating power response. Production sequences also require equipment interlocks, limits and fail-safe behavior.
 
 ## Next lesson
 
