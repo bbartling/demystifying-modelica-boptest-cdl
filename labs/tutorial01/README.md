@@ -305,4 +305,4 @@ Do not commit generated compiler artifacts.
 
 [Lesson 02 — EnergyPlus, Modelica and SciPy calibration](../tutorial02/README.md) estimates the effective time constant instead of guessing it, introduces a held-out validation week, and isolates all compiler outputs. Neither lesson is a CDL controller yet.
 
-References: [Modelica language](https://modelica.org/), [OpenModelica documentation](https://openmodelica.org/doc/OpenModelicaUsersGuide/latest/), [EnergyPlus documentation](https://energyplus.net/documentation).
+References: [Modelica language](https://modelica.org/), [OpenModelica documentation](https://openmodelica.org/doc/OpenModelicaUsersGuide/latest/), [EnergyPlus documentation](https://bigladdersoftware.com/epx/docs/).

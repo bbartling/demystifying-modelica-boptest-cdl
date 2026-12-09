@@ -308,4 +308,4 @@ EnergyPlus reports hourly averages, which this introductory lab treats as instan
 
 Lesson 03 will introduce ASHRAE CDL thermostat logic and elementary control blocks. We will first test the controller independently, then connect it to building physics in Lesson 04. The physics model does not need to be CDL compliant; the portable control sequence does.
 
-References: [SciPy minimize_scalar](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.minimize_scalar.html), [OpenModelica user guide](https://openmodelica.org/doc/OpenModelicaUsersGuide/latest/), [EnergyPlus documentation](https://energyplus.net/documentation).
+References: [SciPy minimize_scalar](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.minimize_scalar.html), [OpenModelica user guide](https://openmodelica.org/doc/OpenModelicaUsersGuide/latest/), [EnergyPlus documentation](https://bigladdersoftware.com/epx/docs/).
