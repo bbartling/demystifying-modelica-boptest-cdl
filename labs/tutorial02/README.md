@@ -8,6 +8,57 @@ In Lesson 1 we chose thermal parameters by hand and compared a simple room again
 
 This is a self-contained native Modelica physics lab, not ASHRAE CDL. The Buildings Library is not required.
 
+## Directory checklist — before and after running
+
+Immediately after cloning:
+
+~~~text
+tutorial02/
+  README.md
+  run_all.py
+  models/
+    RoomWeather.mo
+  scripts/
+    generate_energyplus.py
+    calibrate.py
+    run_modelica.py
+    compare_models.py
+~~~
+
+After a successful full run, the following key generated files should also exist:
+
+~~~text
+tutorial02/
+  energyplus/
+    RoomCalibration.idf
+    output/
+      eplusout.csv
+      eplusout.err
+  data/
+    weather.csv
+    WeatherData.mo
+    calibration.json
+    python_predictions.csv
+  build/
+    baseline/
+      simulate.mos
+      compiler.log
+      RoomWeather_res.csv
+    calibrated/
+      simulate.mos
+      compiler.log
+      RoomWeather_res.csv
+  results/
+    metrics.csv
+    comparison.csv
+    optimization_history.csv
+    calibration_objective.png
+    temperature_comparison.png
+    model_error.png
+~~~
+
+Additional compiler artifacts are normal inside build/. All four generated directories are ignored. The source model and scripts remain tracked.
+
 ## 1. Architecture
 
 ~~~mermaid
@@ -303,6 +354,67 @@ EnergyPlus reports hourly averages, which this introductory lab treats as instan
 - [ ] Compare the two validation RMSE values without assuming improvement.
 - [ ] Explain how known heating excitation could help identify C and UA separately.
 - [ ] Propose an improved experiment using instantaneous aligned outputs, solar input, distinct weather periods and a 2R2C model.
+
+## Engineering deep dive — from heat transfer to system identification
+
+### Refresh: what are C and UA?
+
+C is thermal capacitance (J/K), the effective ability of the building to store heat. UA is thermal conductance (W/K), the rate of heat transfer per degree of indoor/outdoor difference. U is heat-transfer coefficient (W/m² K), A is area (m²), and R = 1/UA is thermal resistance (K/W).
+
+With C = 1 MJ/K, UA = 200 W/K and indoor/outdoor temperatures 21°C and 0°C, the initial heat loss is 4.2 kW. The initial cooling slope is -4200/1000000 = -0.0042 K/s. This slope decreases in magnitude as the room cools.
+
+Without known heat input, dividing the energy balance by C leaves only UA/C. Scaling both parameters by the same factor leaves the entire trajectory unchanged. This is structural non-identifiability, not a limitation of SciPy. A fitted tau of 67 hours could correspond to many C and UA combinations; it cannot tell us either separately.
+
+### Derive the exact Python interval solver, step by step
+
+Let local time s start at zero for each hourly interval. Let u(s)=u0+ms, with m=(u1-u0)/h. The differential equation becomes
+
+$T'(s)+T(s)/\tau=(u_0+ms)/\tau.$
+
+A particular solution is T_p(s)=u0+ms-m tau: differentiating gives m, which equals (u-T_p)/tau. The homogeneous solution is K exp(-s/tau). Add them and impose T(0)=T_k:
+
+$T(s)=u_0+ms-m\tau+(T_k-u_0+m\tau)e^{-s/\tau}.$
+
+At s=h, u0+mh=u1, yielding the exact recurrence used in calibrate.py:
+
+$T_{k+1}=u_1-m\tau+(T_k-u_0+m\tau)e^{-h/\tau}.$
+
+Every term is a temperature: m has units K/s, m tau has units K, and h/tau is dimensionless. For constant outdoor temperature m=0, the equation reduces to Lesson 1's exponential decay.
+
+Worked example (illustrative, not Chicago data): T_k=21°C, u0=0°C, u1=4°C, h=3600 s, tau=5000 s. The slope is 4/3600 K/s and m tau=5.556 K. Substitution gives approximately 11.37°C at the next hour. Python repeats this calculation 335 times, carrying each predicted temperature into the next interval. It does not reset the state to the EnergyPlus measurement at every hour.
+
+### What SciPy actually does
+
+~~~mermaid
+flowchart TD
+    A["Choose trial log(tau)"] --> B["exp converts to positive tau"]
+    B --> C["rc_solution predicts 336 temperatures"]
+    C --> D["Compare 167 calibration records"]
+    D --> E["Return RMSE to SciPy"]
+    E --> F{"Converged?"}
+    F -->|No| A
+    F -->|Yes| G["Save fitted tau and score holdout"]
+~~~
+
+SciPy is the optimizer, not the building simulator. The Python function rc_solution is the simulator. The objective function converts log_tau to tau, calls rc_solution, computes calibration RMSE, records the trial in optimization_history.csv, and returns a single number. The bounded scalar optimizer chooses its next trial based on objective evaluations. It does not need a gradient or recompile OpenModelica.
+
+Why log space? The search spans 600 to 2,592,000 seconds, a factor of 4320. Equal changes in log(tau) represent equal multiplicative changes in tau. The 100-point plot sweep is separate from the optimizer's 14 evaluations in the reference run.
+
+For a tiny illustrative residual vector [1,-2,2]°C, RMSE = sqrt((1+4+4)/3) = 1.732°C, while mean bias = 0.333°C. RMSE cannot cancel positive and negative errors; bias can. This explains why both metrics matter.
+
+### Interpret the actual calibration
+
+The documented Windows run changed tau from 1.39 h to 67.0 h, reducing calibration RMSE from 5.39°C to 0.99°C and holdout RMSE from 4.57°C to 2.40°C. The fitted model responds much more slowly. However, validation bias worsened from -0.02°F to -3.77°F. A single effective time constant is compensating for omitted physics; it is not a measured material property.
+
+EnergyPlus supplies simulated reference data, Python supplies a fast exact interval solver, SciPy selects a parameter, and OpenModelica independently integrates the same reduced equation. Numerical parity tests implementation; reference error tests model adequacy.
+
+### Why functional testing is the next engineering opportunity
+
+With known heating Q, the equation contains two coefficients:
+
+$T'=aQ+b(T_{out}-T),\qquad a=1/C,\quad b=UA/C.$
+
+If a sufficiently informative heating experiment and adequate measurements allow a and b to be identified, then C=1/a and UA=b/a. In real buildings, commanded heater percentage is not necessarily delivered thermal power. Measurement uncertainty, solar gains, airflow, safety constraints and model structure must be addressed. This is a motivation for controlled functional testing, not authorization to override live equipment.
 
 ## Next lesson
 
