@@ -221,6 +221,18 @@ Next, the script computes four sets of physical approximation metrics:
 
 Error is Modelica minus EnergyPlus. MAE measures typical absolute error, RMSE emphasizes larger deviations, bias measures signed systematic error, and MaxError is the largest absolute error. The metrics CSV reports Fahrenheit differences; calibration.json reports RMSE in Celsius.
 
+Reference results from the Windows test run (OpenModelica 1.26.3, EnergyPlus 26.1.0, Python 3.14, pandas 3.1.2; the whole run_all.py takes about 17 seconds). Your numbers should be very close:
+
+| Quantity | Baseline (tau = 5,000 s) | Calibrated |
+|---|---:|---:|
+| tau | 5,000 s (1.39 h) | 241,265 s (67.0 h) |
+| Calibration-week RMSE | 5.39°C | 0.99°C |
+| Held-out validation RMSE | 4.57°C | 2.40°C |
+| Validation bias | -0.02°F | -3.77°F |
+| Python vs Modelica maximum difference | 7.4e-7°C | 1.15e-6°C |
+
+The optimizer used 14 objective evaluations. Notice that calibration lowers the validation RMSE but makes the validation bias worse, which is exactly why the lesson asks you to compare more than one metric.
+
 A lower calibration RMSE is desirable but not enough. Compare the held-out validation RMSE, bias and maximum error. The calibrated model is not guaranteed to improve every metric or the validation week. Do not tune against the holdout repeatedly and then call it independent validation.
 
 The original Lesson 1 RMSE of roughly 9.66°F is historical context; the periods and initial-record scoring differ. Compare baseline and calibrated results within this run for a fair assessment.

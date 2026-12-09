@@ -33,16 +33,19 @@ eplustbl.*
 eplusmtr.*
 sqlite.err
 
-# Day 1 generated tables and images
+# Lesson 1 generated tables and images
 labs/tutorial01/comparison.csv
 labs/tutorial01/energyplus/weather.csv
 labs/tutorial01/*.png
 
-# Day 2: keep handwritten model and scripts only
+# Lesson 2: keep handwritten model and scripts only
 labs/tutorial02/build/
 labs/tutorial02/data/
 labs/tutorial02/results/
 labs/tutorial02/energyplus/
+
+# Lesson 3
+labs/tutorial03/build/
 
 # Local Python environments, editor / OS caches
 __pycache__/

@@ -1,12 +1,12 @@
 # Lesson 03 — Introduction to ASHRAE CDL: heating thermostat
 
-[Course home](../../README.md) | [Previous lesson](../tutorial02/README.md)
+[Course home](../../README.md) | [Previous: Lesson 02](../tutorial02/README.md)
 
 ## Learning objectives
 
 Build a portable HVAC control sequence using elementary blocks from the LBNL Modelica Buildings Library. Learn typed connectors, signal flow, hysteresis, Boolean memory, initialization, simulation events and independent functional verification.
 
-Unlike Lessons 1 and 2, this lesson focuses on the controller rather than building physics. No EnergyPlus installation is required. This lab is a proposed implementation awaiting local Windows execution; the expected results below are test specifications, not measured results.
+Unlike Lessons 1 and 2, this lesson focuses on the controller rather than building physics. No EnergyPlus installation is required. The lab was run on Windows with OpenModelica 1.26.3, Buildings Library 13.0.1 and Python 3.14: all nine checkpoints and all four transition times passed, and the whole runner took about 20 seconds including the Buildings load.
 
 ## 1. What is CDL?
 
@@ -34,14 +34,7 @@ git clone https://github.com/bbartling/demystifying-modelica-boptest-cdl.git
 cd demystifying-modelica-boptest-cdl
 ~~~
 
-If already cloned, run git pull after the lesson is merged. To test the proposed branch before merge:
-
-~~~powershell
-git fetch origin
-git switch --track origin/tutorial03/cdl-thermostat
-~~~
-
-If the branch already exists locally, use git switch tutorial03/cdl-thermostat instead.
+If already cloned, run git pull from the repository root.
 
 ~~~powershell
 python -m venv .venv
@@ -52,7 +45,7 @@ $env:OMC_EXE = "$env:OPENMODELICAHOME\bin\omc.exe"
 omc --version
 ~~~
 
-Adjust the installation path if necessary. The runner prefers OMC_EXE over PATH. The Lesson 3 runner itself uses only the Python standard library.
+Adjust the installation path if necessary. The runner prefers OMC_EXE over PATH. The Lesson 3 runner itself uses only the Python standard library, so any Python 3 interpreter can run it.
 
 ## 3. Install the Buildings Library
 
@@ -123,7 +116,7 @@ end HeatingThermostat;
 
 The connectors describe the interface. Subtract computes setpoint minus room temperature. Hysteresis stores the Boolean state and implements the threshold transitions. The connect statements express signal connections; their textual order is not an imperative scan order.
 
-This is a CDL-style composite controller built from library elementary blocks. We have checked the documented hysteresis semantics, but have not run a dedicated CDL translator or conformance checker. Do not label it formally certified.
+This is a CDL-style composite controller built from library elementary blocks. The hysteresis semantics were checked against the Buildings 13.0.1 block documentation and source (the output stays true while the input is at or above uLow, and becomes true only when the input is above uHigh), and the simulation exercises them. We have not run a dedicated CDL translator or conformance checker. Do not label it formally certified.
 
 ## 6. Build a separate native Modelica test harness
 
@@ -150,18 +143,19 @@ Expected transitions occur at 60, 180, 360 and 480 seconds. Notice that 21°C ca
 From the repository root:
 
 ~~~powershell
-.\.venv\Scripts\python.exe labs\tutorial03\run.py
+.\.venv\Scripts\python.exe labs\tutorial03\run_all.py
 ~~~
 
-The runner creates build/simulate.mos, loads Buildings and the two local models, checks the test model and requests a 540-second CSV simulation with one-second output intervals. It runs OMC with build as its working directory and captures compiler.log. It removes stale result CSVs before running.
+The runner (run_all.py) creates build/simulate.mos, loads Buildings and the two local models, checks the test model and requests a 540-second CSV simulation with one-second output intervals. It runs OMC with build as its working directory and captures compiler.log. It removes stale result CSVs before running.
 
-Python checks simulation success, the final timestamp and nine independently specified Boolean checkpoints. Expected final message:
+Python checks simulation success, the final timestamp, nine independently specified Boolean checkpoints (one per plateau) and the exact transition times. Expected final messages:
 
 ~~~
 PASS: all nine thermostat checkpoints
+PASS: transitions at 60, 180, 360, 480 s
 ~~~
 
-This is a functional smoke test of the nine plateaus, not exhaustive transition-time verification. The exact transitions are a further inspection exercise.
+The runner also stops with a clear message if Buildings 13.0.1 did not load. As a sanity check that the test can fail, changing uHigh from 0.5 to 0.4 in a scratch copy makes a checkpoint assertion fail. This is a functional test of a simulated sequence with synthetic inputs, not a formal verification.
 
 ~~~powershell
 Get-Content .\labs\tutorial03\build\compiler.log -Tail 40
@@ -173,11 +167,11 @@ To inspect transition records:
 
 ~~~powershell
 Import-Csv .\labs\tutorial03\build\ThermostatTest_res.csv |
-    Where-Object { [double]$_.time -in @(60,180,360,480) } |
+    Where-Object { [math]::Abs([double]$_.time - 60) -lt 1 } |
     Format-Table time,TRoom,heating
 ~~~
 
-Modelica may emit multiple rows at event times. Inspect both sides of a transition rather than assuming duplicate timestamps are erroneous.
+Modelica can emit more than one row at an event time. In the reference run, the rows around 60 s are: 60 s (TRoom 21, heating 0), then a first row about 1e-10 s later (TRoom 21, heating 0) and a second row with the same timestamp (TRoom 20, heating 1). The last row holds the new values, so heating switches from 0 to 1 at 60 s. Change 60 to 180, 360 or 480 to inspect the other transitions. In the CSV, heating is written as 0 or 1.
 
 ## 8. Visualize the result
 
@@ -229,7 +223,7 @@ For formal CDL verification, consult the applicable edition of ASHRAE Standard 2
 | install.mos | Install pinned Buildings library |
 | models/HeatingThermostat.mo | Portable controller candidate |
 | models/ThermostatTest.mo | Native Modelica synthetic test |
-| run.py | Isolated compilation and Python assertions |
+| run_all.py | Isolated compilation and Python assertions |
 | build/ | Generated scripts, compiler files, logs and results (ignored) |
 
 | Symptom | Action |
@@ -251,8 +245,8 @@ The lesson-local .gitignore excludes build/. Do not commit compiler-generated ar
 
 - [ ] Install the pinned library and verify the loaded version.
 - [ ] Explain the distinction between CDL controller and native Modelica test harness.
-- [ ] Run all nine checkpoint assertions successfully.
-- [ ] Inspect the four expected transition times.
+- [ ] Run all nine checkpoint assertions and the transition-time check successfully.
+- [ ] Inspect the transition rows at 60, 180, 360 and 480 seconds.
 - [ ] Plot temperature and heating command.
 - [ ] Predict the result if hysteresis is widened to ±1 K; adjust the test vectors and expectations before running.
 - [ ] Explain why the same temperature can yield different outputs.

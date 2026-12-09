@@ -42,6 +42,15 @@ cd labs\tutorial01
 
 If already cloned, enter the repository root and use git pull instead of cloning. All remaining commands in this lesson run from labs/tutorial01. Using the explicit virtual environment interpreter avoids activation-policy problems.
 
+To run the whole lesson in one command (about 17 seconds on the reference machine), use the runner from the repository root. It simulates cooling and heating, runs the analytical check and, if EnergyPlus is installed, does the weather comparison. The step-by-step sections below explain each stage.
+
+~~~powershell
+cd ..\..
+& $py labs\tutorial01\run_all.py
+~~~
+
+Expected final line: `PASS: Lesson 1 complete`. Run `git status --short` afterwards; it should print nothing.
+
 ## 2. Engineering fundamentals: the 1R1C model
 
 ~~~mermaid
@@ -232,8 +241,8 @@ Historical results from the original Windows experiment:
 | Metric | Value |
 |---|---:|
 | EnergyPlus hourly samples | 168 |
-| MAE | 7.635°F |
-| RMSE | 9.663°F |
+| MAE | 4.242°C (7.635°F) |
+| RMSE | 5.369°C (9.663°F) |
 | Maximum absolute error | 11.728°C |
 | Mean bias | -3.140°C |
 
@@ -262,7 +271,7 @@ The comparison script may open plot windows; close them to return to PowerShell.
 | generate_energyplus.py | IDF generation, EnergyPlus execution and data export |
 | compare_models.py | Alignment, metrics and plots |
 
-Day 1 writes OMC artifacts alongside source; most generated files are gitignored. WeatherData.mo and energyplus/RoomCooling.idf are intentionally tracked example snapshots and may change if regenerated using different inputs. Windows LF output handling reduces spurious Git diffs. Lesson 2 introduces fully isolated generated directories.
+Lesson 1 writes OMC artifacts alongside source; most generated files are gitignored. WeatherData.mo and energyplus/RoomCooling.idf are intentionally tracked example snapshots and may change if regenerated using different inputs. Windows LF output handling reduces spurious Git diffs. Lesson 2 introduces fully isolated generated directories.
 
 ~~~powershell
 git status --short
