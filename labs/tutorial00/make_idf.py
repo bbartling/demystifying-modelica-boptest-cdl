@@ -1,0 +1,164 @@
+"""Write a one-zone ideal-loads EnergyPlus IDF as plain text.
+
+No eppy. The box is 10 m by 8 m by 3 m. Heating fuel is natural gas
+and cooling fuel is electricity. Lights and plug loads are electric.
+"""
+from pathlib import Path
+
+LENGTH_M = 10.0
+WIDTH_M = 8.0
+HEIGHT_M = 3.0
+EQUIP_W_M2 = 6.0
+HEAT_SETPOINT_C = 21.0
+COOL_SETPOINT_C = 24.0
+WALL_RSI = 2.0
+ROOF_RSI = 3.5
+
+# Parameters of the hidden model that make_bills.py uses to fabricate bills.
+TRUTH_ACH = 0.40
+TRUTH_LIGHTS_W_M2 = 8.0
+
+# Starting guess used before calibration. Both are intentionally off.
+BASELINE_ACH = 1.20
+BASELINE_LIGHTS_W_M2 = 14.0
+
+
+def write_idf(path, ach, lights_w_m2, version, latitude, longitude, timezone, elevation):
+    """Write one annual IDF. ach is infiltration air changes per hour."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    length, width, height = LENGTH_M, WIDTH_M, HEIGHT_M
+    text = f"""Version,{version};
+
+SimulationControl,
+  No,                      !- Do Zone Sizing Calculation
+  No,                      !- Do System Sizing Calculation
+  No,                      !- Do Plant Sizing Calculation
+  No,                      !- Run Simulation for Sizing Periods
+  Yes;                     !- Run Simulation for Weather File Run Periods
+
+Building,
+  SmallOfficeBox,
+  0,
+  Suburbs,
+  0.04,
+  0.4,
+  FullExterior,
+  25,
+  6;
+
+Timestep,4;
+
+Site:Location,
+  WeatherFileLocation,
+  {latitude},
+  {longitude},
+  {timezone},
+  {elevation};
+
+RunPeriod,
+  Annual,
+  1, 1, ,
+  12, 31, ,
+  Monday,
+  Yes, Yes, No, Yes, Yes;
+
+GlobalGeometryRules,
+  UpperLeftCorner,
+  CounterClockWise,
+  World;
+
+ScheduleTypeLimits, Fraction, 0, 1, Continuous;
+ScheduleTypeLimits, Temperature, -60, 200, Continuous, Temperature;
+ScheduleTypeLimits, ControlType, 0, 4, Discrete, Control;
+
+Schedule:Constant, AlwaysOn, Fraction, 1.0;
+Schedule:Constant, HeatSetpoint, Temperature, {HEAT_SETPOINT_C};
+Schedule:Constant, CoolSetpoint, Temperature, {COOL_SETPOINT_C};
+Schedule:Constant, ControlSched, ControlType, 4;
+
+Material:NoMass, WallInsulation, Rough, {WALL_RSI}, 0.9, 0.7, 0.7;
+Material:NoMass, RoofInsulation, Rough, {ROOF_RSI}, 0.9, 0.7, 0.7;
+Material, ConcreteFloor, MediumRough, 0.1, 1.73, 2240, 837, 0.9, 0.65, 0.65;
+
+Construction, Wall, WallInsulation;
+Construction, Roof, RoofInsulation;
+Construction, Floor, ConcreteFloor;
+
+Zone, ZONE ONE, 0, 0, 0, 0, 1, 1, autocalculate, autocalculate;
+
+BuildingSurface:Detailed, SouthWall, Wall, Wall, ZONE ONE, , Outdoors, , SunExposed, WindExposed, 0.5, 4,
+  0,0,{height}, 0,0,0, {length},0,0, {length},0,{height};
+BuildingSurface:Detailed, EastWall, Wall, Wall, ZONE ONE, , Outdoors, , SunExposed, WindExposed, 0.5, 4,
+  {length},0,{height}, {length},0,0, {length},{width},0, {length},{width},{height};
+BuildingSurface:Detailed, NorthWall, Wall, Wall, ZONE ONE, , Outdoors, , SunExposed, WindExposed, 0.5, 4,
+  {length},{width},{height}, {length},{width},0, 0,{width},0, 0,{width},{height};
+BuildingSurface:Detailed, WestWall, Wall, Wall, ZONE ONE, , Outdoors, , SunExposed, WindExposed, 0.5, 4,
+  0,{width},{height}, 0,{width},0, 0,0,0, 0,0,{height};
+BuildingSurface:Detailed, Floor, Floor, Floor, ZONE ONE, , Adiabatic, , NoSun, NoWind, 1, 4,
+  {length},0,0, 0,0,0, 0,{width},0, {length},{width},0;
+BuildingSurface:Detailed, Roof, Roof, Roof, ZONE ONE, , Outdoors, , SunExposed, WindExposed, 0, 4,
+  0,{width},{height}, 0,0,{height}, {length},0,{height}, {length},{width},{height};
+
+ZoneInfiltration:DesignFlowRate,
+  Infiltration, ZONE ONE, AlwaysOn, AirChanges/Hour,
+  , , , {ach},
+  1, 0, 0, 0;
+
+Lights,
+  OfficeLights, ZONE ONE, AlwaysOn, Watts/Area, , {lights_w_m2}, , 0, 0.2, 0.2, 0, General;
+
+ElectricEquipment,
+  OfficeEquipment, ZONE ONE, AlwaysOn, Watts/Area, , {EQUIP_W_M2}, , 0, 0, 0;
+
+ZoneControl:Thermostat,
+  ZoneThermostat, ZONE ONE, ControlSched, ThermostatSetpoint:DualSetpoint, DualSetpoints;
+
+ThermostatSetpoint:DualSetpoint,
+  DualSetpoints, HeatSetpoint, CoolSetpoint;
+
+ZoneHVAC:EquipmentList,
+  ZoneEquipment, SequentialLoad, ZoneHVAC:IdealLoadsAirSystem, IdealLoads, 1, 1;
+
+ZoneHVAC:EquipmentConnections,
+  ZONE ONE, ZoneEquipment, ZoneInletNodes, , ZoneAirNode, ZoneReturnNode;
+
+NodeList, ZoneInletNodes, ZoneSupplyNode;
+
+ZoneHVAC:IdealLoadsAirSystem,
+  IdealLoads, AlwaysOn, ZoneSupplyNode, , ,
+  50, 13, 0.0156, 0.0077,
+  NoLimit, , ,
+  NoLimit, , ,
+  , ,
+  None, ,
+  None,
+  , , None, NoEconomizer, None, , , ,
+  , NaturalGas, , Electricity;
+
+Output:Meter, Electricity:Facility, Hourly;
+Output:Meter, NaturalGas:Facility, Hourly;
+"""
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return path
+
+
+if __name__ == "__main__":
+    from run_energyplus import find_install, weather_location, energyplus_version
+
+    eplus, _exe = find_install()
+    lat, lon, tz, elev = weather_location(eplus)
+    version = energyplus_version()
+    target = Path(__file__).resolve().parent / "energyplus" / "baseline" / "box.idf"
+    write_idf(
+        target,
+        BASELINE_ACH,
+        BASELINE_LIGHTS_W_M2,
+        version,
+        lat,
+        lon,
+        tz,
+        elev,
+    )
+    print(f"Wrote {target}")
+    print(f"Baseline infiltration {BASELINE_ACH} ACH, lights {BASELINE_LIGHTS_W_M2} W/m2")

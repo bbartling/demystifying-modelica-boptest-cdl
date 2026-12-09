@@ -38,6 +38,10 @@ labs/tutorial01/comparison.csv
 labs/tutorial01/energyplus/weather.csv
 labs/tutorial01/*.png
 
+# Lesson 0 generated IDF, EnergyPlus output, synthetic bills, and plots
+labs/tutorial00/energyplus/
+labs/tutorial00/results/
+
 # Lesson 2: keep handwritten model and scripts only
 labs/tutorial02/build/
 labs/tutorial02/data/

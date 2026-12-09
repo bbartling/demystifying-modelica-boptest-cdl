@@ -1,6 +1,6 @@
 # Lesson 01 — Modelica and building physics
 
-[Course home](../../README.md) | [Next: Lesson 02](../tutorial02/README.md)
+[Course home](../../README.md) | [Previous: Lesson 00](../tutorial00/README.md) | [Next: Lesson 02](../tutorial02/README.md)
 
 ## Learning objectives
 
