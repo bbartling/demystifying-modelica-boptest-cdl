@@ -1,19 +1,19 @@
-# Lesson 03 — Introduction to ASHRAE CDL: heating thermostat
+# Lesson 04 — Introduction to ASHRAE CDL: heating thermostat
 
-[Course home](../../README.md) | [Previous: Lesson 02](../tutorial02/README.md)
+[Course home](../../README.md) | [Previous: Lesson 03](../tutorial03/README.md)
 
 ## Learning objectives
 
 Build a portable HVAC control sequence using elementary blocks from the LBNL Modelica Buildings Library. Learn typed connectors, signal flow, hysteresis, Boolean memory, initialization, simulation events and independent functional verification.
 
-Unlike Lessons 1 and 2, this lesson focuses on the controller rather than building physics. No EnergyPlus installation is required. The lab was run on Windows with OpenModelica 1.26.3, Buildings Library 13.0.1 and Python 3.14: all nine checkpoints and all four transition times passed, and the whole runner took 10 to 20 seconds.
+Unlike Lessons 2 and 3, this lesson focuses on the controller rather than building physics. No EnergyPlus installation is required. The lab was run on Windows with OpenModelica 1.26.3, Buildings Library 13.0.1 and Python 3.14: all nine checkpoints and all four transition times passed, and the whole runner took 10 to 20 seconds.
 
 ## Directory checklist — before and after running
 
 Immediately after cloning:
 
 ~~~text
-tutorial03/
+tutorial04/
   .gitignore
   README.md
   install.mos
@@ -26,7 +26,7 @@ tutorial03/
 After running the simulation:
 
 ~~~text
-tutorial03/
+tutorial04/
   build/
     simulate.mos
     compiler.log
@@ -53,7 +53,7 @@ A native Modelica differential equation is not automatically CDL. Conversely, a 
 
 ## 2. Windows workstation setup
 
-Install OpenModelica and Python as in Lesson 1. The intended compiler is OpenModelica 1.26.3. This lesson targets Buildings 13.0.1; verify installation and compatibility locally.
+Install OpenModelica and Python as in Lesson 2. The intended compiler is OpenModelica 1.26.3. This lesson targets Buildings 13.0.1; verify installation and compatibility locally.
 
 From your workspace, clone the repository if needed:
 
@@ -73,12 +73,12 @@ $env:OMC_EXE = "$env:OPENMODELICAHOME\bin\omc.exe"
 omc --version
 ~~~
 
-Adjust the installation path if necessary. The runner prefers OMC_EXE over PATH. The Lesson 3 runner itself uses only the Python standard library, so any Python 3 interpreter can run it.
+Adjust the installation path if necessary. The runner prefers OMC_EXE over PATH. The Lesson 4 runner itself uses only the Python standard library, so any Python 3 interpreter can run it.
 
 ## 3. Install the Buildings Library
 
 ~~~powershell
-omc .\labs\tutorial03\install.mos
+omc .\labs\tutorial04\install.mos
 ~~~
 
 The script updates the OpenModelica package index and requests Buildings 13.0.1 using exactMatch. Review the returned Boolean values and diagnostic strings; installation requires network access. OpenModelica's library manager installs packages and dependencies in its library location, not in the lesson source tree.
@@ -171,7 +171,7 @@ Expected transitions occur at 60, 180, 360 and 480 seconds. Notice that 21°C ca
 From the repository root:
 
 ~~~powershell
-.\.venv\Scripts\python.exe labs\tutorial03\run_all.py
+.\.venv\Scripts\python.exe labs\tutorial04\run_all.py
 ~~~
 
 The runner (run_all.py) creates build/simulate.mos, loads Buildings and the two local models, checks the test model and requests a 540-second CSV simulation with one-second output intervals. It runs OMC with build as its working directory and captures compiler.log. It removes stale result CSVs before running.
@@ -186,15 +186,15 @@ PASS: transitions at 60, 180, 360, 480 s
 The runner also stops with a clear message if Buildings 13.0.1 did not load. As a sanity check that the test can fail, changing uHigh from 0.5 to 0.4 in a scratch copy makes a checkpoint assertion fail. This is a functional test of a simulated sequence with synthetic inputs, not a formal verification.
 
 ~~~powershell
-Get-Content .\labs\tutorial03\build\compiler.log -Tail 40
-Import-Csv .\labs\tutorial03\build\ThermostatTest_res.csv |
+Get-Content .\labs\tutorial04\build\compiler.log -Tail 40
+Import-Csv .\labs\tutorial04\build\ThermostatTest_res.csv |
     Select-Object -First 10 time,TSet,TRoom,heating
 ~~~
 
 To inspect transition records:
 
 ~~~powershell
-Import-Csv .\labs\tutorial03\build\ThermostatTest_res.csv |
+Import-Csv .\labs\tutorial04\build\ThermostatTest_res.csv |
     Where-Object { [math]::Abs([double]$_.time - 60) -lt 1 } |
     Format-Table time,TRoom,heating
 ~~~
@@ -214,7 +214,7 @@ Paste these commands at the Python prompt:
 ~~~python
 import pandas as pd
 import matplotlib.pyplot as plt
-d = pd.read_csv("labs/tutorial03/build/ThermostatTest_res.csv")
+d = pd.read_csv("labs/tutorial04/build/ThermostatTest_res.csv")
 plt.step(d.time, d.TRoom, where="post", label="Room")
 plt.plot(d.time, d.TSet, label="Setpoint")
 plt.axhline(20.5, linestyle="--")
@@ -331,12 +331,12 @@ flowchart LR
 
 The documented Windows run passed both checks. This verifies the selected test cases, not all possible inputs or formal Standard 231 conformance. A future translation to Normal Framework JavaScript or Niagara wiresheets should run the same test vectors and compare state, equality and initialization semantics.
 
-### What changes in Lesson 4?
+### What changes in Lesson 5?
 
-A closed-loop simulation feeds heating back into a room energy balance. The Boolean output can select zero or a known heating power, and the room model produces the next temperature. Unlike Lesson 3's synthetic test, controller action then affects the future sensor value. C and UA must be separately assumed or identified before predicting a known heating power response. Production sequences also require equipment interlocks, limits and fail-safe behavior.
+A closed-loop simulation feeds heating back into a room energy balance. The Boolean output can select zero or a known heating power, and the room model produces the next temperature. Unlike Lesson 4's synthetic test, controller action then affects the future sensor value. C and UA must be separately assumed or identified before predicting a known heating power response. Production sequences also require equipment interlocks, limits and fail-safe behavior.
 
 ## Next lesson
 
-Lesson 04 will connect this controller to the reduced-order room model, introduce a heating actuator and simulate closed-loop behavior. Lesson 02 identified only tau = C/UA, so a heating response requires separately assumed or identified C and UA. We will make that assumption explicit rather than claiming both were calibrated.
+Lesson 05 will connect this controller to the reduced-order room model, introduce a heating actuator and simulate closed-loop behavior. Lesson 03 identified only tau = C/UA, so a heating response requires separately assumed or identified C and UA. We will make that assumption explicit rather than claiming both were calibrated.
 
 Further reading: [LBNL OpenBuildingControl](https://obc.lbl.gov/), [Modelica Buildings Library](https://simulationresearch.lbl.gov/modelica/), [ASHRAE standards](https://www.ashrae.org/technical-resources/standards-and-guidelines).

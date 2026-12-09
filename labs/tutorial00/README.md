@@ -4,7 +4,7 @@
 
 ## Learning objectives
 
-Build a one-zone EnergyPlus model, run it for a year, and compare it with monthly energy use using ASHRAE Guideline 14. This lesson has no Modelica. Lesson 01 starts the same physics from a single equation.
+Build a one-zone EnergyPlus model, run it for a year, and compare it with monthly energy use using ASHRAE Guideline 14. This lesson has no Modelica. Lesson 01 rebuilds this box with the OpenStudio SDK, and Lesson 02 starts the same physics from a single equation in Modelica.
 
 The monthly "utility bills" in this lesson are made-up example bills. They are not real meter data and they are not from a real building.
 
@@ -54,7 +54,7 @@ $py = (Resolve-Path .\.venv\Scripts\python.exe).Path
 
 Expected final line: `PASS: Lesson 0 complete`. Then run `git status --short`. It should print nothing.
 
-EnergyPlus is located the same way as Lesson 01 (`energyplus_paths.py`):
+EnergyPlus is located the same way as Lesson 02 (`energyplus_paths.py`):
 
 1. `ENERGYPLUS_DIR`, if set.
 2. `energyplus` on `PATH`.
@@ -62,7 +62,7 @@ EnergyPlus is located the same way as Lesson 01 (`energyplus_paths.py`):
 
 The weather file is chosen in this order:
 
-1. `WeatherData/USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw` inside that install, the same file Lessons 01 and 02 use.
+1. `WeatherData/USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw` inside that install, the same file Lessons 01, 02 and 03 use.
 2. If that file is missing, the first `*.epw` in `WeatherData` when the names are sorted.
 
 On the run used to write the numbers below, step 1 found the Chicago O'Hare TMY3 file shipped with EnergyPlus 26.1.0.
@@ -146,7 +146,7 @@ On this run that pair is 0.40 ACH and 8 W/m², which is the hidden model. What r
 
 The figure `results/modeled_vs_bills.png` shows synthetic bills as bars and the baseline and calibrated models as lines.
 
-Meeting these two percentages does not prove the inputs are the true inputs. Another pair of mistakes can land inside the same band, especially with only 12 points. The limits also say nothing about comfort, peak demand, or whether a control sequence is right. They only say the monthly fuel totals are close. Lesson 01 goes the other direction: one differential equation, checked against an analytical solution, before any calibration.
+Meeting these two percentages does not prove the inputs are the true inputs. Another pair of mistakes can land inside the same band, especially with only 12 points. The limits also say nothing about comfort, peak demand, or whether a control sequence is right. They only say the monthly fuel totals are close. Lesson 01 rebuilds this calibrated box in OpenStudio and adds a roof, a window and a door. Lesson 02 goes the other direction: one differential equation, checked against an analytical solution, before any calibration.
 
 ## 6. One-command run
 
@@ -168,6 +168,6 @@ The runner calls `make_bills.py` and then `calibrate.py`. It ends with `PASS: Le
 
 ## Next lesson
 
-[Lesson 01 — Modelica and building physics](../tutorial01/README.md) builds a one-state room in Modelica and checks it by hand.
+[Lesson 01 — OpenStudio model building on Lesson 00](../tutorial01/README.md) rebuilds this box with the OpenStudio SDK, checks that it gives the same answer, then adds a gable roof over an attic, a window and a door.
 
 Reference: ASHRAE Guideline 14-2014, *Measurement of Energy, Demand, and Water Savings*, sections 4.2.11.3, 4.3.2.4, and Annex C. [EnergyPlus documentation](https://bigladdersoftware.com/epx/docs/).

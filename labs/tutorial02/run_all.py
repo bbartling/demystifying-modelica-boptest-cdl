@@ -1,4 +1,4 @@
-"""Run all of Lesson 1 from any working directory.
+"""Run all of Lesson 2 from any working directory.
 
 Steps: cooling and heating simulations in OpenModelica, analytical validation,
 and (when EnergyPlus is installed) the Chicago-week EnergyPlus comparison.
@@ -21,7 +21,7 @@ env = dict(os.environ, MPLBACKEND=os.environ.get("MPLBACKEND", "Agg"))
 
 
 def run(label, *command, results=()):
-    print(f"\nLESSON 1 STEP: {label}", flush=True)
+    print(f"\nLESSON 2 STEP: {label}", flush=True)
     for name in results:
         (ROOT / name).unlink(missing_ok=True)
     subprocess.run(command, cwd=ROOT, check=True, env=env)
@@ -49,5 +49,5 @@ else:
     simulate("simulate_weather.mos", "RoomWeather_res.csv")
     run("compare_models.py", sys.executable, "compare_models.py")
 
-print("\nPASS: Lesson 1 complete. Plots: labs/tutorial01/temperature_comparison.png, "
+print("\nPASS: Lesson 2 complete. Plots: labs/tutorial02/temperature_comparison.png, "
       "model_error.png")

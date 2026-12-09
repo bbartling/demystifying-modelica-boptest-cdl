@@ -1,10 +1,10 @@
-# Lesson 02 — EnergyPlus, Modelica and SciPy thermal calibration
+# Lesson 03 — EnergyPlus, Modelica and SciPy thermal calibration
 
-[Course home](../../README.md) | [Previous: Lesson 01](../tutorial01/README.md)
+[Course home](../../README.md) | [Previous: Lesson 02](../tutorial02/README.md)
 
 ## Learning objectives
 
-In Lesson 1 we chose thermal parameters by hand and compared a simple room against EnergyPlus. Now we estimate the identifiable thermal time constant from a simulated reference dataset, evaluate performance on a separate week, and independently verify the calibrated model in OpenModelica.
+In Lesson 2 we chose thermal parameters by hand and compared a simple room against EnergyPlus. Now we estimate the identifiable thermal time constant from a simulated reference dataset, evaluate performance on a separate week, and independently verify the calibrated model in OpenModelica.
 
 This is a self-contained native Modelica physics lab, not ASHRAE CDL. The Buildings Library is not required.
 
@@ -13,7 +13,7 @@ This is a self-contained native Modelica physics lab, not ASHRAE CDL. The Buildi
 Immediately after cloning:
 
 ~~~text
-tutorial02/
+tutorial03/
   README.md
   run_all.py
   models/
@@ -28,7 +28,7 @@ tutorial02/
 After a successful full run, the following key generated files should also exist:
 
 ~~~text
-tutorial02/
+tutorial03/
   energyplus/
     RoomCalibration.idf
     output/
@@ -82,7 +82,7 @@ EnergyPlus supplies the reference. Python fits a reduced-order model. OpenModeli
 
 ## 2. Windows setup and quick start
 
-The repository documents successful end-to-end Windows testing using OpenModelica 1.26.3, EnergyPlus 26.1.0, Python 3.14 and pandas 3.1.2. Python 3.10+ is the intended minimum. Install the tools as described in Lesson 1.
+The repository documents successful end-to-end Windows testing using OpenModelica 1.26.3, EnergyPlus 26.1.0, Python 3.14 and pandas 3.1.2. Python 3.10+ is the intended minimum. Install the tools as described in Lesson 2.
 
 From your chosen workspace:
 
@@ -110,7 +110,7 @@ Adjust paths for your installation. The runner searches PATH for omc before usin
 Run the whole lab:
 
 ~~~powershell
-.\.venv\Scripts\python.exe labs\tutorial02\run_all.py
+.\.venv\Scripts\python.exe labs\tutorial03\run_all.py
 ~~~
 
 Or work through each step below. The one-command runner executes those same four scripts sequentially and stops on failure.
@@ -118,8 +118,8 @@ Or work through each step below. The one-command runner executes those same four
 ## 3. Generate a 14-day reference dataset
 
 ~~~powershell
-.\.venv\Scripts\python.exe labs\tutorial02\scripts\generate_energyplus.py
-Import-Csv .\labs\tutorial02\data\weather.csv | Select-Object -First 5
+.\.venv\Scripts\python.exe labs\tutorial03\scripts\generate_energyplus.py
+Import-Csv .\labs\tutorial03\data\weather.csv | Select-Object -First 5
 ~~~
 
 The script copies the installed ExampleFiles/1ZoneUncontrolled.idf, modifies the run period to January 1–14, uses Chicago O'Hare TMY3 weather, and requests hourly zone and outdoor temperatures. It runs six zone timesteps per hour. The original IDF is untouched.
@@ -167,7 +167,7 @@ Solve the linear differential equation over one interval using an integrating fa
 
 $$T_{k+1}=u_1-m\tau+(T_k-u_0+m\tau)e^{-h/\tau}.$$
 
-When the outdoor temperature is constant, m = 0 and this reduces to the exponential solution from Lesson 1.
+When the outdoor temperature is constant, m = 0 and this reduces to the exponential solution from Lesson 2.
 
 The implementation in [calibrate.py](scripts/calibrate.py) is:
 
@@ -182,8 +182,8 @@ This is exact for the assumed piecewise-linear forcing, not for arbitrary real w
 ## 6. SciPy optimization
 
 ~~~powershell
-.\.venv\Scripts\python.exe labs\tutorial02\scripts\calibrate.py
-Get-Content .\labs\tutorial02\data\calibration.json
+.\.venv\Scripts\python.exe labs\tutorial03\scripts\calibrate.py
+Get-Content .\labs\tutorial03\data\calibration.json
 ~~~
 
 For each candidate tau, Python predicts the full temperature trajectory and calculates calibration RMSE:
@@ -209,7 +209,7 @@ Read calibration.json for baseline and optimal tau, calibration/validation RMSE 
 Open the objective plot:
 
 ~~~powershell
-Invoke-Item .\labs\tutorial02\results\calibration_objective.png
+Invoke-Item .\labs\tutorial03\results\calibration_objective.png
 ~~~
 
 The plot sweeps 100 logarithmically spaced candidate values. Look for the minimum and compare the baseline and fitted markers. A broad minimum indicates weak practical identification; a solution near a bound warrants investigation. Compare the training objective against the baseline before drawing conclusions.
@@ -226,8 +226,8 @@ TRoomF = 1.8*TRoomC+32;
 It reads the generated weather package, interpolates outdoor temperatures, and initializes the room from the first hourly zone value. Python uses an exact interval recurrence; Modelica uses DASSL numerical integration.
 
 ~~~powershell
-.\.venv\Scripts\python.exe labs\tutorial02\scripts\run_modelica.py
-Get-ChildItem .\labs\tutorial02\build
+.\.venv\Scripts\python.exe labs\tutorial03\scripts\run_modelica.py
+Get-ChildItem .\labs\tutorial03\build
 ~~~
 
 The runner generates separate simulate.mos scripts and launches OMC with each build directory as its working directory. Both runs use the same source model and different runtime parameter overrides:
@@ -243,9 +243,9 @@ Each run removes its previous result CSV, captures compiler output, checks LOG_S
 Inspect the generated scripts and compiler logs:
 
 ~~~powershell
-Get-Content .\labs\tutorial02\build\baseline\simulate.mos
-Get-Content .\labs\tutorial02\build\calibrated\simulate.mos
-Get-Content .\labs\tutorial02\build\calibrated\compiler.log -Tail 30
+Get-Content .\labs\tutorial03\build\baseline\simulate.mos
+Get-Content .\labs\tutorial03\build\calibrated\simulate.mos
+Get-Content .\labs\tutorial03\build\calibrated\compiler.log -Tail 30
 ~~~
 
 This is how we keep generated C code, executables, XML, logs and CSV files out of the handwritten models directory.
@@ -253,8 +253,8 @@ This is how we keep generated C code, executables, XML, logs and CSV files out o
 ## 8. Numerical parity and engineering performance
 
 ~~~powershell
-.\.venv\Scripts\python.exe labs\tutorial02\scripts\compare_models.py
-Import-Csv .\labs\tutorial02\results\metrics.csv | Format-Table
+.\.venv\Scripts\python.exe labs\tutorial03\scripts\compare_models.py
+Import-Csv .\labs\tutorial03\results\metrics.csv | Format-Table
 ~~~
 
 First, the script sorts and deduplicates OMC output, checks time coverage, interpolates to hourly timestamps, and compares Python and Modelica predictions. For both variants, maximum absolute difference must be at most 0.01°C. Expect PASS: Python and Modelica numerical parity.
@@ -286,13 +286,13 @@ The optimizer used 14 objective evaluations. Notice that calibration lowers the 
 
 A lower calibration RMSE is desirable but not enough. Compare the held-out validation RMSE, bias and maximum error. The calibrated model is not guaranteed to improve every metric or the validation week. Do not tune against the holdout repeatedly and then call it independent validation.
 
-The original Lesson 1 RMSE of roughly 9.66°F is historical context; the periods and initial-record scoring differ. Compare baseline and calibrated results within this run for a fair assessment.
+The original Lesson 2 RMSE of roughly 9.66°F is historical context; the periods and initial-record scoring differ. Compare baseline and calibrated results within this run for a fair assessment.
 
 ## 9. Interpret the plots
 
 ~~~powershell
-Invoke-Item .\labs\tutorial02\results\temperature_comparison.png
-Invoke-Item .\labs\tutorial02\results\model_error.png
+Invoke-Item .\labs\tutorial03\results\temperature_comparison.png
+Invoke-Item .\labs\tutorial03\results\model_error.png
 ~~~
 
 The temperature plot shows Chicago weather, EnergyPlus reference, baseline and calibrated Modelica trajectories. A vertical marker indicates the start of validation. The error plot shows the signed residuals for both variants.
@@ -302,7 +302,7 @@ Ask: Does the fitted model respond too quickly or too slowly? Does the residual 
 ## 10. Repository layout and generated outputs
 
 ~~~
-labs/tutorial02/
+labs/tutorial03/
   README.md
   models/RoomWeather.mo
   scripts/generate_energyplus.py
@@ -335,7 +335,7 @@ All four generated directories are gitignored. Run git status --short after the 
 | Symptom | Action |
 |---|---|
 | Cannot find EnergyPlus | Set ENERGYPLUS_DIR; check example IDF and Chicago EPW |
-| EnergyPlus fails | Read labs/tutorial02/energyplus/output/eplusout.err |
+| EnergyPlus fails | Read labs/tutorial03/energyplus/output/eplusout.err |
 | Expected 336 hourly records | Check run period, report frequency and simulation diagnostics |
 | Read-only NumPy array | Pull the tested pandas 3 fix on main |
 | Cannot find omc | Check PATH and OMC_EXE |
@@ -379,7 +379,7 @@ At s=h, u0+mh=u1, yielding the exact recurrence used in calibrate.py:
 
 $T_{k+1}=u_1-m\tau+(T_k-u_0+m\tau)e^{-h/\tau}.$
 
-Every term is a temperature: m has units K/s, m tau has units K, and h/tau is dimensionless. For constant outdoor temperature m=0, the equation reduces to Lesson 1's exponential decay.
+Every term is a temperature: m has units K/s, m tau has units K, and h/tau is dimensionless. For constant outdoor temperature m=0, the equation reduces to Lesson 2's exponential decay.
 
 Worked example (illustrative, not Chicago data): T_k=21°C, u0=0°C, u1=4°C, h=3600 s, tau=5000 s. The slope is 4/3600 K/s and m tau=5.556 K. Substitution gives approximately 11.37°C at the next hour. Python repeats this calculation 335 times, carrying each predicted temperature into the next interval. It does not reset the state to the EnergyPlus measurement at every hour.
 
@@ -418,6 +418,6 @@ If a sufficiently informative heating experiment and adequate measurements allow
 
 ## Next lesson
 
-Lesson 03 will introduce ASHRAE CDL thermostat logic and elementary control blocks. We will first test the controller independently, then connect it to building physics in Lesson 04. The physics model does not need to be CDL compliant; the portable control sequence does.
+Lesson 04 will introduce ASHRAE CDL thermostat logic and elementary control blocks. We will first test the controller independently, then connect it to building physics in Lesson 05. The physics model does not need to be CDL compliant; the portable control sequence does.
 
 References: [SciPy minimize_scalar](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.minimize_scalar.html), [OpenModelica user guide](https://openmodelica.org/doc/OpenModelicaUsersGuide/latest/), [EnergyPlus documentation](https://bigladdersoftware.com/epx/docs/).

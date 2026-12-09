@@ -1,7 +1,7 @@
-"""Lesson 3: compile the CDL thermostat with OpenModelica and check it.
+"""Lesson 4: compile the CDL thermostat with OpenModelica and check it.
 
-Run from any directory: python labs/tutorial03/run_all.py
-Requires omc (OMC_EXE or PATH) and Buildings 13.0.1 (omc labs/tutorial03/install.mos).
+Run from any directory: python labs/tutorial04/run_all.py
+Requires omc (OMC_EXE or PATH) and Buildings 13.0.1 (omc labs/tutorial04/install.mos).
 """
 import csv
 import os
@@ -37,7 +37,7 @@ log = p.stdout + "\n" + p.stderr
 (BUILD / "compiler.log").write_text(log, encoding="utf-8")
 print(log)
 if '"13.0.1"' not in log:
-    raise SystemExit("Buildings 13.0.1 did not load; run: omc labs/tutorial03/install.mos")
+    raise SystemExit("Buildings 13.0.1 did not load; run: omc labs/tutorial04/install.mos")
 if p.returncode or not result.exists() or "LOG_SUCCESS" not in log:
     raise SystemExit("Simulation failed; inspect build/compiler.log")
 with result.open(newline="") as f:

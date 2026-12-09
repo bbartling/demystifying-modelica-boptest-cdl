@@ -1,15 +1,16 @@
 # Demystifying Modelica, BOPTEST, and CDL for HVAC Controls
 
-Hands-on building physics and HVAC controls labs using open-source tools: Modelica, EnergyPlus, SciPy, and ASHRAE CDL. Each lesson is a self-contained, runnable lab with a README that explains the engineering, the code and how to check the results. BOPTEST is planned for a later lesson.
+Hands-on building physics and HVAC controls labs using open-source tools: EnergyPlus, OpenStudio, Modelica, SciPy, and ASHRAE CDL. Each lesson is a self-contained, runnable lab with a README that explains the engineering, the code and how to check the results. BOPTEST is planned for a later lesson.
 
 ## Lessons
 
 | Lesson | Focus | Tools | Run it |
 | --- | --- | --- | --- |
 | [Lesson 00](labs/tutorial00/README.md) | One-zone EnergyPlus model, synthetic monthly bills, ASHRAE Guideline 14 NMBE and CV(RMSE) | EnergyPlus, Python | `labs\tutorial00\run_all.py` |
-| [Lesson 01](labs/tutorial01/README.md) | Room cooling and heating, equation balance, analytical validation, Chicago week EnergyPlus comparison | OpenModelica, EnergyPlus, Python | `labs\tutorial01\run_all.py` |
-| [Lesson 02](labs/tutorial02/README.md) | 14-day EnergyPlus reference, SciPy thermal time constant calibration, hold-out validation, Python-to-OpenModelica numerical parity | OpenModelica, EnergyPlus, SciPy | `labs\tutorial02\run_all.py` |
-| [Lesson 03](labs/tutorial03/README.md) | Introduction to ASHRAE CDL: a heating thermostat built from Buildings Library blocks, tested against nine independent checkpoints | OpenModelica, Modelica Buildings Library | `labs\tutorial03\run_all.py` |
+| [Lesson 01](labs/tutorial01/README.md) | The Lesson 00 box rebuilt with the OpenStudio SDK, then a gable roof over an attic, a window and a door; optional OpenStudio MCP server for AI agents | OpenStudio SDK, EnergyPlus, Python | `labs\tutorial01\run_all.py` |
+| [Lesson 02](labs/tutorial02/README.md) | Room cooling and heating, equation balance, analytical validation, Chicago week EnergyPlus comparison | OpenModelica, EnergyPlus, Python | `labs\tutorial02\run_all.py` |
+| [Lesson 03](labs/tutorial03/README.md) | 14-day EnergyPlus reference, SciPy thermal time constant calibration, hold-out validation, Python-to-OpenModelica numerical parity | OpenModelica, EnergyPlus, SciPy | `labs\tutorial03\run_all.py` |
+| [Lesson 04](labs/tutorial04/README.md) | Introduction to ASHRAE CDL: a heating thermostat built from Buildings Library blocks, tested against nine independent checkpoints | OpenModelica, Modelica Buildings Library | `labs\tutorial04\run_all.py` |
 
 ## Prerequisites
 
@@ -17,9 +18,10 @@ Hands-on building physics and HVAC controls labs using open-source tools: Modeli
 | --- | --- | --- |
 | Windows with PowerShell and Git | All | The commands in the lessons are PowerShell |
 | Python 3.10 or newer | All | Tested with 3.14, NumPy, pandas 3, SciPy and Matplotlib from `requirements.txt` |
-| [OpenModelica](https://openmodelica.org/download/) 1.26.3 | Lessons 1, 2, and 3 | `omc` on PATH, or set `OMC_EXE`. Lesson 0 does not use it |
-| [EnergyPlus](https://energyplus.net/) 26.1 | Lessons 0, 1, and 2 | Lesson 0 writes a one-zone IDF and runs a full year. Lessons 1 and 2 use the shipped 1ZoneUncontrolled example. Set `ENERGYPLUS_DIR` if it is not found. Lesson 1 skips the EnergyPlus comparison if it is missing |
-| Modelica Buildings Library 13.0.1 | Lesson 3 | Installed once with `omc labs\tutorial03\install.mos` (needs network access) |
+| [OpenModelica](https://openmodelica.org/download/) 1.26.3 | Lessons 2, 3, and 4 | `omc` on PATH, or set `OMC_EXE`. Lessons 0 and 1 do not use it |
+| [EnergyPlus](https://energyplus.net/) 26.1 | Lessons 0, 2, and 3 | Lesson 0 writes a one-zone IDF and runs a full year. Lessons 2 and 3 use the shipped 1ZoneUncontrolled example. Set `ENERGYPLUS_DIR` if it is not found. Lesson 2 skips the EnergyPlus comparison if it is missing |
+| [OpenStudio SDK](https://github.com/NatLabRockies/OpenStudio/releases) 3.11.0 | Lesson 1 | `openstudio` on PATH, the default `C:\openstudio-3.11.0` folder, or set `OPENSTUDIO_DIR`. It bundles EnergyPlus 25.2; Lesson 1 still reads the weather file from the EnergyPlus 26.1 install |
+| Modelica Buildings Library 13.0.1 | Lesson 4 | Installed once with `omc labs\tutorial04\install.mos` (needs network access) |
 
 ## Quick start (PowerShell)
 
@@ -33,13 +35,15 @@ python -m venv .venv
 $env:OPENMODELICAHOME = "C:\Program Files\OpenModelica1.26.3-64bit"
 $env:Path = "$env:OPENMODELICAHOME\bin;$env:Path"
 $env:ENERGYPLUS_DIR = "C:\EnergyPlusV26-1-0"
+$env:OPENSTUDIO_DIR = "C:\openstudio-3.11.0"
 
-omc .\labs\tutorial03\install.mos        # one time: Buildings Library for Lesson 3
+omc .\labs\tutorial04\install.mos        # one time: Buildings Library for Lesson 4
 
 .\.venv\Scripts\python.exe labs\tutorial00\run_all.py
 .\.venv\Scripts\python.exe labs\tutorial01\run_all.py
 .\.venv\Scripts\python.exe labs\tutorial02\run_all.py
 .\.venv\Scripts\python.exe labs\tutorial03\run_all.py
+.\.venv\Scripts\python.exe labs\tutorial04\run_all.py
 ~~~
 
 Each runner prints `PASS` lines and exits non-zero on failure. On the reference Windows machine (OpenModelica 1.26.3, EnergyPlus 26.1.0, Python 3.14) each lesson finishes in roughly 10 to 20 seconds. Run `git status --short` afterwards: it should print nothing.
@@ -47,13 +51,14 @@ Each runner prints `PASS` lines and exits non-zero on failure. On the reference 
 ## What to expect
 
 - **Lesson 0:** synthetic monthly bills (not real utility data). Baseline electricity NMBE -43.27% and CV(RMSE) 44.84% fail the Guideline 14 monthly limits; the grid search at 0.40 ACH and 8 W/m² passes (electricity NMBE 0.04%, CV(RMSE) 2.55%; gas NMBE 1.56%, CV(RMSE) 4.11%).
-- **Lesson 1:** analytical check passes (maximum error 0.0012 °F cooling, 0.0004 °F heating); the simplified model is colder than EnergyPlus on average (RMSE 5.37 °C / 9.66 °F), which the lesson explains.
-- **Lesson 2:** fitted time constant 241,265 s (67.0 h); calibration-week RMSE 5.39 → 0.99 °C and held-out validation RMSE 4.57 → 2.40 °C; Python and Modelica agree to about 1e-6 °C.
-- **Lesson 3:** nine of nine thermostat checkpoints pass and the output switches at exactly 60, 180, 360 and 480 s.
+- **Lesson 1:** the OpenStudio rebuild of the calibrated box matches Lesson 00 (14,406.9 kWh and 124.7 therms against 14,406.6 kWh and 124.7 therms). Adding the attic roof, a south window and a north door raises annual electricity to 14,858.1 kWh (cooling up 9.8%) and gas to 128.8 therms (up 3.3%); the house still meets the Guideline 14 monthly limits against the Lesson 00 bills.
+- **Lesson 2:** analytical check passes (maximum error 0.0012 °F cooling, 0.0004 °F heating); the simplified model is colder than EnergyPlus on average (RMSE 5.37 °C / 9.66 °F), which the lesson explains.
+- **Lesson 3:** fitted time constant 241,265 s (67.0 h); calibration-week RMSE 5.39 → 0.99 °C and held-out validation RMSE 4.57 → 2.40 °C; Python and Modelica agree to about 1e-6 °C.
+- **Lesson 4:** nine of nine thermostat checkpoints pass and the output switches at exactly 60, 180, 360 and 480 s.
 
-Lesson 2 uses an intentionally simplified 1R1C model and approximate hourly input alignment as an educational exercise, not a calibrated real-building model. Lesson 3 is a functional test of a CDL-style controller built from Buildings Library blocks; it is not a formal ASHRAE Standard 231 conformance check.
+Lesson 3 uses an intentionally simplified 1R1C model and approximate hourly input alignment as an educational exercise, not a calibrated real-building model. Lesson 4 is a functional test of a CDL-style controller built from Buildings Library blocks; it is not a formal ASHRAE Standard 231 conformance check.
 
-All compiler-generated C sources, executables, CSV results, EnergyPlus output, optimization data and plots are ignored by Git. Lesson 1's tracked `WeatherData.mo` and `energyplus/RoomCooling.idf` are example snapshots that regenerate identically.
+All compiler-generated C sources, executables, CSV results, EnergyPlus output, optimization data and plots are ignored by Git. Lesson 2's tracked `WeatherData.mo` and `energyplus/RoomCooling.idf` are example snapshots that regenerate identically.
 
 ## License
 

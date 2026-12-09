@@ -1,6 +1,6 @@
 """Find EnergyPlus, run one annual IDF, and return 12 monthly fuel totals.
 
-Discovery order matches labs/tutorial01/energyplus_paths.py, then the weather
+Discovery order matches labs/tutorial02/energyplus_paths.py, then the weather
 file:
 1. WeatherData/USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw if that file exists.
 2. Otherwise the first *.epw in WeatherData, sorted by file name.

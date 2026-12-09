@@ -1,6 +1,6 @@
-# Lesson 01 — Modelica and building physics
+# Lesson 02 — Modelica and building physics
 
-[Course home](../../README.md) | [Previous: Lesson 00](../tutorial00/README.md) | [Next: Lesson 02](../tutorial02/README.md)
+[Course home](../../README.md) | [Previous: Lesson 01](../tutorial01/README.md) | [Next: Lesson 03](../tutorial03/README.md)
 
 ## Learning objectives
 
@@ -9,7 +9,7 @@ Build a single-zone thermal model from the first law of thermodynamics, compile 
 ## Directory checklist — before and after running
 
 ~~~text
-tutorial01/
+tutorial02/
   README.md
   RoomCooling.mo
   RoomHeating.mo
@@ -31,7 +31,7 @@ tutorial01/
 After the full run, expect the following additional key outputs (not an exhaustive compiler inventory):
 
 ~~~text
-tutorial01/
+tutorial02/
   RoomCooling_res.csv
   RoomHeating_res.csv
   RoomWeather_res.csv
@@ -78,24 +78,24 @@ cd demystifying-modelica-boptest-cdl
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 $py = (Resolve-Path .\.venv\Scripts\python.exe).Path
-cd labs\tutorial01
+cd labs\tutorial02
 ~~~
 
-If already cloned, enter the repository root and use git pull instead of cloning. All remaining commands in this lesson run from labs/tutorial01. Using the explicit virtual environment interpreter avoids activation-policy problems.
+If already cloned, enter the repository root and use git pull instead of cloning. All remaining commands in this lesson run from labs/tutorial02. Using the explicit virtual environment interpreter avoids activation-policy problems.
 
 To run the whole lesson in one command (about 17 seconds on the reference machine), use the runner from the repository root. It simulates cooling and heating, runs the analytical check and, if EnergyPlus is installed, does the weather comparison. The step-by-step sections below explain each stage.
 
 ~~~powershell
 cd ..\..
-& $py labs\tutorial01\run_all.py
+& $py labs\tutorial02\run_all.py
 ~~~
 
-Expected final line begins with `PASS: Lesson 1 complete`. Run `git status --short` afterwards; it should print nothing.
+Expected final line begins with `PASS: Lesson 2 complete`. Run `git status --short` afterwards; it should print nothing.
 
 Return to the lesson directory before following the manual commands below:
 
 ~~~powershell
-cd labs\tutorial01
+cd labs\tutorial02
 ~~~
 
 ## 2. Engineering fundamentals: the 1R1C model
@@ -318,7 +318,7 @@ The comparison script may open plot windows; close them to return to PowerShell.
 | generate_energyplus.py | IDF generation, EnergyPlus execution and data export |
 | compare_models.py | Alignment, metrics and plots |
 
-Lesson 1 writes OMC artifacts alongside source; most generated files are gitignored. WeatherData.mo and energyplus/RoomCooling.idf are intentionally tracked example snapshots and may change if regenerated using different inputs. Windows LF output handling reduces spurious Git diffs. Lesson 2 introduces fully isolated generated directories.
+Lesson 2 writes OMC artifacts alongside source; most generated files are gitignored. WeatherData.mo and energyplus/RoomCooling.idf are intentionally tracked example snapshots and may change if regenerated using different inputs. Windows LF output handling reduces spurious Git diffs. Lesson 3 introduces fully isolated generated directories.
 
 ~~~powershell
 git status --short
@@ -331,7 +331,7 @@ Do not commit generated compiler artifacts.
 | Symptom | Check |
 |---|---|
 | omc not recognized | Verify installation path and PATH in section 1 |
-| Model file cannot load | Run from labs/tutorial01 |
+| Model file cannot load | Run from labs/tutorial02 |
 | Missing numpy/pandas/matplotlib | Install requirements with the same interpreter used to run scripts |
 | EnergyPlus executable or EPW missing | Check ENERGYPLUS_DIR and installed example/weather files |
 | EnergyPlus simulation fails | Read energyplus/output/eplusout.err |
@@ -389,6 +389,6 @@ If outdoor temperature is -10°C at hour zero and -6°C at hour one, the model u
 
 ## Next lesson
 
-[Lesson 02 — EnergyPlus, Modelica and SciPy calibration](../tutorial02/README.md) estimates the effective time constant instead of guessing it, introduces a held-out validation week, and isolates all compiler outputs. Neither lesson is a CDL controller yet.
+[Lesson 03 — EnergyPlus, Modelica and SciPy calibration](../tutorial03/README.md) estimates the effective time constant instead of guessing it, introduces a held-out validation week, and isolates all compiler outputs. Neither lesson is a CDL controller yet.
 
 References: [Modelica language](https://modelica.org/), [OpenModelica documentation](https://openmodelica.org/doc/OpenModelicaUsersGuide/latest/), [EnergyPlus documentation](https://bigladdersoftware.com/epx/docs/).

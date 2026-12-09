@@ -33,23 +33,27 @@ eplustbl.*
 eplusmtr.*
 sqlite.err
 
-# Lesson 1 generated tables and images
-labs/tutorial01/comparison.csv
-labs/tutorial01/energyplus/weather.csv
-labs/tutorial01/*.png
+# Lesson 1 OpenStudio models, EnergyPlus runs, and comparison results
+labs/tutorial01/openstudio/
+labs/tutorial01/results/
+
+# Lesson 2 generated tables and images
+labs/tutorial02/comparison.csv
+labs/tutorial02/energyplus/weather.csv
+labs/tutorial02/*.png
 
 # Lesson 0 generated IDF, EnergyPlus output, synthetic bills, and plots
 labs/tutorial00/energyplus/
 labs/tutorial00/results/
 
-# Lesson 2: keep handwritten model and scripts only
-labs/tutorial02/build/
-labs/tutorial02/data/
-labs/tutorial02/results/
-labs/tutorial02/energyplus/
-
-# Lesson 3
+# Lesson 3: keep handwritten model and scripts only
 labs/tutorial03/build/
+labs/tutorial03/data/
+labs/tutorial03/results/
+labs/tutorial03/energyplus/
+
+# Lesson 4
+labs/tutorial04/build/
 
 # Local Python environments, editor / OS caches
 __pycache__/
