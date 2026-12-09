@@ -1,342 +1,423 @@
-# Lesson 03 — Introduction to ASHRAE CDL: heating thermostat
+# Lesson 02 — EnergyPlus, Modelica and SciPy thermal calibration
 
-[Course home](../../README.md) | [Previous: Lesson 02](../tutorial02/README.md)
+[Course home](../../README.md) | [Previous: Lesson 01](../tutorial01/README.md)
 
 ## Learning objectives
 
-Build a portable HVAC control sequence using elementary blocks from the LBNL Modelica Buildings Library. Learn typed connectors, signal flow, hysteresis, Boolean memory, initialization, simulation events and independent functional verification.
+In Lesson 1 we chose thermal parameters by hand and compared a simple room against EnergyPlus. Now we estimate the identifiable thermal time constant from a simulated reference dataset, evaluate performance on a separate week, and independently verify the calibrated model in OpenModelica.
 
-Unlike Lessons 1 and 2, this lesson focuses on the controller rather than building physics. No EnergyPlus installation is required. The lab was run on Windows with OpenModelica 1.26.3, Buildings Library 13.0.1 and Python 3.14: all nine checkpoints and all four transition times passed, and the whole runner took 10 to 20 seconds.
+This is a self-contained native Modelica physics lab, not ASHRAE CDL. The Buildings Library is not required.
 
 ## Directory checklist — before and after running
 
 Immediately after cloning:
 
 ~~~text
-tutorial03/
-  .gitignore
+tutorial02/
   README.md
-  install.mos
   run_all.py
   models/
-    HeatingThermostat.mo
-    ThermostatTest.mo
+    RoomWeather.mo
+  scripts/
+    generate_energyplus.py
+    calibrate.py
+    run_modelica.py
+    compare_models.py
 ~~~
 
-After running the simulation:
+After a successful full run, the following key generated files should also exist:
 
 ~~~text
-tutorial03/
+tutorial02/
+  energyplus/
+    RoomCalibration.idf
+    output/
+      eplusout.csv
+      eplusout.err
+  data/
+    weather.csv
+    WeatherData.mo
+    calibration.json
+    python_predictions.csv
   build/
-    simulate.mos
-    compiler.log
-    ThermostatTest_res.csv
-    ... additional compiler-generated files
+    baseline/
+      simulate.mos
+      compiler.log
+      RoomWeather_res.csv
+    calibrated/
+      simulate.mos
+      compiler.log
+      RoomWeather_res.csv
+  results/
+    metrics.csv
+    comparison.csv
+    optimization_history.csv
+    calibration_objective.png
+    temperature_comparison.png
+    model_error.png
 ~~~
 
-The Buildings Library is installed in OpenModelica's library location, not copied into this lesson. The plotting examples display figures interactively; they do not automatically save PNG files. build/ is ignored.
+Additional compiler artifacts are normal inside build/. All four generated directories are ignored. The source model and scripts remain tracked.
 
-## 1. What is CDL?
+## 1. Architecture
 
-Control Description Language (CDL) is a restricted Modelica-based language for expressing control sequences, standardized in ANSI/ASHRAE Standard 231. The goal is to represent sequences in a form that can be simulated, exchanged and translated without tying their meaning to one BAS vendor.
+~~~mermaid
+flowchart TD
+    A["EnergyPlus example IDF + Chicago EPW"] --> B["generate_energyplus.py"]
+    B --> C["336 hourly samples"]
+    B --> D["WeatherData.mo"]
+    C --> E["calibrate.py: exact RC solver + SciPy"]
+    E --> F["calibration.json + Python predictions"]
+    F --> G["run_modelica.py"]
+    D --> G
+    G --> H["build/baseline"]
+    G --> I["build/calibrated"]
+    H --> J["compare_models.py"]
+    I --> J
+    F --> J
+    J --> K["Parity checks, metrics and plots"]
+~~~
 
-| Concept | Role |
-|---|---|
-| Modelica | General equation-based modeling language |
-| CDL | Restricted language for control descriptions |
-| OpenModelica | Compiler and simulation environment |
-| Buildings Library | Modelica library including CDL elementary blocks |
-| EnergyPlus | Detailed building physics simulator |
-| BOPTEST | Repeatable building control testing environment |
+EnergyPlus supplies the reference. Python fits a reduced-order model. OpenModelica independently integrates that same reduced-order model. Do not confuse agreement between Python and Modelica with agreement against EnergyPlus.
 
-A native Modelica differential equation is not automatically CDL. Conversely, a building physics model connected to a CDL controller does not itself need to be CDL. A successful OpenModelica run alone is not a formal CDL conformance certificate.
+## 2. Windows setup and quick start
 
-## 2. Windows workstation setup
+The repository documents successful end-to-end Windows testing using OpenModelica 1.26.3, EnergyPlus 26.1.0, Python 3.14 and pandas 3.1.2. Python 3.10+ is the intended minimum. Install the tools as described in Lesson 1.
 
-Install OpenModelica and Python as in Lesson 1. The intended compiler is OpenModelica 1.26.3. This lesson targets Buildings 13.0.1; verify installation and compatibility locally.
-
-From your workspace, clone the repository if needed:
+From your chosen workspace:
 
 ~~~powershell
 git clone https://github.com/bbartling/demystifying-modelica-boptest-cdl.git
 cd demystifying-modelica-boptest-cdl
-~~~
-
-If already cloned, run git pull from the repository root.
-
-~~~powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+~~~
+
+Already cloned? Run git pull from the repository root and install requirements into your existing environment. All commands below run from the repository root.
+
+~~~powershell
+$env:ENERGYPLUS_DIR = "C:\EnergyPlusV26-1-0"
 $env:OPENMODELICAHOME = "C:\Program Files\OpenModelica1.26.3-64bit"
 $env:Path = "$env:OPENMODELICAHOME\bin;$env:Path"
 $env:OMC_EXE = "$env:OPENMODELICAHOME\bin\omc.exe"
 omc --version
+& "$env:ENERGYPLUS_DIR\energyplus.exe" --version
+.\.venv\Scripts\python.exe -m pip show scipy pandas
 ~~~
 
-Adjust the installation path if necessary. The runner prefers OMC_EXE over PATH. The Lesson 3 runner itself uses only the Python standard library, so any Python 3 interpreter can run it.
+Adjust paths for your installation. The runner searches PATH for omc before using OMC_EXE. Environment variables apply to the current shell.
 
-## 3. Install the Buildings Library
+Run the whole lab:
 
 ~~~powershell
-omc .\labs\tutorial03\install.mos
+.\.venv\Scripts\python.exe labs\tutorial02\run_all.py
 ~~~
 
-The script updates the OpenModelica package index and requests Buildings 13.0.1 using exactMatch. Review the returned Boolean values and diagnostic strings; installation requires network access. OpenModelica's library manager installs packages and dependencies in its library location, not in the lesson source tree.
+Or work through each step below. The one-command runner executes those same four scripts sequentially and stops on failure.
 
-If the requested version cannot be installed, inspect the package manager diagnostics rather than silently switching library versions. OMEdit's library manager is another option. The simulation log prints the loaded Buildings version; confirm that it matches 13.0.1.
+## 3. Generate a 14-day reference dataset
 
-Reference: [Buildings 13.0.1 CDL real blocks](https://simulationresearch.lbl.gov/modelica/releases/v13.0.1/help/Buildings_Controls_OBC_CDL_Reals.html).
-
-## 4. Define the sequence before writing code
-
-The controller receives a room temperature and heating setpoint, both expressed in degrees Celsius in this lab. Their difference is numerically the same in kelvins.
-
-$$e=T_{set}-T_{room}$$
-
-For a 21°C setpoint (69.8°F), use a symmetric 1 K total hysteresis band, or 1.8°F. The lower room-temperature threshold is 20.5°C and the upper threshold is 21.5°C.
-
-- When heating is off, turn it on only when error exceeds +0.5 K.
-- When heating is on, turn it off only when error falls below -0.5 K.
-- Between the thresholds, retain the previous output.
-- At either threshold exactly, retain the previous output.
-- Initialize the previous output to false.
-
-These inequalities are the semantics of the selected CDL Hysteresis block. Other comparison blocks can have different equality rules.
-
-~~~mermaid
-stateDiagram-v2
-    [*] --> OFF
-    OFF --> ON: error greater than +0.5 K
-    ON --> OFF: error less than -0.5 K
-    OFF --> OFF: otherwise
-    ON --> ON: otherwise
+~~~powershell
+.\.venv\Scripts\python.exe labs\tutorial02\scripts\generate_energyplus.py
+Import-Csv .\labs\tutorial02\data\weather.csv | Select-Object -First 5
 ~~~
 
-Hysteresis reduces repeated switching due to small temperature fluctuations. It does not implement minimum on/off times, equipment safeties, sensor-failure detection or anti-short-cycle protection. This is a simulation-only educational controller, not a production boiler or compressor sequence.
+The script copies the installed ExampleFiles/1ZoneUncontrolled.idf, modifies the run period to January 1–14, uses Chicago O'Hare TMY3 weather, and requests hourly zone and outdoor temperatures. It runs six zone timesteps per hour. The original IDF is untouched.
 
-## 5. Construct the CDL controller
+Expect PASS: Generated 336 hourly records. The generated files include energyplus/RoomCalibration.idf, energyplus/output/eplusout.csv, data/weather.csv and data/WeatherData.mo.
 
-~~~mermaid
-flowchart LR
-    S["TSet: Real"] -->|u1| E["CDL Reals.Subtract"]
-    T["TRoom: Real"] -->|u2| E
-    E -->|error| H["CDL Reals.Hysteresis"]
-    H --> Y["heating: Boolean"]
+| CSV field | Meaning |
+|---|---|
+| time | Seconds from first hourly record |
+| datetime | Original EnergyPlus report label |
+| outdoor_C | Hourly outdoor dry-bulb average |
+| zone_C | Hourly zone mean air temperature average |
+| dataset | calibration or validation |
+
+| Period | Record indices (zero-based) | Samples used for scoring |
+|---|---|---:|
+| Calibration | 0–167 | 167 |
+| Validation | 168–335 | 168 |
+
+Record zero initializes the model and is excluded from calibration error. Validation begins at hour 168. The model propagates continuously across the split without resetting to the observed validation temperature.
+
+## 4. Why fit a time constant rather than C and UA?
+
+Recall the energy balance:
+
+$$C\frac{dT}{dt}=Q_{heater}-UA(T-T_{out}).$$
+
+Our reduced-order model assumes no explicit heating input. Dividing by C gives
+
+$$\frac{dT}{dt}=\frac{T_{out}-T}{\tau},\qquad \tau=\frac{C}{UA}.$$
+
+The baseline is 5,000 seconds (1.389 hours). With only this equation and indoor/outdoor temperature observations, C and UA cannot be separately identified. For example, C = 1,000,000 J/K and UA = 200 W/K give the same response as C = 2,000,000 J/K and UA = 400 W/K. Both have tau = 5,000 s.
+
+This is structural non-identifiability. More samples alone cannot fix it. A known, sufficiently informative heat input and an adequate physical model can help identify the separate coefficients. This motivates future simulated functional testing.
+
+A fitted tau is an effective parameter for this model and dataset, not a direct measurement of envelope conductance or building thermal mass.
+
+## 5. Derive the Python solver
+
+With hourly outdoor temperature linearly interpolated, define u0 and u1 as consecutive outdoor values and h as the time interval:
+
+$$m=\frac{u_1-u_0}{h},\qquad u(t)=u_0+mt.$$
+
+Solve the linear differential equation over one interval using an integrating factor. The exact interval solution is
+
+$$T_{k+1}=u_1-m\tau+(T_k-u_0+m\tau)e^{-h/\tau}.$$
+
+When the outdoor temperature is constant, m = 0 and this reduces to the exponential solution from Lesson 1.
+
+The implementation in [calibrate.py](scripts/calibrate.py) is:
+
+~~~python
+u0, u1 = outdoor[i:i+2]
+slope = (u1-u0)/dt
+result[i+1] = u1-slope*tau+(result[i]-u0+slope*tau)*np.exp(-dt/tau)
 ~~~
 
-Open [HeatingThermostat.mo](models/HeatingThermostat.mo).
+This is exact for the assumed piecewise-linear forcing, not for arbitrary real weather or the EnergyPlus building itself. It avoids recompiling Modelica for every candidate parameter.
+
+## 6. SciPy optimization
+
+~~~powershell
+.\.venv\Scripts\python.exe labs\tutorial02\scripts\calibrate.py
+Get-Content .\labs\tutorial02\data\calibration.json
+~~~
+
+For each candidate tau, Python predicts the full temperature trajectory and calculates calibration RMSE:
+
+$$J(\tau)=\sqrt{\frac{1}{167}\sum_{i=1}^{167}(T_{model,i}-T_{reference,i})^2}.$$
+
+SciPy minimizes this objective using bounded scalar minimization in log space:
+
+~~~python
+optimum = minimize_scalar(
+    objective, method="bounded",
+    bounds=(np.log(600), np.log(30*86400)),
+    options={"xatol": 1e-8, "maxiter": 500},
+)
+~~~
+
+The objective converts log_tau back using exp(log_tau). This keeps tau positive and allows exploration across orders of magnitude. Bounds are 600 seconds (10 minutes) to 30 days. The xatol setting is in log-parameter space, not degrees Celsius. Optimizer success means numerical convergence, not proof of a globally optimal or physically correct model.
+
+The pandas compatibility fix uses to_numpy(copy=True) for the mutable calibration mask before setting cal[0] = False. This preserves the tested pandas 3 behavior.
+
+Read calibration.json for baseline and optimal tau, calibration/validation RMSE in Celsius, and optimizer evaluation count. The fitted value is computed from your run, not hard-coded in this tutorial.
+
+Open the objective plot:
+
+~~~powershell
+Invoke-Item .\labs\tutorial02\results\calibration_objective.png
+~~~
+
+The plot sweeps 100 logarithmically spaced candidate values. Look for the minimum and compare the baseline and fitted markers. A broad minimum indicates weak practical identification; a solution near a bound warrants investigation. Compare the training objective against the baseline before drawing conclusions.
+
+## 7. Independently simulate in OpenModelica
+
+The handwritten [RoomWeather.mo](models/RoomWeather.mo) implements the same ODE:
 
 ~~~modelica
-block HeatingThermostat
-  Buildings.Controls.OBC.CDL.Interfaces.RealInput TSet;
-  Buildings.Controls.OBC.CDL.Interfaces.RealInput TRoom;
-  Buildings.Controls.OBC.CDL.Interfaces.BooleanOutput heating;
-  Buildings.Controls.OBC.CDL.Reals.Subtract err;
-  Buildings.Controls.OBC.CDL.Reals.Hysteresis hys(
-    uLow=-0.5, uHigh=0.5, pre_y_start=false);
-equation
-  connect(TSet, err.u1);
-  connect(TRoom, err.u2);
-  connect(err.y, hys.u);
-  connect(hys.y, heating);
-end HeatingThermostat;
+der(TRoomC) = (TOutC-TRoomC)/tau;
+TRoomF = 1.8*TRoomC+32;
 ~~~
 
-The connectors describe the interface. Subtract computes setpoint minus room temperature. Hysteresis stores the Boolean state and implements the threshold transitions. The connect statements express signal connections; their textual order is not an imperative scan order.
-
-This is a CDL-style composite controller built from library elementary blocks. The hysteresis semantics were checked against the Buildings 13.0.1 block documentation and source (the output stays true while the input is at or above uLow, and becomes true only when the input is above uHigh), and the simulation exercises them. We have not run a dedicated CDL translator or conformance checker. Do not label it formally certified.
-
-## 6. Build a separate native Modelica test harness
-
-[ThermostatTest.mo](models/ThermostatTest.mo) drives the controller with piecewise-constant temperatures. Its time-dependent if expressions belong to the test harness, not the portable controller.
-
-The setpoint stays at 21°C. Each input lasts 60 seconds, and we test the output at the midpoint of each interval to avoid ambiguity from pre-event and post-event CSV rows.
-
-| Interval (s) | Room °C | Error K | Expected heating | Reason |
-|---|---:|---:|---|---|
-| 0–60 | 21 | 0 | OFF | Initial memory |
-| 60–120 | 20 | 1 | ON | Above upper error threshold |
-| 120–180 | 21 | 0 | ON | Retain state |
-| 180–240 | 22 | -1 | OFF | Below lower error threshold |
-| 240–300 | 21 | 0 | OFF | Retain state |
-| 300–360 | 20.5 | 0.5 | OFF | Equality does not turn on |
-| 360–420 | 20 | 1 | ON | Turn on |
-| 420–480 | 21.5 | -0.5 | ON | Equality does not turn off |
-| 480–540 | 22 | -1 | OFF | Turn off |
-
-Expected transitions occur at 60, 180, 360 and 480 seconds. Notice that 21°C can produce either ON or OFF depending on prior history. A stateless comparison cannot reproduce that behavior.
-
-## 7. Compile, simulate and validate
-
-From the repository root:
+It reads the generated weather package, interpolates outdoor temperatures, and initializes the room from the first hourly zone value. Python uses an exact interval recurrence; Modelica uses DASSL numerical integration.
 
 ~~~powershell
-.\.venv\Scripts\python.exe labs\tutorial03\run_all.py
+.\.venv\Scripts\python.exe labs\tutorial02\scripts\run_modelica.py
+Get-ChildItem .\labs\tutorial02\build
 ~~~
 
-The runner (run_all.py) creates build/simulate.mos, loads Buildings and the two local models, checks the test model and requests a 540-second CSV simulation with one-second output intervals. It runs OMC with build as its working directory and captures compiler.log. It removes stale result CSVs before running.
+The runner generates separate simulate.mos scripts and launches OMC with each build directory as its working directory. Both runs use the same source model and different runtime parameter overrides:
 
-Python checks simulation success, the final timestamp, nine independently specified Boolean checkpoints (one per plateau) and the exact transition times. Expected final messages:
-
-~~~
-PASS: all nine thermostat checkpoints
-PASS: transitions at 60, 180, 360, 480 s
+~~~modelica
+simflags="-override=tau=5000"
 ~~~
 
-The runner also stops with a clear message if Buildings 13.0.1 did not load. As a sanity check that the test can fail, changing uHigh from 0.5 to 0.4 in a scratch copy makes a checkpoint assertion fail. This is a functional test of a simulated sequence with synthetic inputs, not a formal verification.
+The calibrated run substitutes the fitted tau. Stop time is 1,206,000 seconds (335 hours), with 20,100 requested one-minute output intervals and tolerance 1e-8. The solver may use different internal steps or output event records.
+
+Each run removes its previous result CSV, captures compiler output, checks LOG_SUCCESS and verifies the final timestamp. Expect PASS messages for baseline and calibrated variants.
+
+Inspect the generated scripts and compiler logs:
 
 ~~~powershell
-Get-Content .\labs\tutorial03\build\compiler.log -Tail 40
-Import-Csv .\labs\tutorial03\build\ThermostatTest_res.csv |
-    Select-Object -First 10 time,TSet,TRoom,heating
+Get-Content .\labs\tutorial02\build\baseline\simulate.mos
+Get-Content .\labs\tutorial02\build\calibrated\simulate.mos
+Get-Content .\labs\tutorial02\build\calibrated\compiler.log -Tail 30
 ~~~
 
-To inspect transition records:
+This is how we keep generated C code, executables, XML, logs and CSV files out of the handwritten models directory.
+
+## 8. Numerical parity and engineering performance
 
 ~~~powershell
-Import-Csv .\labs\tutorial03\build\ThermostatTest_res.csv |
-    Where-Object { [math]::Abs([double]$_.time - 60) -lt 1 } |
-    Format-Table time,TRoom,heating
+.\.venv\Scripts\python.exe labs\tutorial02\scripts\compare_models.py
+Import-Csv .\labs\tutorial02\results\metrics.csv | Format-Table
 ~~~
 
-Modelica can emit more than one row at an event time. In the reference run, the rows around 60 s are: 60 s (TRoom 21, heating 0), then a first row about 1e-10 s later (TRoom 21, heating 0) and a second row with the same timestamp (TRoom 20, heating 1). The last row holds the new values, so heating switches from 0 to 1 at 60 s. Change 60 to 180, 360 or 480 to inspect the other transitions. In the CSV, heating is written as 0 or 1.
+First, the script sorts and deduplicates OMC output, checks time coverage, interpolates to hourly timestamps, and compares Python and Modelica predictions. For both variants, maximum absolute difference must be at most 0.01°C. Expect PASS: Python and Modelica numerical parity.
 
-## 8. Visualize the result
+This is a software/numerical acceptance criterion. It does not require agreement with EnergyPlus within 0.01°C.
 
-Use the installed pandas and matplotlib dependencies to plot the CSV. From the repository root, start Python:
+Next, the script computes four sets of physical approximation metrics:
 
-~~~powershell
-.\.venv\Scripts\python.exe
-~~~
-
-Paste these commands at the Python prompt:
-
-~~~python
-import pandas as pd
-import matplotlib.pyplot as plt
-d = pd.read_csv("labs/tutorial03/build/ThermostatTest_res.csv")
-plt.step(d.time, d.TRoom, where="post", label="Room")
-plt.plot(d.time, d.TSet, label="Setpoint")
-plt.axhline(20.5, linestyle="--")
-plt.axhline(21.5, linestyle="--")
-plt.xlabel("Seconds")
-plt.ylabel("Temperature (C)")
-plt.legend()
-plt.show()
-~~~
-
-Close the window, then plot the command separately:
-
-~~~python
-y = d.heating.astype(str).str.lower().map({"true": 1, "false": 0, "1": 1, "0": 0, "1.0": 1, "0.0": 0})
-plt.step(d.time, y, where="post")
-plt.yticks([0, 1], ["OFF", "ON"])
-plt.xlabel("Seconds")
-plt.show()
-exit()
-~~~
-
-## 9. Why this matters for BAS interoperability
-
-The portable controller has two real inputs and one Boolean output. The platform adapter is responsible for sensor units, point mapping, execution cadence and safe actuator integration.
-
-A future Normal Framework JavaScript or Niagara wiresheet translation must preserve subtraction direction, strict threshold inequalities, initial state and memory across execution cycles. Test the same input sequence on each platform before claiming parity. Continuous event simulation and sampled BAS execution can differ in transition timing.
-
-For formal CDL verification, consult the applicable edition of ASHRAE Standard 231 and the supported LBNL OpenBuildingControl translation tooling. Record the library version, translator version, supported constructs and validation results. This lab does not yet automate that process.
-
-## 10. Files and troubleshooting
-
-| File | Purpose |
+| Dataset | Model |
 |---|---|
-| install.mos | Install pinned Buildings library |
-| models/HeatingThermostat.mo | Portable controller candidate |
-| models/ThermostatTest.mo | Native Modelica synthetic test |
-| run_all.py | Isolated compilation and Python assertions |
-| build/ | Generated scripts, compiler files, logs and results (ignored) |
+| Calibration | Baseline |
+| Calibration | Calibrated |
+| Validation | Baseline |
+| Validation | Calibrated |
+
+Error is Modelica minus EnergyPlus. MAE measures typical absolute error, RMSE emphasizes larger deviations, bias measures signed systematic error, and MaxError is the largest absolute error. The metrics CSV reports Fahrenheit differences; calibration.json reports RMSE in Celsius.
+
+Reference results from the Windows test run (OpenModelica 1.26.3, EnergyPlus 26.1.0, Python 3.14, pandas 3.1.2; the whole run_all.py takes about 17 seconds). Your numbers should be very close:
+
+| Quantity | Baseline (tau = 5,000 s) | Calibrated |
+|---|---:|---:|
+| tau | 5,000 s (1.39 h) | 241,265 s (67.0 h) |
+| Calibration-week RMSE | 5.39°C | 0.99°C |
+| Held-out validation RMSE | 4.57°C | 2.40°C |
+| Validation bias | -0.02°F | -3.77°F |
+| Python vs Modelica maximum difference | 7.4e-7°C | 1.15e-6°C |
+
+The optimizer used 14 objective evaluations. Notice that calibration lowers the validation RMSE but makes the validation bias worse, which is exactly why the lesson asks you to compare more than one metric.
+
+A lower calibration RMSE is desirable but not enough. Compare the held-out validation RMSE, bias and maximum error. The calibrated model is not guaranteed to improve every metric or the validation week. Do not tune against the holdout repeatedly and then call it independent validation.
+
+The original Lesson 1 RMSE of roughly 9.66°F is historical context; the periods and initial-record scoring differ. Compare baseline and calibrated results within this run for a fair assessment.
+
+## 9. Interpret the plots
+
+~~~powershell
+Invoke-Item .\labs\tutorial02\results\temperature_comparison.png
+Invoke-Item .\labs\tutorial02\results\model_error.png
+~~~
+
+The temperature plot shows Chicago weather, EnergyPlus reference, baseline and calibrated Modelica trajectories. A vertical marker indicates the start of validation. The error plot shows the signed residuals for both variants.
+
+Ask: Does the fitted model respond too quickly or too slowly? Does the residual correlate with weather? Does calibration reduce bias, or simply smooth the temperature response? Are errors larger during the second week?
+
+## 10. Repository layout and generated outputs
+
+~~~
+labs/tutorial02/
+  README.md
+  models/RoomWeather.mo
+  scripts/generate_energyplus.py
+  scripts/calibrate.py
+  scripts/run_modelica.py
+  scripts/compare_models.py
+  run_all.py
+  energyplus/                 # generated
+  data/                       # generated
+    weather.csv
+    WeatherData.mo
+    calibration.json
+    python_predictions.csv
+  build/                      # generated
+    baseline/
+    calibrated/
+  results/                    # generated
+    metrics.csv
+    comparison.csv
+    optimization_history.csv
+    calibration_objective.png
+    temperature_comparison.png
+    model_error.png
+~~~
+
+All four generated directories are gitignored. Run git status --short after the lab to verify no generated artifacts are staged. The runner is independent of the current working directory; the PowerShell examples assume the repository root.
+
+## 11. Troubleshooting
 
 | Symptom | Action |
 |---|---|
-| omc not found | Check OMC_EXE and PATH |
-| Buildings cannot load | Review install.mos diagnostics and library version |
-| Unknown CDL class | Check the installed version against the documented block names |
-| Simulation fails | Read build/compiler.log |
-| Missing CSV column | Inspect CSV headers and compiler output |
-| Checkpoint fails | Check sign convention, initialization, equality semantics and event records |
+| Cannot find EnergyPlus | Set ENERGYPLUS_DIR; check example IDF and Chicago EPW |
+| EnergyPlus fails | Read labs/tutorial02/energyplus/output/eplusout.err |
+| Expected 336 hourly records | Check run period, report frequency and simulation diagnostics |
+| Read-only NumPy array | Pull the tested pandas 3 fix on main |
+| Cannot find omc | Check PATH and OMC_EXE |
+| OMC baseline/calibrated failed | Inspect corresponding build directory compiler.log |
+| Numerical parity failed | Inspect runtime tau override, time alignment, weather package and solver results |
+| Poor validation RMSE | Investigate model structure and data; this is not necessarily a software failure |
 
-~~~powershell
-git status --short
-~~~
+## 12. Limitations and engineering exercises
 
-The lesson-local .gitignore excludes build/. Do not commit compiler-generated artifacts.
+EnergyPlus reports hourly averages, which this introductory lab treats as instantaneous boundary samples. The first hourly zone average is not the true initial state. The 1R1C model omits solar input, detailed wall heat storage, surface radiation and other effects. A one-week holdout within the same TMY file does not establish real-building generalization.
 
-## 11. Exercises and completion criteria
+- [ ] Run all four stages and verify numerical parity.
+- [ ] Compare baseline and fitted tau in hours and explain the physical effect.
+- [ ] Explain why scaling C and UA by the same factor leaves the free-floating model unchanged.
+- [ ] Examine the objective curve and discuss parameter uncertainty.
+- [ ] Compare the two validation RMSE values without assuming improvement.
+- [ ] Explain how known heating excitation could help identify C and UA separately.
+- [ ] Propose an improved experiment using instantaneous aligned outputs, solar input, distinct weather periods and a 2R2C model.
 
-- [ ] Install the pinned library and verify the loaded version.
-- [ ] Explain the distinction between CDL controller and native Modelica test harness.
-- [ ] Run all nine checkpoint assertions and the transition-time check successfully.
-- [ ] Inspect the transition rows at 60, 180, 360 and 480 seconds.
-- [ ] Plot temperature and heating command.
-- [ ] Predict the result if hysteresis is widened to ±1 K; adjust the test vectors and expectations before running.
-- [ ] Explain why the same temperature can yield different outputs.
-- [ ] Identify what extra safeguards would be needed for real equipment.
+## Engineering deep dive — from heat transfer to system identification
 
-## Engineering deep dive — from a BAS sequence to executable CDL
+### Refresh: what are C and UA?
 
-### Why a thermostat needs memory
+C is thermal capacitance (J/K), the effective ability of the building to store heat. UA is thermal conductance (W/K), the rate of heat transfer per degree of indoor/outdoor difference. U is heat-transfer coefficient (W/m² K), A is area (m²), and R = 1/UA is thermal resistance (K/W).
 
-A simple comparison heating = (T_room < T_set) can chatter as noise moves the temperature across the setpoint. Hysteresis creates two thresholds and remembers the last output. It is a two-state controller, not a PI loop or a thermal model.
+With C = 1 MJ/K, UA = 200 W/K and indoor/outdoor temperatures 21°C and 0°C, the initial heat loss is 4.2 kW. The initial cooling slope is -4200/1000000 = -0.0042 K/s. This slope decreases in magnitude as the room cools.
 
-For e = T_set - T_room, positive error means the room is too cold. The subtraction direction matters: reversing the inputs reverses the control action. With 21°C setpoint, the room must be strictly colder than 20.5°C to turn on and strictly warmer than 21.5°C to turn off. At equality the previous state is retained. The total band is 1 K, not 0.5 K.
+Without known heat input, dividing the energy balance by C leaves only UA/C. Scaling both parameters by the same factor leaves the entire trajectory unchanged. This is structural non-identifiability, not a limitation of SciPy. A fitted tau of 67 hours could correspond to many C and UA combinations; it cannot tell us either separately.
 
-| Previous heating | e below -0.5 | e between -0.5 and +0.5 inclusive | e above +0.5 |
-|---|---|---|---|
-| OFF | OFF | OFF | ON |
-| ON | OFF | ON | ON |
+### Derive the exact Python interval solver, step by step
 
-The initial previous state is false, but a sufficiently cold initial input can still cause heating to be true at initialization. Our test starts at zero error, so the expected initial output is false.
+Let local time s start at zero for each hourly interval. Let u(s)=u0+ms, with m=(u1-u0)/h. The differential equation becomes
 
-### Read the Modelica controller like a wiresheet
+$T'(s)+T(s)/\tau=(u_0+ms)/\tau.$
 
-RealInput and BooleanOutput are typed interfaces. Reals.Subtract is a reusable arithmetic block. Reals.Hysteresis is a reusable stateful block. connect links the ports. The library supplies the block behavior; our composite describes how they are assembled. Unlike a native physics equation, this composition is intended to be portable across control platforms.
+A particular solution is T_p(s)=u0+ms-m tau: differentiating gives m, which equals (u-T_p)/tau. The homogeneous solution is K exp(-s/tau). Add them and impose T(0)=T_k:
 
-For intuition only, equivalent sampled logic in Python would be:
+$T(s)=u_0+ms-m\tau+(T_k-u_0+m\tau)e^{-s/\tau}.$
 
-~~~python
-def thermostat(setpoint, room, previous):
-    error = setpoint - room
-    if error > 0.5:
-        return True
-    if error < -0.5:
-        return False
-    return previous
-~~~
+At s=h, u0+mh=u1, yielding the exact recurrence used in calibrate.py:
 
-This is explanatory pseudocode, not the actual CDL source or a tested translator. A BAS adapter must preserve previous state between scans. A continuous-time Modelica event and a discrete BAS scan can detect a threshold at different times.
+$T_{k+1}=u_1-m\tau+(T_k-u_0+m\tau)e^{-h/\tau}.$
 
-### What the test harness and Python verifier do
+Every term is a temperature: m has units K/s, m tau has units K, and h/tau is dimensionless. For constant outdoor temperature m=0, the equation reduces to Lesson 1's exponential decay.
 
-The native Modelica harness is a signal generator, not a building. It supplies nine fixed temperature plateaus to the controller. There is no feedback from heating to room temperature yet. The Python runner compiles and simulates the harness, then checks the CSV against an independently written expected Boolean vector.
+Worked example (illustrative, not Chicago data): T_k=21°C, u0=0°C, u1=4°C, h=3600 s, tau=5000 s. The slope is 4/3600 K/s and m tau=5.556 K. Substitution gives approximately 11.37°C at the next hour. Python repeats this calculation 335 times, carrying each predicted temperature into the next interval. It does not reset the state to the EnergyPlus measurement at every hour.
 
-At t=90 s, room=20°C, error=1 K, so heating must be true. At t=150 s, room=21°C, error=0, so heating stays true. At t=270 s, room is again 21°C, but heating is false because it previously turned off. This demonstrates why memory is essential.
-
-The runner also scans successive CSV rows for every change of heating state and checks that there are exactly four changes, within 0.001 s of 60, 180, 360 and 480 seconds. Midpoint assertions tolerate event-row duplication; transition checks intentionally retain the event rows. Do not deduplicate these rows before checking transitions.
+### What SciPy actually does
 
 ~~~mermaid
-flowchart LR
-    A["Synthetic temperatures"] --> B["CDL controller"]
-    B --> C["OpenModelica CSV"]
-    C --> D["Python: nine checkpoints"]
-    C --> E["Python: four transitions"]
+flowchart TD
+    A["Choose trial log(tau)"] --> B["exp converts to positive tau"]
+    B --> C["rc_solution predicts 336 temperatures"]
+    C --> D["Compare 167 calibration records"]
+    D --> E["Return RMSE to SciPy"]
+    E --> F{"Converged?"}
+    F -->|No| A
+    F -->|Yes| G["Save fitted tau and score holdout"]
 ~~~
 
-The documented Windows run passed both checks. This verifies the selected test cases, not all possible inputs or formal Standard 231 conformance. A future translation to Normal Framework JavaScript or Niagara wiresheets should run the same test vectors and compare state, equality and initialization semantics.
+SciPy is the optimizer, not the building simulator. The Python function rc_solution is the simulator. The objective function converts log_tau to tau, calls rc_solution, computes calibration RMSE, records the trial in optimization_history.csv, and returns a single number. The bounded scalar optimizer chooses its next trial based on objective evaluations. It does not need a gradient or recompile OpenModelica.
 
-### What changes in Lesson 4?
+Why log space? The search spans 600 to 2,592,000 seconds, a factor of 4320. Equal changes in log(tau) represent equal multiplicative changes in tau. The 100-point plot sweep is separate from the optimizer's 14 evaluations in the reference run.
 
-A closed-loop simulation feeds heating back into a room energy balance. The Boolean output can select zero or a known heating power, and the room model produces the next temperature. Unlike Lesson 3's synthetic test, controller action then affects the future sensor value. C and UA must be separately assumed or identified before predicting a known heating power response. Production sequences also require equipment interlocks, limits and fail-safe behavior.
+For a tiny illustrative residual vector [1,-2,2]°C, RMSE = sqrt((1+4+4)/3) = 1.732°C, while mean bias = 0.333°C. RMSE cannot cancel positive and negative errors; bias can. This explains why both metrics matter.
+
+### Interpret the actual calibration
+
+The documented Windows run changed tau from 1.39 h to 67.0 h, reducing calibration RMSE from 5.39°C to 0.99°C and holdout RMSE from 4.57°C to 2.40°C. The fitted model responds much more slowly. However, validation bias worsened from -0.02°F to -3.77°F. A single effective time constant is compensating for omitted physics; it is not a measured material property.
+
+EnergyPlus supplies simulated reference data, Python supplies a fast exact interval solver, SciPy selects a parameter, and OpenModelica independently integrates the same reduced equation. Numerical parity tests implementation; reference error tests model adequacy.
+
+### Why functional testing is the next engineering opportunity
+
+With known heating Q, the equation contains two coefficients:
+
+$T'=aQ+b(T_{out}-T),\qquad a=1/C,\quad b=UA/C.$
+
+If a sufficiently informative heating experiment and adequate measurements allow a and b to be identified, then C=1/a and UA=b/a. In real buildings, commanded heater percentage is not necessarily delivered thermal power. Measurement uncertainty, solar gains, airflow, safety constraints and model structure must be addressed. This is a motivation for controlled functional testing, not authorization to override live equipment.
 
 ## Next lesson
 
-Lesson 04 will connect this controller to the reduced-order room model, introduce a heating actuator and simulate closed-loop behavior. Lesson 02 identified only tau = C/UA, so a heating response requires separately assumed or identified C and UA. We will make that assumption explicit rather than claiming both were calibrated.
+Lesson 03 will introduce ASHRAE CDL thermostat logic and elementary control blocks. We will first test the controller independently, then connect it to building physics in Lesson 04. The physics model does not need to be CDL compliant; the portable control sequence does.
 
-Further reading: [LBNL OpenBuildingControl](https://obc.lbl.gov/), [Modelica Buildings Library](https://simulationresearch.lbl.gov/modelica/), [ASHRAE standards](https://www.ashrae.org/technical-resources/standards-and-guidelines).
+References: [SciPy minimize_scalar](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.minimize_scalar.html), [OpenModelica user guide](https://openmodelica.org/doc/OpenModelicaUsersGuide/latest/), [EnergyPlus documentation](https://bigladdersoftware.com/epx/docs/).
