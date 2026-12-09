@@ -6,7 +6,7 @@
 
 Build a portable HVAC control sequence using elementary blocks from the LBNL Modelica Buildings Library. Learn typed connectors, signal flow, hysteresis, Boolean memory, initialization, simulation events and independent functional verification.
 
-Unlike Lessons 1 and 2, this lesson focuses on the controller rather than building physics. No EnergyPlus installation is required. The lab was run on Windows with OpenModelica 1.26.3, Buildings Library 13.0.1 and Python 3.14: all nine checkpoints and all four transition times passed, and the whole runner took about 20 seconds including the Buildings load.
+Unlike Lessons 1 and 2, this lesson focuses on the controller rather than building physics. No EnergyPlus installation is required. The lab was run on Windows with OpenModelica 1.26.3, Buildings Library 13.0.1 and Python 3.14: all nine checkpoints and all four transition times passed, and the whole runner took 10 to 20 seconds.
 
 ## 1. What is CDL?
 

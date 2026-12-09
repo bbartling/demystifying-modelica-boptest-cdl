@@ -40,7 +40,7 @@ omc .\labs\tutorial03\install.mos        # one time: Buildings Library for Lesso
 .\.venv\Scripts\python.exe labs\tutorial03\run_all.py
 ~~~
 
-Each runner prints `PASS` lines and exits non-zero on failure. On the reference Windows machine (OpenModelica 1.26.3, EnergyPlus 26.1.0, Python 3.14) each lesson finishes in roughly 15 to 25 seconds. Run `git status --short` afterwards: it should print nothing.
+Each runner prints `PASS` lines and exits non-zero on failure. On the reference Windows machine (OpenModelica 1.26.3, EnergyPlus 26.1.0, Python 3.14) each lesson finishes in roughly 10 to 20 seconds. Run `git status --short` afterwards: it should print nothing.
 
 ## What to expect
 
