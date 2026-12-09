@@ -6,6 +6,47 @@
 
 Build a single-zone thermal model from the first law of thermodynamics, compile it with OpenModelica, independently validate its numerical solution, and compare it against a detailed EnergyPlus building simulation. This lesson is native Modelica, not ASHRAE CDL. We will introduce standardized control blocks later.
 
+## Directory checklist — before and after running
+
+~~~text
+tutorial01/
+  README.md
+  RoomCooling.mo
+  RoomHeating.mo
+  RoomWeather.mo
+  WeatherData.mo                 # tracked generated snapshot
+  simulate.mos
+  simulate_heating.mos
+  simulate_weather.mos
+  run_all.py
+  validate.py
+  validate_energyplus.py
+  energyplus_paths.py
+  generate_energyplus.py
+  compare_models.py
+  energyplus/
+    RoomCooling.idf              # tracked generated snapshot
+~~~
+
+After the full run, expect the following additional key outputs (not an exhaustive compiler inventory):
+
+~~~text
+tutorial01/
+  RoomCooling_res.csv
+  RoomHeating_res.csv
+  RoomWeather_res.csv
+  comparison.csv
+  temperature_comparison.png
+  model_error.png
+  energyplus/
+    weather.csv
+    output/
+      eplusout.csv
+      eplusout.err
+~~~
+
+OMC also generates C, headers, executables and initialization files alongside the source in this lesson. Weather-related outputs are only expected if the EnergyPlus stage runs. The two tracked snapshots may be regenerated; do not confuse them with ignored outputs.
+
 ## 1. Set up the Windows engineering workstation
 
 Install Git, Python 3.10 or newer, [OpenModelica](https://openmodelica.org/download/), and optionally [EnergyPlus](https://energyplus.net/) 26.1 for the weather comparison. The original Windows experiments used OpenModelica 1.26.3, EnergyPlus 26.1.0 and Python 3.14. VS Code is optional; no OMEdit GUI or Buildings Library is required.
@@ -49,7 +90,13 @@ cd ..\..
 & $py labs\tutorial01\run_all.py
 ~~~
 
-Expected final line: `PASS: Lesson 1 complete`. Run `git status --short` afterwards; it should print nothing.
+Expected final line begins with `PASS: Lesson 1 complete`. Run `git status --short` afterwards; it should print nothing.
+
+Return to the lesson directory before following the manual commands below:
+
+~~~powershell
+cd labs\tutorial01
+~~~
 
 ## 2. Engineering fundamentals: the 1R1C model
 
@@ -300,6 +347,45 @@ Do not commit generated compiler artifacts.
 - [ ] Run cooling and heating and verify both analytical PASS messages.
 - [ ] Run the weather comparison and explain the signed bias and RMSE.
 - [ ] Restore original parameters after experiments.
+
+## Engineering deep dive — think like a mechanical engineer
+
+### What C, U, A and R physically represent
+
+C is effective thermal capacitance, in J/K. For a uniform material, C = mass × specific heat. For example, 1000 kg of material with specific heat 1000 J/(kg K) stores 1 MJ per kelvin. Our lumped C is an approximation of participating air, walls, furniture and other mass, not a literal inventory of all materials.
+
+U is overall heat-transfer coefficient in W/(m² K), and A is surface area in m². For example, a 100 m² envelope with U = 2 W/(m² K) has UA = 200 W/K. For multiple parallel envelope paths, sum the individual U_i A_i values. Infiltration may be approximated by an additional conductance if airflow is fixed. Our single UA is a simplified effective coefficient, not a detailed envelope calculation.
+
+R = 1/UA = 0.005 K/W is the thermal resistance. Think of electrical voltage as temperature difference, current as heat flow, resistance as thermal resistance, and capacitance as heat storage. The analogy is why this is called a 1R1C model.
+
+### Derive the temperature response
+
+With constant heating and outdoor temperature, define equilibrium T_eq = T_out + Q_heater/UA and x = T - T_eq. Substitution gives
+
+$\frac{dx}{dt}=-\frac{x}{\tau},\qquad \tau=C/UA.$
+
+Separate variables, integrate from initial state to time t, and exponentiate:
+
+$\ln|x(t)/x(0)|=-t/\tau,\qquad x(t)=x(0)e^{-t/\tau}.$
+
+The equilibrium case x(0)=0 is the constant solution. Units of tau are (J/K)/(W/K) = J/W = seconds. For a 21°C room with 0°C outdoors and no heater, the original model predicts:
+
+| Elapsed time | Room °C | Fraction of initial temperature difference |
+|---|---:|---:|
+| 0 | 21.00 | 100% |
+| 1 tau (83.3 min) | 7.73 | 36.8% |
+| 2 tau | 2.84 | 13.5% |
+| 3 tau | 1.05 | 5.0% |
+
+These are analytical examples, not EnergyPlus results. Doubling C doubles tau without changing equilibrium; doubling UA halves tau and halves the heater-induced equilibrium temperature rise. To hold 70°F (21.11°C) at 0°C outdoors requires approximately 4.22 kW in this model.
+
+### How Modelica and Python differ
+
+Modelica declares equations and lets the compiler arrange the unknowns and integrate the state. Python validation evaluates the closed-form expression at each CSV timestamp. The two independent approaches should agree within the numerical tolerance. EnergyPlus is a third, more detailed physical model, not another implementation of the same three equations.
+
+### Worked weather interpolation
+
+If outdoor temperature is -10°C at hour zero and -6°C at hour one, the model uses -8°C at 30 minutes. The interpolation fraction is 0.5. This makes the forcing continuous between hourly values. It does not reconstruct actual subhourly weather from hourly averages.
 
 ## Next lesson
 
