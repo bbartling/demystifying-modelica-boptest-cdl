@@ -1,423 +1,394 @@
-# Lesson 02 — EnergyPlus, Modelica and SciPy thermal calibration
+# Lesson 02 — Modelica and building physics
 
-[Course home](../../README.md) | [Previous: Lesson 01](../tutorial01/README.md)
+[Course home](../../README.md) | [Previous: Lesson 01](../tutorial01/README.md) | [Next: Lesson 03](../tutorial03/README.md)
 
 ## Learning objectives
 
-In Lesson 1 we chose thermal parameters by hand and compared a simple room against EnergyPlus. Now we estimate the identifiable thermal time constant from a simulated reference dataset, evaluate performance on a separate week, and independently verify the calibrated model in OpenModelica.
-
-This is a self-contained native Modelica physics lab, not ASHRAE CDL. The Buildings Library is not required.
+Build a single-zone thermal model from the first law of thermodynamics, compile it with OpenModelica, independently validate its numerical solution, and compare it against a detailed EnergyPlus building simulation. This lesson is native Modelica, not ASHRAE CDL. We will introduce standardized control blocks later.
 
 ## Directory checklist — before and after running
-
-Immediately after cloning:
 
 ~~~text
 tutorial02/
   README.md
+  RoomCooling.mo
+  RoomHeating.mo
+  RoomWeather.mo
+  WeatherData.mo                 # tracked generated snapshot
+  simulate.mos
+  simulate_heating.mos
+  simulate_weather.mos
   run_all.py
-  models/
-    RoomWeather.mo
-  scripts/
-    generate_energyplus.py
-    calibrate.py
-    run_modelica.py
-    compare_models.py
+  validate.py
+  validate_energyplus.py
+  energyplus_paths.py
+  generate_energyplus.py
+  compare_models.py
+  energyplus/
+    RoomCooling.idf              # tracked generated snapshot
 ~~~
 
-After a successful full run, the following key generated files should also exist:
+After the full run, expect the following additional key outputs (not an exhaustive compiler inventory):
 
 ~~~text
 tutorial02/
+  RoomCooling_res.csv
+  RoomHeating_res.csv
+  RoomWeather_res.csv
+  comparison.csv
+  temperature_comparison.png
+  model_error.png
   energyplus/
-    RoomCalibration.idf
+    weather.csv
     output/
       eplusout.csv
       eplusout.err
-  data/
-    weather.csv
-    WeatherData.mo
-    calibration.json
-    python_predictions.csv
-  build/
-    baseline/
-      simulate.mos
-      compiler.log
-      RoomWeather_res.csv
-    calibrated/
-      simulate.mos
-      compiler.log
-      RoomWeather_res.csv
-  results/
-    metrics.csv
-    comparison.csv
-    optimization_history.csv
-    calibration_objective.png
-    temperature_comparison.png
-    model_error.png
 ~~~
 
-Additional compiler artifacts are normal inside build/. All four generated directories are ignored. The source model and scripts remain tracked.
+OMC also generates C, headers, executables and initialization files alongside the source in this lesson. Weather-related outputs are only expected if the EnergyPlus stage runs. The two tracked snapshots may be regenerated; do not confuse them with ignored outputs.
 
-## 1. Architecture
+## 1. Set up the Windows engineering workstation
 
-~~~mermaid
-flowchart TD
-    A["EnergyPlus example IDF + Chicago EPW"] --> B["generate_energyplus.py"]
-    B --> C["336 hourly samples"]
-    B --> D["WeatherData.mo"]
-    C --> E["calibrate.py: exact RC solver + SciPy"]
-    E --> F["calibration.json + Python predictions"]
-    F --> G["run_modelica.py"]
-    D --> G
-    G --> H["build/baseline"]
-    G --> I["build/calibrated"]
-    H --> J["compare_models.py"]
-    I --> J
-    F --> J
-    J --> K["Parity checks, metrics and plots"]
-~~~
+Install Git, Python 3.10 or newer, [OpenModelica](https://openmodelica.org/download/), and optionally [EnergyPlus](https://energyplus.net/) 26.1 for the weather comparison. The original Windows experiments used OpenModelica 1.26.3, EnergyPlus 26.1.0 and Python 3.14. VS Code is optional; no OMEdit GUI or Buildings Library is required.
 
-EnergyPlus supplies the reference. Python fits a reduced-order model. OpenModelica independently integrates that same reduced-order model. Do not confuse agreement between Python and Modelica with agreement against EnergyPlus.
-
-## 2. Windows setup and quick start
-
-The repository documents successful end-to-end Windows testing using OpenModelica 1.26.3, EnergyPlus 26.1.0, Python 3.14 and pandas 3.1.2. Python 3.10+ is the intended minimum. Install the tools as described in Lesson 1.
-
-From your chosen workspace:
+In PowerShell:
 
 ~~~powershell
+winget install --id OpenModelica.OpenModelica.Official --exact --source winget
+~~~
+
+If omc is not found after installation, adjust the following paths to your installed version:
+
+~~~powershell
+$env:OPENMODELICAHOME = "C:\Program Files\OpenModelica1.26.3-64bit"
+$env:Path = "$env:OPENMODELICAHOME\bin;$env:Path"
+omc --version
+python --version
+git --version
+~~~
+
+These environment settings apply to the current PowerShell session. Open a new terminal or repeat them as needed.
+
+From your chosen workspace (for example Desktop):
+
+~~~powershell
+cd $HOME\Desktop
 git clone https://github.com/bbartling/demystifying-modelica-boptest-cdl.git
 cd demystifying-modelica-boptest-cdl
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+$py = (Resolve-Path .\.venv\Scripts\python.exe).Path
+cd labs\tutorial02
 ~~~
 
-Already cloned? Run git pull from the repository root and install requirements into your existing environment. All commands below run from the repository root.
+If already cloned, enter the repository root and use git pull instead of cloning. All remaining commands in this lesson run from labs/tutorial02. Using the explicit virtual environment interpreter avoids activation-policy problems.
+
+To run the whole lesson in one command (about 17 seconds on the reference machine), use the runner from the repository root. It simulates cooling and heating, runs the analytical check and, if EnergyPlus is installed, does the weather comparison. The step-by-step sections below explain each stage.
+
+~~~powershell
+cd ..\..
+& $py labs\tutorial02\run_all.py
+~~~
+
+Expected final line begins with `PASS: Lesson 2 complete`. Run `git status --short` afterwards; it should print nothing.
+
+Return to the lesson directory before following the manual commands below:
+
+~~~powershell
+cd labs\tutorial02
+~~~
+
+## 2. Engineering fundamentals: the 1R1C model
+
+~~~mermaid
+flowchart LR
+    O["Outdoor temperature"] --- R["Thermal resistance R = 1/UA"]
+    R --- Z["Room temperature"]
+    H["Heater input Q"] --> Z
+    Z --- C["Effective thermal capacitance C"]
+~~~
+
+The room is represented by one thermal state. Its effective capacitance lumps together heat storage; it is not necessarily the capacitance of the air alone. Heat transfer through the envelope is represented by a single conductance.
+
+| Symbol | Meaning | Value |
+|---|---|---|
+| C | Effective thermal capacitance | 1,000,000 J/K |
+| UA | Envelope conductance | 200 W/K |
+| R | Thermal resistance, 1/UA | 0.005 K/W |
+| TOut | Fixed outdoor temperature | 273.15 K (32°F) |
+| TRoom(0) | Initial room temperature | 294.15 K (69.8°F) |
+| QHeater | Constant heat input | 0 or 6,000 W |
+
+First law: rate of energy storage equals heat entering minus heat leaving.
+
+$$C\frac{dT}{dt}=Q_{heater}-UA(T-T_{out})$$
+
+The left side has units J/K × K/s = W, matching both heat flow terms. Positive QLoss means heat leaves the room; negative QLoss means heat enters from outdoors.
+
+At the start, heat loss is 200 × 21 = 4,200 W. Without heating, the initial cooling rate is -0.0042 K/s, or -15.12 K/h. This is the initial slope, not a constant cooling rate: as the room approaches outdoor temperature, heat loss falls.
+
+The thermal time constant is
+
+$$\tau=\frac{C}{UA}=5000\ \mathrm{s}=83.33\ \mathrm{min}.$$
+
+After one time constant, 36.8% of the original difference from equilibrium remains. A larger capacitance slows the response; larger conductance speeds it up.
+
+## 3. Read your first Modelica model
+
+Open [RoomCooling.mo](RoomCooling.mo):
+
+~~~modelica
+model RoomCooling
+  parameter Real C = 1000000 "Thermal capacitance J/K";
+  parameter Real UA = 200 "Envelope conductance W/K";
+  parameter Real TOut = 273.15 "Outdoor temperature K";
+  Real TRoom(start=294.15, fixed=true);
+  Real TRoomF;
+  Real QLoss;
+equation
+  QLoss = UA * (TRoom - TOut);
+  C * der(TRoom) = -QLoss;
+  TRoomF = (TRoom - 273.15) * 1.8 + 32;
+end RoomCooling;
+~~~
+
+Unlike an imperative Python assignment, a Modelica equation describes a mathematical relationship. The compiler determines how to solve the system. Parameters are fixed for a run. The start and fixed attributes establish the initial state. The der operator represents a time derivative.
+
+| Unknown | Governing equation |
+|---|---|
+| QLoss | Envelope heat transfer |
+| TRoom | Differential energy balance |
+| TRoomF | Fahrenheit conversion |
+
+There are three scalar equations and three scalar unknowns, with one dynamic state. Equal counts are necessary but not sufficient for solvability; the equations must also be structurally consistent.
+
+## 4. Compile and simulate
+
+~~~powershell
+omc simulate.mos
+Get-Item .\RoomCooling_res.csv
+Import-Csv .\RoomCooling_res.csv | Select-Object -First 5
+~~~
+
+[simulate.mos](simulate.mos) loads the model, calls checkModel, and simulates from 0 to 14,400 seconds using DASSL, tolerance 1e-6, 240 output intervals and CSV output.
+
+~~~mermaid
+flowchart LR
+    A["Modelica .mo"] --> B["OMC parsing and flattening"]
+    B --> C["Symbolic equation processing"]
+    C --> D["Generated C and native executable"]
+    D --> E["DASSL numerical integration"]
+    E --> F["CSV results"]
+~~~
+
+The requested output spacing is 60 seconds. DASSL uses adaptive internal integration steps; output spacing is not the integration step size. Event or initialization records may add rows.
+
+Look for successful initialization and simulation, a resultFile path, and timing fields such as timeCompile and timeSimulation. On the original run, compilation took roughly 9.3 seconds and simulation 0.6 seconds; timings vary.
+
+## 5. Solve the same problem by hand
+
+For constant outdoor temperature and heater power, equilibrium occurs when the derivative is zero:
+
+$$T_{eq}=T_{out}+\frac{Q_{heater}}{UA}$$
+
+Separating the first-order differential equation gives
+
+$$T(t)=T_{eq}+(T(0)-T_{eq})e^{-t/\tau}.$$
+
+For cooling, equilibrium is 32°F. The expected room temperature after four hours is approximately 34.12°F. This provides an independent analytical reference, rather than merely trusting the compiler.
+
+## 6. Add a 6 kW heater
+
+[RoomHeating.mo](RoomHeating.mo) adds QHeater = 6000 and changes the balance:
+
+~~~modelica
+C * der(TRoom) = QHeater - QLoss;
+~~~
+
+Initial net heat input is 6,000 - 4,200 = 1,800 W. The room initially warms at 0.0018 K/s. Equilibrium is 30°C (86°F), and the four-hour temperature is about 85.09°F. This is constant open-loop heating, not thermostat control.
+
+~~~powershell
+omc simulate_heating.mos
+Get-Item .\RoomHeating_res.csv
+& $py validate.py
+~~~
+
+[validate.py](validate.py) evaluates the analytical solution at every recorded time, compares it to TRoomF, and checks that the last time is 14,400 s and the maximum absolute error is less than 0.01°F. Expect PASS for both models. The original cooling run reported maximum error approximately 0.00123°F.
+
+The heating check is conditional on its CSV existing, so verify both PASS messages rather than assuming a single PASS covers both. The script assumes the original parameters; if you change them for an exercise, update its analytical reference as well.
+
+## 7. Introduce EnergyPlus and Chicago weather
+
+EnergyPlus resolves much more detailed building physics than our single-state model. We will use its shipped example as a simulated reference, not as measured building truth.
 
 ~~~powershell
 $env:ENERGYPLUS_DIR = "C:\EnergyPlusV26-1-0"
-$env:OPENMODELICAHOME = "C:\Program Files\OpenModelica1.26.3-64bit"
-$env:Path = "$env:OPENMODELICAHOME\bin;$env:Path"
-$env:OMC_EXE = "$env:OPENMODELICAHOME\bin\omc.exe"
-omc --version
-& "$env:ENERGYPLUS_DIR\energyplus.exe" --version
-.\.venv\Scripts\python.exe -m pip show scipy pandas
+& $py validate_energyplus.py
+& $py generate_energyplus.py
 ~~~
 
-Adjust paths for your installation. The runner searches PATH for omc before using OMC_EXE. Environment variables apply to the current shell.
+The first script checks the executable and Python API, including creation and deletion of a simulation state. The second locates the installation, reads ExampleFiles/1ZoneUncontrolled.idf and WeatherData/USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw, and creates a modified copy at energyplus/RoomCooling.idf. The original installed IDF is not modified.
 
-Run the whole lab:
+The generated IDF runs January 1–7, six zone timesteps per hour, and requests hourly outdoor dry-bulb and zone mean air temperatures. EnergyPlus warmup establishes its initial thermal conditions. TMY weather represents a typical meteorological year, not necessarily actual weather from the year printed in the simulation log.
 
-~~~powershell
-.\.venv\Scripts\python.exe labs\tutorial02\run_all.py
-~~~
+Expected outputs:
 
-Or work through each step below. The one-command runner executes those same four scripts sequentially and stops on failure.
+- energyplus/output/eplusout.csv: raw EnergyPlus output
+- energyplus/output/eplusout.err: diagnostic log
+- energyplus/weather.csv: cleaned 168 hourly records
+- WeatherData.mo: generated Modelica package with outdoor values and initial room temperature
 
-## 3. Generate a 14-day reference dataset
+The script requires exactly 168 hourly records. The original run reported outdoor temperatures from -22.55 to 1.99°C and zone temperatures from -10.90 to -0.96°C.
 
-~~~powershell
-.\.venv\Scripts\python.exe labs\tutorial02\scripts\generate_energyplus.py
-Import-Csv .\labs\tutorial02\data\weather.csv | Select-Object -First 5
-~~~
-
-The script copies the installed ExampleFiles/1ZoneUncontrolled.idf, modifies the run period to January 1–14, uses Chicago O'Hare TMY3 weather, and requests hourly zone and outdoor temperatures. It runs six zone timesteps per hour. The original IDF is untouched.
-
-Expect PASS: Generated 336 hourly records. The generated files include energyplus/RoomCalibration.idf, energyplus/output/eplusout.csv, data/weather.csv and data/WeatherData.mo.
-
-| CSV field | Meaning |
-|---|---|
-| time | Seconds from first hourly record |
-| datetime | Original EnergyPlus report label |
-| outdoor_C | Hourly outdoor dry-bulb average |
-| zone_C | Hourly zone mean air temperature average |
-| dataset | calibration or validation |
-
-| Period | Record indices (zero-based) | Samples used for scoring |
-|---|---|---:|
-| Calibration | 0–167 | 167 |
-| Validation | 168–335 | 168 |
-
-Record zero initializes the model and is excluded from calibration error. Validation begins at hour 168. The model propagates continuously across the split without resetting to the observed validation temperature.
-
-## 4. Why fit a time constant rather than C and UA?
-
-Recall the energy balance:
-
-$$C\frac{dT}{dt}=Q_{heater}-UA(T-T_{out}).$$
-
-Our reduced-order model assumes no explicit heating input. Dividing by C gives
-
-$$\frac{dT}{dt}=\frac{T_{out}-T}{\tau},\qquad \tau=\frac{C}{UA}.$$
-
-The baseline is 5,000 seconds (1.389 hours). With only this equation and indoor/outdoor temperature observations, C and UA cannot be separately identified. For example, C = 1,000,000 J/K and UA = 200 W/K give the same response as C = 2,000,000 J/K and UA = 400 W/K. Both have tau = 5,000 s.
-
-This is structural non-identifiability. More samples alone cannot fix it. A known, sufficiently informative heat input and an adequate physical model can help identify the separate coefficients. This motivates future simulated functional testing.
-
-A fitted tau is an effective parameter for this model and dataset, not a direct measurement of envelope conductance or building thermal mass.
-
-## 5. Derive the Python solver
-
-With hourly outdoor temperature linearly interpolated, define u0 and u1 as consecutive outdoor values and h as the time interval:
-
-$$m=\frac{u_1-u_0}{h},\qquad u(t)=u_0+mt.$$
-
-Solve the linear differential equation over one interval using an integrating factor. The exact interval solution is
-
-$$T_{k+1}=u_1-m\tau+(T_k-u_0+m\tau)e^{-h/\tau}.$$
-
-When the outdoor temperature is constant, m = 0 and this reduces to the exponential solution from Lesson 1.
-
-The implementation in [calibrate.py](scripts/calibrate.py) is:
-
-~~~python
-u0, u1 = outdoor[i:i+2]
-slope = (u1-u0)/dt
-result[i+1] = u1-slope*tau+(result[i]-u0+slope*tau)*np.exp(-dt/tau)
-~~~
-
-This is exact for the assumed piecewise-linear forcing, not for arbitrary real weather or the EnergyPlus building itself. It avoids recompiling Modelica for every candidate parameter.
-
-## 6. SciPy optimization
-
-~~~powershell
-.\.venv\Scripts\python.exe labs\tutorial02\scripts\calibrate.py
-Get-Content .\labs\tutorial02\data\calibration.json
-~~~
-
-For each candidate tau, Python predicts the full temperature trajectory and calculates calibration RMSE:
-
-$$J(\tau)=\sqrt{\frac{1}{167}\sum_{i=1}^{167}(T_{model,i}-T_{reference,i})^2}.$$
-
-SciPy minimizes this objective using bounded scalar minimization in log space:
-
-~~~python
-optimum = minimize_scalar(
-    objective, method="bounded",
-    bounds=(np.log(600), np.log(30*86400)),
-    options={"xatol": 1e-8, "maxiter": 500},
-)
-~~~
-
-The objective converts log_tau back using exp(log_tau). This keeps tau positive and allows exploration across orders of magnitude. Bounds are 600 seconds (10 minutes) to 30 days. The xatol setting is in log-parameter space, not degrees Celsius. Optimizer success means numerical convergence, not proof of a globally optimal or physically correct model.
-
-The pandas compatibility fix uses to_numpy(copy=True) for the mutable calibration mask before setting cal[0] = False. This preserves the tested pandas 3 behavior.
-
-Read calibration.json for baseline and optimal tau, calibration/validation RMSE in Celsius, and optimizer evaluation count. The fitted value is computed from your run, not hard-coded in this tutorial.
-
-Open the objective plot:
-
-~~~powershell
-Invoke-Item .\labs\tutorial02\results\calibration_objective.png
-~~~
-
-The plot sweeps 100 logarithmically spaced candidate values. Look for the minimum and compare the baseline and fitted markers. A broad minimum indicates weak practical identification; a solution near a bound warrants investigation. Compare the training objective against the baseline before drawing conclusions.
-
-## 7. Independently simulate in OpenModelica
-
-The handwritten [RoomWeather.mo](models/RoomWeather.mo) implements the same ODE:
-
-~~~modelica
-der(TRoomC) = (TOutC-TRoomC)/tau;
-TRoomF = 1.8*TRoomC+32;
-~~~
-
-It reads the generated weather package, interpolates outdoor temperatures, and initializes the room from the first hourly zone value. Python uses an exact interval recurrence; Modelica uses DASSL numerical integration.
-
-~~~powershell
-.\.venv\Scripts\python.exe labs\tutorial02\scripts\run_modelica.py
-Get-ChildItem .\labs\tutorial02\build
-~~~
-
-The runner generates separate simulate.mos scripts and launches OMC with each build directory as its working directory. Both runs use the same source model and different runtime parameter overrides:
-
-~~~modelica
-simflags="-override=tau=5000"
-~~~
-
-The calibrated run substitutes the fitted tau. Stop time is 1,206,000 seconds (335 hours), with 20,100 requested one-minute output intervals and tolerance 1e-8. The solver may use different internal steps or output event records.
-
-Each run removes its previous result CSV, captures compiler output, checks LOG_SUCCESS and verifies the final timestamp. Expect PASS messages for baseline and calibrated variants.
-
-Inspect the generated scripts and compiler logs:
-
-~~~powershell
-Get-Content .\labs\tutorial02\build\baseline\simulate.mos
-Get-Content .\labs\tutorial02\build\calibrated\simulate.mos
-Get-Content .\labs\tutorial02\build\calibrated\compiler.log -Tail 30
-~~~
-
-This is how we keep generated C code, executables, XML, logs and CSV files out of the handwritten models directory.
-
-## 8. Numerical parity and engineering performance
-
-~~~powershell
-.\.venv\Scripts\python.exe labs\tutorial02\scripts\compare_models.py
-Import-Csv .\labs\tutorial02\results\metrics.csv | Format-Table
-~~~
-
-First, the script sorts and deduplicates OMC output, checks time coverage, interpolates to hourly timestamps, and compares Python and Modelica predictions. For both variants, maximum absolute difference must be at most 0.01°C. Expect PASS: Python and Modelica numerical parity.
-
-This is a software/numerical acceptance criterion. It does not require agreement with EnergyPlus within 0.01°C.
-
-Next, the script computes four sets of physical approximation metrics:
-
-| Dataset | Model |
-|---|---|
-| Calibration | Baseline |
-| Calibration | Calibrated |
-| Validation | Baseline |
-| Validation | Calibrated |
-
-Error is Modelica minus EnergyPlus. MAE measures typical absolute error, RMSE emphasizes larger deviations, bias measures signed systematic error, and MaxError is the largest absolute error. The metrics CSV reports Fahrenheit differences; calibration.json reports RMSE in Celsius.
-
-Reference results from the Windows test run (OpenModelica 1.26.3, EnergyPlus 26.1.0, Python 3.14, pandas 3.1.2; the whole run_all.py takes about 17 seconds). Your numbers should be very close:
-
-| Quantity | Baseline (tau = 5,000 s) | Calibrated |
-|---|---:|---:|
-| tau | 5,000 s (1.39 h) | 241,265 s (67.0 h) |
-| Calibration-week RMSE | 5.39°C | 0.99°C |
-| Held-out validation RMSE | 4.57°C | 2.40°C |
-| Validation bias | -0.02°F | -3.77°F |
-| Python vs Modelica maximum difference | 7.4e-7°C | 1.15e-6°C |
-
-The optimizer used 14 objective evaluations. Notice that calibration lowers the validation RMSE but makes the validation bias worse, which is exactly why the lesson asks you to compare more than one metric.
-
-A lower calibration RMSE is desirable but not enough. Compare the held-out validation RMSE, bias and maximum error. The calibrated model is not guaranteed to improve every metric or the validation week. Do not tune against the holdout repeatedly and then call it independent validation.
-
-The original Lesson 1 RMSE of roughly 9.66°F is historical context; the periods and initial-record scoring differ. Compare baseline and calibrated results within this run for a fair assessment.
-
-## 9. Interpret the plots
-
-~~~powershell
-Invoke-Item .\labs\tutorial02\results\temperature_comparison.png
-Invoke-Item .\labs\tutorial02\results\model_error.png
-~~~
-
-The temperature plot shows Chicago weather, EnergyPlus reference, baseline and calibrated Modelica trajectories. A vertical marker indicates the start of validation. The error plot shows the signed residuals for both variants.
-
-Ask: Does the fitted model respond too quickly or too slowly? Does the residual correlate with weather? Does calibration reduce bias, or simply smooth the temperature response? Are errors larger during the second week?
-
-## 10. Repository layout and generated outputs
-
-~~~
-labs/tutorial02/
-  README.md
-  models/RoomWeather.mo
-  scripts/generate_energyplus.py
-  scripts/calibrate.py
-  scripts/run_modelica.py
-  scripts/compare_models.py
-  run_all.py
-  energyplus/                 # generated
-  data/                       # generated
-    weather.csv
-    WeatherData.mo
-    calibration.json
-    python_predictions.csv
-  build/                      # generated
-    baseline/
-    calibrated/
-  results/                    # generated
-    metrics.csv
-    comparison.csv
-    optimization_history.csv
-    calibration_objective.png
-    temperature_comparison.png
-    model_error.png
-~~~
-
-All four generated directories are gitignored. Run git status --short after the lab to verify no generated artifacts are staged. The runner is independent of the current working directory; the PowerShell examples assume the repository root.
-
-## 11. Troubleshooting
-
-| Symptom | Action |
-|---|---|
-| Cannot find EnergyPlus | Set ENERGYPLUS_DIR; check example IDF and Chicago EPW |
-| EnergyPlus fails | Read labs/tutorial02/energyplus/output/eplusout.err |
-| Expected 336 hourly records | Check run period, report frequency and simulation diagnostics |
-| Read-only NumPy array | Pull the tested pandas 3 fix on main |
-| Cannot find omc | Check PATH and OMC_EXE |
-| OMC baseline/calibrated failed | Inspect corresponding build directory compiler.log |
-| Numerical parity failed | Inspect runtime tau override, time alignment, weather package and solver results |
-| Poor validation RMSE | Investigate model structure and data; this is not necessarily a software failure |
-
-## 12. Limitations and engineering exercises
-
-EnergyPlus reports hourly averages, which this introductory lab treats as instantaneous boundary samples. The first hourly zone average is not the true initial state. The 1R1C model omits solar input, detailed wall heat storage, surface radiation and other effects. A one-week holdout within the same TMY file does not establish real-building generalization.
-
-- [ ] Run all four stages and verify numerical parity.
-- [ ] Compare baseline and fitted tau in hours and explain the physical effect.
-- [ ] Explain why scaling C and UA by the same factor leaves the free-floating model unchanged.
-- [ ] Examine the objective curve and discuss parameter uncertainty.
-- [ ] Compare the two validation RMSE values without assuming improvement.
-- [ ] Explain how known heating excitation could help identify C and UA separately.
-- [ ] Propose an improved experiment using instantaneous aligned outputs, solar input, distinct weather periods and a 2R2C model.
-
-## Engineering deep dive — from heat transfer to system identification
-
-### Refresh: what are C and UA?
-
-C is thermal capacitance (J/K), the effective ability of the building to store heat. UA is thermal conductance (W/K), the rate of heat transfer per degree of indoor/outdoor difference. U is heat-transfer coefficient (W/m² K), A is area (m²), and R = 1/UA is thermal resistance (K/W).
-
-With C = 1 MJ/K, UA = 200 W/K and indoor/outdoor temperatures 21°C and 0°C, the initial heat loss is 4.2 kW. The initial cooling slope is -4200/1000000 = -0.0042 K/s. This slope decreases in magnitude as the room cools.
-
-Without known heat input, dividing the energy balance by C leaves only UA/C. Scaling both parameters by the same factor leaves the entire trajectory unchanged. This is structural non-identifiability, not a limitation of SciPy. A fitted tau of 67 hours could correspond to many C and UA combinations; it cannot tell us either separately.
-
-### Derive the exact Python interval solver, step by step
-
-Let local time s start at zero for each hourly interval. Let u(s)=u0+ms, with m=(u1-u0)/h. The differential equation becomes
-
-$T'(s)+T(s)/\tau=(u_0+ms)/\tau.$
-
-A particular solution is T_p(s)=u0+ms-m tau: differentiating gives m, which equals (u-T_p)/tau. The homogeneous solution is K exp(-s/tau). Add them and impose T(0)=T_k:
-
-$T(s)=u_0+ms-m\tau+(T_k-u_0+m\tau)e^{-s/\tau}.$
-
-At s=h, u0+mh=u1, yielding the exact recurrence used in calibrate.py:
-
-$T_{k+1}=u_1-m\tau+(T_k-u_0+m\tau)e^{-h/\tau}.$
-
-Every term is a temperature: m has units K/s, m tau has units K, and h/tau is dimensionless. For constant outdoor temperature m=0, the equation reduces to Lesson 1's exponential decay.
-
-Worked example (illustrative, not Chicago data): T_k=21°C, u0=0°C, u1=4°C, h=3600 s, tau=5000 s. The slope is 4/3600 K/s and m tau=5.556 K. Substitution gives approximately 11.37°C at the next hour. Python repeats this calculation 335 times, carrying each predicted temperature into the next interval. It does not reset the state to the EnergyPlus measurement at every hour.
-
-### What SciPy actually does
+## 8. Drive Modelica with the same weather
 
 ~~~mermaid
 flowchart TD
-    A["Choose trial log(tau)"] --> B["exp converts to positive tau"]
-    B --> C["rc_solution predicts 336 temperatures"]
-    C --> D["Compare 167 calibration records"]
-    D --> E["Return RMSE to SciPy"]
-    E --> F{"Converged?"}
-    F -->|No| A
-    F -->|Yes| G["Save fitted tau and score holdout"]
+    A["EnergyPlus example IDF + Chicago EPW"] --> B["generate_energyplus.py"]
+    B --> C["EnergyPlus hourly reference CSV"]
+    B --> D["WeatherData.mo"]
+    D --> E["RoomWeather.mo + OMC"]
+    E --> F["RoomWeather_res.csv"]
+    C --> G["compare_models.py"]
+    F --> G
+    G --> H["Metrics and plots"]
 ~~~
 
-SciPy is the optimizer, not the building simulator. The Python function rc_solution is the simulator. The objective function converts log_tau to tau, calls rc_solution, computes calibration RMSE, records the trial in optimization_history.csv, and returns a single number. The bounded scalar optimizer chooses its next trial based on objective evaluations. It does not need a gradient or recompile OpenModelica.
+[RoomWeather.mo](RoomWeather.mo) uses the generated package and interpolates the outdoor temperature between consecutive hourly values:
 
-Why log space? The search spans 600 to 2,592,000 seconds, a factor of 4320. Equal changes in log(tau) represent equal multiplicative changes in tau. The 100-point plot sweep is separate from the optimizer's 14 evaluations in the reference run.
+~~~modelica
+idx = min(N - 1, max(1, integer(floor(time / dt)) + 1));
+fraction = time / dt - (idx - 1);
+TOutC = WeatherData.TOutdoorC[idx]
+  + fraction * (WeatherData.TOutdoorC[idx + 1] - WeatherData.TOutdoorC[idx]);
+~~~
 
-For a tiny illustrative residual vector [1,-2,2]°C, RMSE = sqrt((1+4+4)/3) = 1.732°C, while mean bias = 0.333°C. RMSE cannot cancel positive and negative errors; bias can. This explains why both metrics matter.
+Modelica arrays are one-based. The index is bounded so the final sample can be interpolated without accessing an element outside the array. The remaining equations implement the same heat balance as the cooling model.
 
-### Interpret the actual calibration
+~~~powershell
+omc simulate_weather.mos
+Get-Item .\RoomWeather_res.csv
+& $py compare_models.py
+~~~
 
-The documented Windows run changed tau from 1.39 h to 67.0 h, reducing calibration RMSE from 5.39°C to 0.99°C and holdout RMSE from 4.57°C to 2.40°C. The fitted model responds much more slowly. However, validation bias worsened from -0.02°F to -3.77°F. A single effective time constant is compensating for omitted physics; it is not a measured material property.
+The weather simulation spans 601,200 s (167 hours between 168 hourly records) with 10,020 requested one-minute output intervals. The first hourly zone value initializes the Modelica state.
 
-EnergyPlus supplies simulated reference data, Python supplies a fast exact interval solver, SciPy selects a parameter, and OpenModelica independently integrates the same reduced equation. Numerical parity tests implementation; reference error tests model adequacy.
+You can run the weather Modelica simulation without EnergyPlus using the committed WeatherData.mo, but the comparison script also needs energyplus/weather.csv, which must be generated locally.
 
-### Why functional testing is the next engineering opportunity
+## 9. Interpret the comparison
 
-With known heating Q, the equation contains two coefficients:
+The Python script sorts timestamps, removes duplicate Modelica event records, and interpolates the Modelica temperature to the EnergyPlus hourly times. Error is defined as Modelica minus EnergyPlus.
 
-$T'=aQ+b(T_{out}-T),\qquad a=1/C,\quad b=UA/C.$
+$$MAE=\frac{1}{n}\sum|e_i|,\qquad RMSE=\sqrt{\frac{1}{n}\sum e_i^2}$$
 
-If a sufficiently informative heating experiment and adequate measurements allow a and b to be identified, then C=1/a and UA=b/a. In real buildings, commanded heater percentage is not necessarily delivered thermal power. Measurement uncertainty, solar gains, airflow, safety constraints and model structure must be addressed. This is a motivation for controlled functional testing, not authorization to override live equipment.
+Mean bias is the signed mean error; maximum error is the largest absolute error. Convert temperature differences from Celsius to Fahrenheit by multiplying by 1.8, without adding 32.
+
+Historical results from the original Windows experiment:
+
+| Metric | Value |
+|---|---:|
+| EnergyPlus hourly samples | 168 |
+| MAE | 4.242°C (7.635°F) |
+| RMSE | 5.369°C (9.663°F) |
+| Maximum absolute error | 11.728°C |
+| Mean bias | -3.140°C |
+
+These are reference observations, not hard-coded pass criteria. The negative bias means the simplified model was colder on average. EnergyPlus includes surface heat storage, radiation, solar effects and other physics missing from our model. Hourly averages are also treated as instantaneous boundary values in this introductory comparison, which is an approximation.
+
+The analytical validation tests the numerical implementation. The EnergyPlus comparison tests the adequacy of the physical approximation. These are two different questions.
+
+Open the generated plots:
+
+~~~powershell
+Invoke-Item .\temperature_comparison.png
+Invoke-Item .\model_error.png
+~~~
+
+The comparison script may open plot windows; close them to return to PowerShell. comparison.csv contains the aligned engineering data.
+
+## 10. Source and output inventory
+
+| File | Purpose |
+|---|---|
+| RoomCooling.mo / RoomHeating.mo | Fixed-weather physics |
+| RoomWeather.mo / WeatherData.mo | Weather-driven physics and input package |
+| simulate.mos / simulate_heating.mos / simulate_weather.mos | OMC scripts |
+| validate.py | Independent analytical check |
+| energyplus_paths.py / validate_energyplus.py | Installation discovery and verification |
+| generate_energyplus.py | IDF generation, EnergyPlus execution and data export |
+| compare_models.py | Alignment, metrics and plots |
+
+Lesson 2 writes OMC artifacts alongside source; most generated files are gitignored. WeatherData.mo and energyplus/RoomCooling.idf are intentionally tracked example snapshots and may change if regenerated using different inputs. Windows LF output handling reduces spurious Git diffs. Lesson 3 introduces fully isolated generated directories.
+
+~~~powershell
+git status --short
+~~~
+
+Do not commit generated compiler artifacts.
+
+## 11. Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| omc not recognized | Verify installation path and PATH in section 1 |
+| Model file cannot load | Run from labs/tutorial02 |
+| Missing numpy/pandas/matplotlib | Install requirements with the same interpreter used to run scripts |
+| EnergyPlus executable or EPW missing | Check ENERGYPLUS_DIR and installed example/weather files |
+| EnergyPlus simulation fails | Read energyplus/output/eplusout.err |
+| Missing comparison CSV | Run generate_energyplus.py and simulate_weather.mos first |
+| Analytical check fails | Confirm original parameters and rerun the corresponding simulation |
+| Plot window blocks terminal | Close it or set $env:MPLBACKEND = "Agg" before running compare_models.py |
+
+## 12. Engineering exercises and completion checklist
+
+- [ ] Predict the effect of doubling C before running the model.
+- [ ] Predict the effect of doubling UA on time constant and heating equilibrium.
+- [ ] Calculate heater power required to maintain 70°F at 0°C outdoors.
+- [ ] Run cooling and heating and verify both analytical PASS messages.
+- [ ] Run the weather comparison and explain the signed bias and RMSE.
+- [ ] Restore original parameters after experiments.
+
+## Engineering deep dive — think like a mechanical engineer
+
+### What C, U, A and R physically represent
+
+C is effective thermal capacitance, in J/K. For a uniform material, C = mass × specific heat. For example, 1000 kg of material with specific heat 1000 J/(kg K) stores 1 MJ per kelvin. Our lumped C is an approximation of participating air, walls, furniture and other mass, not a literal inventory of all materials.
+
+U is overall heat-transfer coefficient in W/(m² K), and A is surface area in m². For example, a 100 m² envelope with U = 2 W/(m² K) has UA = 200 W/K. For multiple parallel envelope paths, sum the individual U_i A_i values. Infiltration may be approximated by an additional conductance if airflow is fixed. Our single UA is a simplified effective coefficient, not a detailed envelope calculation.
+
+R = 1/UA = 0.005 K/W is the thermal resistance. Think of electrical voltage as temperature difference, current as heat flow, resistance as thermal resistance, and capacitance as heat storage. The analogy is why this is called a 1R1C model.
+
+### Derive the temperature response
+
+With constant heating and outdoor temperature, define equilibrium T_eq = T_out + Q_heater/UA and x = T - T_eq. Substitution gives
+
+$\frac{dx}{dt}=-\frac{x}{\tau},\qquad \tau=C/UA.$
+
+Separate variables, integrate from initial state to time t, and exponentiate:
+
+$\ln|x(t)/x(0)|=-t/\tau,\qquad x(t)=x(0)e^{-t/\tau}.$
+
+The equilibrium case x(0)=0 is the constant solution. Units of tau are (J/K)/(W/K) = J/W = seconds. For a 21°C room with 0°C outdoors and no heater, the original model predicts:
+
+| Elapsed time | Room °C | Fraction of initial temperature difference |
+|---|---:|---:|
+| 0 | 21.00 | 100% |
+| 1 tau (83.3 min) | 7.73 | 36.8% |
+| 2 tau | 2.84 | 13.5% |
+| 3 tau | 1.05 | 5.0% |
+
+These are analytical examples, not EnergyPlus results. Doubling C doubles tau without changing equilibrium; doubling UA halves tau and halves the heater-induced equilibrium temperature rise. To hold 70°F (21.11°C) at 0°C outdoors requires approximately 4.22 kW in this model.
+
+### How Modelica and Python differ
+
+Modelica declares equations and lets the compiler arrange the unknowns and integrate the state. Python validation evaluates the closed-form expression at each CSV timestamp. The two independent approaches should agree within the numerical tolerance. EnergyPlus is a third, more detailed physical model, not another implementation of the same three equations.
+
+### Worked weather interpolation
+
+If outdoor temperature is -10°C at hour zero and -6°C at hour one, the model uses -8°C at 30 minutes. The interpolation fraction is 0.5. This makes the forcing continuous between hourly values. It does not reconstruct actual subhourly weather from hourly averages.
 
 ## Next lesson
 
-Lesson 03 will introduce ASHRAE CDL thermostat logic and elementary control blocks. We will first test the controller independently, then connect it to building physics in Lesson 04. The physics model does not need to be CDL compliant; the portable control sequence does.
+[Lesson 03 — EnergyPlus, Modelica and SciPy calibration](../tutorial03/README.md) estimates the effective time constant instead of guessing it, introduces a held-out validation week, and isolates all compiler outputs. Neither lesson is a CDL controller yet.
 
-References: [SciPy minimize_scalar](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.minimize_scalar.html), [OpenModelica user guide](https://openmodelica.org/doc/OpenModelicaUsersGuide/latest/), [EnergyPlus documentation](https://bigladdersoftware.com/epx/docs/).
+References: [Modelica language](https://modelica.org/), [OpenModelica documentation](https://openmodelica.org/doc/OpenModelicaUsersGuide/latest/), [EnergyPlus documentation](https://bigladdersoftware.com/epx/docs/).

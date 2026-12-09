@@ -1,394 +1,245 @@
-# Lesson 01 — Modelica and building physics
+# Lesson 01 — OpenStudio model building on Lesson 00
 
 [Course home](../../README.md) | [Previous: Lesson 00](../tutorial00/README.md) | [Next: Lesson 02](../tutorial02/README.md)
 
 ## Learning objectives
 
-Build a single-zone thermal model from the first law of thermodynamics, compile it with OpenModelica, independently validate its numerical solution, and compare it against a detailed EnergyPlus building simulation. This lesson is native Modelica, not ASHRAE CDL. We will introduce standardized control blocks later.
+Lesson 00 wrote its one-zone box as plain IDF text. In this lesson you build the same box with the [OpenStudio SDK](https://openstudio.net/), check that it gives the same answer, and then make it look a little more like a building: a gable roof over an attic, a window and a door. By the end you should be able to:
+
+- create spaces, surfaces, subsurfaces, constructions, loads, a thermostat and an ideal-loads system with the OpenStudio Python API;
+- translate an OpenStudio model (`.osm`) to an EnergyPlus input file (`.idf`) and run it with the OpenStudio CLI;
+- read monthly meters straight from EnergyPlus's SQLite output;
+- explain why a roof, a window and a door change heating and cooling energy;
+- point an AI agent at the model through the OpenStudio MCP server.
+
+There is no Modelica here either. Lesson 02 starts the Modelica part of the course.
 
 ## Directory checklist — before and after running
 
 ~~~text
 tutorial01/
   README.md
-  RoomCooling.mo
-  RoomHeating.mo
-  RoomWeather.mo
-  WeatherData.mo                 # tracked generated snapshot
-  simulate.mos
-  simulate_heating.mos
-  simulate_weather.mos
+  paths.py          finds the OpenStudio CLI and the Lesson 00 weather file
+  build_model.py    builds the box or the house with the OpenStudio SDK
+  compare.py        reads the results and compares them with Lesson 00
   run_all.py
-  validate.py
-  validate_energyplus.py
-  energyplus_paths.py
-  generate_energyplus.py
-  compare_models.py
-  energyplus/
-    RoomCooling.idf              # tracked generated snapshot
 ~~~
 
-After the full run, expect the following additional key outputs (not an exhaustive compiler inventory):
+After `run_all.py`, these generated files also exist. Git ignores them.
 
 ~~~text
 tutorial01/
-  RoomCooling_res.csv
-  RoomHeating_res.csv
-  RoomWeather_res.csv
-  comparison.csv
-  temperature_comparison.png
-  model_error.png
-  energyplus/
-    weather.csv
-    output/
-      eplusout.csv
-      eplusout.err
+  openstudio/
+    box/box.osm  box.idf  box.osw  run/eplusout.sql ...
+    house/house.osm  house.idf  house.osw  run/eplusout.sql ...
+  results/
+    monthly_comparison.csv
+    monthly_comparison.png
+    summary.csv
 ~~~
 
-OMC also generates C, headers, executables and initialization files alongside the source in this lesson. Weather-related outputs are only expected if the EnergyPlus stage runs. The two tracked snapshots may be regenerated; do not confuse them with ignored outputs.
+Lesson 01 reads `../tutorial00/results/truth_monthly.csv` and `utility_bills.csv`. If you have not run Lesson 00, `run_all.py` runs its `make_bills.py` first.
 
-## 1. Set up the Windows engineering workstation
+## 1. Set up OpenStudio on Windows
 
-Install Git, Python 3.10 or newer, [OpenModelica](https://openmodelica.org/download/), and optionally [EnergyPlus](https://energyplus.net/) 26.1 for the weather comparison. The original Windows experiments used OpenModelica 1.26.3, EnergyPlus 26.1.0 and Python 3.14. VS Code is optional; no OMEdit GUI or Buildings Library is required.
+You need everything from Lesson 00 (Git, Python, EnergyPlus 26.1 for its weather files) plus the OpenStudio SDK. This lesson was run with OpenStudio 3.11.0, which bundles EnergyPlus 25.2.0.
 
-In PowerShell:
+1. Open the [OpenStudio releases page](https://github.com/NatLabRockies/OpenStudio/releases) and download the Windows build of the latest stable release (not an alpha or RC), for example `OpenStudio-3.11.0+241b8abb4d-Windows.exe`.
+2. Run the installer and keep the default folder, `C:\openstudio-3.11.0`. If you cannot run an installer, download the `-Windows.tar.gz` from the same release and extract it into `C:\openstudio-3.11.0` instead.
+3. Check it in PowerShell:
 
 ~~~powershell
-winget install --id OpenModelica.OpenModelica.Official --exact --source winget
+$env:OPENSTUDIO_DIR = "C:\openstudio-3.11.0"
+& "$env:OPENSTUDIO_DIR\bin\openstudio.exe" --version             # 3.11.0+241b8abb4d
+& "$env:OPENSTUDIO_DIR\bin\openstudio.exe" energyplus_version     # 25.2.0+cf7368216c
 ~~~
 
-If omc is not found after installation, adjust the following paths to your installed version:
-
-~~~powershell
-$env:OPENMODELICAHOME = "C:\Program Files\OpenModelica1.26.3-64bit"
-$env:Path = "$env:OPENMODELICAHOME\bin;$env:Path"
-omc --version
-python --version
-git --version
-~~~
-
-These environment settings apply to the current PowerShell session. Open a new terminal or repeat them as needed.
-
-From your chosen workspace (for example Desktop):
-
-~~~powershell
-cd $HOME\Desktop
-git clone https://github.com/bbartling/demystifying-modelica-boptest-cdl.git
-cd demystifying-modelica-boptest-cdl
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-$py = (Resolve-Path .\.venv\Scripts\python.exe).Path
-cd labs\tutorial01
-~~~
-
-If already cloned, enter the repository root and use git pull instead of cloning. All remaining commands in this lesson run from labs/tutorial01. Using the explicit virtual environment interpreter avoids activation-policy problems.
-
-To run the whole lesson in one command (about 17 seconds on the reference machine), use the runner from the repository root. It simulates cooling and heating, runs the analytical check and, if EnergyPlus is installed, does the weather comparison. The step-by-step sections below explain each stage.
-
-~~~powershell
-cd ..\..
-& $py labs\tutorial01\run_all.py
-~~~
-
-Expected final line begins with `PASS: Lesson 1 complete`. Run `git status --short` afterwards; it should print nothing.
-
-Return to the lesson directory before following the manual commands below:
-
-~~~powershell
-cd labs\tutorial01
-~~~
-
-## 2. Engineering fundamentals: the 1R1C model
-
-~~~mermaid
-flowchart LR
-    O["Outdoor temperature"] --- R["Thermal resistance R = 1/UA"]
-    R --- Z["Room temperature"]
-    H["Heater input Q"] --> Z
-    Z --- C["Effective thermal capacitance C"]
-~~~
-
-The room is represented by one thermal state. Its effective capacitance lumps together heat storage; it is not necessarily the capacitance of the air alone. Heat transfer through the envelope is represented by a single conductance.
-
-| Symbol | Meaning | Value |
-|---|---|---|
-| C | Effective thermal capacitance | 1,000,000 J/K |
-| UA | Envelope conductance | 200 W/K |
-| R | Thermal resistance, 1/UA | 0.005 K/W |
-| TOut | Fixed outdoor temperature | 273.15 K (32°F) |
-| TRoom(0) | Initial room temperature | 294.15 K (69.8°F) |
-| QHeater | Constant heat input | 0 or 6,000 W |
-
-First law: rate of energy storage equals heat entering minus heat leaving.
-
-$$C\frac{dT}{dt}=Q_{heater}-UA(T-T_{out})$$
-
-The left side has units J/K × K/s = W, matching both heat flow terms. Positive QLoss means heat leaves the room; negative QLoss means heat enters from outdoors.
-
-At the start, heat loss is 200 × 21 = 4,200 W. Without heating, the initial cooling rate is -0.0042 K/s, or -15.12 K/h. This is the initial slope, not a constant cooling rate: as the room approaches outdoor temperature, heat loss falls.
-
-The thermal time constant is
-
-$$\tau=\frac{C}{UA}=5000\ \mathrm{s}=83.33\ \mathrm{min}.$$
-
-After one time constant, 36.8% of the original difference from equilibrium remains. A larger capacitance slows the response; larger conductance speeds it up.
-
-## 3. Read your first Modelica model
-
-Open [RoomCooling.mo](RoomCooling.mo):
-
-~~~modelica
-model RoomCooling
-  parameter Real C = 1000000 "Thermal capacitance J/K";
-  parameter Real UA = 200 "Envelope conductance W/K";
-  parameter Real TOut = 273.15 "Outdoor temperature K";
-  Real TRoom(start=294.15, fixed=true);
-  Real TRoomF;
-  Real QLoss;
-equation
-  QLoss = UA * (TRoom - TOut);
-  C * der(TRoom) = -QLoss;
-  TRoomF = (TRoom - 273.15) * 1.8 + 32;
-end RoomCooling;
-~~~
-
-Unlike an imperative Python assignment, a Modelica equation describes a mathematical relationship. The compiler determines how to solve the system. Parameters are fixed for a run. The start and fixed attributes establish the initial state. The der operator represents a time derivative.
-
-| Unknown | Governing equation |
-|---|---|
-| QLoss | Envelope heat transfer |
-| TRoom | Differential energy balance |
-| TRoomF | Fahrenheit conversion |
-
-There are three scalar equations and three scalar unknowns, with one dynamic state. Equal counts are necessary but not sufficient for solvability; the equations must also be structurally consistent.
-
-## 4. Compile and simulate
-
-~~~powershell
-omc simulate.mos
-Get-Item .\RoomCooling_res.csv
-Import-Csv .\RoomCooling_res.csv | Select-Object -First 5
-~~~
-
-[simulate.mos](simulate.mos) loads the model, calls checkModel, and simulates from 0 to 14,400 seconds using DASSL, tolerance 1e-6, 240 output intervals and CSV output.
-
-~~~mermaid
-flowchart LR
-    A["Modelica .mo"] --> B["OMC parsing and flattening"]
-    B --> C["Symbolic equation processing"]
-    C --> D["Generated C and native executable"]
-    D --> E["DASSL numerical integration"]
-    E --> F["CSV results"]
-~~~
-
-The requested output spacing is 60 seconds. DASSL uses adaptive internal integration steps; output spacing is not the integration step size. Event or initialization records may add rows.
-
-Look for successful initialization and simulation, a resultFile path, and timing fields such as timeCompile and timeSimulation. On the original run, compilation took roughly 9.3 seconds and simulation 0.6 seconds; timings vary.
-
-## 5. Solve the same problem by hand
-
-For constant outdoor temperature and heater power, equilibrium occurs when the derivative is zero:
-
-$$T_{eq}=T_{out}+\frac{Q_{heater}}{UA}$$
-
-Separating the first-order differential equation gives
-
-$$T(t)=T_{eq}+(T(0)-T_{eq})e^{-t/\tau}.$$
-
-For cooling, equilibrium is 32°F. The expected room temperature after four hours is approximately 34.12°F. This provides an independent analytical reference, rather than merely trusting the compiler.
-
-## 6. Add a 6 kW heater
-
-[RoomHeating.mo](RoomHeating.mo) adds QHeater = 6000 and changes the balance:
-
-~~~modelica
-C * der(TRoom) = QHeater - QLoss;
-~~~
-
-Initial net heat input is 6,000 - 4,200 = 1,800 W. The room initially warms at 0.0018 K/s. Equilibrium is 30°C (86°F), and the four-hour temperature is about 85.09°F. This is constant open-loop heating, not thermostat control.
-
-~~~powershell
-omc simulate_heating.mos
-Get-Item .\RoomHeating_res.csv
-& $py validate.py
-~~~
-
-[validate.py](validate.py) evaluates the analytical solution at every recorded time, compares it to TRoomF, and checks that the last time is 14,400 s and the maximum absolute error is less than 0.01°F. Expect PASS for both models. The original cooling run reported maximum error approximately 0.00123°F.
-
-The heating check is conditional on its CSV existing, so verify both PASS messages rather than assuming a single PASS covers both. The script assumes the original parameters; if you change them for an exercise, update its analytical reference as well.
-
-## 7. Introduce EnergyPlus and Chicago weather
-
-EnergyPlus resolves much more detailed building physics than our single-state model. We will use its shipped example as a simulated reference, not as measured building truth.
+Then, from the repository root:
 
 ~~~powershell
 $env:ENERGYPLUS_DIR = "C:\EnergyPlusV26-1-0"
-& $py validate_energyplus.py
-& $py generate_energyplus.py
+$py = (Resolve-Path .\.venv\Scripts\python.exe).Path
+& $py labs\tutorial01\run_all.py
 ~~~
 
-The first script checks the executable and Python API, including creation and deletion of a simulation state. The second locates the installation, reads ExampleFiles/1ZoneUncontrolled.idf and WeatherData/USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw, and creates a modified copy at energyplus/RoomCooling.idf. The original installed IDF is not modified.
+Expected final line: `PASS: Lesson 1 complete`. Then run `git status --short`. It should print nothing.
 
-The generated IDF runs January 1–7, six zone timesteps per hour, and requests hourly outdoor dry-bulb and zone mean air temperatures. EnergyPlus warmup establishes its initial thermal conditions. TMY weather represents a typical meteorological year, not necessarily actual weather from the year printed in the simulation log.
+**Which Python runs OpenStudio?** The OpenStudio CLI carries its own Python 3.12 with the `openstudio` module built in. `run_all.py` runs `build_model.py` through `openstudio execute_python_script`, so the course virtual environment needs nothing new. You can also `pip install openstudio==3.11.0` into a Python 3.8 to 3.13 environment and `import openstudio` directly. There is no wheel for Python 3.14 yet, which is why this lesson does not depend on one.
 
-Expected outputs:
+`paths.py` finds the CLI in this order: `OPENSTUDIO_DIR`, then `openstudio` on `PATH`, then the newest `C:\openstudio-*` folder. The weather file is found exactly as in Lesson 00 (it reuses Lesson 00's code), so both lessons use the Chicago O'Hare TMY3 file from the EnergyPlus 26.1 install.
 
-- energyplus/output/eplusout.csv: raw EnergyPlus output
-- energyplus/output/eplusout.err: diagnostic log
-- energyplus/weather.csv: cleaned 168 hourly records
-- WeatherData.mo: generated Modelica package with outdoor values and initial room temperature
-
-The script requires exactly 168 hourly records. The original run reported outdoor temperatures from -22.55 to 1.99°C and zone temperatures from -10.90 to -0.96°C.
-
-## 8. Drive Modelica with the same weather
-
-~~~mermaid
-flowchart TD
-    A["EnergyPlus example IDF + Chicago EPW"] --> B["generate_energyplus.py"]
-    B --> C["EnergyPlus hourly reference CSV"]
-    B --> D["WeatherData.mo"]
-    D --> E["RoomWeather.mo + OMC"]
-    E --> F["RoomWeather_res.csv"]
-    C --> G["compare_models.py"]
-    F --> G
-    G --> H["Metrics and plots"]
-~~~
-
-[RoomWeather.mo](RoomWeather.mo) uses the generated package and interpolates the outdoor temperature between consecutive hourly values:
-
-~~~modelica
-idx = min(N - 1, max(1, integer(floor(time / dt)) + 1));
-fraction = time / dt - (idx - 1);
-TOutC = WeatherData.TOutdoorC[idx]
-  + fraction * (WeatherData.TOutdoorC[idx + 1] - WeatherData.TOutdoorC[idx]);
-~~~
-
-Modelica arrays are one-based. The index is bounded so the final sample can be interpolated without accessing an element outside the array. The remaining equations implement the same heat balance as the cooling model.
+## 2. Step 1: rebuild the Lesson 00 box
 
 ~~~powershell
-omc simulate_weather.mos
-Get-Item .\RoomWeather_res.csv
-& $py compare_models.py
+$os = "$env:OPENSTUDIO_DIR\bin\openstudio.exe"
+$epw = & $py -c "import sys; sys.path.insert(0, 'labs/tutorial01'); import paths; print(paths.epw_path())"
+& $os execute_python_script labs\tutorial01\build_model.py box $epw labs\tutorial01\openstudio\box
 ~~~
 
-The weather simulation spans 601,200 s (167 hours between 168 hourly records) with 10,020 requested one-minute output intervals. The first hourly zone value initializes the Modelica state.
+[build_model.py](build_model.py) is one flat script. For the box it uses the calibrated inputs Lesson 00 found (0.40 ACH, 8 W/m² lights) and Lesson 00's other inputs: a 10 m by 8 m by 3 m room, RSI 2.0 walls, an RSI 3.5 flat roof, an adiabatic 100 mm concrete floor, 6 W/m² plug load, 21 °C heating and 24 °C cooling.
 
-You can run the weather Modelica simulation without EnergyPlus using the committed WeatherData.mo, but the comparison script also needs energyplus/weather.csv, which must be generated locally.
-
-## 9. Interpret the comparison
-
-The Python script sorts timestamps, removes duplicate Modelica event records, and interpolates the Modelica temperature to the EnergyPlus hourly times. Error is defined as Modelica minus EnergyPlus.
-
-$$MAE=\frac{1}{n}\sum|e_i|,\qquad RMSE=\sqrt{\frac{1}{n}\sum e_i^2}$$
-
-Mean bias is the signed mean error; maximum error is the largest absolute error. Convert temperature differences from Celsius to Fahrenheit by multiplying by 1.8, without adding 32.
-
-Historical results from the original Windows experiment:
-
-| Metric | Value |
-|---|---:|
-| EnergyPlus hourly samples | 168 |
-| MAE | 4.242°C (7.635°F) |
-| RMSE | 5.369°C (9.663°F) |
-| Maximum absolute error | 11.728°C |
-| Mean bias | -3.140°C |
-
-These are reference observations, not hard-coded pass criteria. The negative bias means the simplified model was colder on average. EnergyPlus includes surface heat storage, radiation, solar effects and other physics missing from our model. Hourly averages are also treated as instantaneous boundary values in this introductory comparison, which is an approximation.
-
-The analytical validation tests the numerical implementation. The EnergyPlus comparison tests the adequacy of the physical approximation. These are two different questions.
-
-Open the generated plots:
-
-~~~powershell
-Invoke-Item .\temperature_comparison.png
-Invoke-Item .\model_error.png
-~~~
-
-The comparison script may open plot windows; close them to return to PowerShell. comparison.csv contains the aligned engineering data.
-
-## 10. Source and output inventory
-
-| File | Purpose |
+| Lesson 00 IDF object | OpenStudio Python call |
 |---|---|
-| RoomCooling.mo / RoomHeating.mo | Fixed-weather physics |
-| RoomWeather.mo / WeatherData.mo | Weather-driven physics and input package |
-| simulate.mos / simulate_heating.mos / simulate_weather.mos | OMC scripts |
-| validate.py | Independent analytical check |
-| energyplus_paths.py / validate_energyplus.py | Installation discovery and verification |
-| generate_energyplus.py | IDF generation, EnergyPlus execution and data export |
-| compare_models.py | Alignment, metrics and plots |
+| `Zone` and six `BuildingSurface:Detailed` | `Space.fromFloorPrint(points, 3.0, model)` plus a `ThermalZone` |
+| `Material:NoMass`, `Material`, `Construction` | `MasslessOpaqueMaterial`, `StandardOpaqueMaterial`, `Construction` |
+| `ZoneInfiltration:DesignFlowRate` | `SpaceInfiltrationDesignFlowRate` with `setAirChangesperHour(0.40)` |
+| `Lights`, `ElectricEquipment` | `LightsDefinition` / `Lights`, `ElectricEquipmentDefinition` / `ElectricEquipment` |
+| Thermostat objects | `ThermostatSetpointDualSetpoint` with two `ScheduleConstant` |
+| `ZoneHVAC:IdealLoadsAirSystem` and its node wiring | `ZoneHVACIdealLoadsAirSystem(model).addToThermalZone(zone)` |
 
-Lesson 1 writes OMC artifacts alongside source; most generated files are gitignored. WeatherData.mo and energyplus/RoomCooling.idf are intentionally tracked example snapshots and may change if regenerated using different inputs. Windows LF output handling reduces spurious Git diffs. Lesson 2 introduces fully isolated generated directories.
+Two details keep the comparison fair. The ideal-loads system is told to bill heating as natural gas and cooling as electricity (`setHeatingFuelType`, `setCoolingFuelType`), as in Lesson 00, and dehumidification is off. The infiltration coefficients are set to 1, 0, 0, 0 so the air-change rate is constant. OpenStudio writes the node lists, equipment lists and connections for you, which is most of the IDF text Lesson 00 had to type by hand.
+
+## 3. Step 2: add a roof, a window and a door
 
 ~~~powershell
-git status --short
+& $os execute_python_script labs\tutorial01\build_model.py house $epw labs\tutorial01\openstudio\house
 ~~~
 
-Do not commit generated compiler artifacts.
+The "house" variant keeps the room exactly as it was and adds:
 
-## 11. Troubleshooting
+| Element | Geometry | Construction |
+|---|---|---|
+| Attic zone | gable roof, ridge running east-west, 2 m above the ceiling (about a 27° pitch) | unconditioned, 1.0 ACH of venting air |
+| Ceiling / attic floor | the room's old roof, now an interzone pair made with `room.matchSurfaces(attic)` | the same RSI 3.5 insulation that was on the flat roof |
+| Two roof slopes | 44.72 m² each | roof deck, RSI 0.15 |
+| Two gable ends | 8 m² triangles on the east and west | RSI 0.5 |
+| South window | 3.0 m by 1.5 m, sill at 0.9 m (4.5 m², 15% of the south wall) | simple glazing, U 2.8 W/m²K, SHGC 0.40, VT 0.6 |
+| North door | 1.0 m by 2.1 m (2.1 m²) | RSI 0.4 |
+
+Surfaces are lists of `Point3d` vertices, counterclockwise as seen from outside, so the outward normal points away from the zone. A window or door is a `SubSurface` placed in the plane of its wall with `setSurface(wall)`; EnergyPlus subtracts its area from the wall, so the south wall's net area drops from 30.0 to 25.5 m² and the north wall's from 30.0 to 27.9 m². The door sits 2 cm above the floor line. With its bottom edge exactly on the wall's bottom edge, EnergyPlus 25.2 warned that the wall "does not surround" the door.
+
+The attic is marked `setPartofTotalFloorArea(False)`, so per-area reports still use the 80 m² room.
+
+The script prints every surface with its boundary condition and gross and net area, which is the quickest way to check geometry without a viewer.
+
+## 4. Step 3: translate to IDF and run
+
+`build_model.py` saves three files per variant:
+
+- `box.osm` / `house.osm`, the OpenStudio model;
+- `box.idf` / `house.idf`, the EnergyPlus input from `openstudio.energyplus.ForwardTranslator().translateModel(model)`. Diff `box.idf` against Lesson 00's `../tutorial00/energyplus/truth/box.idf` to see what OpenStudio adds;
+- `box.osw` / `house.osw`, a minimal OpenStudio Workflow file naming the seed model and the weather file, with no measures.
+
+~~~powershell
+& $os run -w labs\tutorial01\openstudio\box\box.osw
+& $os run -w labs\tutorial01\openstudio\house\house.osw
+~~~
+
+`openstudio run` translates the model again, runs the EnergyPlus 25.2 bundled with OpenStudio and leaves the outputs in `openstudio/<variant>/run/`: `eplusout.err`, `eplustbl.htm` and `eplusout.sql`. On the reference machine each annual run took about 2 to 3 seconds. Both runs finished with 0 severe errors. The remaining warnings are OpenStudio's default life-cycle cost objects and monthly reports, which do not affect energy.
+
+## 5. Step 4: compare with Lesson 00
+
+~~~powershell
+& $py labs\tutorial01\compare.py
+~~~
+
+[compare.py](compare.py) reads six monthly meters from each `eplusout.sql` with one SQL query, converts joules to kWh and therms exactly as Lesson 00 does, and scores each model against Lesson 00's synthetic bills with the same Guideline 14 formulas.
+
+Results from the reference run (Chicago O'Hare TMY3; the bills are Lesson 00's made-up example bills):
+
+| Model | Electricity kWh | Gas therms | Elec NMBE % | Elec CV(RMSE) % | Gas NMBE % | Gas CV(RMSE) % | Meets monthly limits |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Lesson 00 box (IDF, EnergyPlus 26.1) | 14,406.6 | 124.7 | 0.04 | 2.55 | 1.56 | 4.11 | yes |
+| Lesson 01 box (OpenStudio, EnergyPlus 25.2) | 14,406.9 | 124.7 | 0.04 | 2.55 | 1.57 | 4.11 | yes |
+| Lesson 01 house (roof, window, door) | 14,858.1 | 128.8 | -3.37 | 4.64 | -2.04 | 5.01 | yes |
+
+Cooling electricity is 4,595.7 kWh for the box and 5,046.9 kWh for the house, up 9.8%. Lights and plugs are 9,811.2 kWh in both, because they are constant loads. Gas goes up 3.3%.
+
+**The rebuild.** The OpenStudio box and the Lesson 00 box agree to within 0.3 kWh a year, even though they ran on different EnergyPlus versions. That is the check that matters before you change anything: if the rebuild had not matched, any difference after adding the roof would be meaningless. `compare.py` fails if the two boxes are more than 2% apart in electricity or 5% in gas.
+
+**What the house changed, and why.**
+
+- *The window lets the sun in.* At an SHGC of 0.40, sunlight through 4.5 m² of south glass is extra heat in the room. In summer the ideal-loads system has to remove it, which is most of the cooling increase, from April to October in the monthly table. In winter that solar gain is useful and partly cancels the window's heat loss.
+- *The window and door lose more heat than wall.* The window's U of 2.8 W/m²K is more than five times the wall's 0.5 W/m²K (RSI 2.0), and the door at RSI 0.4 is weaker too. Together they raise winter heat loss, which shows up as the higher gas use from November to April.
+- *The attic changes what the ceiling sees.* In Lesson 00 the insulated roof faced the sky directly. Now the same RSI 3.5 layer faces an attic whose roof deck soaks up sun. On sunny summer days the attic can get hotter than the outdoor air, so more heat comes down through the ceiling. In winter the attic acts as a buffer between the ceiling and the cold sky. To measure this yourself, add the zone mean air temperature output for ATTIC and compare it with the outdoor air temperature.
+
+The house still meets the Guideline 14 monthly limits against the Lesson 00 bills, so these are realistic changes that a monthly calibration would not catch. That is Lesson 00's warning in action: passing NMBE and CV(RMSE) does not prove the geometry or the inputs are right.
+
+To see each effect alone, comment out the door, the window or the attic block in `build_model.py` and rerun.
+
+## 6. Open the model in the OpenStudio Application
+
+`openstudio/house/house.osm` is a normal OpenStudio model, so you can open it in the free [OpenStudio Application](https://github.com/openstudiocoalition/OpenStudioApplication) to look at the geometry, constructions and loads, or keep editing it there. Pick the application release built on the same SDK; for SDK 3.11.0 that is OpenStudio Application 1.11.x. The 1.11.x Windows installers are on the OpenStudio Coalition website, which asks you to create a free account first.
+
+## 7. Drive the model from an AI agent with the OpenStudio MCP server
+
+[openstudio-mcp](https://github.com/NatLabRockies/openstudio-mcp) is a Model Context Protocol (MCP) server from the OpenStudio team. It gives an AI agent such as Cursor, Claude or Codex about 200 OpenStudio tools: load and save models, list and edit geometry, constructions, loads and HVAC, run simulations and pull results.
+
+The project's main install path is Docker (`nrel/openstudio-mcp`). Without Docker it also runs as a plain Python package on Windows. These steps use Python 3.13, because the `openstudio` wheel it needs has no 3.14 build:
+
+~~~powershell
+cd $HOME\Documents
+git clone --branch v1.3.1 https://github.com/NatLabRockies/openstudio-mcp.git
+cd openstudio-mcp
+uv venv --python 3.13 .venv
+uv pip install --python .venv\Scripts\python.exe .
+~~~
+
+Then add a server to `%USERPROFILE%\.cursor\mcp.json`. Keep any servers already in the file. `OPENSTUDIO_MCP_INPUT_ROOT` is the folder the server may read models from; here it is this repository.
+
+~~~json
+{
+  "mcpServers": {
+    "openstudio-mcp": {
+      "command": "C:\\Users\\<you>\\Documents\\openstudio-mcp\\.venv\\Scripts\\openstudio-mcp.exe",
+      "args": [],
+      "env": {
+        "OPENSTUDIO_MCP_MODE": "prod",
+        "OPENSTUDIO_MCP_RUN_ROOT": "C:/Users/<you>/Documents/openstudio-mcp-data/runs",
+        "OPENSTUDIO_MCP_MEASURES_DIR": "C:/Users/<you>/Documents/openstudio-mcp-data/measures",
+        "OPENSTUDIO_MCP_INPUT_ROOT": "C:/Users/<you>/Documents/demystifying-modelica-boptest-cdl",
+        "PATH": "C:\\openstudio-3.11.0\\bin;C:\\Windows\\System32;C:\\Windows"
+      }
+    }
+  }
+}
+~~~
+
+Reload Cursor's MCP servers and check that `openstudio-mcp` shows its tools. These tools were tried against this lesson's `house.osm`:
+
+| Tool | What it returned for `house.osm` |
+|---|---|
+| `load_osm_model` (`osm_path`) | loaded, 2 spaces, 2 thermal zones |
+| `get_model_summary` | 11 surfaces, 2 subsurfaces, 7 constructions, 1 lights, 1 electric equipment, 1 zone HVAC |
+| `list_subsurfaces` | `NorthDoor` (Door, 2.1 m²) on `NorthWall`; `SouthWindow` (FixedWindow, 4.5 m²) on `SouthWall` |
+| `list_thermal_zones` | `ZONE ONE` with one piece of equipment, `ATTIC` with none |
+
+Other tools that fit this lesson include `list_surfaces`, `get_surface_details`, `set_window_to_wall_ratio`, `create_subsurface`, `save_osm_model`, `run_simulation`, `get_run_status`, `extract_summary_metrics` and `compare_runs`. The 3D viewer tool `view_model` and the other common-measure tools need the measures that ship in the Docker image. In the plain Python install they report "Measure not found".
+
+An example prompt for Cursor's agent:
+
+~~~text
+Use the openstudio-mcp server. Load
+C:/Users/<you>/Documents/demystifying-modelica-boptest-cdl/labs/tutorial01/openstudio/house/house.osm,
+list its surfaces and subsurfaces, then set the window-to-wall ratio of SouthWall to 0.30
+with a 0.9 m sill. Save the model as house_wwr30, run an annual simulation with the
+Chicago O'Hare EPW from my EnergyPlus install, and compare its EUI and end uses
+with the original house.
+~~~
+
+Read what the agent did before you trust it, the same way you check a script: which surfaces it changed, which weather file it used, and whether the run finished without severe errors.
+
+## 8. One-command run
+
+~~~powershell
+& $py labs\tutorial01\run_all.py
+~~~
+
+The runner prints the OpenStudio and EnergyPlus versions, builds and runs the box and the house, checks each `eplusout.err` for success, runs `compare.py` and ends with `PASS: Lesson 1 complete`. It took about 10 seconds on the reference machine.
+
+## Troubleshooting
 
 | Symptom | Check |
 |---|---|
-| omc not recognized | Verify installation path and PATH in section 1 |
-| Model file cannot load | Run from labs/tutorial01 |
-| Missing numpy/pandas/matplotlib | Install requirements with the same interpreter used to run scripts |
-| EnergyPlus executable or EPW missing | Check ENERGYPLUS_DIR and installed example/weather files |
-| EnergyPlus simulation fails | Read energyplus/output/eplusout.err |
-| Missing comparison CSV | Run generate_energyplus.py and simulate_weather.mos first |
-| Analytical check fails | Confirm original parameters and rerun the corresponding simulation |
-| Plot window blocks terminal | Close it or set $env:MPLBACKEND = "Agg" before running compare_models.py |
-
-## 12. Engineering exercises and completion checklist
-
-- [ ] Predict the effect of doubling C before running the model.
-- [ ] Predict the effect of doubling UA on time constant and heating equilibrium.
-- [ ] Calculate heater power required to maintain 70°F at 0°C outdoors.
-- [ ] Run cooling and heating and verify both analytical PASS messages.
-- [ ] Run the weather comparison and explain the signed bias and RMSE.
-- [ ] Restore original parameters after experiments.
-
-## Engineering deep dive — think like a mechanical engineer
-
-### What C, U, A and R physically represent
-
-C is effective thermal capacitance, in J/K. For a uniform material, C = mass × specific heat. For example, 1000 kg of material with specific heat 1000 J/(kg K) stores 1 MJ per kelvin. Our lumped C is an approximation of participating air, walls, furniture and other mass, not a literal inventory of all materials.
-
-U is overall heat-transfer coefficient in W/(m² K), and A is surface area in m². For example, a 100 m² envelope with U = 2 W/(m² K) has UA = 200 W/K. For multiple parallel envelope paths, sum the individual U_i A_i values. Infiltration may be approximated by an additional conductance if airflow is fixed. Our single UA is a simplified effective coefficient, not a detailed envelope calculation.
-
-R = 1/UA = 0.005 K/W is the thermal resistance. Think of electrical voltage as temperature difference, current as heat flow, resistance as thermal resistance, and capacitance as heat storage. The analogy is why this is called a 1R1C model.
-
-### Derive the temperature response
-
-With constant heating and outdoor temperature, define equilibrium T_eq = T_out + Q_heater/UA and x = T - T_eq. Substitution gives
-
-$\frac{dx}{dt}=-\frac{x}{\tau},\qquad \tau=C/UA.$
-
-Separate variables, integrate from initial state to time t, and exponentiate:
-
-$\ln|x(t)/x(0)|=-t/\tau,\qquad x(t)=x(0)e^{-t/\tau}.$
-
-The equilibrium case x(0)=0 is the constant solution. Units of tau are (J/K)/(W/K) = J/W = seconds. For a 21°C room with 0°C outdoors and no heater, the original model predicts:
-
-| Elapsed time | Room °C | Fraction of initial temperature difference |
-|---|---:|---:|
-| 0 | 21.00 | 100% |
-| 1 tau (83.3 min) | 7.73 | 36.8% |
-| 2 tau | 2.84 | 13.5% |
-| 3 tau | 1.05 | 5.0% |
-
-These are analytical examples, not EnergyPlus results. Doubling C doubles tau without changing equilibrium; doubling UA halves tau and halves the heater-induced equilibrium temperature rise. To hold 70°F (21.11°C) at 0°C outdoors requires approximately 4.22 kW in this model.
-
-### How Modelica and Python differ
-
-Modelica declares equations and lets the compiler arrange the unknowns and integrate the state. Python validation evaluates the closed-form expression at each CSV timestamp. The two independent approaches should agree within the numerical tolerance. EnergyPlus is a third, more detailed physical model, not another implementation of the same three equations.
-
-### Worked weather interpolation
-
-If outdoor temperature is -10°C at hour zero and -6°C at hour one, the model uses -8°C at 30 minutes. The interpolation fraction is 0.5. This makes the forcing continuous between hourly values. It does not reconstruct actual subhourly weather from hourly averages.
+| OpenStudio CLI not found | Set `OPENSTUDIO_DIR` to the install folder, the one with `bin\openstudio.exe` |
+| EnergyPlus or EPW not found | Set `ENERGYPLUS_DIR`, as in Lesson 00. Only its `WeatherData` folder is used here |
+| `pip install openstudio` finds no version | Your Python is newer than the wheels (3.14). Use the CLI as `run_all.py` does, or a 3.13 environment |
+| A run failed | Read `openstudio/<variant>/run/eplusout.err` and `run.log` |
+| Missing Lesson 00 results | Run `labs\tutorial00\run_all.py`, or let `run_all.py` run `make_bills.py` |
+| `git status` shows outputs | Do not commit `openstudio/` or `results/` |
 
 ## Next lesson
 
-[Lesson 02 — EnergyPlus, Modelica and SciPy calibration](../tutorial02/README.md) estimates the effective time constant instead of guessing it, introduces a held-out validation week, and isolates all compiler outputs. Neither lesson is a CDL controller yet.
+[Lesson 02 — Modelica and building physics](../tutorial02/README.md) goes the other direction: one room, one differential equation, checked against an analytical solution.
 
-References: [Modelica language](https://modelica.org/), [OpenModelica documentation](https://openmodelica.org/doc/OpenModelicaUsersGuide/latest/), [EnergyPlus documentation](https://bigladdersoftware.com/epx/docs/).
+References: [OpenStudio releases](https://github.com/NatLabRockies/OpenStudio/releases), [openstudio-mcp](https://github.com/NatLabRockies/openstudio-mcp), [EnergyPlus documentation](https://bigladdersoftware.com/epx/docs/).
