@@ -6,6 +6,7 @@ Hands-on building physics and HVAC controls labs using open-source tools: Modeli
 
 | Lesson | Focus | Tools | Run it |
 | --- | --- | --- | --- |
+| [Lesson 00](labs/tutorial00/README.md) | One-zone EnergyPlus model, synthetic monthly bills, ASHRAE Guideline 14 NMBE and CV(RMSE) | EnergyPlus, Python | `labs\tutorial00\run_all.py` |
 | [Lesson 01](labs/tutorial01/README.md) | Room cooling and heating, equation balance, analytical validation, Chicago week EnergyPlus comparison | OpenModelica, EnergyPlus, Python | `labs\tutorial01\run_all.py` |
 | [Lesson 02](labs/tutorial02/README.md) | 14-day EnergyPlus reference, SciPy thermal time constant calibration, hold-out validation, Python-to-OpenModelica numerical parity | OpenModelica, EnergyPlus, SciPy | `labs\tutorial02\run_all.py` |
 | [Lesson 03](labs/tutorial03/README.md) | Introduction to ASHRAE CDL: a heating thermostat built from Buildings Library blocks, tested against nine independent checkpoints | OpenModelica, Modelica Buildings Library | `labs\tutorial03\run_all.py` |
@@ -16,8 +17,8 @@ Hands-on building physics and HVAC controls labs using open-source tools: Modeli
 | --- | --- | --- |
 | Windows with PowerShell and Git | All | The commands in the lessons are PowerShell |
 | Python 3.10 or newer | All | Tested with 3.14, NumPy, pandas 3, SciPy and Matplotlib from `requirements.txt` |
-| [OpenModelica](https://openmodelica.org/download/) 1.26.3 | All | `omc` on PATH, or set `OMC_EXE` |
-| [EnergyPlus](https://energyplus.net/) 26.1 | Lessons 1 and 2 | Uses the shipped 1ZoneUncontrolled example and Chicago weather. Set `ENERGYPLUS_DIR` if it is not found. Lesson 1 skips the EnergyPlus comparison if it is missing |
+| [OpenModelica](https://openmodelica.org/download/) 1.26.3 | Lessons 1, 2, and 3 | `omc` on PATH, or set `OMC_EXE`. Lesson 0 does not use it |
+| [EnergyPlus](https://energyplus.net/) 26.1 | Lessons 0, 1, and 2 | Lesson 0 writes a one-zone IDF and runs a full year. Lessons 1 and 2 use the shipped 1ZoneUncontrolled example. Set `ENERGYPLUS_DIR` if it is not found. Lesson 1 skips the EnergyPlus comparison if it is missing |
 | Modelica Buildings Library 13.0.1 | Lesson 3 | Installed once with `omc labs\tutorial03\install.mos` (needs network access) |
 
 ## Quick start (PowerShell)
@@ -35,6 +36,7 @@ $env:ENERGYPLUS_DIR = "C:\EnergyPlusV26-1-0"
 
 omc .\labs\tutorial03\install.mos        # one time: Buildings Library for Lesson 3
 
+.\.venv\Scripts\python.exe labs\tutorial00\run_all.py
 .\.venv\Scripts\python.exe labs\tutorial01\run_all.py
 .\.venv\Scripts\python.exe labs\tutorial02\run_all.py
 .\.venv\Scripts\python.exe labs\tutorial03\run_all.py
@@ -44,6 +46,7 @@ Each runner prints `PASS` lines and exits non-zero on failure. On the reference 
 
 ## What to expect
 
+- **Lesson 0:** synthetic monthly bills (not real utility data). Baseline electricity NMBE -43.27% and CV(RMSE) 44.84% fail the Guideline 14 monthly limits; the grid search at 0.40 ACH and 8 W/m² passes (electricity NMBE 0.04%, CV(RMSE) 2.55%; gas NMBE 1.56%, CV(RMSE) 4.11%).
 - **Lesson 1:** analytical check passes (maximum error 0.0012 °F cooling, 0.0004 °F heating); the simplified model is colder than EnergyPlus on average (RMSE 5.37 °C / 9.66 °F), which the lesson explains.
 - **Lesson 2:** fitted time constant 241,265 s (67.0 h); calibration-week RMSE 5.39 → 0.99 °C and held-out validation RMSE 4.57 → 2.40 °C; Python and Modelica agree to about 1e-6 °C.
 - **Lesson 3:** nine of nine thermostat checkpoints pass and the output switches at exactly 60, 180, 360 and 480 s.
