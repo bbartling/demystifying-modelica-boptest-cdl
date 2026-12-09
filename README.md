@@ -1,27 +1,56 @@
 # Demystifying Modelica, BOPTEST, and CDL for HVAC Controls
 
-Hands-on building physics and HVAC controls labs using open-source tools: Modelica, EnergyPlus, SciPy, and eventually ASHRAE CDL and BOPTEST.
+Hands-on building physics and HVAC controls labs using open-source tools: Modelica, EnergyPlus, SciPy, and ASHRAE CDL. Each lesson is a self-contained, runnable lab with a README that explains the engineering, the code and how to check the results. BOPTEST is planned for a later lesson.
 
-## Labs
+## Lessons
 
-| Tutorial | Focus | Tools |
+| Lesson | Focus | Tools | Run it |
+| --- | --- | --- | --- |
+| [Lesson 01](labs/tutorial01/README.md) | Room cooling and heating, equation balance, analytical validation, Chicago week EnergyPlus comparison | OpenModelica, EnergyPlus, Python | `labs\tutorial01\run_all.py` |
+| [Lesson 02](labs/tutorial02/README.md) | 14-day EnergyPlus reference, SciPy thermal time constant calibration, hold-out validation, Python-to-OpenModelica numerical parity | OpenModelica, EnergyPlus, SciPy | `labs\tutorial02\run_all.py` |
+| [Lesson 03](labs/tutorial03/README.md) | Introduction to ASHRAE CDL: a heating thermostat built from Buildings Library blocks, tested against nine independent checkpoints | OpenModelica, Modelica Buildings Library | `labs\tutorial03\run_all.py` |
+
+## Prerequisites
+
+| Requirement | Needed for | Notes |
 | --- | --- | --- |
-| [Tutorial 01](labs/tutorial01/README.md) | Room cooling and heating, equation balance, analytical validation, Chicago week EnergyPlus comparison | OpenModelica, EnergyPlus, Python |
-| [Tutorial 02](labs/tutorial02/README.md) | 14-day EnergyPlus reference, SciPy thermal time constant calibration, hold-out validation, Python-to-OMC numerical parity | OpenModelica, EnergyPlus, SciPy |
+| Windows with PowerShell and Git | All | The commands in the lessons are PowerShell |
+| Python 3.10 or newer | All | Tested with 3.14, NumPy, pandas 3, SciPy and Matplotlib from `requirements.txt` |
+| [OpenModelica](https://openmodelica.org/download/) 1.26.3 | All | `omc` on PATH, or set `OMC_EXE` |
+| [EnergyPlus](https://energyplus.net/) 26.1 | Lessons 1 and 2 | Uses the shipped 1ZoneUncontrolled example and Chicago weather. Set `ENERGYPLUS_DIR` if it is not found. Lesson 1 skips the EnergyPlus comparison if it is missing |
+| Modelica Buildings Library 13.0.1 | Lesson 3 | Installed once with `omc labs\tutorial03\install.mos` (needs network access) |
 
-## Quick start for Day 2 (PowerShell)
+## Quick start (PowerShell)
 
-    git clone https://github.com/bbartling/demystifying-modelica-boptest-cdl.git
-    cd demystifying-modelica-boptest-cdl
-    python -m venv .venv
-    .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-    .\.venv\Scripts\python.exe labs\tutorial02\run_all.py
+~~~powershell
+git clone https://github.com/bbartling/demystifying-modelica-boptest-cdl.git
+cd demystifying-modelica-boptest-cdl
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 
-Requires OpenModelica (omc), EnergyPlus 26.1 with its 1ZoneUncontrolled example and Chicago weather, and Python. See the [Day 2 instructions](labs/tutorial02/README.md) for executable paths, individual steps and physics explanations.
+# Adjust the paths to your installed versions
+$env:OPENMODELICAHOME = "C:\Program Files\OpenModelica1.26.3-64bit"
+$env:Path = "$env:OPENMODELICAHOME\bin;$env:Path"
+$env:ENERGYPLUS_DIR = "C:\EnergyPlusV26-1-0"
 
-BOPTEST and CDL labs are not implemented yet. Tutorial 02 uses an intentionally simplified 1R1C model and approximate hourly input alignment as an educational exercise, not a calibrated real-building model.
+omc .\labs\tutorial03\install.mos        # one time: Buildings Library for Lesson 3
 
-All compiler-generated C sources, executables, CSV results, EnergyPlus output, optimization data, and plots are ignored by Git. Tutorial 01's source files are preserved.
+.\.venv\Scripts\python.exe labs\tutorial01\run_all.py
+.\.venv\Scripts\python.exe labs\tutorial02\run_all.py
+.\.venv\Scripts\python.exe labs\tutorial03\run_all.py
+~~~
+
+Each runner prints `PASS` lines and exits non-zero on failure. On the reference Windows machine (OpenModelica 1.26.3, EnergyPlus 26.1.0, Python 3.14) each lesson finishes in roughly 10 to 20 seconds. Run `git status --short` afterwards: it should print nothing.
+
+## What to expect
+
+- **Lesson 1:** analytical check passes (maximum error 0.0012 °F cooling, 0.0004 °F heating); the simplified model is colder than EnergyPlus on average (RMSE 5.37 °C / 9.66 °F), which the lesson explains.
+- **Lesson 2:** fitted time constant 241,265 s (67.0 h); calibration-week RMSE 5.39 → 0.99 °C and held-out validation RMSE 4.57 → 2.40 °C; Python and Modelica agree to about 1e-6 °C.
+- **Lesson 3:** nine of nine thermostat checkpoints pass and the output switches at exactly 60, 180, 360 and 480 s.
+
+Lesson 2 uses an intentionally simplified 1R1C model and approximate hourly input alignment as an educational exercise, not a calibrated real-building model. Lesson 3 is a functional test of a CDL-style controller built from Buildings Library blocks; it is not a formal ASHRAE Standard 231 conformance check.
+
+All compiler-generated C sources, executables, CSV results, EnergyPlus output, optimization data and plots are ignored by Git. Lesson 1's tracked `WeatherData.mo` and `energyplus/RoomCooling.idf` are example snapshots that regenerate identically.
 
 ## License
 
