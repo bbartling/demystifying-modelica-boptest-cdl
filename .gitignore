@@ -39,7 +39,10 @@ labs/tutorial01/results/
 
 # Lesson 2 generated tables and images
 labs/tutorial02/comparison.csv
-labs/tutorial02/energyplus/weather.csv
+labs/tutorial02/energyplus/
+labs/tutorial02/WeatherData.mo
+labs/tutorial02/HouseData.mo
+labs/tutorial02/house_rc.json
 labs/tutorial02/*.png
 
 # Lesson 0 generated IDF, EnergyPlus output, synthetic bills, and plots

@@ -2,6 +2,10 @@
 
 [Course home](../../README.md) | [Next: Lesson 01](../tutorial01/README.md)
 
+![The little house: a 10 m x 8 m x 3 m box with a gable roof over an attic, a south window and a north door, shown in the OpenStudio Application](../tutorial01/images/openstudio_app_house.png)
+
+*This lesson's building: the 10 m × 8 m × 3 m box at the heart of the little house used throughout the course (Chicago O'Hare TMY3 weather). This lesson models the box alone; Lesson 01 adds the gable roof over an attic, the south window and the north door shown here, and Lessons 02–04 reduce that house to an RC model and control it. The house is defined once in [labs/house.json](../house.json).*
+
 ## Learning objectives
 
 Build a one-zone EnergyPlus model, run it for a year, and compare it with monthly energy use using ASHRAE Guideline 14. This lesson has no Modelica. Lesson 01 rebuilds this box with the OpenStudio SDK, and Lesson 02 starts the same physics from a single equation in Modelica.

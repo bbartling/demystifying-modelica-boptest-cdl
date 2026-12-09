@@ -1,10 +1,11 @@
 model RoomWeather
+  "The Lesson 01 house as 1R1C, driven by Chicago weather and window sun"
 
-  parameter Real C = 1000000
-    "Effective thermal capacitance J/K";
+  parameter Real C = HouseData.C
+    "Thermal capacitance J/K (room air + concrete slab)";
 
-  parameter Real UA = 200
-    "Effective envelope conductance W/K";
+  parameter Real UA = HouseData.UA
+    "Envelope conductance W/K (walls, window, door, ceiling, infiltration)";
 
   parameter Integer N = WeatherData.N;
 
@@ -21,6 +22,7 @@ model RoomWeather
   Real TOut;
   Real TOutC;
 
+  Real QSolar "Sun through the south window W";
   Real QLoss;
 
   Integer idx;
@@ -40,7 +42,7 @@ equation
 
   fraction = time / dt - (idx - 1);
 
-  // Linear interpolation of outdoor temperature.
+  // Linear interpolation of outdoor temperature and window solar gain.
 
   TOutC =
     WeatherData.TOutdoorC[idx]
@@ -48,6 +50,14 @@ equation
     (
       WeatherData.TOutdoorC[idx + 1]
       - WeatherData.TOutdoorC[idx]
+    );
+
+  QSolar =
+    WeatherData.QSolarW[idx]
+    + fraction *
+    (
+      WeatherData.QSolarW[idx + 1]
+      - WeatherData.QSolarW[idx]
     );
 
   TOut = TOutC + 273.15;
@@ -58,7 +68,7 @@ equation
 
   // First law of thermodynamics.
 
-  C * der(TRoom) = -QLoss;
+  C * der(TRoom) = QSolar - QLoss;
 
   // Engineering unit conversions.
 

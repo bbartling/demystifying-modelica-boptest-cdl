@@ -144,7 +144,7 @@ ax.plot(
 ax.plot(
     comparison["hours"],
     comparison["energyplus_F"],
-    label="EnergyPlus zone temperature",
+    label="EnergyPlus house (free-floating)",
     color="royalblue",
     linewidth=2,
 )
@@ -152,13 +152,13 @@ ax.plot(
 ax.plot(
     modelica["time"] / 3600,
     modelica["TRoomF"],
-    label="Modelica 1R1C zone temperature",
+    label="Modelica 1R1C house",
     color="darkorange",
     linewidth=2,
 )
 
 ax.set_title(
-    "Modelica vs EnergyPlus - Chicago Winter Week"
+    "Lesson 01 house, free-floating: Modelica 1R1C vs EnergyPlus, Chicago Jan 1-7"
 )
 
 ax.set_xlabel("Simulation hours")

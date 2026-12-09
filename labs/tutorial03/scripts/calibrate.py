@@ -1,7 +1,9 @@
-"""Fit identifiable thermal time constant tau=C/UA with SciPy.
+"""Fit the house's thermal time constant tau=C/UA with SciPy.
 
-Solve the 1R1C exactly for piecewise-linear hourly outdoor temperature.
-Validation uses a held-out second week, without reinitializing the state.
+The model is dT/dt = (Tout - T)/tau + Qsun/C, with C fixed from the house
+(Lesson 02) and tau free. The baseline is the physics tau, C/UA, from
+data/house_rc.json. Solve the 1R1C exactly for piecewise-linear hourly
+forcing. Validation uses a held-out second week, without reinitializing the state.
 """
 import json
 from pathlib import Path
@@ -13,12 +15,17 @@ from scipy.optimize import minimize_scalar
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA, RESULTS = ROOT/"data", ROOT/"results"
-BASELINE_TAU = 5000.0
+HOUSE = json.loads((DATA/"house_rc.json").read_text(encoding="utf-8"))
+BASELINE_TAU = HOUSE["tau_s"]
+CAPACITANCE = HOUSE["C_J_per_K"]
 
 
-def rc_solution(tau, times, outdoor, initial):
+def rc_solution(tau, times, outdoor, initial, solar=None):
     if not np.isfinite(tau) or tau <= 0:
         raise ValueError("tau must be finite and positive")
+    if solar is not None:
+        # Sun acts like a warmer outdoor temperature: Teff = Tout + Qsun*tau/C, still piecewise linear.
+        outdoor = np.asarray(outdoor) + np.asarray(solar)*tau/CAPACITANCE
     result = np.empty(len(times), dtype=float)
     result[0] = initial
     for i in range(len(times)-1):
@@ -44,6 +51,7 @@ def main():
     times = df["time"].to_numpy(dtype=float)
     outdoor = df["outdoor_C"].to_numpy(dtype=float)
     reference = df["zone_C"].to_numpy(dtype=float)
+    solar = df["solar_W"].to_numpy(dtype=float)
     if not np.allclose(np.diff(times), 3600):
         raise RuntimeError("Expected 3600-second intervals")
     # copy=True: pandas >= 3 hands out read-only arrays (Copy-on-Write).
@@ -54,7 +62,7 @@ def main():
 
     def objective(log_tau):
         tau = float(np.exp(log_tau))
-        estimate = rc_solution(tau, times, outdoor, reference[0])
+        estimate = rc_solution(tau, times, outdoor, reference[0], solar)
         score = rmse(reference[cal], estimate[cal])
         history.append({"tau_seconds": tau, "calibration_rmse_C": score})
         return score
@@ -67,12 +75,16 @@ def main():
     if not optimum.success:
         raise RuntimeError(optimum.message)
     tau = float(np.exp(optimum.x))
-    baseline = rc_solution(BASELINE_TAU, times, outdoor, reference[0])
-    calibrated = rc_solution(tau, times, outdoor, reference[0])
+    baseline = rc_solution(BASELINE_TAU, times, outdoor, reference[0], solar)
+    calibrated = rc_solution(tau, times, outdoor, reference[0], solar)
     scores = {
         "baseline_tau_seconds": BASELINE_TAU,
         "optimal_tau_seconds": tau,
         "optimal_tau_hours": tau/3600,
+        "baseline_tau_hours": BASELINE_TAU/3600,
+        "capacitance_J_per_K": CAPACITANCE,
+        "physics_UA_W_per_K": HOUSE["UA_W_per_K"],
+        "implied_UA_W_per_K": CAPACITANCE/tau,
         "baseline_calibration_rmse_C": rmse(reference[cal], baseline[cal]),
         "calibrated_calibration_rmse_C": rmse(reference[cal], calibrated[cal]),
         "baseline_validation_rmse_C": rmse(reference[val], baseline[val]),
@@ -87,15 +99,15 @@ def main():
 
     candidate_tau = np.geomspace(600, 30*86400, 100)
     errors = [
-        1.8*rmse(reference[cal], rc_solution(x, times, outdoor, reference[0])[cal])
+        1.8*rmse(reference[cal], rc_solution(x, times, outdoor, reference[0], solar)[cal])
         for x in candidate_tau
     ]
     fig, ax = plt.subplots(figsize=(10, 5))
     ax.semilogx(candidate_tau/3600, errors, label="Calibration RMSE")
-    ax.axvline(BASELINE_TAU/3600, linestyle="--", label="Baseline")
+    ax.axvline(BASELINE_TAU/3600, linestyle="--", label="Baseline (house physics)")
     ax.axvline(tau/3600, linestyle="--", label="Calibrated")
     ax.set(xlabel="Thermal time constant (hours)", ylabel="RMSE (F)",
-           title="1R1C thermal time constant identification")
+           title="Lesson 01 house: 1R1C time constant identification")
     ax.grid(alpha=.3)
     ax.legend()
     fig.tight_layout()

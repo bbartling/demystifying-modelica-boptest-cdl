@@ -2,11 +2,15 @@
 
 [Course home](../../README.md) | [Previous: Lesson 03](../tutorial03/README.md)
 
+![The little house: a 10 m x 8 m x 3 m box with a gable roof over an attic, a south window and a north door, shown in the OpenStudio Application](../tutorial01/images/openstudio_app_house.png)
+
+*This lesson's building: the Lesson 01 house (Chicago O'Hare TMY3 weather). Every lesson uses the same house, defined once in [labs/house.json](../house.json).*
+
 ## Learning objectives
 
-Build a portable HVAC control sequence using elementary blocks from the LBNL Modelica Buildings Library. Learn typed connectors, signal flow, hysteresis, Boolean memory, initialization, simulation events and independent functional verification.
+Build a portable HVAC control sequence for the house using elementary blocks from the LBNL Modelica Buildings Library. Learn typed connectors, signal flow, hysteresis, Boolean memory, initialization, simulation events and independent functional verification. Then close the loop: let the thermostat switch the house's 5 kW heater, with the house as Lesson 02's 1R1C model, and check the result against an energy balance.
 
-Unlike Lessons 2 and 3, this lesson focuses on the controller rather than building physics. No EnergyPlus installation is required. The lab was run on Windows with OpenModelica 1.26.3, Buildings Library 13.0.1 and Python 3.14: all nine checkpoints and all four transition times passed, and the whole runner took 10 to 20 seconds.
+The thermostat uses the house heating setpoint, 21°C, from [labs/house.json](../house.json). The house numbers (UA = 116.03 W/K, C = 15,288,480 J/K, heater 5,000 W, design temperature −20.0°C) come from Lesson 02's house_rc.py, which reads the Chicago weather file, so EnergyPlus must be installed. The lab was run on Windows with OpenModelica 1.26.3, Buildings Library 13.0.1, EnergyPlus 26.1.0 and Python 3.14: all nine checkpoints, all four transition times and both closed-loop runs passed, and the whole runner took about 47 seconds.
 
 ## Directory checklist — before and after running
 
@@ -21,6 +25,7 @@ tutorial04/
   models/
     HeatingThermostat.mo
     ThermostatTest.mo
+    HouseClosedLoop.mo
 ~~~
 
 After running the simulation:
@@ -28,9 +33,18 @@ After running the simulation:
 ~~~text
 tutorial04/
   build/
-    simulate.mos
-    compiler.log
-    ThermostatTest_res.csv
+    house_rc.json
+    HouseData.mo
+    ThermostatTest/
+      simulate.mos
+      compiler.log
+      ThermostatTest_res.csv
+    HouseClosedLoop_mild/
+      simulate.mos
+      compiler.log
+      HouseClosedLoop_res.csv
+    HouseClosedLoop_design/
+      ... the same files
     ... additional compiler-generated files
 ~~~
 
@@ -73,7 +87,7 @@ $env:OMC_EXE = "$env:OPENMODELICAHOME\bin\omc.exe"
 omc --version
 ~~~
 
-Adjust the installation path if necessary. The runner prefers OMC_EXE over PATH. The Lesson 4 runner itself uses only the Python standard library, so any Python 3 interpreter can run it.
+Adjust the installation path if necessary. The runner prefers OMC_EXE over PATH. Run it with the repository's virtual environment; it imports Lesson 02's house_rc.py, so keep the whole repository together. Set ENERGYPLUS_DIR if EnergyPlus is not in its default folder.
 
 ## 3. Install the Buildings Library
 
@@ -150,7 +164,7 @@ This is a CDL-style composite controller built from library elementary blocks. T
 
 [ThermostatTest.mo](models/ThermostatTest.mo) drives the controller with piecewise-constant temperatures. Its time-dependent if expressions belong to the test harness, not the portable controller.
 
-The setpoint stays at 21°C. Each input lasts 60 seconds, and we test the output at the midpoint of each interval to avoid ambiguity from pre-event and post-event CSV rows.
+The setpoint is a parameter, TSet = HouseData.TSetC, the house heating setpoint of 21°C, and each room temperature is written as an offset from it, so the test follows labs/house.json if the setpoint changes. Each input lasts 60 seconds, and we test the output at the midpoint of each interval to avoid ambiguity from pre-event and post-event CSV rows.
 
 | Interval (s) | Room °C | Error K | Expected heating | Reason |
 |---|---:|---:|---|---|
@@ -174,27 +188,29 @@ From the repository root:
 .\.venv\Scripts\python.exe labs\tutorial04\run_all.py
 ~~~
 
-The runner (run_all.py) creates build/simulate.mos, loads Buildings and the two local models, checks the test model and requests a 540-second CSV simulation with one-second output intervals. It runs OMC with build as its working directory and captures compiler.log. It removes stale result CSVs before running.
+The runner (run_all.py) first writes build/house_rc.json and build/HouseData.mo with Lesson 02's house_rc.py. For each model it creates build/<name>/simulate.mos, loads Buildings, HouseData.mo and the local models, checks the model and simulates it to CSV. For the open-loop test that is 540 seconds with one-second output intervals. It runs OMC with that folder as its working directory, captures compiler.log and removes stale result CSVs before running.
 
-Python checks simulation success, the final timestamp, nine independently specified Boolean checkpoints (one per plateau) and the exact transition times. Expected final messages:
+Python checks simulation success, the final timestamp, nine independently specified Boolean checkpoints (one per plateau, each with its room temperature) and the exact transition times. Expected messages for this part:
 
 ~~~
 PASS: all nine thermostat checkpoints
 PASS: transitions at 60, 180, 360, 480 s
 ~~~
 
+The runner then goes on to the closed-loop runs in section 9 and ends with `PASS: Lesson 4 complete. Outputs: labs/tutorial04/build/`.
+
 The runner also stops with a clear message if Buildings 13.0.1 did not load. As a sanity check that the test can fail, changing uHigh from 0.5 to 0.4 in a scratch copy makes a checkpoint assertion fail. This is a functional test of a simulated sequence with synthetic inputs, not a formal verification.
 
 ~~~powershell
-Get-Content .\labs\tutorial04\build\compiler.log -Tail 40
-Import-Csv .\labs\tutorial04\build\ThermostatTest_res.csv |
+Get-Content .\labs\tutorial04\build\ThermostatTest\compiler.log -Tail 40
+Import-Csv .\labs\tutorial04\build\ThermostatTest\ThermostatTest_res.csv |
     Select-Object -First 10 time,TSet,TRoom,heating
 ~~~
 
 To inspect transition records:
 
 ~~~powershell
-Import-Csv .\labs\tutorial04\build\ThermostatTest_res.csv |
+Import-Csv .\labs\tutorial04\build\ThermostatTest\ThermostatTest_res.csv |
     Where-Object { [math]::Abs([double]$_.time - 60) -lt 1 } |
     Format-Table time,TRoom,heating
 ~~~
@@ -214,7 +230,7 @@ Paste these commands at the Python prompt:
 ~~~python
 import pandas as pd
 import matplotlib.pyplot as plt
-d = pd.read_csv("labs/tutorial04/build/ThermostatTest_res.csv")
+d = pd.read_csv("labs/tutorial04/build/ThermostatTest/ThermostatTest_res.csv")
 plt.step(d.time, d.TRoom, where="post", label="Room")
 plt.plot(d.time, d.TSet, label="Setpoint")
 plt.axhline(20.5, linestyle="--")
@@ -236,7 +252,79 @@ plt.show()
 exit()
 ~~~
 
-## 9. Why this matters for BAS interoperability
+## 9. Close the loop on the house
+
+The open-loop test feeds the thermostat made-up temperatures. Now the heater changes the room, and the room changes what the thermostat sees next. [HouseClosedLoop.mo](models/HouseClosedLoop.mo) connects the same CDL controller to the house:
+
+~~~modelica
+model HouseClosedLoop
+  parameter Real UA(unit="W/K") = HouseData.UA;
+  parameter Real C(unit="J/K") = HouseData.C;
+  parameter Real QHeater(unit="W") = HouseData.QHeater;
+  parameter Real TOutC = 0;
+  parameter Real TStartC = 18;
+  HeatingThermostat ctl;
+  Buildings.Controls.OBC.CDL.Reals.Sources.Constant setpoint(k=HouseData.TSetC);
+  Real TRoomC(start=TStartC, fixed=true);
+  Real QHeat(unit="W");
+  Real EHeat(unit="J", start=0, fixed=true);
+  Boolean heating;
+equation
+  connect(setpoint.y, ctl.TSet);
+  ctl.TRoom = TRoomC;
+  heating = ctl.heating;
+  QHeat = if heating then QHeater else 0;
+  C*der(TRoomC) = UA*(TOutC - TRoomC) + QHeat;
+  der(EHeat) = QHeat;
+end HouseClosedLoop;
+~~~
+
+~~~mermaid
+flowchart LR
+    S["CDL Constant: 21 C"] --> T["HeatingThermostat (CDL)"]
+    T -->|heating| H["Heater: 0 or 5,000 W"]
+    H --> Z["House 1R1C: UA 116.03 W/K, C 15.3 MJ/K"]
+    O["Outdoor temperature"] --> Z
+    Z -->|TRoom| T
+~~~
+
+The controller is still pure CDL; the house and heater are native Modelica physics, as in Lesson 02. The house starts at 18°C, below the band, so the heater starts on. EHeat integrates the heat delivered, so Python can check the energy balance. The runner simulates it twice, overriding only the outdoor temperature:
+
+| Run | Outdoor | Length | What it checks |
+|---|---:|---:|---|
+| Mild day | 0°C | 48 h | Recovery, band, cycle length and duty cycle |
+| Design day | −20.0°C (99.6% design temperature) | 96 h | The 5 kW heater sized in Lesson 02 recovers and holds the house |
+
+For each run Python checks that the room reaches 20.5°C and then stays within the hysteresis band, 20.5 to 21.5°C (with 0.05 K allowed for output sampling). For the mild day it also takes the heat delivered between the first and last heater turn-on after recovery, a whole number of cycles, and divides by heater power × elapsed time. Over whole cycles the stored heat returns to where it started, so that duty cycle must equal UA × (21 − 0) / 5,000 = 0.487 to within 0.02. Expected messages from the reference run:
+
+~~~
+PASS mild: outdoor 0.0 C, 18 C -> 20.5 C in 3.85 h, then held between 20.50 and 21.50 C
+PASS mild: 11 full cycles of 3.40 h, duty cycle 0.487 vs UA x (TSet - TOut) / Q = 0.487
+PASS design: outdoor -20.0 C, 18 C -> 20.5 C in 24.73 h, then held between 20.50 and 21.50 C
+PASS design: the 5,000 W heater recovers and holds the house against a 4,757 W design load
+PASS: Lesson 4 complete. Outputs: labs/tutorial04/build/
+~~~
+
+You can check these numbers by hand with Lesson 02's exponential. On the mild day the heater drives the room toward 0 + 5,000 / 116.03 = 43.09°C, so reaching 20.5°C from 18°C takes tau × ln((43.09 − 18) / (43.09 − 20.5)) = 131,759 s × 0.105 = 3.84 h. A heating stroke from 20.5 to 21.5°C takes tau × ln(22.59 / 21.59) = 5,966 s, a coasting stroke from 21.5 to 20.5°C takes tau × ln(21.5 / 20.5) = 6,275 s, so a cycle is 3.40 h and the heater is on 5,966 / 12,241 = 48.7% of the time. On the design day the heater only has 5,000 − 4,757 = 243 W to spare at the setpoint, so recovery takes about a day. A 4 kW heater would never get there. This is why the heater was sized from the design load.
+
+To plot the mild day:
+
+~~~python
+import pandas as pd
+import matplotlib.pyplot as plt
+d = pd.read_csv("labs/tutorial04/build/HouseClosedLoop_mild/HouseClosedLoop_res.csv")
+plt.plot(d.time / 3600, d.TRoomC, label="Room")
+plt.axhline(20.5, linestyle="--")
+plt.axhline(21.5, linestyle="--")
+plt.xlabel("Hours")
+plt.ylabel("Temperature (C)")
+plt.legend()
+plt.show()
+~~~
+
+The heater here has no minimum on or off time, and the room is one lump, so cycles are long (3.4 h) and perfectly regular. A real house with a forced-air furnace cycles in minutes, because the air and surfaces near the thermostat respond much faster than the slab. That is a limit of the 1R1C model, not of the controller.
+
+## 10. Why this matters for BAS interoperability
 
 The portable controller has two real inputs and one Boolean output. The platform adapter is responsible for sensor units, point mapping, execution cadence and safe actuator integration.
 
@@ -244,14 +332,15 @@ A future Normal Framework JavaScript or Niagara wiresheet translation must prese
 
 For formal CDL verification, consult the applicable edition of ASHRAE Standard 231 and the supported LBNL OpenBuildingControl translation tooling. Record the library version, translator version, supported constructs and validation results. This lab does not yet automate that process.
 
-## 10. Files and troubleshooting
+## 11. Files and troubleshooting
 
 | File | Purpose |
 |---|---|
 | install.mos | Install pinned Buildings library |
 | models/HeatingThermostat.mo | Portable controller candidate |
-| models/ThermostatTest.mo | Native Modelica synthetic test |
-| run_all.py | Isolated compilation and Python assertions |
+| models/ThermostatTest.mo | Native Modelica synthetic test at the house setpoint |
+| models/HouseClosedLoop.mo | Thermostat + house 1R1C + 5 kW heater |
+| run_all.py | House numbers, isolated compilation and Python assertions |
 | build/ | Generated scripts, compiler files, logs and results (ignored) |
 
 | Symptom | Action |
@@ -259,7 +348,9 @@ For formal CDL verification, consult the applicable edition of ASHRAE Standard 2
 | omc not found | Check OMC_EXE and PATH |
 | Buildings cannot load | Review install.mos diagnostics and library version |
 | Unknown CDL class | Check the installed version against the documented block names |
-| Simulation fails | Read build/compiler.log |
+| Simulation fails | Read build/<model>/compiler.log |
+| HouseData.mo not found or EPW missing | Check ENERGYPLUS_DIR; the runner writes build/HouseData.mo with Lesson 02's house_rc.py |
+| Closed-loop band or duty check fails | Compare build/house_rc.json with Lesson 02; check the heater is larger than the design load |
 | Missing CSV column | Inspect CSV headers and compiler output |
 | Checkpoint fails | Check sign convention, initialization, equality semantics and event records |
 
@@ -269,13 +360,15 @@ git status --short
 
 The lesson-local .gitignore excludes build/. Do not commit compiler-generated artifacts.
 
-## 11. Exercises and completion criteria
+## 12. Exercises and completion criteria
 
 - [ ] Install the pinned library and verify the loaded version.
 - [ ] Explain the distinction between CDL controller and native Modelica test harness.
 - [ ] Run all nine checkpoint assertions and the transition-time check successfully.
 - [ ] Inspect the transition rows at 60, 180, 360 and 480 seconds.
 - [ ] Plot temperature and heating command.
+- [ ] Run the closed loop and reproduce the 3.84 h recovery and 48.7% duty cycle by hand.
+- [ ] Set the heater to 4,000 W in a scratch copy of HouseClosedLoop.mo and predict what the design-day run does before running it.
 - [ ] Predict the result if hysteresis is widened to ±1 K; adjust the test vectors and expectations before running.
 - [ ] Explain why the same temperature can yield different outputs.
 - [ ] Identify what extra safeguards would be needed for real equipment.
@@ -331,12 +424,12 @@ flowchart LR
 
 The documented Windows run passed both checks. This verifies the selected test cases, not all possible inputs or formal Standard 231 conformance. A future translation to Normal Framework JavaScript or Niagara wiresheets should run the same test vectors and compare state, equality and initialization semantics.
 
-### What changes in Lesson 5?
+### What closing the loop adds
 
-A closed-loop simulation feeds heating back into a room energy balance. The Boolean output can select zero or a known heating power, and the room model produces the next temperature. Unlike Lesson 4's synthetic test, controller action then affects the future sensor value. C and UA must be separately assumed or identified before predicting a known heating power response. Production sequences also require equipment interlocks, limits and fail-safe behavior.
+In the closed loop the Boolean output selects zero or the known 5 kW heating power, and the house model produces the next temperature. Unlike the synthetic test, controller action now affects the future sensor value. Lesson 03 could only identify tau = C/UA; here we use the C and UA derived from the envelope in Lesson 02, and say so, rather than claiming both were calibrated. Because the heater power is known, a run like this is also the kind of informative excitation that could identify C and UA separately. Production sequences still require equipment interlocks, minimum run times, limits and fail-safe behavior.
 
 ## Next lesson
 
-Lesson 05 will connect this controller to the reduced-order room model, introduce a heating actuator and simulate closed-loop behavior. Lesson 03 identified only tau = C/UA, so a heating response requires separately assumed or identified C and UA. We will make that assumption explicit rather than claiming both were calibrated.
+This is the last lesson for now. Natural next steps on the same house are a PI heating loop with a modulating heater, a cooling thermostat at the 24°C cooling setpoint, and running the CDL thermostat against the detailed EnergyPlus house instead of the 1R1C model.
 
 Further reading: [LBNL OpenBuildingControl](https://obc.lbl.gov/), [Modelica Buildings Library](https://simulationresearch.lbl.gov/modelica/), [ASHRAE standards](https://www.ashrae.org/technical-resources/standards-and-guidelines).
