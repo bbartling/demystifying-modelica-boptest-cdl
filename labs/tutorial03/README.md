@@ -372,7 +372,7 @@ EnergyPlus reports hourly averages, which this introductory lab treats as instan
 
 - [ ] Run all four stages and verify numerical parity.
 - [ ] Compare baseline (physics) and fitted tau in hours, convert both to UA, and explain the physical effect.
-- [ ] Explain why scaling C and UA by the same factor leaves the free-floating model unchanged.
+- [ ] Explain why scaling C and UA together leaves the no-gain model unchanged, and why known solar input breaks that invariance.
 - [ ] Examine the objective curve and discuss parameter uncertainty.
 - [ ] Compare the two validation RMSE values without assuming improvement.
 - [ ] Explain how known heating excitation could help identify C and UA separately.
@@ -386,7 +386,7 @@ C is thermal capacitance (J/K), the effective ability of the building to store h
 
 For the house, C = 15.3 MJ/K and UA = 116.03 W/K. With indoor/outdoor temperatures 21°C and 0°C, the initial heat loss is 2.44 kW and the initial cooling slope is −2,437 / 15,288,480 = −1.59 × 10⁻⁴ K/s (−0.57 K/h). This slope decreases in magnitude as the room cools.
 
-Without known heat input, dividing the energy balance by C leaves only UA/C. Scaling both parameters by the same factor leaves the entire trajectory unchanged. This is structural non-identifiability, not a limitation of SciPy. A fitted tau of 32.9 hours could correspond to many C and UA combinations; we report UA = 129.05 W/K only because we chose to hold C at its physics value.
+For a model with zero heat input, dividing the energy balance by C leaves only UA/C. Scaling both parameters by the same factor leaves that trajectory unchanged. However, this lesson includes a prescribed window solar gain Qsun, so the equation also contains Qsun/C. Scaling both parameters changes the solar response. With sufficiently informative and accurately known solar gains, both coefficients may in principle be identifiable. This lab deliberately fixes C at its envelope-derived value and fits only tau; the reported UA = 129.05 W/K is conditional on that assumption.
 
 ### Derive the exact Python interval solver, step by step
 
@@ -401,6 +401,8 @@ $T(s)=u_0+ms-m\tau+(T_k-u_0+m\tau)e^{-s/\tau}.$
 At s=h, u0+mh=u1, yielding the exact recurrence used in calibrate.py:
 
 $T_{k+1}=u_1-m\tau+(T_k-u_0+m\tau)e^{-h/\tau}.$
+
+In the actual solar-driven solver, u is the effective forcing temperature Tout + Qsun × tau/C, recalculated for every trial tau. The derivation above applies unchanged to that piecewise-linear forcing. The following worked example sets solar gain to zero.
 
 Every term is a temperature: m has units K/s, m tau has units K, and h/tau is dimensionless. For constant outdoor temperature m=0, the equation reduces to Lesson 2's exponential decay.
 
