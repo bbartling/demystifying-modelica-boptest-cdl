@@ -129,7 +129,7 @@ $$\mathrm{CV(RMSE)}=100\times\frac{1}{\bar{y}}\sqrt{\frac{\sum_{i=1}^{n}(y_i-\ha
 
 ### Worked electricity example (baseline)
 
-From `results/monthly_comparison.csv` on this run, baseline electricity minus the bills sums to -5,716.41 kWh. The mean bill is 1,201.04 kWh.
+From `results/monthly_comparison.csv` on this run, the bills minus baseline electricity sum to -5,716.41 kWh. The mean bill is 1,201.04 kWh.
 
 $$\mathrm{NMBE}=100\times\frac{-5716.41}{11\times 1201.04}=-43.27\%$$
 
@@ -151,6 +151,23 @@ On this run that pair is 0.40 ACH and 8 W/m², which is the hidden model. What r
 The figure `results/modeled_vs_bills.png` shows synthetic bills as bars and the baseline and calibrated models as lines.
 
 Meeting these two percentages does not prove the inputs are the true inputs. Another pair of mistakes can land inside the same band, especially with only 12 points. The limits also say nothing about comfort, peak demand, or whether a control sequence is right. They only say the monthly fuel totals are close. Lesson 01 rebuilds this calibrated box in OpenStudio and adds a roof, a window and a door. Lesson 02 goes the other direction: one differential equation, checked against an analytical solution, before any calibration.
+
+## Engineering deep dive — from calibration to performance contracting
+
+ACH means air changes per hour. The 240 m³ box at 0.40 ACH exchanges 96 m³/h (0.0267 m³/s). At an illustrative air density of 1.2 kg/m³ and specific heat of 1005 J/(kg K), infiltration contributes about 32 W/K to heat loss. At 1.20 ACH this rises to about 96 W/K. These are sensible-load estimates, not complete EnergyPlus calculations.
+
+Lighting at 8 W/m² over 80 m² draws 640 W; at 14 W/m² it draws 1120 W. The difference is 480 W, or 4204.8 kWh over 8760 hours if continuously on. Lighting also changes internal heat gains, so reducing lighting can increase heating and decrease cooling.
+
+The grid search tests six combinations, scoring each fuel separately. Its objective is the sum of the two CV(RMSE) percentages, not the Guideline 14 pass/fail test itself. A successful fit is assessed separately using both NMBE and CV(RMSE) for each fuel. The synthetic truth is deliberately on the grid, making this a reproducible introductory exercise, not a blind field calibration.
+
+For an ESCO project, calibration is only one step. Establish a baseline using actual bills, billing dates, corresponding weather, operating schedules and documented equipment; develop energy conservation measures (ECMs); simulate changes under comparable conditions; apply tariffs and quantify uncertainty; then develop a measurement and verification plan. Monthly energy agreement does not establish peak-demand savings, demand flexibility, equipment sizing or guaranteed savings. Those require additional evidence. Ideal loads here are not a detailed model of actual HVAC equipment efficiency.
+
+### Exercises
+
+- Calculate infiltration heat loss at a 20 K temperature difference for both ACH values.
+- Inspect grid.csv and explain why lighting and infiltration affect both fuels.
+- Remove the hidden parameter pair from the grid in a scratch copy and see whether another pair meets the limits.
+- Explain why a TMY weather file and synthetic bills cannot validate savings at a real building.
 
 ## 6. One-command run
 
