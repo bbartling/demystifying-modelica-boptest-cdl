@@ -426,7 +426,7 @@ The documented Windows run passed both checks. This verifies the selected test c
 
 ### What closing the loop adds
 
-In the closed loop the Boolean output selects zero or the known 5 kW heating power, and the house model produces the next temperature. Unlike the synthetic test, controller action now affects the future sensor value. Lesson 03 could only identify tau = C/UA; here we use the C and UA derived from the envelope in Lesson 02, and say so, rather than claiming both were calibrated. Because the heater power is known, a run like this is also the kind of informative excitation that could identify C and UA separately. Production sequences still require equipment interlocks, minimum run times, limits and fail-safe behavior.
+In the closed loop the Boolean output selects zero or the known 5 kW heating power, and the house model produces the next temperature. Unlike the synthetic test, controller action now affects the future sensor value. Lesson 03 chose to fit only tau = C/UA while holding C fixed; here we use the C and UA derived from the envelope in Lesson 02 rather than claiming both were calibrated. Because the heater power is known, a run like this is also the kind of informative excitation that could identify C and UA separately. Production sequences still require equipment interlocks, minimum run times, limits and fail-safe behavior.
 
 ## Next lesson
 
