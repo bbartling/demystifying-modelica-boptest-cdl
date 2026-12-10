@@ -368,7 +368,7 @@ The lesson-local .gitignore excludes build/. Do not commit compiler-generated ar
 - [ ] Inspect the transition rows at 60, 180, 360 and 480 seconds.
 - [ ] Plot temperature and heating command.
 - [ ] Run the closed loop and reproduce the 3.84 h recovery and 48.7% duty cycle by hand.
-- [ ] Set the heater to 4,000 W in a scratch copy of HouseClosedLoop.mo and predict what the design-day run does before running it.
+- [ ] Set the heater to 4,000 W in a scratch copy of HouseClosedLoop.mo and predict what the cold sizing case (constant −20.0°C outdoors) does before running it.
 - [ ] Predict the result if hysteresis is widened to ±1 K; adjust the test vectors and expectations before running.
 - [ ] Explain why the same temperature can yield different outputs.
 - [ ] Identify what extra safeguards would be needed for real equipment.

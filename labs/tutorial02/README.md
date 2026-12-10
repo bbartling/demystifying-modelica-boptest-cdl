@@ -35,7 +35,7 @@ After the full run, expect the following additional key outputs (not an exhausti
 
 ~~~text
 tutorial02/
-  house_rc.json                  # UA, C, tau, design temperature, heater size
+  house_rc.json                  # UA, C, tau, weather-file sizing temperature, heater size
   HouseData.mo                   # the same numbers as Modelica constants
   WeatherData.mo                 # hourly outdoor temperature and window sun
   RoomCooling_res.csv
@@ -350,7 +350,7 @@ The comparison script may open plot windows; close them to return to PowerShell.
 | File | Purpose |
 |---|---|
 | ../house.json | The one house used by every lesson |
-| house_rc.py | UA, C, tau, design temperature and heater size; writes house_rc.json and HouseData.mo |
+| house_rc.py | UA, C, tau, weather-file sizing temperature and heater size; writes house_rc.json and HouseData.mo |
 | RoomCooling.mo / RoomHeating.mo | Fixed-weather physics |
 | RoomWeather.mo | Weather- and sun-driven physics |
 | simulate.mos / simulate_heating.mos / simulate_weather.mos | OMC scripts |
@@ -386,7 +386,7 @@ Do not commit generated compiler artifacts.
 
 - [ ] Predict the effect of doubling C before running the model.
 - [ ] Predict the effect of doubling UA on time constant and heating equilibrium.
-- [ ] Calculate the heater power required to hold 21°C at 0°C outdoors, and at the −20.0°C design temperature.
+- [ ] Calculate the heater power required to hold 21°C at 0°C outdoors, and at the −20.0°C weather-file sizing temperature (the Chicago weather file's cold 0.4th percentile).
 - [ ] Change the wall RSI in labs/house.json, rerun house_rc.py, and see which line of the UA table moves.
 - [ ] Run cooling and heating and verify both analytical PASS messages.
 - [ ] Run the weather comparison and explain the signed bias and RMSE.
