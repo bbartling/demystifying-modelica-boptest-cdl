@@ -155,7 +155,7 @@ Cooling electricity is 4,595.7 kWh for the box and 5,046.9 kWh for the house, up
 
 The house still meets the Guideline 14 monthly limits against the Lesson 00 bills, so these are realistic changes that a monthly calibration would not catch. That is Lesson 00's warning in action: passing NMBE and CV(RMSE) does not prove the geometry or the inputs are right.
 
-To see each effect alone, comment out the door, the window or the attic block in `build_model.py` and rerun.
+To isolate effects, use a scratch copy and change one feature at a time. Preserve valid surface boundaries and constructions, especially when removing the attic; rerun and check EnergyPlus diagnostics before comparing end uses. The combined comparison alone does not quantify each feature's individual contribution.
 
 ## 6. Open the model in the OpenStudio Application
 

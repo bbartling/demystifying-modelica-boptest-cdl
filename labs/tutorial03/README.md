@@ -163,9 +163,11 @@ $$\frac{dT}{dt}=\frac{T_{out}-T}{\tau}+\frac{Q_{sun}}{C},\qquad \tau=\frac{C}{UA
 
 The baseline is the physics value from Lesson 02: tau = 15,288,480 / 116.03 = 131,759 seconds (36.60 hours). We hold C at its physics value, so the sun term keeps its size, and fit only tau. Changing tau is then the same as changing UA: the implied conductance is C / tau.
 
-Why not fit C and UA freely? Without a known heat input, C and UA cannot be separately identified: C = 15.3 MJ/K with UA = 116 W/K gives the same response as C = 30.6 MJ/K with UA = 232 W/K. Both have tau = 36.6 h. The sun is a heat input, but its value in the room depends on how much of it the slab and room absorb, which this one-state model does not resolve, so we do not lean on it to identify C.
+Why not fit C and UA freely? With no heat input at all, C and UA could not be separately identified: C = 15.3 MJ/K with UA = 116 W/K gives the same response as C = 30.6 MJ/K with UA = 232 W/K, because both have tau = 36.6 h. This lesson is not quite that case. The window solar gain Qsun is a known input, and it enters as Qsun/C, so doubling both C and UA would halve the sun's effect and change the trajectory. In principle that makes C and UA separately identifiable, provided Qsun is known accurately and varies enough.
 
-This is structural non-identifiability. More samples alone cannot fix it. A known, sufficiently informative heat input, such as Lesson 04's heater, and an adequate physical model can help identify the separate coefficients. This motivates future simulated functional testing.
+In practice we still fix C and fit only tau, for two reasons. The EnergyPlus window transmission is not the same as the heat the room air actually receives (the slab and surfaces absorb it first, and this one-state model does not resolve that), and the whole fit then rests on how well that single term is known. A scratch check on the reference run shows both effects. Fitting C and tau together on the calibration week converged to the same answer from three different starting points (so the problem is identifiable here), but the answer was tau = 16.66 h, C = 3.51 MJ/K and UA = 58.5 W/K with a calibration RMSE of 0.885°C, against the envelope values of 15.29 MJ/K and 116.03 W/K. The fit is better, yet the parameters are far from the physical envelope, because they are absorbing the physics the model leaves out. Holding C at its envelope-derived value keeps the fitted tau interpretable.
+
+Where there is no known heat input, non-identifiability is structural: more samples alone cannot fix it. A known, sufficiently informative heat input, such as Lesson 04's heater, and an adequate physical model can help identify the separate coefficients. This motivates future simulated functional testing.
 
 A fitted tau is an effective parameter for this model and dataset, not a direct measurement of envelope conductance or building thermal mass.
 
@@ -372,7 +374,7 @@ EnergyPlus reports hourly averages, which this introductory lab treats as instan
 
 - [ ] Run all four stages and verify numerical parity.
 - [ ] Compare baseline (physics) and fitted tau in hours, convert both to UA, and explain the physical effect.
-- [ ] Explain why scaling C and UA by the same factor leaves the free-floating model unchanged.
+- [ ] Explain why scaling C and UA together leaves the no-gain model unchanged, and why known solar input breaks that invariance.
 - [ ] Examine the objective curve and discuss parameter uncertainty.
 - [ ] Compare the two validation RMSE values without assuming improvement.
 - [ ] Explain how known heating excitation could help identify C and UA separately.
@@ -386,7 +388,7 @@ C is thermal capacitance (J/K), the effective ability of the building to store h
 
 For the house, C = 15.3 MJ/K and UA = 116.03 W/K. With indoor/outdoor temperatures 21°C and 0°C, the initial heat loss is 2.44 kW and the initial cooling slope is −2,437 / 15,288,480 = −1.59 × 10⁻⁴ K/s (−0.57 K/h). This slope decreases in magnitude as the room cools.
 
-Without known heat input, dividing the energy balance by C leaves only UA/C. Scaling both parameters by the same factor leaves the entire trajectory unchanged. This is structural non-identifiability, not a limitation of SciPy. A fitted tau of 32.9 hours could correspond to many C and UA combinations; we report UA = 129.05 W/K only because we chose to hold C at its physics value.
+For a model with zero heat input, dividing the energy balance by C leaves only UA/C. Scaling both parameters by the same factor leaves that trajectory unchanged. However, this lesson includes a prescribed window solar gain Qsun, so the equation also contains Qsun/C. Scaling both parameters changes the solar response. With sufficiently informative and accurately known solar gains, both coefficients may in principle be identifiable. This lab deliberately fixes C at its envelope-derived value and fits only tau; the reported UA = 129.05 W/K is conditional on that assumption.
 
 ### Derive the exact Python interval solver, step by step
 
@@ -401,6 +403,8 @@ $T(s)=u_0+ms-m\tau+(T_k-u_0+m\tau)e^{-s/\tau}.$
 At s=h, u0+mh=u1, yielding the exact recurrence used in calibrate.py:
 
 $T_{k+1}=u_1-m\tau+(T_k-u_0+m\tau)e^{-h/\tau}.$
+
+In the actual solar-driven solver, u is the effective forcing temperature Tout + Qsun × tau/C, recalculated for every trial tau. The derivation above applies unchanged to that piecewise-linear forcing. The following worked example sets solar gain to zero.
 
 Every term is a temperature: m has units K/s, m tau has units K, and h/tau is dimensionless. For constant outdoor temperature m=0, the equation reduces to Lesson 2's exponential decay.
 
