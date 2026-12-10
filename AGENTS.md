@@ -59,7 +59,7 @@ Known harmless noise: OpenStudio's default meters, monthly reports and life-cycl
 Patterns recent commits fixed. Check for each before opening a PR.
 
 - **Design-temperature provenance (53035bd).** Calling the tutorial's weather-file percentile a "99.6% design temperature" or "design day" overclaims. Name the source: this Chicago TMY3 file's cold 0.4th percentile.
-- **Leftover wording after a rename.** After fixing a term, `git grep` the old term across READMEs, scripts and Modelica comments. 53035bd left a few "design temperature" / "design-day" mentions in the Lesson 02 and 04 READMEs (see open items).
+- **Leftover wording after a rename.** After fixing a term, `git grep` the old term across READMEs, scripts and Modelica comments. 53035bd left a few "design temperature" / "design-day" mentions in the Lesson 02 and 04 READMEs; PR #14 cleaned them up.
 - **Mutating module globals (7c56992, fixed in 53035bd).** `free_fit.py` first set `calibrate.CAPACITANCE = c`. Pass the value as an argument instead, so later calls cannot pick up a stale value.
 - **Multi-start agreement is not identifiability (53035bd).** Three starts landing on the same answer shows optimizer repeatability only. Use a profile plot (e.g. `capacity_profile.png`) to show how flat the minimum is.
 - **Missing convergence checks (53035bd).** Report and enforce `fit.success` for every optimizer run, including inner profile fits.
@@ -68,8 +68,6 @@ Patterns recent commits fixed. Check for each before opening a PR.
 
 ## Build on this
 
-- Finish the sizing-temperature wording sweep in the Lesson 02 README (lines 38, 353, 389) and the Lesson 04 README (line 371, "design-day run").
-- Add `capacity_profile.png` to the Lesson 03 directory checklists that list `free_fit.csv`.
 - Extend the profile idea to the calibrated-tau case in Lesson 03 section 6, and to a profile over a solar-gain scale, to show what the free fit absorbs.
 - Add a small check that greps tracked files for retired phrases ("99.6% design", "design day") so wording does not regress.
 - Build the planned PyBog lesson (below) on the Lesson 04 reference trace.
@@ -94,12 +92,11 @@ Dates are commit dates in America/Chicago (CT).
 | 2026-12-09 | d0ba228 (#12) | Review of engineering explanations: NMBE sign wording, solar gain and separate identifiability of C and UA, ESCO context, scratch-copy advice for isolating features. |
 | 2026-12-09 | 7c56992 (#13) | Optional `free_fit.py`: fits tau and C together from three starts (tau 16.66 h, C 3.51 MJ/K, UA 58.5 W/K, held-out RMSE 1.367 C) so the README's free-fit check can be reproduced. |
 | 2026-12-10 | 53035bd | Heater sizing wording: the Chicago weather file's cold 0.4th percentile, not a published 99.6% design value; Lesson 04 "design day" renamed to a constant -20 C cold sizing case. `free_fit.py`: capacitance passed as an argument instead of mutating a global, convergence check added, `capacity_profile.png` profile plot added; "identifiable here" changed to optimizer repeatability. Planned PyBog lesson added to the course README. |
-| 2026-12-10 | this PR | Added this AGENTS.md. Full run of all five lessons and the optional scripts: all exit 0, all checks pass, `git status` clean. |
+| 2026-12-10 | PR #14 | Added this AGENTS.md. Full run of all five lessons and the optional scripts: all exit 0, all checks pass, `git status` clean. |
+| 2026-12-10 | PR #14 | Wording sweep (done): Lesson 02 README "design temperature" changed to "weather-file sizing temperature" (directory checklist, file table, exercise); Lesson 04 README exercise "design-day run" changed to "cold sizing case (constant -20.0 C outdoors)"; `capacity_profile.png` added to both Lesson 03 directory checklists. Docs only; no code or numbers changed. |
 
 ## Planned / open items
 
 - **Planned PyBog lesson.** Export the Lesson 04 thermostat as a CXF JSON-LD graph, generate a Niagara wire sheet with PyBog, replay the nine room-temperature inputs on a test station, and compare the initial heating call, the two exact deadband boundaries and the four transitions with the OpenModelica reference. Record the station scan interval so readers can interpret timing differences.
 - **BOPTEST** is planned for a later lesson.
-- **Wording sweep:** remaining "design temperature" in `labs/tutorial02/README.md` (directory checklist, file table, exercise) and "design-day run" in the `labs/tutorial04/README.md` exercises.
-- **Checklist gap:** `capacity_profile.png` is not listed in the Lesson 03 directory checklists.
 - **Lint notes (not bugs):** `ruff` default rules flag import order, unused `# noqa: E402` comments, an unused `Path` import in `labs/tutorial02/validate_energyplus.py`, `subprocess.run` without an explicit `check` in three places (those inspect the log and fail loudly), and a B023 loop-variable warning in `free_fit.py`, where the lambda is evaluated inside the same iteration.

@@ -64,6 +64,7 @@ tutorial03/
     temperature_comparison.png
     model_error.png
     free_fit.csv                 # only if you run the optional free_fit.py
+    capacity_profile.png         # only if you run the optional free_fit.py
 ~~~
 
 Additional compiler artifacts are normal inside build/. All four generated directories are ignored. The source model and scripts remain tracked.
@@ -354,6 +355,7 @@ labs/tutorial03/
     temperature_comparison.png
     model_error.png
     free_fit.csv              # optional exercise
+    capacity_profile.png      # optional exercise
 ~~~
 
 All four generated directories are gitignored. Run git status --short after the lab to verify no generated artifacts are staged. The runner is independent of the current working directory; the PowerShell examples assume the repository root.
