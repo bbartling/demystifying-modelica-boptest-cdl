@@ -27,6 +27,7 @@ tutorial03/
     calibrate.py
     run_modelica.py
     compare_models.py
+    free_fit.py                  # optional exercise: fit tau and C together
 ~~~
 
 After a successful full run, the following key generated files should also exist:
@@ -62,6 +63,7 @@ tutorial03/
     calibration_objective.png
     temperature_comparison.png
     model_error.png
+    free_fit.csv                 # only if you run the optional free_fit.py
 ~~~
 
 Additional compiler artifacts are normal inside build/. All four generated directories are ignored. The source model and scripts remain tracked.
@@ -165,7 +167,7 @@ The baseline is the physics value from Lesson 02: tau = 15,288,480 / 116.03 = 13
 
 Why not fit C and UA freely? With no heat input at all, C and UA could not be separately identified: C = 15.3 MJ/K with UA = 116 W/K gives the same response as C = 30.6 MJ/K with UA = 232 W/K, because both have tau = 36.6 h. This lesson is not quite that case. The window solar gain Qsun is a known input, and it enters as Qsun/C, so doubling both C and UA would halve the sun's effect and change the trajectory. In principle that makes C and UA separately identifiable, provided Qsun is known accurately and varies enough.
 
-In practice we still fix C and fit only tau, for two reasons. The EnergyPlus window transmission is not the same as the heat the room air actually receives (the slab and surfaces absorb it first, and this one-state model does not resolve that), and the whole fit then rests on how well that single term is known. A scratch check on the reference run shows both effects. Fitting C and tau together on the calibration week converged to the same answer from three different starting points (so the problem is identifiable here), but the answer was tau = 16.66 h, C = 3.51 MJ/K and UA = 58.5 W/K with a calibration RMSE of 0.885°C, against the envelope values of 15.29 MJ/K and 116.03 W/K. The fit is better, yet the parameters are far from the physical envelope, because they are absorbing the physics the model leaves out. Holding C at its envelope-derived value keeps the fitted tau interpretable.
+In practice we still fix C and fit only tau, for two reasons. The EnergyPlus window transmission is not the same as the heat the room air actually receives (the slab and surfaces absorb it first, and this one-state model does not resolve that), and the whole fit then rests on how well that single term is known. The optional script [free_fit.py](scripts/free_fit.py) reproduces this check. Fitting C and tau together on the calibration week converged to the same answer from three different starting points (so the problem is identifiable here), but the answer was tau = 16.66 h, C = 3.51 MJ/K and UA = 58.5 W/K with a calibration RMSE of 0.885°C and a held-out week 2 RMSE of 1.367°C, against the envelope values of 15.29 MJ/K and 116.03 W/K. The fit is better, yet the parameters are far from the physical envelope, because they are absorbing the physics the model leaves out. Holding C at its envelope-derived value keeps the fitted tau interpretable.
 
 Where there is no known heat input, non-identifiability is structural: more samples alone cannot fix it. A known, sufficiently informative heat input, such as Lesson 04's heater, and an adequate physical model can help identify the separate coefficients. This motivates future simulated functional testing.
 
@@ -333,6 +335,7 @@ labs/tutorial03/
   scripts/calibrate.py
   scripts/run_modelica.py
   scripts/compare_models.py
+  scripts/free_fit.py         # optional exercise
   run_all.py
   energyplus/                 # generated
   data/                       # generated
@@ -350,6 +353,7 @@ labs/tutorial03/
     calibration_objective.png
     temperature_comparison.png
     model_error.png
+    free_fit.csv              # optional exercise
 ~~~
 
 All four generated directories are gitignored. Run git status --short after the lab to verify no generated artifacts are staged. The runner is independent of the current working directory; the PowerShell examples assume the repository root.
@@ -378,6 +382,13 @@ EnergyPlus reports hourly averages, which this introductory lab treats as instan
 - [ ] Examine the objective curve and discuss parameter uncertainty.
 - [ ] Compare the two validation RMSE values without assuming improvement.
 - [ ] Explain how known heating excitation could help identify C and UA separately.
+- [ ] **Exercise:** run the optional free fit, which is not part of run_all, after a full lesson run:
+
+  ~~~powershell
+  .\.venv\Scripts\python.exe labs\tutorial03\scripts\free_fit.py
+  ~~~
+
+  It fits tau and C together on week 1 from three starting points (the physics values, half tau with twice C, and twice tau with half C) and writes results/free_fit.csv. Check that all three starts give tau = 16.66 h, C = 3.51 MJ/K and UA = 58.5 W/K, with calibration RMSE 0.885°C and held-out RMSE 1.367°C. Then explain why this lower error does not make those parameters better estimates of the house's envelope and slab (see section 4).
 - [ ] Propose an improved experiment using instantaneous aligned outputs, distinct weather periods and a 2R2C model with the attic as a second node.
 
 ## Engineering deep dive — from heat transfer to system identification
