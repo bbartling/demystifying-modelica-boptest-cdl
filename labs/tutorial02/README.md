@@ -159,7 +159,7 @@ The ceiling path runs through the attic, so it is two conductances in series. Th
 
 ### Size the heater from the design load
 
-The script also reads every hour of the Chicago weather file and takes the 99.6% heating design temperature: the temperature that only 0.4% of the year's hours are colder than. For this file it is −20.0°C. The design load is UA × (21 − (−20.0)) = 4,757 W, and the heater is rounded up to the next 500 W: **5,000 W**. Lesson 04 uses the same heater.
+The script also reads every hour of the Chicago weather file and sorts its hourly outdoor dry-bulb temperatures. It uses the cold 0.4th percentile of this typical year as the tutorial sizing condition. For this file it is −20.0°C. The design load is UA × (21 − (−20.0)) = 4,757 W, and the heater is rounded up to the next 500 W: **5,000 W**. Lesson 04 uses the same heater. For a building project, look up the published heating design dry-bulb for the project station and design frequency. Compare that value with the tutorial’s single-file estimate.
 
 ### The energy balance
 

@@ -1,8 +1,8 @@
 """Optional exercise: fit tau and C together on the calibration week.
 
 The main lesson holds C at its envelope value and fits tau. Here both are free,
-and the fit starts from three different points, to see whether the known window
-solar gain (Qsun/C) makes C and UA separately identifiable. Not part of run_all.
+and the fit starts from three different points to check optimizer repeatability
+with prescribed window solar gain (Qsun/C). Run this exercise separately.
 
 Run after labs/tutorial03/run_all.py:  python labs/tutorial03/scripts/free_fit.py
 """
@@ -10,9 +10,10 @@ import json
 import sys
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from scipy.optimize import minimize
+from scipy.optimize import minimize, minimize_scalar
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import calibrate  # noqa: E402  (the lesson's exact RC solver and house physics)
@@ -33,8 +34,7 @@ def main():
     c0, tau0 = calibrate.HOUSE["C_J_per_K"], calibrate.HOUSE["tau_s"]
 
     def predict(tau, c):
-        calibrate.CAPACITANCE = c        # the solver reads C for the solar term
-        return calibrate.rc_solution(tau, times, outdoor, reference[0], solar)
+        return calibrate.rc_solution(tau, times, outdoor, reference[0], solar, capacitance=c)
 
     def objective(log_params):
         tau, c = np.exp(log_params)
@@ -67,10 +67,35 @@ def main():
     print(table.round(3).to_string(index=False))
     table.to_csv(ROOT/"results"/"free_fit.csv", index=False)
     print("\nWrote labs/tutorial03/results/free_fit.csv")
+    if not table["converged"].all():
+        raise SystemExit("At least one optimizer run failed to converge. Inspect free_fit.csv.")
     if table["tau_h"].max() - table["tau_h"].min() > 0.01 or table["C_MJ_per_K"].max() - table["C_MJ_per_K"].min() > 0.01:
-        print("The three starts did not agree: C and UA are not clearly identifiable in this run.")
+        print("The fitted parameters depend on the starting point in this run.")
     else:
-        print("All three starts agree: the free fit finds one answer, so C and UA are identifiable here.")
+        print("All three starts converged to similar parameter estimates for this dataset.")
+
+    # Profile only the calibration week. At each fixed C, give tau its best fit.
+    best = table.loc[table["calibration_rmse_C"].idxmin()]
+    fitted_c = best["C_MJ_per_K"] * 1e6
+    capacities = np.unique(np.r_[np.geomspace(min(c0, fitted_c)/2, max(c0, fitted_c)*2, 45), fitted_c, c0])
+    errors = []
+    for capacity in capacities:
+        profile = minimize_scalar(lambda log_tau: objective((log_tau, np.log(capacity))),
+                                  bounds=np.log([600, 30*86400]), method="bounded")
+        if not profile.success:
+            raise RuntimeError(profile.message)
+        errors.append(profile.fun)
+    fig, ax = plt.subplots()
+    ax.semilogx(capacities/1e6, errors)
+    ax.axvline(fitted_c/1e6, linestyle=":", label="Free fit", color="tab:orange")
+    ax.axvline(c0/1e6, linestyle="--", label="Envelope estimate", color="tab:green")
+    ax.set(xlabel="Fixed heat capacity (MJ/K)", ylabel="Week 1 temperature RMSE (°C)",
+           title="How much does the fit change when heat capacity changes?")
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(ROOT/"results"/"capacity_profile.png", dpi=150)
+    plt.close(fig)
+    print("Wrote labs/tutorial03/results/capacity_profile.png")
 
 
 if __name__ == "__main__":

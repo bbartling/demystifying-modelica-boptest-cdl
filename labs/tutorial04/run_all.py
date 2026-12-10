@@ -7,7 +7,7 @@ and EnergyPlus for the weather file that sizes the heater (Lesson 02's house_rc.
 Part 1 (open loop): nine checkpoints and four switching times around the house
 heating setpoint. Part 2 (closed loop): the same thermostat switching the house
 heater, with the house as Lesson 02's 1R1C model, on a mild day (0 C) and on
-the design day (99.6% cold temperature).
+the constant cold sizing condition from the tutorial weather file.
 """
 import csv
 import os
@@ -31,7 +31,7 @@ HOUSE = write_outputs(BUILD)
 TSET, UA, C, Q = HOUSE["heating_setpoint_C"], HOUSE["UA_W_per_K"], HOUSE["C_J_per_K"], HOUSE["heater_W"]
 TDESIGN = HOUSE["design_temperature_C"]
 print(f"Setpoint {TSET:.1f} C, UA {UA:.2f} W/K, C {C:,.0f} J/K, heater {Q:,.0f} W, "
-      f"design day {TDESIGN:.1f} C")
+      f"weather-file sizing condition {TDESIGN:.1f} C")
 
 
 def simulate(model, stop, intervals, name=None, simflags=""):
@@ -137,7 +137,7 @@ assert abs(duty - expected_duty) < 0.02, (duty, expected_duty)
 print(f"PASS mild: {len(ons) - 1} full cycles of {cycle_h:.2f} h, duty cycle {duty:.3f} "
       f"vs UA x (TSet - TOut) / Q = {expected_duty:.3f}")
 
-print(f"\nLESSON 4 STEP 4/4: closed loop on the design day (outdoor {TDESIGN:.1f} C, 96 h)", flush=True)
+print(f"\nLESSON 4 STEP 4/4: closed loop at the weather-file sizing condition (outdoor {TDESIGN:.1f} C, 96 h)", flush=True)
 rows, reached = closed_loop("design", TDESIGN, 96)
 print(f"PASS design: the {Q:,.0f} W heater recovers and holds the house against a "
       f"{UA * (TSET - TDESIGN):,.0f} W design load")

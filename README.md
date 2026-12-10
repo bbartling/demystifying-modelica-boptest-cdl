@@ -58,13 +58,17 @@ Each runner prints `PASS` lines and exits non-zero on failure. On the reference 
 
 - **Lesson 0:** synthetic monthly bills (not real utility data). Baseline electricity NMBE -43.27% and CV(RMSE) 44.84% fail the Guideline 14 monthly limits; the grid search at 0.40 ACH and 8 W/m² passes (electricity NMBE 0.04%, CV(RMSE) 2.55%; gas NMBE 1.56%, CV(RMSE) 4.11%).
 - **Lesson 1:** the OpenStudio rebuild of the calibrated box matches Lesson 00 (14,406.9 kWh and 124.7 therms against 14,406.6 kWh and 124.7 therms). Adding the attic roof, a south window and a north door raises annual electricity to 14,858.1 kWh (cooling up 9.8%) and gas to 128.8 therms (up 3.3%); the house still meets the Guideline 14 monthly limits against the Lesson 00 bills.
-- **Lesson 2:** from the house envelope, UA = 116.03 W/K and C = 15,288,480 J/K, so tau = 36.60 h; the 99.6% design temperature of −20.0 °C sizes a 5,000 W heater (design load 4,757 W). The analytical check passes (maximum error 0.0004 °F for cooling and heating). With no tuning, the 1R1C house tracks the free-floating EnergyPlus house over Jan 1–7 with RMSE 1.46 °C (2.63 °F) and bias −0.23 °C.
+- **Lesson 2:** from the house envelope, UA = 116.03 W/K and C = 15,288,480 J/K, so tau = 36.60 h; the Chicago weather file’s cold 0.4th percentile of −20.0 °C sizes a 5,000 W heater (design load 4,757 W). The analytical check passes (maximum error 0.0004 °F for cooling and heating). With no tuning, the 1R1C house tracks the free-floating EnergyPlus house over Jan 1–7 with RMSE 1.46 °C (2.63 °F) and bias −0.23 °C.
 - **Lesson 3:** starting from the physics tau of 36.60 h, calibration on week 1 gives 32.91 h (implied UA 129.05 W/K); calibration-week RMSE 1.463 → 1.431 °C and held-out week 2 RMSE 2.816 → 2.788 °C; Python and Modelica agree to about 1e-6 °C.
-- **Lesson 4:** nine of nine thermostat checkpoints at the 21 °C house setpoint pass and the output switches at exactly 60, 180, 360 and 480 s. Closed loop with the house: at 0 °C outdoors it recovers from 18 °C in 3.85 h, holds 20.5–21.5 °C and cycles every 3.40 h at a 0.487 duty cycle, matching UA × 21 / 5,000; on the −20 °C design day the heater recovers in 24.73 h and holds the band.
+- **Lesson 4:** nine of nine thermostat checkpoints at the 21 °C house setpoint pass and the output switches at exactly 60, 180, 360 and 480 s. Closed loop with the house: at 0 °C outdoors it recovers from 18 °C in 3.85 h, holds 20.5–21.5 °C and cycles every 3.40 h at a 0.487 duty cycle, matching UA × 21 / 5,000; at a constant −20 °C outdoors the heater recovers in 24.73 h and holds the band.
 
 Lessons 2 and 3 use an intentionally simplified 1R1C model and approximate hourly input alignment as an educational exercise, not a calibrated real-building model. Lesson 4 is a functional test of a CDL-style controller built from Buildings Library blocks; it is not a formal ASHRAE Standard 231 conformance check.
 
 All compiler-generated C sources, executables, CSV results, EnergyPlus output, optimization data and plots are ignored by Git, including the generated `HouseData.mo` and `WeatherData.mo` packages.
+
+## Planned PyBog lesson
+
+Reuse the Lesson 04 thermostat and its nine room-temperature inputs. Export the controller as a CXF JSON-LD graph, generate a Niagara wire sheet with PyBog, and replay the inputs on a test station. Compare the initial heating call, the two exact deadband boundaries, and the four transitions with the OpenModelica reference. Record the station scan interval so readers can interpret any timing difference. The current labs provide the reference trace. Station results belong in the future lesson.
 
 ## License
 

@@ -20,12 +20,12 @@ BASELINE_TAU = HOUSE["tau_s"]
 CAPACITANCE = HOUSE["C_J_per_K"]
 
 
-def rc_solution(tau, times, outdoor, initial, solar=None):
+def rc_solution(tau, times, outdoor, initial, solar=None, *, capacitance=CAPACITANCE):
     if not np.isfinite(tau) or tau <= 0:
         raise ValueError("tau must be finite and positive")
     if solar is not None:
         # Sun acts like a warmer outdoor temperature: Teff = Tout + Qsun*tau/C, still piecewise linear.
-        outdoor = np.asarray(outdoor) + np.asarray(solar)*tau/CAPACITANCE
+        outdoor = np.asarray(outdoor) + np.asarray(solar)*tau/capacitance
     result = np.empty(len(times), dtype=float)
     result[0] = initial
     for i in range(len(times)-1):

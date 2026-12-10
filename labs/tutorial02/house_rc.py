@@ -5,7 +5,7 @@ ASHRAE Handbook design values. Run it to print the arithmetic:
 
     python labs/tutorial02/house_rc.py
 
-It also finds the heating design temperature from the hourly weather file
+It also finds the tutorial sizing temperature from the hourly weather file
 (the temperature that is colder than all but 0.4% of the year's hours) and
 sizes a heater for the house from it.
 """
@@ -63,7 +63,7 @@ def capacitance():
 
 
 def design_temperature():
-    """0.4% (99.6%) heating design dry-bulb from the hourly EPW used by every lesson."""
+    """Cold 0.4th percentile of hourly dry-bulb temperatures in the tutorial EPW."""
     sys.path.insert(0, str(LABS / "tutorial00"))
     from energyplus_paths import find_energyplus_dir
     from run_energyplus import find_weather
@@ -96,7 +96,7 @@ def write_outputs(folder):
         f'  constant Real C(unit="J/K") = {rc["C_J_per_K"]:.3f} "Thermal capacitance";',
         f'  constant Real QHeater(unit="W") = {rc["heater_W"]:.1f} "Heater sized from the design load";',
         f'  constant Real TSetC = {rc["heating_setpoint_C"]:.2f} "Heating setpoint, C";',
-        f'  constant Real TDesignC = {rc["design_temperature_C"]:.2f} "99.6% heating design temperature, C";',
+        f'  constant Real TDesignC = {rc["design_temperature_C"]:.2f} "Tutorial EPW cold 0.4th percentile, C";',
         "end HouseData;",
     ]
     (folder / "HouseData.mo").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
@@ -117,7 +117,7 @@ if __name__ == "__main__":
     rc = house_rc()
     print(f"UA = {rc['UA_W_per_K']:.2f} W/K, C = {rc['C_J_per_K']:,.0f} J/K, "
           f"tau = C/UA = {rc['tau_s']:,.0f} s ({rc['tau_h']:.2f} h)")
-    print(f"Heating design temperature (99.6%) = {rc['design_temperature_C']:.1f} C, design load = "
+    print(f"Tutorial weather-file sizing temperature (cold 0.4th percentile) = {rc['design_temperature_C']:.1f} C, design load = "
           f"{rc['design_load_W']:,.0f} W, heater = {rc['heater_W']:,.0f} W")
     write_outputs(Path(__file__).resolve().parent)
     print("Wrote house_rc.json and HouseData.mo")

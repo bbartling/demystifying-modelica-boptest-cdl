@@ -10,7 +10,7 @@
 
 Build a portable HVAC control sequence for the house using elementary blocks from the LBNL Modelica Buildings Library. Learn typed connectors, signal flow, hysteresis, Boolean memory, initialization, simulation events and independent functional verification. Then close the loop: let the thermostat switch the house's 5 kW heater, with the house as Lesson 02's 1R1C model, and check the result against an energy balance.
 
-The thermostat uses the house heating setpoint, 21°C, from [labs/house.json](../house.json). The house numbers (UA = 116.03 W/K, C = 15,288,480 J/K, heater 5,000 W, design temperature −20.0°C) come from Lesson 02's house_rc.py, which reads the Chicago weather file, so EnergyPlus must be installed. The lab was run on Windows with OpenModelica 1.26.3, Buildings Library 13.0.1, EnergyPlus 26.1.0 and Python 3.14: all nine checkpoints, all four transition times and both closed-loop runs passed, and the whole runner took about 47 seconds.
+The thermostat uses the house heating setpoint, 21°C, from [labs/house.json](../house.json). The house numbers (UA = 116.03 W/K, C = 15,288,480 J/K, heater 5,000 W, weather-file sizing temperature −20.0°C) come from Lesson 02's house_rc.py, which reads the Chicago weather file, so EnergyPlus must be installed. The lab was run on Windows with OpenModelica 1.26.3, Buildings Library 13.0.1, EnergyPlus 26.1.0 and Python 3.14: all nine checkpoints, all four transition times and both closed-loop runs passed, and the whole runner took about 47 seconds.
 
 ## Directory checklist — before and after running
 
@@ -293,7 +293,7 @@ The controller is still pure CDL; the house and heater are native Modelica physi
 | Run | Outdoor | Length | What it checks |
 |---|---:|---:|---|
 | Mild day | 0°C | 48 h | Recovery, band, cycle length and duty cycle |
-| Design day | −20.0°C (99.6% design temperature) | 96 h | The 5 kW heater sized in Lesson 02 recovers and holds the house |
+| Cold sizing case | Constant −20.0°C (Chicago weather file’s cold 0.4th percentile) | 96 h | The 5 kW heater sized in Lesson 02 recovers and holds the house |
 
 For each run Python checks that the room reaches 20.5°C and then stays within the hysteresis band, 20.5 to 21.5°C (with 0.05 K allowed for output sampling). For the mild day it also takes the heat delivered between the first and last heater turn-on after recovery, a whole number of cycles, and divides by heater power × elapsed time. Over whole cycles the stored heat returns to where it started, so that duty cycle must equal UA × (21 − 0) / 5,000 = 0.487 to within 0.02. Expected messages from the reference run:
 
@@ -305,7 +305,7 @@ PASS design: the 5,000 W heater recovers and holds the house against a 4,757 W d
 PASS: Lesson 4 complete. Outputs: labs/tutorial04/build/
 ~~~
 
-You can check these numbers by hand with Lesson 02's exponential. On the mild day the heater drives the room toward 0 + 5,000 / 116.03 = 43.09°C, so reaching 20.5°C from 18°C takes tau × ln((43.09 − 18) / (43.09 − 20.5)) = 131,759 s × 0.105 = 3.84 h. A heating stroke from 20.5 to 21.5°C takes tau × ln(22.59 / 21.59) = 5,966 s, a coasting stroke from 21.5 to 20.5°C takes tau × ln(21.5 / 20.5) = 6,275 s, so a cycle is 3.40 h and the heater is on 5,966 / 12,241 = 48.7% of the time. On the design day the heater only has 5,000 − 4,757 = 243 W to spare at the setpoint, so recovery takes about a day. A 4 kW heater would never get there. This is why the heater was sized from the design load.
+You can check these numbers by hand with Lesson 02's exponential. On the mild day the heater drives the room toward 0 + 5,000 / 116.03 = 43.09°C, so reaching 20.5°C from 18°C takes tau × ln((43.09 − 18) / (43.09 − 20.5)) = 131,759 s × 0.105 = 3.84 h. A heating stroke from 20.5 to 21.5°C takes tau × ln(22.59 / 21.59) = 5,966 s, a coasting stroke from 21.5 to 20.5°C takes tau × ln(21.5 / 20.5) = 6,275 s, so a cycle is 3.40 h and the heater is on 5,966 / 12,241 = 48.7% of the time. At this constant outdoor temperature the heater only has 5,000 − 4,757 = 243 W to spare at the setpoint, so recovery takes about a day. A 4 kW heater would never get there. This is why the heater was sized from the design load.
 
 To plot the mild day:
 
