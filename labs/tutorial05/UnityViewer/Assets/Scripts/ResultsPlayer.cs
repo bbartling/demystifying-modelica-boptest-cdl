@@ -1,0 +1,216 @@
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace EPViewer
+{
+    public enum ColorMode { ZoneAir, Surfaces }
+
+    /// <summary>Plays the hourly EnergyPlus results over the year, colours zones or surfaces, and draws the IMGUI panel.</summary>
+    public class ResultsPlayer : MonoBehaviour
+    {
+        public BuildingLoader building;
+        public LiveClient live;
+        public float hour = 0;               // fractional hour index into the year
+        public bool playing = false;
+        public float hoursPerSecond = 6f;
+        public ColorMode mode = ColorMode.ZoneAir;
+        public ResultsData data;
+        public SurfaceView selected;
+        public bool showUI = true;
+        public static bool PointerOverUI;
+
+        static readonly float[] Speeds = { 1, 6, 24, 168, 720 };
+        Texture2D legend, spark;
+        int lastHour = -1, sparkHour = -1;
+        SurfaceView sparkFor;
+        float sparkLo, sparkHi;
+        Rect panel = new Rect(10, 10, 440, 0);
+
+        void Start() { Init(); }
+
+        public void Init()
+        {
+            if (!building) building = GetComponent<BuildingLoader>();
+            if (!live) live = GetComponent<LiveClient>();
+            data = ResultsData.Load(Application.streamingAssetsPath);
+            if (data == null) Debug.LogWarning("[EPViewer] no results_meta.json in StreamingAssets (run export_results.py)");
+            else
+            {
+                foreach (var z in building.zones) z.resultIndex = data.zoneIndex.TryGetValue(z.zoneName.ToUpperInvariant(), out var i) ? i : -1;
+                foreach (var s in building.surfaces) s.resultIndex = data.surfIndex.TryGetValue(s.surfaceName.ToUpperInvariant(), out var j) ? j : -1;
+                Debug.Log($"[EPViewer] loaded {data.meta.zones.Length} zones, {data.meta.surfaces?.Length ?? 0} surfaces x {data.Hours} hours");
+            }
+            legend = TempColors.Legend();
+            Apply(true);
+        }
+
+        public void SetHour(int h) { hour = h; Apply(true); }
+        public void SetMode(ColorMode m) { mode = m; Apply(true); }
+
+        float ZoneT(ZoneView z, int h) => live && live.Active ? live.Zone(z.zoneName) : data != null ? data.Get(data.zoneTemps, z.resultIndex, h) : float.NaN;
+        float SurfT(SurfaceView s, int h) => live && live.Active ? live.Surface(s.surfaceName) : data != null ? data.Get(data.surfTemps, s.resultIndex, h) : float.NaN;
+        int H => data != null ? Mathf.Clamp(Mathf.FloorToInt(hour), 0, data.Hours - 1) : 0;
+
+        public void Apply(bool force = false)
+        {
+            bool liveOn = live && live.Active;
+            int h = H;
+            if (!liveOn && h == lastHour && !force) return;
+            lastHour = h;
+            foreach (var z in building.zones)
+            {
+                float zt = ZoneT(z, h);
+                if (mode == ColorMode.ZoneAir) z.SetZoneTemp(zt, selected && selected.zone == z);
+                else
+                {
+                    z.lastTemp = zt;
+                    foreach (var s in z.surfaces)
+                    {
+                        var t = SurfT(s, h); s.lastTemp = t;
+                        var c = TempColors.For(t);
+                        s.SetColor(s == selected ? Color.Lerp(c, Color.white, 0.4f) : c);
+                    }
+                }
+            }
+        }
+
+        void Update()
+        {
+            var kb = Keyboard.current; var mouse = Mouse.current;
+            if (kb != null)
+            {
+                if (kb.spaceKey.wasPressedThisFrame) playing = !playing;
+                if (kb.hKey.wasPressedThisFrame) building.SetRoofsVisible(!building.showRoofs);
+                if (kb.uKey.wasPressedThisFrame) building.SetUpperZonesVisible(!building.showUpperZones);
+                if (kb.cKey.wasPressedThisFrame) SetMode(mode == ColorMode.ZoneAir ? ColorMode.Surfaces : ColorMode.ZoneAir);
+                if (kb.tabKey.wasPressedThisFrame) showUI = !showUI;
+                if (kb.rightArrowKey.wasPressedThisFrame) hour += kb.shiftKey.isPressed ? 24 : 1;
+                if (kb.leftArrowKey.wasPressedThisFrame) hour -= kb.shiftKey.isPressed ? 24 : 1;
+            }
+            if (data != null)
+            {
+                if (playing) hour += hoursPerSecond * Time.deltaTime;
+                if (hour >= data.Hours) hour -= data.Hours;
+                if (hour < 0) hour += data.Hours;
+            }
+            Apply(live && live.Active);
+
+            if (mouse != null && mouse.leftButton.wasReleasedThisFrame && !PointerOverUI && !CameraRig.DraggedThisClick)
+            {
+                var cam = Camera.main;
+                selected = null;
+                if (cam && Physics.Raycast(cam.ScreenPointToRay(mouse.position.ReadValue()), out var hit, 5000f))
+                    selected = hit.collider.GetComponent<SurfaceView>();
+                Apply(true);
+            }
+        }
+
+        string Info(int h)
+        {
+            if (!selected) return "Click a surface for details.";
+            var z = selected.zone;
+            string s = $"{z.zoneName} zone air {ZoneT(z, h):0.0} C\n{selected.surfaceName} ({selected.surfaceType}) inside face {SurfT(selected, h):0.0} C";
+            if (data != null && !(live && live.Active) && z.resultIndex >= 0)
+                s += $"\nideal loads: heat {data.Get(data.heat, z.resultIndex, h):0.00} kW, cool {data.Get(data.cool, z.resultIndex, h):0.00} kW";
+            return s;
+        }
+
+        void BuildSpark(int h)
+        {
+            if (selected == sparkFor && h == sparkHour) return;
+            sparkFor = selected; sparkHour = h;
+            const int W = 336, Ht = 60, N = 168;
+            spark ??= new Texture2D(W, Ht) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Point };
+            var px = new Color[W * Ht];
+            for (int i = 0; i < px.Length; i++) px[i] = new Color(0, 0, 0, 0.35f);
+            var vals = new float[N];
+            float lo = 18, hi = 26;
+            for (int i = 0; i < N; i++)
+            {
+                int hh = h - N + 1 + i;
+                vals[i] = mode == ColorMode.Surfaces ? data.Get(data.surfTemps, selected.resultIndex, hh) : data.Get(data.zoneTemps, selected.zone.resultIndex, hh);
+                if (!float.IsNaN(vals[i])) { lo = Mathf.Min(lo, vals[i]); hi = Mathf.Max(hi, vals[i]); }
+            }
+            int Y(float t) => Mathf.Clamp(Mathf.RoundToInt((t - lo) / (hi - lo) * (Ht - 1)), 0, Ht - 1);
+            for (int x = 0; x < W; x++) { px[Y(20) * W + x] = new Color(0.3f, 0.9f, 0.3f, 0.6f); px[Y(24) * W + x] = new Color(0.3f, 0.9f, 0.3f, 0.6f); }
+            int prev = -1;
+            for (int x = 0; x < W; x++)
+            {
+                float t = vals[Mathf.Min(N - 1, x * N / W)];
+                if (float.IsNaN(t)) continue;
+                int y = Y(t); var c = TempColors.For(t);
+                int a = prev < 0 ? y : Mathf.Min(prev, y), b = prev < 0 ? y : Mathf.Max(prev, y);
+                for (int yy = a; yy <= b; yy++) px[yy * W + x] = c;
+                prev = y;
+            }
+            spark.SetPixels(px); spark.Apply();
+            sparkLo = lo; sparkHi = hi;
+        }
+
+        void OnGUI()
+        {
+            if (!showUI) { PointerOverUI = false; return; }
+            int h = H;
+            bool liveOn = live && live.Active;
+            GUILayout.BeginArea(new Rect(panel.x, panel.y, panel.width, Screen.height - 20));
+            GUILayout.BeginVertical("box");
+            GUILayout.Label("<b>EnergyPlus results viewer</b>", new GUIStyle(GUI.skin.label) { richText = true, fontSize = 15 });
+            if (liveOn) GUILayout.Label($"LIVE  {live.timeLabel}   outdoor {live.outdoor:0.0} C   messages {live.messages}");
+            else if (data != null)
+            {
+                float oat = data.Outdoor(h);
+                GUILayout.Label($"{data.Label(h)}     outdoor {(float.IsNaN(oat) ? "n/a" : oat.ToString("0.0") + " C")}");
+                float nh = GUILayout.HorizontalSlider(hour, 0, data.Hours - 1);
+                if (Mathf.Abs(nh - hour) > 0.01f) { hour = nh; Apply(true); }
+                GUILayout.Space(6);
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button(playing ? "Pause" : "Play", GUILayout.Width(64))) playing = !playing;
+                if (GUILayout.Button("Cold", GUILayout.Width(48))) SetHour(data.ColdJanuaryHour());
+                if (GUILayout.Button("Hot", GUILayout.Width(44))) SetHour(data.HotJulyAfternoon());
+                foreach (var s in Speeds)
+                    if (GUILayout.Toggle(Mathf.Approximately(hoursPerSecond, s), s >= 168 ? (s / 24) + "d/s" : s + "h/s", "button", GUILayout.Width(46))) hoursPerSecond = s;
+                GUILayout.EndHorizontal();
+            }
+            else GUILayout.Label("No results loaded. Run labs/tutorial05/run_all.py");
+
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Toggle(mode == ColorMode.ZoneAir, "Zone air", "button")) { if (mode != ColorMode.ZoneAir) SetMode(ColorMode.ZoneAir); }
+            if (GUILayout.Toggle(mode == ColorMode.Surfaces, "Inside surfaces (C)", "button")) { if (mode != ColorMode.Surfaces) SetMode(ColorMode.Surfaces); }
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            bool roofs = GUILayout.Toggle(building.showRoofs, "Roofs/ceilings (H)");
+            if (roofs != building.showRoofs) building.SetRoofsVisible(roofs);
+            bool upper = GUILayout.Toggle(building.showUpperZones, "Upper zones/attic (U)");
+            if (upper != building.showUpperZones) building.SetUpperZonesVisible(upper);
+            if (live)
+            {
+                bool l = GUILayout.Toggle(live.listen, "Live UDP " + live.port);
+                if (l != live.listen) { live.SetListening(l); Apply(true); }
+            }
+            GUILayout.EndHorizontal();
+
+            GUILayout.Space(4);
+            var r = GUILayoutUtility.GetRect(410, 16, GUILayout.ExpandWidth(false));
+            GUI.DrawTexture(r, legend);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label($"{TempColors.Min:0} C"); GUILayout.FlexibleSpace(); GUILayout.Label("0"); GUILayout.FlexibleSpace();
+            GUILayout.Label("20-24 green"); GUILayout.FlexibleSpace(); GUILayout.Label($"{TempColors.Max:0} C");
+            GUILayout.EndHorizontal();
+
+            GUILayout.Label(Info(h));
+            if (selected && data != null && !liveOn)
+            {
+                BuildSpark(h);
+                GUILayout.Label($"past 7 days, {(mode == ColorMode.Surfaces ? "surface" : "zone air")} ({sparkLo:0} to {sparkHi:0} C, lines at 20 and 24 C)");
+                var sr = GUILayoutUtility.GetRect(336, 60, GUILayout.ExpandWidth(false));
+                if (spark) GUI.DrawTexture(sr, spark);
+            }
+            GUILayout.Label("Mouse: left-drag orbit, right-drag pan, wheel zoom, click to select.  F: walk mode (WASD, Q/E down/up, Shift run, drag to look).  Space: play.  Arrows: step an hour (Shift: a day).  Tab: hide panel.",
+                new GUIStyle(GUI.skin.label) { wordWrap = true, fontSize = 11 });
+            GUILayout.EndVertical();
+            if (Event.current.type == EventType.Repaint) panel.height = GUILayoutUtility.GetLastRect().height;
+            GUILayout.EndArea();
+            PointerOverUI = new Rect(panel.x, panel.y, panel.width, panel.height + 4).Contains(Event.current.mousePosition);
+        }
+    }
+}

@@ -13,6 +13,7 @@ Hands-on building physics and HVAC controls course using open-source tools: Ener
 | [labs/tutorial02](labs/tutorial02/README.md) | The house as one UA and one C (`house_rc.py`), heater sizing, analytical check, comparison with free-floating EnergyPlus | `run_all.py` |
 | [labs/tutorial03](labs/tutorial03/README.md) | SciPy calibration of the house time constant, hold-out week, Python/OpenModelica parity; optional `scripts/free_fit.py` | `run_all.py` |
 | [labs/tutorial04](labs/tutorial04/README.md) | CDL heating thermostat from Buildings Library blocks, nine checkpoints, closed loop with the house | `run_all.py` |
+| [labs/tutorial05](labs/tutorial05/README.md) | Optional concept lesson: the house in a Unity viewer (EnergyPlus physics, OpenStudio SDK in the middle, Unity front end), geometry and hourly results export, live pyenergyplus stream over UDP, OpenStudio C# probe | `run_all.py`, optional `build_viewer.py` |
 
 The course [README](README.md) has the lesson table, prerequisites and expected results. Each lesson README explains the engineering, the files and the checks.
 
@@ -27,6 +28,8 @@ Reference Windows machine: PowerShell, Python 3.14 (`.venv`, from `requirements.
 .\.venv\Scripts\python.exe labs\tutorial03\run_all.py
 .\.venv\Scripts\python.exe labs\tutorial03\scripts\free_fit.py   # optional, after Lesson 03 run_all
 .\.venv\Scripts\python.exe labs\tutorial04\run_all.py
+.\.venv\Scripts\python.exe labs\tutorial05\run_all.py
+.\.venv\Scripts\python.exe labs\tutorial05\build_viewer.py      # optional, needs Unity 6
 git status --short                                               # should print nothing
 ~~~
 
@@ -40,6 +43,7 @@ What passing looks like (reference values from the 2026-12-10 run; exit code 0 f
 | 03 | `PASS` for baseline and calibrated Modelica runs, `PASS: Python and Modelica numerical parity`, `PASS: Lesson 3 complete` | Calibrated tau 32.91 h; week 1 RMSE 1.463 -> 1.431 C; week 2 RMSE 2.816 -> 2.788 C |
 | 03 optional free fit | All three starts `converged` True; exits non-zero if any start or profile point fails to converge | tau 16.66 h, C 3.51 MJ/K, UA 58.5 W/K, calibration RMSE 0.885 C, held-out RMSE 1.367 C; writes `results/capacity_profile.png` |
 | 04 | Nine checkpoint `PASS` lines, `PASS: transitions at 60, 180, 360, 480 s`, mild and cold closed-loop `PASS` lines, `PASS: Lesson 4 complete` | Mild: recovery 3.85 h, 11 cycles of 3.40 h, duty 0.487; cold sizing case (-20.0 C): recovery 24.73 h |
+| 05 | `PASS: 2 zones and 13 surfaces each have 8760 hourly values`, `PASS: live stream self-test`, `PASS: Lesson 5 complete`; optional `build_viewer.py`: `PASS: Unity scene built with 0 compile errors and 5 screenshots` | House run with OpenStudio's bundled EnergyPlus 25.2 (5 warnings, 0 severe); coldest January hour Jan 07 06:00-07:00 at -22.6 C outdoors: attic -23.4 C, room 21.0 C, window inside face 4.6 C; attic peaks 59.56 C (Aug 21); live stream 672 of 672 messages for Jan 1-7; C# probe lists 2 thermal zones and translates to 77 IDF objects |
 
 Known harmless noise: OpenStudio's default meters, monthly reports and life-cycle cost objects give 9 to 13 EnergyPlus warnings per run, with 0 severe. Lesson 04 logs an OpenModelica warning "overriding TOutC with a small value or zero" on the 0 C mild day. When PowerShell captures output with `*>`, EnergyPlus's stderr line "EnergyPlus Completed Successfully." shows up as a `NativeCommandError`; that is not a failure. The repo has no pytest suite or linter config.
 
@@ -52,6 +56,7 @@ Known harmless noise: OpenStudio's default meters, monthly reports and life-cycl
 - **Fail loudly.** Check optimizer `success` flags and exit non-zero on non-convergence; runners use `check=True` and stop at the first failing step.
 - **Generated outputs stay out of Git.** OpenModelica C/exe files, EnergyPlus output, results CSVs and plots are gitignored. Run `git status --short` after a run; it should print nothing. Write generated text files with LF line endings.
 - **Public repository.** No site names, addresses, hostnames, client names or secrets.
+- **Unity project (Lesson 05).** Commit only `Assets` (with `.meta` files), `Packages` and `ProjectSettings`; `Library`, `Temp`, `Logs`, `obj`, `UserSettings` and the exported `StreamingAssets` data are gitignored. The root `*.mat` rule (OpenModelica results) also matches Unity materials, so `Assets/Materials/*.mat` is re-included.
 - **Branches and PRs.** Work on a branch and open a PR against `main`; the owner merges.
 
 ## Watch for
@@ -94,8 +99,11 @@ Dates are commit dates in America/Chicago (CT).
 | 2026-12-10 | 53035bd | Heater sizing wording: the Chicago weather file's cold 0.4th percentile, not a published 99.6% design value; Lesson 04 "design day" renamed to a constant -20 C cold sizing case. `free_fit.py`: capacitance passed as an argument instead of mutating a global, convergence check added, `capacity_profile.png` profile plot added; "identifiable here" changed to optimizer repeatability. Planned PyBog lesson added to the course README. |
 | 2026-12-10 | PR #14 | Added this AGENTS.md. Full run of all five lessons and the optional scripts: all exit 0, all checks pass, `git status` clean. |
 | 2026-12-10 | PR #14 | Wording sweep (done): Lesson 02 README "design temperature" changed to "weather-file sizing temperature" (directory checklist, file table, exercise); Lesson 04 README exercise "design-day run" changed to "cold sizing case (constant -20.0 C outdoors)"; `capacity_profile.png` added to both Lesson 03 directory checklists. Docs only; no code or numbers changed. |
+| 2026-12-10 | PR (lesson05-unity-energyplus-viewer) | Optional Lesson 05 concept lesson: Lesson 01 house exported from IDF and SQL to a Unity 6 URP viewer (zone air and inside surface colouring over 8,760 hours, walk mode), live EnergyPlus Python API stream over UDP with a self-test, OpenStudio SDK C# probe via the NuGet package, README on why OpenStudio stays the middle layer. |
 
 ## Planned / open items
+
+- **Lesson 05 follow-ups.** Exercise the Unity LiveClient in Play mode (only the Python side is tested); load the OpenStudio C# SDK inside Unity as a plugin and edit the model from the viewer; overlay fault detection results on zones.
 
 - **Planned PyBog lesson.** Export the Lesson 04 thermostat as a CXF JSON-LD graph, generate a Niagara wire sheet with PyBog, replay the nine room-temperature inputs on a test station, and compare the initial heating call, the two exact deadband boundaries and the four transitions with the OpenModelica reference. Record the station scan interval so readers can interpret timing differences.
 - **BOPTEST** is planned for a later lesson.

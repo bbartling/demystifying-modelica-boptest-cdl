@@ -17,6 +17,7 @@ The whole course follows one building: a 10 m × 8 m × 3 m box with a gable roo
 | [Lesson 02](labs/tutorial02/README.md) | The house as one UA and one C derived from its envelope, heater sized from the design load, analytical validation, comparison with the free-floating house in EnergyPlus for a Chicago week | OpenModelica, EnergyPlus, OpenStudio SDK, Python | `labs\tutorial02\run_all.py` |
 | [Lesson 03](labs/tutorial03/README.md) | 14 days of the free-floating house in EnergyPlus, SciPy calibration of the house time constant from its physics value, hold-out validation, Python-to-OpenModelica numerical parity | OpenModelica, EnergyPlus, OpenStudio SDK, SciPy | `labs\tutorial03\run_all.py` |
 | [Lesson 04](labs/tutorial04/README.md) | Introduction to ASHRAE CDL: a heating thermostat at the house setpoint built from Buildings Library blocks, tested against nine independent checkpoints, then closed-loop with the house and its 5 kW heater | OpenModelica, Modelica Buildings Library | `labs\tutorial04\run_all.py` |
+| [Lesson 05](labs/tutorial05/README.md) (optional) | Concept lesson: Unity as a front end for EnergyPlus and OpenStudio. The house exported from IDF and SQL to a Unity viewer coloured by zone air and inside surface temperature, a live EnergyPlus Python API stream, and the OpenStudio SDK called from C# | EnergyPlus (bundled with OpenStudio), OpenStudio SDK, Python, Unity 6, .NET | `labs\tutorial05\run_all.py` |
 
 ## Prerequisites
 
@@ -28,6 +29,8 @@ The whole course follows one building: a 10 m × 8 m × 3 m box with a gable roo
 | [EnergyPlus](https://energyplus.net/) 26.1 | All lessons | Lesson 0 writes a one-zone IDF and runs a full year. Lessons 1 to 4 read the Chicago weather file from it (Lesson 4 uses it to size the heater). Set `ENERGYPLUS_DIR` if it is not found |
 | [OpenStudio SDK](https://github.com/NatLabRockies/OpenStudio/releases) 3.11.0 | Lessons 1, 2, and 3 | `openstudio` on PATH, the default `C:\openstudio-3.11.0` folder, or set `OPENSTUDIO_DIR`. It bundles EnergyPlus 25.2, which runs the house models; the weather file still comes from the EnergyPlus 26.1 install |
 | Modelica Buildings Library 13.0.1 | Lesson 4 | Installed once with `omc labs\tutorial04\install.mos` (needs network access) |
+| [Unity](https://unity.com/download) 6 (6000.4.6f1 tested) | Lesson 5, optional | Only for the viewer; `run_all.py` does not need it. Set `UNITY_EXE` if it is not under the Unity Hub folder |
+| [.NET SDK](https://dotnet.microsoft.com/download) (10.0 tested) | Lesson 5, optional | Only for the OpenStudio C# probe; the NuGet restore downloads about 680 MB |
 
 ## Quick start (PowerShell)
 
@@ -50,6 +53,7 @@ omc .\labs\tutorial04\install.mos        # one time: Buildings Library for Lesso
 .\.venv\Scripts\python.exe labs\tutorial02\run_all.py
 .\.venv\Scripts\python.exe labs\tutorial03\run_all.py
 .\.venv\Scripts\python.exe labs\tutorial04\run_all.py
+.\.venv\Scripts\python.exe labs\tutorial05\run_all.py        # optional concept lesson
 ~~~
 
 Each runner prints `PASS` lines and exits non-zero on failure. On the reference Windows machine (OpenModelica 1.26.3, EnergyPlus 26.1.0, Python 3.14) each lesson finishes in under a minute (Lessons 2, 3 and 4 took about 37, 27 and 47 seconds). Run `git status --short` afterwards: it should print nothing.
@@ -61,6 +65,7 @@ Each runner prints `PASS` lines and exits non-zero on failure. On the reference 
 - **Lesson 2:** from the house envelope, UA = 116.03 W/K and C = 15,288,480 J/K, so tau = 36.60 h; the Chicago weather file’s cold 0.4th percentile of −20.0 °C sizes a 5,000 W heater (design load 4,757 W). The analytical check passes (maximum error 0.0004 °F for cooling and heating). With no tuning, the 1R1C house tracks the free-floating EnergyPlus house over Jan 1–7 with RMSE 1.46 °C (2.63 °F) and bias −0.23 °C.
 - **Lesson 3:** starting from the physics tau of 36.60 h, calibration on week 1 gives 32.91 h (implied UA 129.05 W/K); calibration-week RMSE 1.463 → 1.431 °C and held-out week 2 RMSE 2.816 → 2.788 °C; Python and Modelica agree to about 1e-6 °C.
 - **Lesson 4:** nine of nine thermostat checkpoints at the 21 °C house setpoint pass and the output switches at exactly 60, 180, 360 and 480 s. Closed loop with the house: at 0 °C outdoors it recovers from 18 °C in 3.85 h, holds 20.5–21.5 °C and cycles every 3.40 h at a 0.487 duty cycle, matching UA × 21 / 5,000; at a constant −20 °C outdoors the heater recovers in 24.73 h and holds the band.
+- **Lesson 5 (optional):** the house runs a full year in 3.5 s; 2 zones and 13 surfaces get 8,760 hourly values. At the coldest January hour (-22.6 °C outdoors) the room air is held at 21.0 °C but the window's inside face is 4.6 °C and the attic is -23.4 °C; the attic reaches 59.56 °C in August. The live stream delivers 672 of 672 timesteps for Jan 1-7, and the OpenStudio C# SDK loads the house and translates it to 77 IDF objects with 0 errors.
 
 Lessons 2 and 3 use an intentionally simplified 1R1C model and approximate hourly input alignment as an educational exercise, not a calibrated real-building model. Lesson 4 is a functional test of a CDL-style controller built from Buildings Library blocks; it is not a formal ASHRAE Standard 231 conformance check.
 

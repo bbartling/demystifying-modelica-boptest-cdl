@@ -58,6 +58,26 @@ labs/tutorial03/energyplus/
 # Lesson 4
 labs/tutorial04/build/
 
+# Lesson 5: generated IDFs, EnergyPlus output, exported viewer data, Unity and .NET build folders
+labs/tutorial05/energyplus/
+labs/tutorial05/results/
+labs/tutorial05/csharp_probe/bin/
+labs/tutorial05/csharp_probe/obj/
+labs/tutorial05/UnityViewer/[Ll]ibrary/
+labs/tutorial05/UnityViewer/[Tt]emp/
+labs/tutorial05/UnityViewer/[Ll]ogs/
+labs/tutorial05/UnityViewer/[Oo]bj/
+labs/tutorial05/UnityViewer/[Uu]ser[Ss]ettings/
+labs/tutorial05/UnityViewer/[Bb]uild*/
+labs/tutorial05/UnityViewer/.vs/
+labs/tutorial05/UnityViewer/*.csproj
+labs/tutorial05/UnityViewer/*.sln
+labs/tutorial05/UnityViewer/*.slnx
+labs/tutorial05/UnityViewer/.vsconfig
+labs/tutorial05/UnityViewer/Assets/StreamingAssets/geometry.json*
+labs/tutorial05/UnityViewer/Assets/StreamingAssets/results_*
+!labs/tutorial05/UnityViewer/Assets/Materials/*.mat
+
 # Local Python environments, editor / OS caches
 __pycache__/
 *.py[cod]
