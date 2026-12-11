@@ -1,3 +1,4 @@
+using System.Collections;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -18,6 +19,10 @@ namespace EPViewer
         public SurfaceView selected;
         public bool showUI = true;
         public static bool PointerOverUI;
+        /// <summary>Pointer over this panel or the thermostat-style SimDotsHud card.</summary>
+        public static bool PointerOverAnyUI => PointerOverUI || SimDotsHud.PointerOver;
+        /// <summary>Result index of the zone the HUD shows when nothing is selected: the zone with the most annual ideal-loads energy.</summary>
+        public int hudZoneIndex = -1;
 
         static readonly float[] Speeds = { 1, 6, 24, 168, 720 };
         Texture2D legend, spark;
@@ -26,18 +31,43 @@ namespace EPViewer
         float sparkLo, sparkHi;
         Rect panel = new Rect(10, 10, 440, 0);
 
-        void Start() { Init(); }
+        void Start()
+        {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            StartCoroutine(InitWeb());
+#else
+            Init();
+#endif
+        }
+
+        /// <summary>WebGL: wait for the geometry download, then fetch the results over HTTP.</summary>
+        IEnumerator InitWeb()
+        {
+            if (!building) building = GetComponent<BuildingLoader>();
+            if (!live) live = GetComponent<LiveClient>();
+            float t0 = Time.realtimeSinceStartup;
+            while (!building.Loaded && Time.realtimeSinceStartup - t0 < 60f) yield return null;
+            ResultsData d = null;
+            yield return ResultsData.LoadAsync(r => d = r);
+            Finish(d);
+        }
 
         public void Init()
         {
             if (!building) building = GetComponent<BuildingLoader>();
             if (!live) live = GetComponent<LiveClient>();
-            data = ResultsData.Load(Application.streamingAssetsPath);
+            Finish(ResultsData.Load(Application.streamingAssetsPath));
+        }
+
+        void Finish(ResultsData loaded)
+        {
+            data = loaded;
             if (data == null) Debug.LogWarning("[EPViewer] no results_meta.json in StreamingAssets (run export_results.py)");
             else
             {
                 foreach (var z in building.zones) z.resultIndex = data.zoneIndex.TryGetValue(z.zoneName.ToUpperInvariant(), out var i) ? i : -1;
                 foreach (var s in building.surfaces) s.resultIndex = data.surfIndex.TryGetValue(s.surfaceName.ToUpperInvariant(), out var j) ? j : -1;
+                hudZoneIndex = data.MostConditionedZone();
                 Debug.Log($"[EPViewer] loaded {data.meta.zones.Length} zones, {data.meta.surfaces?.Length ?? 0} surfaces x {data.Hours} hours");
             }
             legend = TempColors.Legend();
@@ -45,6 +75,30 @@ namespace EPViewer
         }
 
         public void SetHour(int h) { hour = h; Apply(true); }
+
+        // ---- values for SimDotsHud (all straight from EnergyPlus results or the live stream; NaN when unknown)
+        public bool LiveOn => live && live.Active;
+        public int CurrentHour => H;
+        public ZoneView HudZone
+        {
+            get
+            {
+                if (selected) return selected.zone;
+                if (!building) return null;
+                foreach (var z in building.zones) if (hudZoneIndex >= 0 && z.resultIndex == hudZoneIndex) return z;
+                return building.zones.Count > 0 ? building.zones[0] : null;
+            }
+        }
+        public float HudZoneTemp(ZoneView z) => z ? ZoneT(z, H) : float.NaN;
+        public bool HudLoads(ZoneView z, out float heatKW, out float coolKW)
+        {
+            heatKW = coolKW = float.NaN;
+            if (!z) return false;
+            if (LiveOn) return live.Loads(z.zoneName, out heatKW, out coolKW);
+            if (data == null || data.heat == null || data.cool == null || z.resultIndex < 0) return false;
+            heatKW = data.Get(data.heat, z.resultIndex, H); coolKW = data.Get(data.cool, z.resultIndex, H);
+            return !float.IsNaN(heatKW) && !float.IsNaN(coolKW);
+        }
         public void SetMode(ColorMode m) { mode = m; Apply(true); }
 
         float ZoneT(ZoneView z, int h) => live && live.Active ? live.Zone(z.zoneName) : data != null ? data.Get(data.zoneTemps, z.resultIndex, h) : float.NaN;
@@ -57,6 +111,7 @@ namespace EPViewer
             int h = H;
             if (!liveOn && h == lastHour && !force) return;
             lastHour = h;
+            if (!building) return;
             foreach (var z in building.zones)
             {
                 float zt = ZoneT(z, h);
@@ -95,7 +150,7 @@ namespace EPViewer
             }
             Apply(live && live.Active);
 
-            if (mouse != null && mouse.leftButton.wasReleasedThisFrame && !PointerOverUI && !CameraRig.DraggedThisClick)
+            if (mouse != null && mouse.leftButton.wasReleasedThisFrame && !PointerOverAnyUI && !CameraRig.DraggedThisClick)
             {
                 var cam = Camera.main;
                 selected = null;
@@ -184,14 +239,14 @@ namespace EPViewer
             if (upper != building.showUpperZones) building.SetUpperZonesVisible(upper);
             if (live)
             {
-                bool l = GUILayout.Toggle(live.listen, "Live UDP " + live.port);
+                bool l = GUILayout.Toggle(live.listen, LiveClient.IsWebBuild ? "Live (Flask /api/live)" : "Live UDP " + live.port);
                 if (l != live.listen) { live.SetListening(l); Apply(true); }
             }
             GUILayout.EndHorizontal();
 
             GUILayout.Space(4);
             var r = GUILayoutUtility.GetRect(410, 16, GUILayout.ExpandWidth(false));
-            GUI.DrawTexture(r, legend);
+            if (legend) GUI.DrawTexture(r, legend);
             GUILayout.BeginHorizontal();
             GUILayout.Label($"{TempColors.Min:0} C"); GUILayout.FlexibleSpace(); GUILayout.Label("0"); GUILayout.FlexibleSpace();
             GUILayout.Label("20-24 green"); GUILayout.FlexibleSpace(); GUILayout.Label($"{TempColors.Max:0} C");
@@ -205,7 +260,7 @@ namespace EPViewer
                 var sr = GUILayoutUtility.GetRect(336, 60, GUILayout.ExpandWidth(false));
                 if (spark) GUI.DrawTexture(sr, spark);
             }
-            GUILayout.Label("Mouse: left-drag orbit, right-drag pan, wheel zoom, click to select.  F: walk mode (WASD, Q/E down/up, Shift run, drag to look).  Space: play.  Arrows: step an hour (Shift: a day).  Tab: hide panel.",
+            GUILayout.Label("Mouse: left-drag orbit, right-drag pan, wheel zoom, click to select.  F: walk mode (WASD, Q/E down/up, Shift run, drag to look).  G: drone fly-around (WASD, E/Q up/down, drag to look, wheel = chase distance).  Space: play.  Arrows: step an hour (Shift: a day).  Tab: hide panel.",
                 new GUIStyle(GUI.skin.label) { wordWrap = true, fontSize = 11 });
             GUILayout.EndVertical();
             if (Event.current.type == EventType.Repaint) panel.height = GUILayoutUtility.GetLastRect().height;

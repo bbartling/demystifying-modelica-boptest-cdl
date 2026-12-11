@@ -1,5 +1,7 @@
 # Demystifying Modelica, BOPTEST, and CDL for HVAC Controls
 
+Video series on YouTube: [Talk Shop With Ben](https://www.youtube.com/@TalkShopWithBen), starting with [the series video](https://youtu.be/x9L6it51Tdg).
+
 Hands-on building physics and HVAC controls labs using open-source tools: EnergyPlus, OpenStudio, Modelica, SciPy, and ASHRAE CDL. Each lesson is a self-contained, runnable lab with a README that explains the engineering, the code and how to check the results. BOPTEST is planned for a later lesson.
 
 The whole course follows one building: a 10 m × 8 m × 3 m box with a gable roof over an unconditioned attic, a south window and a north door, in Chicago O'Hare TMY3 weather. Lesson 00 calibrates the box, Lesson 01 adds the roof, window and door, Lesson 02 reduces the house to one UA and one C, Lesson 03 calibrates its time constant, and Lesson 04 controls its heater with a CDL thermostat. Its dimensions, constructions and setpoints live in one file, [labs/house.json](labs/house.json).

@@ -17,8 +17,10 @@ import sys
 
 from lesson05_paths import ROOT, STREAMING
 
-HEAT = ("Zone Ideal Loads Zone Sensible Heating Rate", "Zone Air System Sensible Heating Rate")
-COOL = ("Zone Ideal Loads Zone Sensible Cooling Rate", "Zone Air System Sensible Cooling Rate")
+# Zone Air System rates are keyed by zone name, so they line up with the zones; the Zone Ideal Loads
+# rates are keyed by the ideal-loads system name and only match when a system is named after its zone.
+HEAT = ("Zone Air System Sensible Heating Rate", "Zone Ideal Loads Zone Sensible Heating Rate")
+COOL = ("Zone Air System Sensible Cooling Rate", "Zone Ideal Loads Zone Sensible Cooling Rate")
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
 

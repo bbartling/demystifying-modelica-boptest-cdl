@@ -31,11 +31,14 @@ tutorial05/
   export_results.py    eplusout.sql -> results_meta.json + float32 .bin files
   live_stream.py       EnergyPlus Python API -> JSON over UDP to Unity, with --selftest
   build_viewer.py      optional: Unity batch mode build of the scene + screenshots
+  build_webgl.py       optional: headless Unity WebGL build into webgl/ (section 4.2)
+  flask_app.py         optional: serves the WebGL build and the /api/live feed (section 4.2)
+  requirements.txt     Flask, for flask_app.py
   csharp_probe/        optional: OpenStudio SDK from C# (loads house.osm, lists zones, translates to IDF)
   images/              two screenshots used in this README
   UnityViewer/         Unity 6 project (URP): Assets, Packages and ProjectSettings only
-    Assets/Scripts/          BuildingLoader, Triangulator, ResultsPlayer, CameraRig, LiveClient, ...
-    Assets/Scripts/Editor/   ViewerSceneBuilder (menu Tools > EnergyPlus > Build Viewer Scene)
+    Assets/Scripts/          BuildingLoader, Triangulator, ResultsPlayer, CameraRig, LiveClient, SimDotsHud, ProceduralDrone, ...
+    Assets/Scripts/Editor/   ViewerSceneBuilder (Tools > EnergyPlus > Build Viewer Scene), WebGLBuilder (Tools > EnergyPlus > Build WebGL)
     Assets/Scenes/Viewer.unity
 ~~~
 
@@ -44,7 +47,8 @@ After `run_all.py` (and `build_viewer.py`), these generated files also exist. Gi
 ~~~text
 tutorial05/
   energyplus/house_viewer.idf  house_live.idf  output/eplusout.sql ...  live_output/ ...
-  results/screenshots/*.png  unity_build.log
+  results/screenshots/*.png  unity_build.log  unity_webgl.log  flask_live_stream.log
+  webgl/index.html  Build/  TemplateData/  StreamingAssets/   (build_webgl.py)
   UnityViewer/Assets/StreamingAssets/geometry.json  results_meta.json  results_*.bin
   UnityViewer/Library/  Temp/  Logs/  UserSettings/   (Unity's caches)
   csharp_probe/bin/  obj/
@@ -122,7 +126,7 @@ PASS: Lesson 5 complete.
 
 1. In Unity Hub choose **Add > Add project from disk** and pick `labs\tutorial05\UnityViewer`. Open it with Unity 6 (6000.4.6f1 was used; a newer 6000.x should work).
 2. Open `Assets/Scenes/Viewer.unity` and press **Play**. The house is built at Play from `StreamingAssets/geometry.json`, so run `run_all.py` first. If the scene is missing, use **Tools > EnergyPlus > Build Viewer Scene**.
-3. Controls: left-drag orbits, right-drag pans, the wheel zooms, a click selects a surface. **F** toggles a walk mode (WASD, Q/E down and up, Shift to run, drag to look). **Space** plays the year, the arrow keys step an hour (Shift: a day), **H** hides roofs and ceilings, **U** hides the attic, **C** switches between zone air and inside surface colouring, **Tab** hides the panel.
+3. Controls: left-drag orbits, right-drag pans, the wheel zooms, a click selects a surface. **F** toggles a walk mode (WASD, Q/E down and up, Shift to run, drag to look). **Space** plays the year, the arrow keys step an hour (Shift: a day), **H** hides roofs and ceilings, **U** hides the attic, **C** switches between zone air and inside surface colouring, **G** toggles the drone fly-around camera (section 4.3), **Tab** hides the panels.
 
 The panel shows the date and hour, the outdoor temperature, a slider over all 8,760 hours, play/pause and speed buttons, **Cold** and **Hot** buttons that jump to the two hours above, and a legend: purple below 0 °C, blue cold, green for 20-24 °C, yellow to red hot. Selecting a surface shows its zone's air temperature, the surface's inside face temperature, the ideal-loads heating and cooling rate and a sparkline of the past seven days.
 
@@ -139,13 +143,61 @@ EnergyPlus runs January 1-7 through its Python API. After every 15-minute zone t
 
 The Python side is tested by `run_all.py` (`--selftest` listens on the port itself). Unity's receiving side was compiled in batch mode but not exercised in Play mode on the reference machine; try it and report what you see.
 
+### 4.1 The thermostat card and its time-step dots
+
+The card at the top right copies the small thermostat page in the Normal Framework BOPTEST SDK example (`nf-boptest-sdk/examples/thermostat`): a dark navy instrument panel, a green LCD with the room temperature, the model time and the HVAC state, a °F/°C toggle (display only, everything stays in °C inside), and a row of time-step dots.
+
+- **Room temperature** is the zone you clicked, or else the zone with the largest annual ideal-loads energy, picked from the results (not by name). In this house that is ZONE ONE.
+- **HVAC** reads HEATING or COOLING when the zone's sensible rate is above 1 W (the same threshold the thermostat example uses), IDLE otherwise, and `--` when the data has no loads for that zone (the attic).
+- **Dots.** Replaying the year, there are 24 dots, one per hour of the simulated day, and the teal one is the hour on screen. In live mode there is one dot per EnergyPlus zone timestep of the day (96 for 15-minute steps): teal is the newest timestep that actually arrived, and amber is the next one while the stream is still running. The dots show progress only. Nothing is interpolated between timesteps, and missing values show as dashes instead of a plausible number.
+
+### 4.2 Web build: headless Unity WebGL and a Flask server
+
+The same scene runs in a browser. `build_webgl.py` drives Unity from the command line with no editor window, then checks the output:
+
+~~~powershell
+.\.venv\Scripts\python.exe -m pip install -r labs\tutorial05\requirements.txt    # Flask
+.\.venv\Scripts\python.exe labs\tutorial05\build_webgl.py      # or: run_all.py --webgl
+.\.venv\Scripts\python.exe labs\tutorial05\flask_app.py        # open http://127.0.0.1:5005/
+~~~
+
+The Unity command it runs (the editor must have the **Web Build Support** module; `lesson05_paths.find_unity_webgl()` picks one that does, preferring the version in `ProjectVersion.txt`):
+
+~~~text
+Unity.exe -batchmode -quit -projectPath labs\tutorial05\UnityViewer -buildTarget WebGL
+          -executeMethod EPViewer.EditorTools.WebGLBuilder.BuildWebGL
+          -outDir labs\tutorial05\webgl -logFile labs\tutorial05\results\unity_webgl.log
+~~~
+
+`WebGLBuilder.BuildWebGL` rebuilds the Viewer scene, sets **Compression Format: Gzip**, **Decompression Fallback: Off** and **Data Caching: On**, calls `BuildPipeline.BuildPlayer` for WebGL and exits with code 1 on any failure. The output is `webgl/index.html`, `Build/` (`.wasm.gz`, `.data.gz`, `.framework.js.gz`, `.loader.js`), `TemplateData/` and `StreamingAssets/` with the exported geometry and results. `-nographics` is left off on purpose: a URP WebGL build made without a graphics device can strip shader variants and load as an empty sky. Pass `--nographics` only on a machine with no GPU.
+
+On the reference machine (Unity 6000.4.6f1 with Web Build Support) the first WebGL build took about 17 minutes (IL2CPP and Emscripten compile everything once) and a rebuild about 1 minute, with 0 C# errors and 0 warnings. The output was 16.5 MiB in 23 files: `webgl.wasm.gz` 11.1 MB, `webgl.data.gz` 5.4 MB, `webgl.framework.js.gz` 86 kB, `webgl.loader.js` 27 kB. The Flask smoke test returned 200 for `/`, all build files (`application/wasm` + `Content-Encoding: gzip` for the wasm) and `/api/live`. An `energyplus` stream relayed 672 timesteps (Jan 1-7, 4 per hour; ZONE ONE heating 3,275 W at Jan 07 24:00, attic -21.7 °C), and a `replay` stream relayed 168 hours.
+
+**Why Flask and not any file server.** With decompression fallback off, the browser itself must unzip the build, which it only does when the server sends `Content-Encoding: gzip` with the right `Content-Type` (`application/wasm` for the WebAssembly). `flask_app.py` sets those headers, the same pattern as a small Unity game hosted on PythonAnywhere (it also exposes `application` for a WSGI host).
+
+**Live data in the browser.** A web page cannot open UDP sockets, so in the WebGL player `LiveClient` polls `GET /api/live` on the page's own origin every 0.25 s instead. The card's buttons call the server:
+
+| Route | What it does |
+| --- | --- |
+| `GET /api/live` | newest message, its sequence number and the stream status (`idle`, `running`, `finished`, `failed`) |
+| `POST /api/live/start?mode=energyplus` | runs `live_stream.py --port 8766` (EnergyPlus Python API, Jan 1-7) and relays its datagrams |
+| `POST /api/live/start?mode=replay` | steps through the stored hourly results for Jan 1-7 |
+| `POST /api/live/stop` | stops either one |
+| `GET /api/health` | whether the build and the exported results exist |
+
+`live_stream.py` now also sends the month, day, hour and minute of each timestep, the timesteps per hour, and `Zone Air System Sensible Heating/Cooling Rate` for the zones that report it, which is what the card needs for its dots and HVAC state. In the Editor, live mode still uses UDP 8765 as before (`#if UNITY_WEBGL && !UNITY_EDITOR` switches between the two). Data loading works the same way: `StreamingAssets` is a URL in a web build, so `BuildingLoader` and `ResultsData` fetch it with `UnityWebRequest` there and read the files directly everywhere else.
+
+### 4.3 Drone fly-around (optional)
+
+Press **G** to swap the orbit camera for a small procedural quadcopter that the camera chases: **WASD** to fly, **E/Q** (or Page Up/Down) to climb and descend, **Shift** for speed, drag to look around, wheel for the chase distance. **G** or **F** returns to the orbit camera. The drone is adapted from the flyable twin drone in the `py-bacnet-stacks-playground` vibe code app 21. It has no colliders, so clicking still selects surfaces.
+
 ## 5. How the pieces work
 
 **Geometry export (`export_geometry.py`).** A plain-Python IDF reader splits objects on `;` and fields on `,` after removing `!` comments. For each `BuildingSurface:Detailed` it reads the vertices after the *Number of Vertices* field, adds the zone origin and zone rotation when `GlobalGeometryRules` says *Relative*, then rotates by the *Building* north axis. Windows and doors (`FenestrationSurface:Detailed`) inherit the zone of their host wall. The output is world coordinates: x east, y north, z up, metres.
 
 **Meshes (`BuildingLoader.cs`, `Triangulator.cs`).** Unity is Y-up, so (x, y, z) in EnergyPlus becomes (x, z, y) in Unity. Each surface becomes one double-sided mesh, triangulated by ear clipping in the surface's own plane, with windows and doors cut out of their host walls. Opaque surfaces are nudged 2 cm into their own zone so the room ceiling and the attic floor, which share a plane, do not flicker.
 
-**Results (`export_results.py`).** Hourly `Zone Mean Air Temperature`, `Surface Inside Face Temperature` and the ideal-loads sensible heating and cooling rates are read from the run-period environment in `eplusout.sql` and written zone by zone as little-endian float32 (2 zones x 8,760 hours x 4 bytes = 70,080 bytes for zone air). Names are matched case-insensitively because EnergyPlus upper-cases key values in SQL.
+**Results (`export_results.py`).** Hourly `Zone Mean Air Temperature`, `Surface Inside Face Temperature` and the zone sensible heating and cooling rates (`Zone Air System Sensible Heating/Cooling Rate`, keyed by zone name; the `Zone Ideal Loads` rates are keyed by the ideal-loads system name, so they did not line up with the zones and `results_heat.bin` was all zeros before this was fixed) are read from the run-period environment in `eplusout.sql` and written zone by zone as little-endian float32 (2 zones x 8,760 hours x 4 bytes = 70,080 bytes for zone air). Names are matched case-insensitively because EnergyPlus upper-cases key values in SQL.
 
 **Why colour surfaces as well as zones.** The house has one conditioned zone, and the ideal-loads system holds it at the setpoint, so zone air alone is a green box all year (21.0 °C on the coldest hour, 24.0 °C on the hottest). The inside surface temperatures are where the envelope shows up: the window is 16.4 K colder than the room air on the coldest hour, and the attic air runs from -23.55 °C in January to 59.56 °C in August. The same idea scales to a many-zone building: colour zones to find the ones that cannot hold setpoint, colour surfaces to see why.
 

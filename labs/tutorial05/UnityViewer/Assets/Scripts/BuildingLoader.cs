@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
@@ -18,6 +19,11 @@ namespace EPViewer
         public readonly List<SurfaceView> surfaces = new List<SurfaceView>();
         public Bounds bounds;
         public int triangleCount;
+        [Tooltip("Saved URP Lit materials (Assets/Materials) so the WebGL build keeps the opaque and transparent shader variants.")]
+        public Material opaqueTemplate, glassTemplate;
+        /// <summary>True once the geometry has been built (in WebGL that happens after an async download).</summary>
+        public bool Loaded { get; private set; }
+        public event System.Action Built;
         Material opaque, glass;
 
         void Awake() { if (buildOnAwake && zones.Count == 0) Build(); }
@@ -59,17 +65,36 @@ namespace EPViewer
                 var g = transform.GetChild(i).gameObject;
                 if (Application.isPlaying) Destroy(g); else DestroyImmediate(g);
             }
-            zones.Clear(); surfaces.Clear(); triangleCount = 0;
+            zones.Clear(); surfaces.Clear(); triangleCount = 0; Loaded = false;
         }
 
         public void Build()
         {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            // WebGL: StreamingAssets is served over HTTP next to index.html, so download it first
+            if (Application.isPlaying) { StartCoroutine(BuildFromWeb()); return; }
+#endif
             Clear();
             var path = Path.Combine(Application.streamingAssetsPath, geometryFile);
             if (!File.Exists(path)) { Debug.LogError("[EPViewer] geometry not found: " + path + " (run export_geometry.py)"); return; }
-            var g = JsonUtility.FromJson<GeometryJ>(File.ReadAllText(path));
-            opaque = MakeLit(new Color(0.85f, 0.85f, 0.85f));
-            glass = MakeLit(new Color(0.55f, 0.8f, 1f, 0.45f), true);
+            BuildFromJson(File.ReadAllText(path));
+        }
+
+        IEnumerator BuildFromWeb()
+        {
+            Clear();
+            byte[] bytes = null;
+            yield return StreamingFile.Fetch(geometryFile, b => bytes = b);
+            if (bytes == null) { Debug.LogError("[EPViewer] geometry not found at " + StreamingFile.Url(geometryFile) + " (run export_geometry.py, then rebuild WebGL)"); yield break; }
+            BuildFromJson(System.Text.Encoding.UTF8.GetString(bytes));
+        }
+
+        public void BuildFromJson(string json)
+        {
+            Clear();
+            var g = JsonUtility.FromJson<GeometryJ>(json);
+            opaque = opaqueTemplate ? new Material(opaqueTemplate) : MakeLit(new Color(0.85f, 0.85f, 0.85f));
+            glass = glassTemplate ? new Material(glassTemplate) : MakeLit(new Color(0.55f, 0.8f, 1f, 0.45f), true);
             bool first = true;
 
             foreach (var z in g.zones)
@@ -123,7 +148,9 @@ namespace EPViewer
                 zones.Add(zv);
             }
             ApplyVisibility();
+            Loaded = true;
             Debug.Log($"[EPViewer] built {zones.Count} zones, {surfaces.Count} surface meshes, {triangleCount} triangles, bounds {bounds.size}");
+            Built?.Invoke();
         }
 
         MeshRenderer MakeMesh(GameObject parent, string name, List<Vector3> tris, Material mat, bool collider)
