@@ -237,6 +237,61 @@ Invoke-Item .\labs\tutorial03\results\calibration_objective.png
 
 The plot sweeps 100 logarithmically spaced candidate values. Look for the minimum and compare the baseline and fitted markers. A broad minimum indicates weak practical identification; a solution near a bound warrants investigation. Compare the training objective against the baseline before drawing conclusions.
 
+### 6.1 What SciPy is doing (and what Modelica is doing)
+
+Recall Lesson 00: the optimizer chooses infiltration and lighting, calls a simulator, and receives one error score. Here the pattern is identical. Only the simulator, adjustable parameters and score change.
+
+| Job | Lesson 00 | Lesson 03 |
+| --- | --- | --- |
+| Adjustable parameters | ACH and lighting density | tau (C fixed), or tau and C in the optional exercise |
+| Forward simulator inside objective | EnergyPlus | Python exact RC recurrence |
+| Reference | Monthly synthetic bills | Hourly EnergyPlus room temperatures |
+| Score | Sum of fuel CV(RMSE) | Week 1 temperature RMSE |
+| Search | Grid or Nelder-Mead | Bounded scalar search or optional Nelder-Mead |
+
+A forward problem asks: given C, UA, weather, solar gain and an initial room temperature, what will the room temperature be? An inverse problem asks: which parameters make the predicted temperature match the reference? OpenModelica solves the forward differential equation; SciPy searches the inverse problem by repeatedly calling a forward solver. SciPy is not required to compile or integrate Modelica.
+
+Here is the actual callback, with history logging omitted for clarity:
+
+~~~python
+def objective(log_tau):
+    tau = float(np.exp(log_tau))
+    estimate = rc_solution(tau, times, outdoor, reference[0], solar)
+    return rmse(reference[cal], estimate[cal])
+~~~
+
+Passing `objective` rather than `objective()` gives SciPy the function to call. For example, a trial of 30 hours means SciPy passes log(108000), the callback converts it to 108000 seconds, the Python solver predicts all 336 temperatures, and the callback returns one score from the 167 calibration residuals. SciPy chooses another trial. These are not calls to OpenModelica. A grid search could call the same objective at predefined log(tau) values; the physics would not change.
+
+After the search, `calibrate.py` writes the baseline and optimal tau in seconds to `data/calibration.json`. `run_modelica.py` reads those values and runs the same Modelica source twice with different `-override=tau=...` flags. The weather and house packages supply the forcing and fixed C. DASSL integrates the equation; the parity check compares its temperatures with the Python recurrence. Agreement checks implementation consistency, not whether the simplified house is physically exact.
+
+To see the actual search rather than an illustrative sequence:
+
+~~~powershell
+Import-Csv .\labs\tutorial03\results\optimization_history.csv | Format-Table
+~~~
+
+### 6.2 Optional: two adjustable thermal parameters
+
+After the main lab, run:
+
+~~~powershell
+.\.venv\Scripts\python.exe labs\tutorial03\scripts\free_fit.py
+Import-Csv .\labs\tutorial03\results\free_fit.csv | Format-Table
+Invoke-Item .\labs\tutorial03\results\capacity_profile.png
+~~~
+
+This exercise uses the same Nelder-Mead method as Lesson 00, but supplies two log parameters instead of one:
+
+~~~python
+def objective(log_params):
+    tau, c = np.exp(log_params)
+    return calibrate.rmse(reference[cal], predict(tau, c)[cal])
+~~~
+
+The exponential transformation enforces positive parameters (not engineering upper or lower bounds). Each trial changes both the response time and the solar gain term Qsun/C; UA is derived as C/tau. Three starting points check repeatability, not global optimality. The capacity profile fixes C at each candidate value and uses a nested scalar minimization to refit tau, showing how strongly the data constrain C.
+
+The free fit is an optional Python experiment, not the parameter set passed to OpenModelica by the main runner. It does not replace calibration.json. To reproduce it in Modelica would require overriding both tau and C and independently checking parity. Its lower RMSE does not establish that the fitted capacitance and conductance are the actual envelope properties. See Section 4 for the physical interpretation.
+
 ## 7. Independently simulate in OpenModelica
 
 The handwritten [RoomWeather.mo](models/RoomWeather.mo) implements the same ODE:
