@@ -7,7 +7,12 @@ Usage:
 
 Each zone timestep (after warmup and sizing) sends one JSON datagram:
   {"time": "Jan 03 14:15", "outdoor": -4.2, "names": [zones...], "temps": [...],
-   "surfNames": [surfaces...], "surfTemps": [...]}
+   "surfNames": [surfaces...], "surfTemps": [...],
+   "month": 1, "day": 3, "hour": 14, "minute": 15, "stepsPerHour": 4,
+   "hvacNames": [zones with HVAC...], "heatW": [...], "coolW": [...]}
+hour/minute mark the end of the timestep; heatW/coolW are Zone Air System Sensible Heating/Cooling Rate (W),
+sent only for zones that report them. The viewer's time-step dots use month..stepsPerHour.
+flask_app.py starts this script with --port 8766 and relays the messages to the WebGL viewer.
 The Unity LiveClient script receives it and recolours the house. EnergyPlus does
 the physics; this script only reads values with the runtime API and forwards them.
 """
@@ -23,6 +28,8 @@ from pathlib import Path
 from lesson05_paths import ROOT, bundled_energyplus_dir, epw_path
 
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+HEAT_VAR = "Zone Air System Sensible Heating Rate"
+COOL_VAR = "Zone Air System Sensible Cooling Rate"
 
 
 def names_from_idf(idf):
@@ -61,6 +68,9 @@ def main():
         api.exchange.request_variable(state, "Zone Mean Air Temperature", z)
     for s in surfaces:
         api.exchange.request_variable(state, "Surface Inside Face Temperature", s)
+    for z in zones:
+        api.exchange.request_variable(state, HEAT_VAR, z)
+        api.exchange.request_variable(state, COOL_VAR, z)
     api.exchange.request_variable(state, "Site Outdoor Air Drybulb Temperature", "Environment")
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -86,6 +96,7 @@ def main():
         thread.start()
 
     handles = {}
+    hvac = []
     sent = [0]
     lows = {}
 
@@ -103,6 +114,13 @@ def main():
             missing = [k for k, h in handles.items() if h < 0]
             if missing:
                 print("WARNING: no handle for", missing, flush=True)
+            # HVAC rates exist only for zones with equipment (not the attic): keep the zones that report both
+            for z in zones:
+                hh_ = api.exchange.get_variable_handle(st, HEAT_VAR, z)
+                ch_ = api.exchange.get_variable_handle(st, COOL_VAR, z)
+                if hh_ >= 0 and ch_ >= 0:
+                    hvac.append((z, hh_, ch_))
+            print(f"  HVAC rates streamed for: {', '.join(z for z, _, _ in hvac) or 'none'}", flush=True)
         # zone timestep k of n ends at hour + k/n (hour() is 0-23)
         n = max(1, api.exchange.num_time_steps_in_hour(st))
         hh, mm = divmod(api.exchange.hour(st) * 60 + api.exchange.zone_time_step_number(st) * 60 // n, 60)
@@ -110,7 +128,11 @@ def main():
         zt = [round(api.exchange.get_variable_value(st, handles[("z", z)]), 3) for z in zones]
         stv = [round(api.exchange.get_variable_value(st, handles[("s", s)]), 3) for s in surfaces]
         oat = round(api.exchange.get_variable_value(st, handles["oat"]), 2)
-        msg = {"time": stamp, "outdoor": oat, "names": zones, "temps": zt, "surfNames": surfaces, "surfTemps": stv}
+        msg = {"time": stamp, "outdoor": oat, "names": zones, "temps": zt, "surfNames": surfaces, "surfTemps": stv,
+               "month": api.exchange.month(st), "day": api.exchange.day_of_month(st), "hour": hh, "minute": mm,
+               "stepsPerHour": n, "hvacNames": [z for z, _, _ in hvac],
+               "heatW": [round(api.exchange.get_variable_value(st, h), 1) for _, h, _ in hvac],
+               "coolW": [round(api.exchange.get_variable_value(st, c), 1) for _, _, c in hvac]}
         sock.sendto(json.dumps(msg).encode(), target)
         for z, t in zip(zones, zt):
             lows[z] = min(lows.get(z, 1e9), t)

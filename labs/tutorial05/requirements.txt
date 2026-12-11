@@ -1,0 +1,2 @@
+# Lesson 05 web viewer server (flask_app.py). EnergyPlus and pyenergyplus come from the OpenStudio install.
+flask>=3.0

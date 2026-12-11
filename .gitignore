@@ -77,6 +77,10 @@ labs/tutorial05/UnityViewer/.vsconfig
 labs/tutorial05/UnityViewer/Assets/StreamingAssets/geometry.json*
 labs/tutorial05/UnityViewer/Assets/StreamingAssets/results_*
 !labs/tutorial05/UnityViewer/Assets/Materials/*.mat
+labs/tutorial05/webgl/
+labs/tutorial05/dist/
+labs/tutorial05/results/unity_webgl.log
+labs/tutorial05/results/flask_live_stream.log
 
 # Local Python environments, editor / OS caches
 __pycache__/

@@ -13,6 +13,9 @@ OUTPUTS = [
     "Surface Inside Face Temperature",
     "Zone Ideal Loads Zone Sensible Heating Rate",
     "Zone Ideal Loads Zone Sensible Cooling Rate",
+    # keyed by zone name (the ideal-loads rates above are keyed by the ideal-loads system name)
+    "Zone Air System Sensible Heating Rate",
+    "Zone Air System Sensible Cooling Rate",
     "Site Outdoor Air Drybulb Temperature",
 ]
 

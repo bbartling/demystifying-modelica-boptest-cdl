@@ -11,7 +11,7 @@ namespace EPViewer.EditorTools
     /// <summary>Tools > EnergyPlus > Build Viewer Scene, plus a batch entry point that also renders screenshots.</summary>
     public static class ViewerSceneBuilder
     {
-        const string ScenePath = "Assets/Scenes/Viewer.unity";
+        public const string ScenePath = "Assets/Scenes/Viewer.unity";
 
         [MenuItem("Tools/EnergyPlus/Build Viewer Scene")]
         public static void BuildScene()
@@ -45,7 +45,12 @@ namespace EPViewer.EditorTools
             var live = viewer.AddComponent<LiveClient>();
             var player = viewer.AddComponent<ResultsPlayer>();
             player.building = loader; player.live = live;
+            var hud = viewer.AddComponent<SimDotsHud>();
+            hud.player = player; hud.live = live;
             viewer.AddComponent<ViewerBootstrap>().rig = rig;
+            // saved material assets: the WebGL build only keeps shader variants that some built material uses
+            loader.opaqueTemplate = SaveMat(BuildingLoader.MakeLit(new Color(0.85f, 0.85f, 0.85f)), "Opaque");
+            loader.glassTemplate = SaveMat(BuildingLoader.MakeLit(new Color(0.55f, 0.8f, 1f, 0.45f), true), "Glass");
 
             // build once to frame the camera and size the ground, then clear: meshes are rebuilt at Play
             loader.Build();
@@ -63,7 +68,17 @@ namespace EPViewer.EditorTools
         {
             Directory.CreateDirectory("Assets/Materials");
             var p = "Assets/Materials/" + name + ".mat";
-            AssetDatabase.DeleteAsset(p);
+            var existing = AssetDatabase.LoadAssetAtPath<Material>(p);
+            if (existing)
+            {
+                // update in place so the asset keeps its GUID (no churn in the scene file or git)
+                m.name = existing.name;
+                EditorUtility.CopySerialized(m, existing);
+                EditorUtility.SetDirty(existing);
+                AssetDatabase.SaveAssets();
+                return existing;
+            }
+            m.name = name;
             AssetDatabase.CreateAsset(m, p);
             return m;
         }

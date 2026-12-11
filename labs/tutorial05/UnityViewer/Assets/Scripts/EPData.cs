@@ -1,7 +1,9 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
+using UnityEngine.Networking;
 
 namespace EPViewer
 {
@@ -19,28 +21,76 @@ namespace EPViewer
         public readonly Dictionary<string, int> surfIndex = new Dictionary<string, int>();
         public int Hours => meta.hours;
 
+        static readonly string[] BinFiles = { "results_zone_temps.bin", "results_surf_temps.bin", "results_heat.bin", "results_cool.bin" };
+
+        /// <summary>Editor and desktop players: read the files straight from the StreamingAssets folder.</summary>
         public static ResultsData Load(string dir)
         {
             var metaPath = Path.Combine(dir, "results_meta.json");
             if (!File.Exists(metaPath)) return null;
-            var r = new ResultsData { meta = JsonUtility.FromJson<MetaJ>(File.ReadAllText(metaPath)) };
+            var bins = new byte[BinFiles.Length][];
+            for (int i = 0; i < BinFiles.Length; i++)
+            {
+                var p = Path.Combine(dir, BinFiles[i]);
+                bins[i] = File.Exists(p) ? File.ReadAllBytes(p) : null;
+            }
+            return FromParts(File.ReadAllText(metaPath), bins);
+        }
+
+        /// <summary>WebGL players: StreamingAssets is a URL next to index.html, so fetch the files with UnityWebRequest.</summary>
+        public static IEnumerator LoadAsync(Action<ResultsData> done)
+        {
+            byte[] meta = null;
+            yield return StreamingFile.Fetch("results_meta.json", b => meta = b);
+            if (meta == null) { done(null); yield break; }
+            var bins = new byte[BinFiles.Length][];
+            for (int i = 0; i < BinFiles.Length; i++)
+            {
+                int k = i;
+                yield return StreamingFile.Fetch(BinFiles[k], b => bins[k] = b);
+            }
+            done(FromParts(System.Text.Encoding.UTF8.GetString(meta), bins));
+        }
+
+        static ResultsData FromParts(string metaJson, byte[][] bins)
+        {
+            var r = new ResultsData { meta = JsonUtility.FromJson<MetaJ>(metaJson) };
             for (int i = 0; i < r.meta.zones.Length; i++) r.zoneIndex[r.meta.zones[i].ToUpperInvariant()] = i;
             if (r.meta.surfaces != null)
                 for (int i = 0; i < r.meta.surfaces.Length; i++) r.surfIndex[r.meta.surfaces[i].ToUpperInvariant()] = i;
-            r.zoneTemps = ReadBin(Path.Combine(dir, "results_zone_temps.bin"));
-            r.surfTemps = ReadBin(Path.Combine(dir, "results_surf_temps.bin"));
-            r.heat = ReadBin(Path.Combine(dir, "results_heat.bin"));
-            r.cool = ReadBin(Path.Combine(dir, "results_cool.bin"));
+            r.zoneTemps = ToFloats(bins[0]);
+            r.surfTemps = ToFloats(bins[1]);
+            r.heat = ToFloats(bins[2]);
+            r.cool = ToFloats(bins[3]);
             return r;
         }
 
-        static float[] ReadBin(string p)
+        static float[] ToFloats(byte[] b)
         {
-            if (!File.Exists(p)) return null;
-            var b = File.ReadAllBytes(p);
+            if (b == null) return null;
             var f = new float[b.Length / 4];
             Buffer.BlockCopy(b, 0, f, 0, f.Length * 4);
             return f;
+        }
+
+        /// <summary>Index of the zone with the largest annual ideal-loads heating + cooling (the conditioned room),
+        /// or -1 when no zone has any load. Picked from the results, not from zone names.</summary>
+        public int MostConditionedZone()
+        {
+            if (heat == null || cool == null) return -1;
+            int best = -1; double bestSum = 0;
+            for (int z = 0; z < meta.zones.Length; z++)
+            {
+                double sum = 0;
+                for (int h = 0; h < Hours; h++)
+                {
+                    float a = Get(heat, z, h), c = Get(cool, z, h);
+                    if (!float.IsNaN(a)) sum += Mathf.Abs(a);
+                    if (!float.IsNaN(c)) sum += Mathf.Abs(c);
+                }
+                if (sum > bestSum) { bestSum = sum; best = z; }
+            }
+            return best;
         }
 
         public float Get(float[] a, int index, int h)
@@ -70,6 +120,31 @@ namespace EPViewer
             int best = 0; float v = float.MinValue;
             for (int h = 0; h < Hours; h++) if (meta.month[h] == 7 && meta.hour[h] == 16 && Outdoor(h) > v) { v = Outdoor(h); best = h; }
             return best;
+        }
+    }
+
+    /// <summary>Reads one file from StreamingAssets with UnityWebRequest (works in WebGL, where it is a URL).</summary>
+    public static class StreamingFile
+    {
+        public static string Url(string name)
+        {
+            var root = Application.streamingAssetsPath;
+            if (root.Contains("://")) return root.TrimEnd('/') + "/" + name;
+            return new Uri(Path.Combine(root, name)).AbsoluteUri; // file:// in the Editor
+        }
+
+        public static IEnumerator Fetch(string name, Action<byte[]> done)
+        {
+            using (var req = UnityWebRequest.Get(Url(name)))
+            {
+                yield return req.SendWebRequest();
+                if (req.result != UnityWebRequest.Result.Success)
+                {
+                    Debug.LogWarning("[EPViewer] could not load " + Url(name) + ": " + req.error);
+                    done(null);
+                }
+                else done(req.downloadHandler.data);
+            }
         }
     }
 

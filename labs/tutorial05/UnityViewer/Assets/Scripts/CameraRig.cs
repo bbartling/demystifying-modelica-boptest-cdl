@@ -3,7 +3,9 @@ using UnityEngine.InputSystem;
 
 namespace EPViewer
 {
-    /// <summary>Orbit / pan / zoom camera with a first-person walk toggle (F). New Input System.</summary>
+    /// <summary>Orbit / pan / zoom camera (default) with a first-person walk toggle (F) and an optional
+    /// drone fly-around toggle (G): a small procedural quadcopter you fly with WASD while the camera chases it.
+    /// New Input System.</summary>
     public class CameraRig : MonoBehaviour
     {
         public Vector3 target;
@@ -11,7 +13,13 @@ namespace EPViewer
         public bool walkMode;
         public float walkSpeed = 3f, eyeHeight = 1.7f;
         public static bool DraggedThisClick;
-        Vector2 pressPos; float wYaw, wPitch;
+        [Header("Drone fly-around (G)")]
+        public bool droneMode;
+        [Tooltip("Drone speed in m/s; 0 = scale with the building")]
+        public float droneSpeed = 0f;
+        public float chaseDistance = 3.5f;
+        Vector2 pressPos; float wYaw, wPitch, dYaw, dPitch = 15f;
+        ProceduralDrone drone;
 
         public void Frame(Bounds b, float yawDeg = 30, float pitchDeg = 55)
         {
@@ -31,10 +39,17 @@ namespace EPViewer
         {
             var m = Mouse.current; var k = Keyboard.current;
             if (m == null) return;
-            bool overUI = ResultsPlayer.PointerOverUI;
+            bool overUI = ResultsPlayer.PointerOverAnyUI;
             if (m.leftButton.wasPressedThisFrame) { pressPos = m.position.ReadValue(); DraggedThisClick = false; }
             if (m.leftButton.isPressed && (m.position.ReadValue() - pressPos).sqrMagnitude > 25) DraggedThisClick = true;
             var d = m.delta.ReadValue();
+
+            if (k != null && k.gKey.wasPressedThisFrame) SetDrone(!droneMode);
+            if (droneMode)
+            {
+                if (k != null && k.fKey.wasPressedThisFrame) SetDrone(false);
+                else { UpdateDrone(m, k, d, overUI); return; }
+            }
 
             if (k != null && k.fKey.wasPressedThisFrame)
             {
@@ -82,6 +97,67 @@ namespace EPViewer
         {
             var loader = FindAnyObjectByType<BuildingLoader>();
             return loader ? loader.bounds.min.y : 0;
+        }
+
+        Bounds BuildingBounds()
+        {
+            var loader = FindAnyObjectByType<BuildingLoader>();
+            return loader && loader.Loaded ? loader.bounds : new Bounds(target, Vector3.one * 10f);
+        }
+
+        /// <summary>G: spawn a little drone above the house and chase it; G again (or F) returns to the orbit camera.</summary>
+        public void SetDrone(bool on)
+        {
+            droneMode = on;
+            if (on)
+            {
+                walkMode = false;
+                var b = BuildingBounds();
+                var flatBack = Quaternion.Euler(0, yaw, 0) * Vector3.back;
+                var spawn = b.center + flatBack * (Mathf.Max(b.size.x, b.size.z) * 0.9f + 2f) + Vector3.up * (b.extents.y + 1.5f);
+                if (!drone) drone = ProceduralDrone.Build(spawn);
+                drone.transform.position = spawn;
+                dYaw = yaw; dPitch = 15f;
+            }
+            else
+            {
+                if (drone) Destroy(drone.gameObject);
+                drone = null;
+                ApplyOrbit();
+            }
+        }
+
+        void UpdateDrone(Mouse m, Keyboard k, Vector2 d, bool overUI)
+        {
+            if (!drone) { SetDrone(false); return; }
+            if (m.rightButton.isPressed || (m.leftButton.isPressed && !overUI)) { dYaw += d.x * 0.15f; dPitch = Mathf.Clamp(dPitch - d.y * 0.15f, -10f, 70f); }
+            if (!overUI)
+            {
+                float scroll = m.scroll.ReadValue().y;
+                if (Mathf.Abs(scroll) > 0.01f) chaseDistance = Mathf.Clamp(chaseDistance * (scroll > 0 ? 0.9f : 1.1f), 1.5f, 40f);
+            }
+            Vector3 mv = Vector3.zero;
+            if (k != null)
+            {
+                if (k.wKey.isPressed) mv += Vector3.forward; if (k.sKey.isPressed) mv += Vector3.back;
+                if (k.aKey.isPressed) mv += Vector3.left; if (k.dKey.isPressed) mv += Vector3.right;
+                if (k.eKey.isPressed || k.pageUpKey.isPressed) mv += Vector3.up;
+                if (k.qKey.isPressed || k.pageDownKey.isPressed) mv += Vector3.down;
+            }
+            var b = BuildingBounds();
+            float speed = droneSpeed > 0 ? droneSpeed : Mathf.Max(4f, Mathf.Max(b.size.x, b.size.z) * 0.6f);
+            if (k != null && k.shiftKey.isPressed) speed *= 3f;
+            var flat = Quaternion.Euler(0, dYaw, 0);
+            var vel = flat * new Vector3(mv.x, 0, mv.z) * speed + Vector3.up * mv.y * speed * 0.6f;
+            var p = drone.transform.position + vel * Time.deltaTime;
+            p.y = Mathf.Max(p.y, b.min.y + 0.4f);
+            drone.transform.position = p;
+            drone.Tick(dYaw, flat * new Vector3(mv.x, 0, mv.z), Time.deltaTime);
+
+            // chase camera: behind and a little above the drone, smoothed
+            var desired = drone.transform.position + Quaternion.Euler(dPitch, dYaw, 0) * (Vector3.back * chaseDistance) + Vector3.up * 0.4f;
+            transform.position = Vector3.Lerp(transform.position, desired, 1f - Mathf.Exp(-8f * Time.deltaTime));
+            transform.rotation = Quaternion.LookRotation(drone.transform.position + Vector3.up * 0.2f - transform.position, Vector3.up);
         }
     }
 }

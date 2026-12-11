@@ -4,6 +4,8 @@ Steps: make sure the Lesson 01 house exists, add the viewer outputs to a copy of
 IDF, run a full year with the EnergyPlus that ships with OpenStudio, export the
 geometry and the hourly results for Unity, and self-test the live stream.
 Add --unity to also build the Unity scene and render screenshots (needs Unity 6).
+Add --webgl to also make the browser build in labs/tutorial05/webgl (needs Unity 6 with Web Build Support),
+then serve it with:  python flask_app.py
 """
 import json
 import subprocess
@@ -22,7 +24,7 @@ def step(n, total, text):
     print(f"\nLESSON 5 STEP {n}/{total}: {text}", flush=True)
 
 
-total = 6 if "--unity" in sys.argv else 5
+total = 5 + ("--unity" in sys.argv) + ("--webgl" in sys.argv)
 if not HOUSE_IDF.exists():
     print("Lesson 01 house is missing, running tutorial01/run_all.py first", flush=True)
     subprocess.run([PY, str(LESSON01 / "run_all.py")], cwd=LESSON01, check=True)
@@ -58,13 +60,23 @@ for name in ("results_zone_temps.bin", "results_surf_temps.bin"):
     size = (STREAMING / name).stat().st_size
     if size != 4 * count * meta["hours"]:
         raise SystemExit(f"FAIL: {name} is {size} bytes, expected {4 * count * meta['hours']}")
-print(f"PASS: {len(zones)} zones and {len(surfaces)} surfaces each have {meta['hours']} hourly values")
+heat = (STREAMING / "results_heat.bin").read_bytes()
+if not any(heat):
+    raise SystemExit("FAIL: results_heat.bin is all zeros; the HVAC rates did not match the zone names")
+print(f"PASS: {len(zones)} zones and {len(surfaces)} surfaces each have {meta['hours']} hourly values, with HVAC loads")
 
 step(5, total, "live stream self-test (EnergyPlus Python API, Jan 1-7, UDP to localhost)")
 subprocess.run([PY, "live_stream.py", "--selftest", "--delay", "0"], cwd=ROOT, check=True)
 
+n = 5
 if "--unity" in sys.argv:
-    step(6, total, "build the Unity scene and render screenshots")
+    n += 1
+    step(n, total, "build the Unity scene and render screenshots")
     subprocess.run([PY, "build_viewer.py"], cwd=ROOT, check=True)
+
+if "--webgl" in sys.argv:
+    n += 1
+    step(n, total, "headless Unity WebGL build into labs/tutorial05/webgl")
+    subprocess.run([PY, "build_webgl.py"], cwd=ROOT, check=True)
 
 print("\nPASS: Lesson 5 complete. Open labs/tutorial05/UnityViewer in Unity Hub, open Assets/Scenes/Viewer.unity, press Play.")
