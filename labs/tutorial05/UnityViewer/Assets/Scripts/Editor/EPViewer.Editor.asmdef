@@ -1,0 +1,5 @@
+{
+  "name": "EPViewer.Editor",
+  "references": ["EPViewer"],
+  "includePlatforms": ["Editor"]
+}

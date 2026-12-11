@@ -1,6 +1,6 @@
 # Lesson 04 — Introduction to ASHRAE CDL: heating thermostat
 
-[Course home](../../README.md) | [Previous: Lesson 03](../tutorial03/README.md)
+[Course home](../../README.md) | [Previous: Lesson 03](../tutorial03/README.md) | [Next: Lesson 05 (optional)](../tutorial05/README.md)
 
 ![The little house: a 10 m x 8 m x 3 m box with a gable roof over an attic, a south window and a north door, shown in the OpenStudio Application](../tutorial01/images/openstudio_app_house.png)
 

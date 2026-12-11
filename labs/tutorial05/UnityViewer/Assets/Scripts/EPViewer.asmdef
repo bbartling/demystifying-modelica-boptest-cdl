@@ -1,0 +1,5 @@
+{
+  "name": "EPViewer",
+  "references": ["Unity.InputSystem"],
+  "autoReferenced": true
+}
