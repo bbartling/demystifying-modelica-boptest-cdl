@@ -1,10 +1,14 @@
 """Compare Lesson 01's OpenStudio runs with Lesson 00's EnergyPlus box.
 
 Reads monthly meters from each run's eplusout.sql (SQLite) and Lesson 00's
-results/truth_monthly.csv (the calibrated 0.40 ACH, 8 W/m2 box).
-Scores both OpenStudio models against Lesson 00's synthetic bills with the
-same Guideline 14 monthly NMBE and CV(RMSE) formulas.
+results/truth_monthly.csv (the hidden 0.40 ACH, 8 W/m2 box behind the bills).
+The OpenStudio models use the winning calibration from Lesson 00's
+results/best_model.json (house.json defaults if it is missing). Scores both
+OpenStudio models against Lesson 00's synthetic bills with the same ASHRAE
+Guideline 14 monthly NMBE and CV(RMSE) formulas and limits:
+|NMBE| <= 5% and CV(RMSE) <= 15% for each fuel (hourly data would use 10% and 30%).
 """
+import json
 import sqlite3
 from pathlib import Path
 
@@ -14,6 +18,11 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent
 LESSON00 = ROOT.parent / "tutorial00" / "results"
 RESULTS = ROOT / "results"
+HOUSE = json.loads((ROOT.parent / "house.json").read_text(encoding="utf-8"))
+BEST_MODEL = LESSON00 / "best_model.json"
+GL14_MONTHLY_NMBE_LIMIT = 5.0
+GL14_MONTHLY_CVRMSE_LIMIT = 15.0
+GL14_TEXT = f"GL14 monthly: |NMBE| <= {GL14_MONTHLY_NMBE_LIMIT:g}%, CV(RMSE) <= {GL14_MONTHLY_CVRMSE_LIMIT:g}%"
 J_PER_KWH = 3.6e6
 J_PER_THERM = 105505585.262
 QUERY = """
@@ -48,6 +57,24 @@ def gl14(bills, model):
     return nmbe, cv
 
 
+def calibration_source():
+    """Where the OpenStudio models got their ACH and lighting (same rule as build_model.py)."""
+    if BEST_MODEL.exists():
+        best = json.loads(BEST_MODEL.read_text(encoding="utf-8"))
+        runs = best.get("n_runs")
+        label = f"Tutorial 00 best_model.json: {best.get('method', 'unknown')}"
+        if runs:
+            label += f" ({runs} runs)"
+        return label, float(best["infiltration_ach"]), float(best["lighting_w_per_m2"])
+    return "house.json defaults", float(HOUSE["infiltration_ach"]), float(HOUSE["lights_w_m2"])
+
+
+def passes(nmbe, cv):
+    return abs(nmbe) <= GL14_MONTHLY_NMBE_LIMIT and cv <= GL14_MONTHLY_CVRMSE_LIMIT
+
+
+SOURCE, SRC_ACH, SRC_LIGHTS = calibration_source()
+print(f"Calibration inputs: {SOURCE}: {SRC_ACH:.3f} ACH, {SRC_LIGHTS:.2f} W/m2")
 lesson00 = pd.read_csv(LESSON00 / "truth_monthly.csv")
 bills = pd.read_csv(LESSON00 / "utility_bills.csv")
 box, house = monthly("box"), monthly("house")
@@ -62,17 +89,26 @@ table.to_csv(RESULTS / "monthly_comparison.csv", index=False)
 print(table.round(1).to_string(index=False))
 
 summary = []
-for name, frame in [("Lesson 00 box (EnergyPlus IDF)", lesson00), ("Lesson 01 box (OpenStudio)", box),
-                    ("Lesson 01 house (roof, window, door)", house)]:
+for name, frame, src, ach, lights in [
+        ("Lesson 00 box (EnergyPlus IDF)", lesson00, "Lesson 00 hidden truth", 0.40, 8.0),
+        ("Lesson 01 box (OpenStudio)", box, SOURCE, SRC_ACH, SRC_LIGHTS),
+        ("Lesson 01 house (roof, window, door)", house, SOURCE, SRC_ACH, SRC_LIGHTS)]:
     e_nmbe, e_cv = gl14(bills["electricity_kwh"], frame["electricity_kwh"])
     g_nmbe, g_cv = gl14(bills["gas_therms"], frame["gas_therms"])
     summary.append({
         "model": name,
+        "calibration_source": src,
+        "infiltration_ach": round(ach, 3),
+        "lighting_w_per_m2": round(lights, 2),
         "electricity_kwh": round(frame["electricity_kwh"].sum(), 1),
         "gas_therms": round(frame["gas_therms"].sum(), 1),
         "elec_nmbe_pct": round(e_nmbe, 2), "elec_cvrmse_pct": round(e_cv, 2),
         "gas_nmbe_pct": round(g_nmbe, 2), "gas_cvrmse_pct": round(g_cv, 2),
-        "passes_gl14_monthly": bool(abs(e_nmbe) <= 5 and e_cv <= 15 and abs(g_nmbe) <= 5 and g_cv <= 15),
+        "gl14_monthly_nmbe_limit_pct": GL14_MONTHLY_NMBE_LIMIT,
+        "gl14_monthly_cvrmse_limit_pct": GL14_MONTHLY_CVRMSE_LIMIT,
+        "elec_passes_gl14_monthly": bool(passes(e_nmbe, e_cv)),
+        "gas_passes_gl14_monthly": bool(passes(g_nmbe, g_cv)),
+        "passes_gl14_monthly": bool(passes(e_nmbe, e_cv) and passes(g_nmbe, g_cv)),
     })
 summary = pd.DataFrame(summary)
 summary.to_csv(RESULTS / "summary.csv", index=False)
@@ -81,17 +117,34 @@ print(summary.to_string(index=False))
 for name, frame in [("box", box), ("house", house)]:
     print(f"{name}: cooling {frame['cooling_kwh'].sum():.1f} kWh, lights + plugs {frame['lights_plugs_kwh'].sum():.1f} kWh")
 
-fig, axes = plt.subplots(1, 2, figsize=(11, 4))
-for ax, col, unit in [(axes[0], "kwh", "kWh"), (axes[1], "therms", "therms")]:
-    ax.bar(bills["month"], bills["electricity_kwh" if col == "kwh" else "gas_therms"], color="0.85", label="Lesson 00 synthetic bills")
-    ax.plot(table["month"], table[f"lesson00_{col}"], "k-", label="Lesson 00 box")
-    ax.plot(table["month"], table[f"box_{col}"], "b--", label="Lesson 01 box")
-    ax.plot(table["month"], table[f"house_{col}"], "r-o", ms=3, label="Lesson 01 house")
+fig, axes = plt.subplots(1, 2, figsize=(14, 6.2))
+stats = summary.set_index("model")
+names = (("Lesson 00 box (EnergyPlus IDF)", "L00 box"), ("Lesson 01 box (OpenStudio)", "L01 box"),
+         ("Lesson 01 house (roof, window, door)", "L01 house"))
+for ax, col, unit, fuel in [(axes[0], "kwh", "kWh", "elec"), (axes[1], "therms", "therms", "gas")]:
+    bill_col = "electricity_kwh" if col == "kwh" else "gas_therms"
+    ax.bar(bills["month"], bills[bill_col], color="0.85", label="Lesson 00 synthetic bills")
+    ax.plot(table["month"], table[f"lesson00_{col}"], "k-", label="Lesson 00 box (hidden truth, IDF)")
+    ax.plot(table["month"], table[f"box_{col}"], "b--", label="Lesson 01 box (OpenStudio)")
+    ax.plot(table["month"], table[f"house_{col}"], "r-o", ms=3, label="Lesson 01 house (roof, window, door)")
+    lines = [GL14_TEXT]
+    for full, short in names:
+        r = stats.loc[full]
+        n, c = r[f"{fuel}_nmbe_pct"], r[f"{fuel}_cvrmse_pct"]
+        lines.append(f"{short:<9} NMBE {n:+.2f}%  CV(RMSE) {c:.2f}%  {'pass' if passes(n, c) else 'FAIL'}")
+    ax.text(0.5, 0.97, "\n".join(lines), transform=ax.transAxes, ha="center", va="top", fontsize=8,
+            family="monospace", bbox=dict(boxstyle="round", facecolor="white", edgecolor="0.6", alpha=0.95))
+    ax.set_ylim(0, max(bills[bill_col].max(), table[f"house_{col}"].max()) * 1.6)
     ax.set_xlabel("Month")
     ax.set_ylabel(unit)
-ax.legend(fontsize=8)
-fig.tight_layout()
-fig.savefig(RESULTS / "monthly_comparison.png", dpi=120)
+    ax.set_xticks(range(1, 13))
+    ax.set_title("Monthly electricity (kWh)" if col == "kwh" else "Monthly natural gas (therms)")
+handles, labels = axes[0].get_legend_handles_labels()
+fig.legend(handles, labels, loc="lower center", ncol=4, fontsize=9, frameon=False)
+fig.suptitle("Lesson 01: OpenStudio box and house vs Lesson 00 bills (Chicago O'Hare TMY3)\n"
+             f"Inputs from {SOURCE}: {SRC_ACH:.3f} ACH, {SRC_LIGHTS:.2f} W/m2")
+fig.tight_layout(rect=(0, 0.07, 1, 1))
+fig.savefig(RESULTS / "monthly_comparison.png", dpi=150)
 
 box_err = abs(box["electricity_kwh"].sum() / lesson00["electricity_kwh"].sum() - 1)
 gas_err = abs(box["gas_therms"].sum() / lesson00["gas_therms"].sum() - 1)

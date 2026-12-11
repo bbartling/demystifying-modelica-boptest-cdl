@@ -4,14 +4,16 @@ Run it with the Python that ships inside the OpenStudio CLI, so no pip install i
 
     openstudio execute_python_script build_model.py <box|house|freefloat> <epw> <out_dir> [days]
 
-box       = Lesson 00's calibrated box (0.40 ACH, 8 W/m2): flat roof, no windows.
+box       = Lesson 00's calibrated box: flat roof, no windows. ACH and lighting come
+            from ../tutorial00/results/best_model.json (the Lesson 00 winner) when it
+            exists, otherwise from house.json (0.40 ACH, 8 W/m2).
 house     = the same box plus a gable roof over an unconditioned attic, one south
             window and one north door. The ceiling keeps the RSI 3.5 insulation.
 freefloat = the house with no HVAC, no thermostat and no lights or plugs, run for
             the first [days] days of January with hourly temperatures. Lessons 02
             and 03 use it as their EnergyPlus reference.
 
-All numbers come from labs/house.json, the one building used by every lesson.
+All other numbers come from labs/house.json, the one building used by every lesson.
 """
 import json
 import sys
@@ -25,6 +27,25 @@ HOUSE = json.loads((Path(__file__).resolve().parent.parent / "house.json").read_
 L, W, H = HOUSE["length_m"], HOUSE["width_m"], HOUSE["height_m"]   # Lesson 00 box, metres
 RIDGE = HOUSE["ridge_height_m"]   # ridge height above the ceiling, metres
 ACH, LIGHTS, EQUIP = HOUSE["infiltration_ach"], HOUSE["lights_w_m2"], HOUSE["equipment_w_m2"]
+
+# Hand-off from Lesson 00: use the winning calibrated model when Lesson 00 wrote one,
+# otherwise keep the house.json defaults (0.40 ACH, 8 W/m2).
+BEST = Path(__file__).resolve().parent.parent / "tutorial00" / "results" / "best_model.json"
+if BEST.exists():
+    best = json.loads(BEST.read_text(encoding="utf-8"))
+    ACH, LIGHTS = float(best["infiltration_ach"]), float(best["lighting_w_per_m2"])
+    passed = best.get("gl14_pass", "unknown")
+    passed = str(passed) if isinstance(passed, str) else str(bool(passed))
+    runs = f", {best['n_runs']} runs" if best.get("n_runs") else ""
+    banner = (f"Loaded winning Tutorial 0 model ({best.get('method', 'unknown method')}{runs}): "
+              f"{ACH:.3f} ACH, {LIGHTS:.2f} W/m2, GL14 pass={passed}")
+else:
+    banner = (f"No Tutorial 0 best_model.json found, using house.json defaults: "
+              f"{ACH:.3f} ACH, {LIGHTS:.2f} W/m2")
+print("=" * (len(banner) + 4))
+print(f"  {banner}")
+print(f"  Applied to the {VARIANT} model" + (" (infiltration only; freefloat has no lights)" if VARIANT == "freefloat" else ""))
+print("=" * (len(banner) + 4), flush=True)
 WITH_ROOF = VARIANT in ("house", "freefloat")
 P = openstudio.Point3d
 
