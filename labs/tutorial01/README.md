@@ -38,7 +38,7 @@ tutorial01/
     summary.csv
 ~~~
 
-Lesson 01 reads `../tutorial00/results/truth_monthly.csv` and `utility_bills.csv`. If you have not run Lesson 00, `run_all.py` runs its `make_bills.py` first.
+Lesson 01 reads `../tutorial00/results/truth_monthly.csv`, `utility_bills.csv` and, when it exists, `best_model.json` (the calibrated model Lesson 00 picked). If you have not run Lesson 00, `run_all.py` runs its `make_bills.py` first and the models use the `house.json` defaults; run `labs\tutorial00\run_all.py` first to get the programmatic hand-off.
 
 ## 1. Set up OpenStudio on Windows
 
@@ -87,6 +87,8 @@ $epw = & $py -c "import sys; sys.path.insert(0, 'labs/tutorial01'); import paths
 | Thermostat objects | `ThermostatSetpointDualSetpoint` with two `ScheduleConstant` |
 | `ZoneHVAC:IdealLoadsAirSystem` and its node wiring | `ZoneHVACIdealLoadsAirSystem(model).addToThermalZone(zone)` |
 
+**Hand-off from Lesson 00.** Lesson 00 compares a grid search with SciPy Nelder-Mead and writes the winner (Guideline 14 monthly pass first, then lowest combined CV(RMSE)) to `../tutorial00/results/best_model.json`. `build_model.py` reads the winning `infiltration_ach` and `lighting_w_per_m2` from it and prints a banner such as `Loaded winning Tutorial 0 model (Grid Search, 6 runs): 0.400 ACH, 8.00 W/m2, GL14 pass=True` before building each model. Nothing is typed by hand: if a later Lesson 00 run picks SciPy's off-grid answer instead, Lesson 01 builds that model. If the file is missing, it falls back to the values in `house.json`. The same rule applies to the `freefloat` variant that Lessons 02 and 03 use (infiltration only, since it has no lights).
+
 Two details keep the comparison fair. The ideal-loads system is told to bill heating as natural gas and cooling as electricity (`setHeatingFuelType`, `setCoolingFuelType`), as in Lesson 00, and dehumidification is off. The infiltration coefficients are set to 1, 0, 0, 0 so the air-change rate is constant. OpenStudio writes the node lists, equipment lists and connections for you, which is most of the IDF text Lesson 00 had to type by hand.
 
 ## 3. Step 2: add a roof, a window and a door
@@ -133,7 +135,9 @@ The script prints every surface with its boundary condition and gross and net ar
 & $py labs\tutorial01\compare.py
 ~~~
 
-[compare.py](compare.py) reads six monthly meters from each `eplusout.sql` with one SQL query, converts joules to kWh and therms exactly as Lesson 00 does, and scores each model against Lesson 00's synthetic bills with the same Guideline 14 formulas.
+[compare.py](compare.py) reads six monthly meters from each `eplusout.sql` with one SQL query, converts joules to kWh and therms exactly as Lesson 00 does, and scores each model against Lesson 00's synthetic bills with the same Guideline 14 formulas and the **monthly** limits: |NMBE| <= 5% and CV(RMSE) <= 15% for each fuel. (Guideline 14's hourly limits, ±10% and 30%, apply only to hourly calibration data; there is no separate annual limit. See [Lesson 00, section 4](../tutorial00/README.md#4-guideline-14-monthly-statistics).)
+
+`results/summary.csv` has one row per model with `calibration_source` (for example `Tutorial 00 best_model.json: Grid Search (6 runs)`), `infiltration_ach`, `lighting_w_per_m2`, annual kWh and therms, NMBE and CV(RMSE) per fuel, `gl14_monthly_nmbe_limit_pct` (5), `gl14_monthly_cvrmse_limit_pct` (15), and per-fuel and overall pass/fail. `results/monthly_comparison.png` shows the bills and the three models for each fuel, lists NMBE, CV(RMSE) and pass/fail against the monthly limits on each panel, and names the inherited Lesson 00 winner in its title.
 
 Results from the reference run (Chicago O'Hare TMY3; the bills are Lesson 00's made-up example bills):
 

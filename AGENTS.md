@@ -8,7 +8,7 @@ Hands-on building physics and HVAC controls course using open-source tools: Ener
 
 | Folder | Lesson | Runner |
 | --- | --- | --- |
-| [labs/tutorial00](labs/tutorial00/README.md) | One-zone EnergyPlus box, synthetic monthly bills, ASHRAE Guideline 14 NMBE and CV(RMSE) | `run_all.py` |
+| [labs/tutorial00](labs/tutorial00/README.md) | One-zone EnergyPlus box, synthetic monthly bills, ASHRAE Guideline 14 NMBE and CV(RMSE), grid search vs SciPy Nelder-Mead, winner saved to `results/best_model.json` | `run_all.py` |
 | [labs/tutorial01](labs/tutorial01/README.md) | The box rebuilt with the OpenStudio SDK, then the roof, window and door | `run_all.py` |
 | [labs/tutorial02](labs/tutorial02/README.md) | The house as one UA and one C (`house_rc.py`), heater sizing, analytical check, comparison with free-floating EnergyPlus | `run_all.py` |
 | [labs/tutorial03](labs/tutorial03/README.md) | SciPy calibration of the house time constant, hold-out week, Python/OpenModelica parity; optional `scripts/free_fit.py` | `run_all.py` |
@@ -37,8 +37,8 @@ What passing looks like (reference values from the 2026-12-10 run; exit code 0 f
 
 | Lesson | Checks | Reference numbers |
 | --- | --- | --- |
-| 00 | `PASS: baseline fails Guideline 14 monthly limits; calibrated case passes.` then `PASS: Lesson 0 complete` | Baseline electricity NMBE -43.27%, CV(RMSE) 44.84%; calibrated (0.40 ACH, 8 W/m2) electricity 0.04% / 2.55%, gas 1.56% / 4.11% |
-| 01 | `PASS: the OpenStudio rebuild reproduces the Lesson 00 box`, `PASS: Lesson 1 complete` | Box 14,406.9 kWh and 124.7 therms vs Lesson 00 14,406.6 kWh; house 14,858.1 kWh, 128.8 therms |
+| 00 | `PASS: baseline fails Guideline 14 monthly limits; calibrated case passes.`, `PASS: SciPy Nelder-Mead meets Guideline 14 monthly limits ...`, `PASS: best_model.json written with the winning model (Grid Search).`, then `PASS: Lesson 0 complete` (about 2 minutes) | Baseline electricity NMBE -43.27%, CV(RMSE) 44.84%; grid best (6 runs, 0.40 ACH, 8 W/m2) electricity 0.04% / 2.55%, gas 1.56% / 4.11%, score 6.66; SciPy Nelder-Mead best (30 runs, first GL14 pass on run 20) 0.397 ACH, 7.76 W/m2, electricity 1.93% / 3.34%, gas 0.21% / 3.48%, score 6.82; winner Grid Search |
+| 01 | `Loaded winning Tutorial 0 model (Grid Search, 6 runs): 0.400 ACH, 8.00 W/m2, GL14 pass=True`, `PASS: the OpenStudio rebuild reproduces the Lesson 00 box`, `PASS: Lesson 1 complete` | Box 14,406.9 kWh and 124.7 therms vs Lesson 00 14,406.6 kWh; house 14,858.1 kWh, 128.8 therms |
 | 02 | Two analytical `PASS` lines (max error about 0.0004 F), EnergyPlus environment `PASS` lines, `PASS: Lesson 2 complete` | UA 116.03 W/K, C 15,288,480 J/K, tau 36.60 h, heater 5,000 W; weather-week RMSE 1.460 C, bias -0.234 C |
 | 03 | `PASS` for baseline and calibrated Modelica runs, `PASS: Python and Modelica numerical parity`, `PASS: Lesson 3 complete` | Calibrated tau 32.91 h; week 1 RMSE 1.463 -> 1.431 C; week 2 RMSE 2.816 -> 2.788 C |
 | 03 optional free fit | All three starts `converged` True; exits non-zero if any start or profile point fails to converge | tau 16.66 h, C 3.51 MJ/K, UA 58.5 W/K, calibration RMSE 0.885 C, held-out RMSE 1.367 C; writes `results/capacity_profile.png` |
@@ -100,6 +100,7 @@ Dates are commit dates in America/Chicago (CT).
 | 2026-12-10 | PR #14 | Added this AGENTS.md. Full run of all five lessons and the optional scripts: all exit 0, all checks pass, `git status` clean. |
 | 2026-12-10 | PR #14 | Wording sweep (done): Lesson 02 README "design temperature" changed to "weather-file sizing temperature" (directory checklist, file table, exercise); Lesson 04 README exercise "design-day run" changed to "cold sizing case (constant -20.0 C outdoors)"; `capacity_profile.png` added to both Lesson 03 directory checklists. Docs only; no code or numbers changed. |
 | 2026-12-10 | PR #15 | Optional Lesson 05 concept lesson: Lesson 01 house exported from IDF and SQL to a Unity 6 URP viewer (zone air and inside surface colouring over 8,760 hours, walk mode), live EnergyPlus Python API stream over UDP with a self-test, OpenStudio SDK C# probe via the NuGet package, README on why OpenStudio stays the middle layer. |
+| 2026-12-11 | PR (tutorial00-scipy-calibration-handoff) | Lesson 00: SciPy `minimize` (Nelder-Mead, 30 runs) compared with the 6-run grid search; Powell dropped (stalled on the diagonal ACH/lighting valley). Winner picked in code (GL14 monthly pass, then lowest combined CV(RMSE)) and written to `results/best_model.json` with run counts, runtimes and the GL14 monthly (5% / 15%) and hourly (10% / 30%) limits. Lesson 01 `build_model.py` reads it (Lessons 02 and 03 inherit it through `freefloat`). Plots, legends and CSVs show run counts, the winner and the GL14 monthly limits; READMEs add the GL14 monthly vs hourly table and a SciPy solver guide for EnergyPlus.
 
 ## Planned / open items
 
