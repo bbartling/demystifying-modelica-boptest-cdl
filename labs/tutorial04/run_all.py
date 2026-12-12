@@ -1,13 +1,17 @@
-"""Lesson 4: compile the CDL thermostat with OpenModelica and check it on the house.
+"""Lesson 4: check the CDL thermostat, export it as an FMU, co-simulate with EnergyPlus.
 
 Run from any directory: python labs/tutorial04/run_all.py
-Requires omc (OMC_EXE or PATH), Buildings 13.0.1 (omc labs/tutorial04/install.mos)
-and EnergyPlus for the weather file that sizes the heater (Lesson 02's house_rc.py).
 
-Part 1 (open loop): nine checkpoints and four switching times around the house
-heating setpoint. Part 2 (closed loop): the same thermostat switching the house
-heater, with the house as Lesson 02's 1R1C model, on a mild day (0 C) and on
-the constant cold sizing condition from the tutorial weather file.
+Step 1 keeps the standalone ThermostatTest (nine checkpoints, four transitions).
+It needs omc and Buildings 13.0.1. The house setpoint comes from Lesson 02's
+house_rc.py, which reads the Chicago weather file.
+
+Step 2 exports HeatingThermostat.mo as an FMI 2.0 co-simulation FMU.
+Step 3 runs that FMU against the Lesson 01 house in EnergyPlus (FMPy + the
+EnergyPlus Python API) for January 1-7 and writes labs/tutorial04/images/.
+
+The optional 1R1C closed loop is labs/tutorial04/run_rc_check.py. It is not
+part of this runner.
 """
 import csv
 import math
@@ -27,12 +31,11 @@ omc = os.environ.get("OMC_EXE") or shutil.which("omc")
 if not omc:
     raise SystemExit("Set OMC_EXE or add omc to PATH")
 
-print("LESSON 4 STEP 1/4: house numbers from Lesson 02", flush=True)
+print("LESSON 4 STEP 1/3: house setpoint, then the open-loop CDL test", flush=True)
 HOUSE = write_outputs(BUILD)
-TSET, UA, C, Q = HOUSE["heating_setpoint_C"], HOUSE["UA_W_per_K"], HOUSE["C_J_per_K"], HOUSE["heater_W"]
-TDESIGN = HOUSE["design_temperature_C"]
-print(f"Setpoint {TSET:.1f} C, UA {UA:.2f} W/K, C {C:,.0f} J/K, heater {Q:,.0f} W, "
-      f"weather-file sizing condition {TDESIGN:.1f} C")
+TSET = HOUSE["heating_setpoint_C"]
+print(f"Setpoint {TSET:.1f} C (UA {HOUSE['UA_W_per_K']:.2f} W/K and C {HOUSE['C_J_per_K']:,.0f} J/K "
+      f"are for the optional 1R1C appendix, not this co-simulation)")
 
 
 def simulate(model, stop, intervals, name=None, simflags=""):
@@ -93,7 +96,7 @@ def transitions(rows):
     return changes
 
 
-print("\nLESSON 4 STEP 2/4: open-loop thermostat test around the house setpoint", flush=True)
+print("\nOpen-loop thermostat test around the house setpoint", flush=True)
 rows = simulate("ThermostatTest", 540, 540)
 offsets = [0, -1, 0, 1, 0, -0.5, -1, 0.5, 1]
 expected = [False, True, True, False, False, False, True, True, False]
@@ -120,58 +123,10 @@ if len(changes) != len(expected_changes) or any(
     raise AssertionError(f"Unexpected switching times: {changes}")
 print("PASS: transitions at " + ", ".join(f"{t:g}" for t in changes) + " s")
 
+print("\nLESSON 4 STEP 2/3: export HeatingThermostat as an FMI 2.0 co-simulation FMU", flush=True)
+subprocess.run([sys.executable, str(ROOT / "export_fmu.py")], cwd=ROOT, check=True)
 
-def closed_loop(label, t_out, hours):
-    stop = hours * 3600
-    rows = simulate("HouseClosedLoop", stop, hours * 60, name=f"HouseClosedLoop_{label}",
-                    simflags=f"-override=TOutC={t_out:g}")
-    temps = [(float(r["time"]), float(r["TRoomC"])) for r in rows]
-    lower, upper = TSET - 0.5, TSET + 0.5
-    reached = next((t for t, temp in temps if temp >= lower), None)
-    if reached is None:
-        raise AssertionError(f"{label}: the house never reached {lower} C")
-    after = [temp for t, temp in temps if t >= reached]
-    low, high = min(after), max(after)
-    # Hysteresis band is setpoint +/- 0.5 K; allow 0.05 K for output sampling.
-    if low < lower - 0.05 or high > upper + 0.05:
-        raise AssertionError((label, low, high))
-    print(f"PASS {label}: outdoor {t_out:.1f} C, 18 C -> {TSET - 0.5:.1f} C in {reached / 3600:.2f} h, "
-          f"then held between {low:.2f} and {high:.2f} C")
-    # Constant input on each stroke gives an independent first-order solution.
-    equilibrium = t_out + Q / UA
-    if equilibrium <= upper or t_out >= lower:
-        raise AssertionError(f"{label}: the house cannot cycle across both thresholds")
-    tau = C / UA
-    recovery = tau * math.log((equilibrium - 18) / (equilibrium - lower))
-    if abs(reached - recovery) > 61:  # recovery is observed on a 60-second output grid
-        raise AssertionError(f"{label}: recovery {reached:.1f} s, predicted {recovery:.1f} s")
-    heat_s = tau * math.log((equilibrium - lower) / (equilibrium - upper))
-    coast_s = tau * math.log((upper - t_out) / (lower - t_out))
-    changes = transitions(rows)
-    starts = [t for t, heating in changes if heating and t > reached]
-    if len(starts) < 2:
-        raise AssertionError(f"{label}: no complete cycle after recovery")
-    for (begin, heating), (end, _) in zip(changes, changes[1:]):
-        predicted = heat_s if heating else coast_s
-        if abs(end - begin - predicted) > 2:  # event timestamps are available between output samples
-            raise AssertionError(f"{label}: stroke lasted {end - begin:.1f} s, predicted {predicted:.1f} s")
-    begin, end = starts[0], starts[-1]
-    energy = {float(r["time"]): float(r["EHeat"]) for r in rows}
-    duty = (energy[end] - energy[begin]) / (Q * (end - begin))
-    expected_duty = heat_s / (heat_s + coast_s)
-    if not math.isclose(duty, expected_duty, abs_tol=0.001):
-        raise AssertionError((label, duty, expected_duty))
-    cycles = len(starts) - 1
-    print(f"PASS {label}: {cycles} full cycles of {(end - begin) / cycles / 3600:.2f} h, "
-          f"duty {duty:.3f} vs analytical {expected_duty:.3f}")
+print("\nLESSON 4 STEP 3/3: EnergyPlus + CDL FMU for January 1-7", flush=True)
+subprocess.run([sys.executable, str(ROOT / "run_cosim.py")], cwd=ROOT, check=True)
 
-
-print("\nLESSON 4 STEP 3/4: closed loop on a mild day (outdoor 0 C, 48 h)", flush=True)
-closed_loop("mild", 0.0, 48)
-
-print(f"\nLESSON 4 STEP 4/4: closed loop at the weather-file sizing condition (outdoor {TDESIGN:.1f} C, 96 h)", flush=True)
-closed_loop("design", TDESIGN, 96)
-print(f"PASS design: modeled heat loss at setpoint {UA * (TSET - TDESIGN):,.0f} W, "
-      f"delivered heater capacity {Q:,.0f} W")
-
-print("\nPASS: Lesson 4 complete. Outputs: labs/tutorial04/build/")
+print("\nPASS: Lesson 4 complete. Plots: labs/tutorial04/images/cosim_january.png, cosim_heating.png")

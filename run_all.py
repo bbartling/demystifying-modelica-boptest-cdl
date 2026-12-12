@@ -25,6 +25,8 @@ LESSON_DIR = re.compile(r"^tutorial(\d+)$")
 SELECTOR = re.compile(r"(?:tutorial|lesson)?0*(\d+)")
 EXTRA_CANDIDATES = (
     "scripts/free_fit.py",
+    "run_rc_check.py",
+    "plot_figures.py",
     "build_viewer.py",
     "build_webgl.py",
     "flask_app.py",

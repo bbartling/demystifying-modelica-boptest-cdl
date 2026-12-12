@@ -7,6 +7,14 @@ from house_rc import sampled_interval_means
 
 
 ROOT = Path(__file__).resolve().parent
+IMAGES = ROOT / "images"
+
+
+def save_figure(fig, name):
+    """Write the published README copy and the working copy next to the script."""
+    IMAGES.mkdir(exist_ok=True)
+    fig.savefig(IMAGES / name, dpi=150)
+    fig.savefig(ROOT / name, dpi=150)
 
 EPLUS_CSV = ROOT / "energyplus" / "weather.csv"
 
@@ -172,10 +180,7 @@ ax.grid(alpha=0.3)
 
 fig.tight_layout()
 
-fig.savefig(
-    ROOT / "temperature_comparison.png",
-    dpi=150
-)
+save_figure(fig, "temperature_comparison.png")
 
 
 # --------------------------------------------------
@@ -209,10 +214,7 @@ ax2.legend()
 
 fig2.tight_layout()
 
-fig2.savefig(
-    ROOT / "model_error.png",
-    dpi=150
-)
+save_figure(fig2, "model_error.png")
 
 # Figures are saved above; only open a window when a display is available.
 if plt.get_backend().lower() != "agg":

@@ -18,6 +18,7 @@ namespace EPViewer
         [Tooltip("Drone speed in m/s; 0 = scale with the building")]
         public float droneSpeed = 0f;
         public float chaseDistance = 3.5f;
+        public bool DroneDown => drone && drone.IsDown;
         Vector2 pressPos; float wYaw, wPitch, dYaw, dPitch = 15f;
         ProceduralDrone drone;
 
@@ -48,7 +49,13 @@ namespace EPViewer
             if (droneMode)
             {
                 if (k != null && k.fKey.wasPressedThisFrame) SetDrone(false);
-                else { UpdateDrone(m, k, d, overUI); return; }
+                else
+                {
+                    if (k != null && k.kKey.wasPressedThisFrame) CrashDrone();
+                    if (k != null && k.rKey.wasPressedThisFrame) RecoverDrone();
+                    UpdateDrone(m, k, d, overUI);
+                    return;
+                }
             }
 
             if (k != null && k.fKey.wasPressedThisFrame)
@@ -118,6 +125,7 @@ namespace EPViewer
                 if (!drone) drone = ProceduralDrone.Build(spawn);
                 drone.transform.position = spawn;
                 dYaw = yaw; dPitch = 15f;
+                drone.StartFlightAudio();
             }
             else
             {
@@ -127,10 +135,21 @@ namespace EPViewer
             }
         }
 
+        /// <summary>K, or the HUD button: tumble to the ground and stay there.</summary>
+        public void CrashDrone() { if (drone && droneMode) drone.BeginCrash(); }
+
+        /// <summary>R, or the HUD button: pick the drone back up where the crash started.</summary>
+        public void RecoverDrone() { if (drone && droneMode) drone.BeginRecover(); }
+
         void UpdateDrone(Mouse m, Keyboard k, Vector2 d, bool overUI)
         {
             if (!drone) { SetDrone(false); return; }
             if (m.rightButton.isPressed || (m.leftButton.isPressed && !overUI)) { dYaw += d.x * 0.15f; dPitch = Mathf.Clamp(dPitch - d.y * 0.15f, -10f, 70f); }
+            if (drone.TickDown(FloorY(), Time.deltaTime))
+            {
+                ChaseDrone();
+                return;
+            }
             if (!overUI)
             {
                 float scroll = m.scroll.ReadValue().y;
@@ -149,15 +168,26 @@ namespace EPViewer
             if (k != null && k.shiftKey.isPressed) speed *= 3f;
             var flat = Quaternion.Euler(0, dYaw, 0);
             var vel = flat * new Vector3(mv.x, 0, mv.z) * speed + Vector3.up * mv.y * speed * 0.6f;
+            float floor = b.min.y + 0.4f;
             var p = drone.transform.position + vel * Time.deltaTime;
-            p.y = Mathf.Max(p.y, b.min.y + 0.4f);
+            bool landed = p.y <= floor && vel.y < -0.5f;
+            p.y = Mathf.Max(p.y, floor);
             drone.transform.position = p;
+            float throttle = Mathf.Clamp01(mv.magnitude);
+            if (k != null && k.shiftKey.isPressed) throttle = 1f;
+            drone.SetThrottle(throttle);
             drone.Tick(dYaw, flat * new Vector3(mv.x, 0, mv.z), Time.deltaTime);
+            if (landed) drone.NotifyGentleLanding();
+            ChaseDrone();
+        }
 
-            // chase camera: behind and a little above the drone, smoothed
+        void ChaseDrone()
+        {
             var desired = drone.transform.position + Quaternion.Euler(dPitch, dYaw, 0) * (Vector3.back * chaseDistance) + Vector3.up * 0.4f;
             transform.position = Vector3.Lerp(transform.position, desired, 1f - Mathf.Exp(-8f * Time.deltaTime));
-            transform.rotation = Quaternion.LookRotation(drone.transform.position + Vector3.up * 0.2f - transform.position, Vector3.up);
+            var look = drone.transform.position + Vector3.up * 0.2f - transform.position;
+            if (look.sqrMagnitude > 1e-6f)
+                transform.rotation = Quaternion.LookRotation(look, Vector3.up);
         }
     }
 }

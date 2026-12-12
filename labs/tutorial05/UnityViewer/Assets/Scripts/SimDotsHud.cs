@@ -15,7 +15,7 @@ namespace EPViewer
         public ResultsPlayer player;
         public LiveClient live;
         public bool fahrenheit = true;  // display only; all values stay in degC
-        public const float Width = 320f;
+        public const float DesignWidth = 360f;
         public static bool PointerOver;
 
         // design tokens from nf-boptest-sdk/examples/AGENTS.md
@@ -27,6 +27,7 @@ namespace EPViewer
         Texture2D dot, white;
         GUIStyle h1, small, mono, lcdLabel, lcdTemp, lcdMono, modeStyle, button, badge;
         Rect rect;
+        float styleScale = -1f;
 
         static Color Hex(int rgb) => new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f, 1f);
 
@@ -39,7 +40,12 @@ namespace EPViewer
 
         void EnsureStyles()
         {
-            if (dot) return;
+            float s = HudMetrics.Scale;
+            if (dot && h1 != null && Mathf.Abs(styleScale - s) < 0.01f) return;
+            styleScale = s;
+            int F(float px) => Mathf.Max(11, Mathf.RoundToInt(px * s));
+            if (!dot)
+            {
             const int S = 32;
             dot = new Texture2D(S, S, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
             for (int y = 0; y < S; y++)
@@ -50,15 +56,16 @@ namespace EPViewer
                 }
             dot.Apply();
             white = Texture2D.whiteTexture;
-            h1 = new GUIStyle(GUI.skin.label) { fontSize = 17, fontStyle = FontStyle.Bold, richText = true, normal = { textColor = Text } };
-            small = new GUIStyle(GUI.skin.label) { fontSize = 11, wordWrap = true, normal = { textColor = Muted } };
+            }
+            h1 = new GUIStyle(GUI.skin.label) { fontSize = F(18), fontStyle = FontStyle.Bold, richText = true, normal = { textColor = Text } };
+            small = new GUIStyle(GUI.skin.label) { fontSize = F(13), wordWrap = true, normal = { textColor = Muted } };
             mono = new GUIStyle(small) { wordWrap = false };
-            lcdLabel = new GUIStyle(GUI.skin.label) { fontSize = 11, normal = { textColor = LcdText } };
-            lcdTemp = new GUIStyle(GUI.skin.label) { fontSize = 40, fontStyle = FontStyle.Bold, normal = { textColor = LcdText } };
-            lcdMono = new GUIStyle(GUI.skin.label) { fontSize = 12, normal = { textColor = LcdText } };
-            modeStyle = new GUIStyle(GUI.skin.label) { fontSize = 11, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { textColor = Lcd } };
-            badge = new GUIStyle(GUI.skin.label) { fontSize = 10, alignment = TextAnchor.MiddleCenter };
-            button = new GUIStyle(GUI.skin.button) { fontSize = 12, fontStyle = FontStyle.Bold };
+            lcdLabel = new GUIStyle(GUI.skin.label) { fontSize = F(13), normal = { textColor = LcdText } };
+            lcdTemp = new GUIStyle(GUI.skin.label) { fontSize = F(42), fontStyle = FontStyle.Bold, normal = { textColor = LcdText } };
+            lcdMono = new GUIStyle(GUI.skin.label) { fontSize = F(14), normal = { textColor = LcdText } };
+            modeStyle = new GUIStyle(GUI.skin.label) { fontSize = F(13), fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { textColor = Lcd } };
+            badge = new GUIStyle(GUI.skin.label) { fontSize = F(12), alignment = TextAnchor.MiddleCenter };
+            button = new GUIStyle(GUI.skin.button) { fontSize = F(14), fontStyle = FontStyle.Bold };
         }
 
         void Fill(Rect r, Color c) { var old = GUI.color; GUI.color = c; GUI.DrawTexture(r, white); GUI.color = old; }
@@ -103,28 +110,31 @@ namespace EPViewer
         {
             if (!player || !player.showUI) { PointerOver = false; return; }
             EnsureStyles();
-            float x = Screen.width - Width - 10, y = 10, w = Width, pad = 14, iw = w - 2 * pad;
+            float s = HudMetrics.Scale;
+            float w = Mathf.Min(DesignWidth * s, Screen.width * 0.48f);
+            float x = Screen.width - w - 12f * s, y = 12f * s, pad = 16f * s, iw = w - 2 * pad;
             float height = rect.height > 0 ? rect.height : 360;
             rect = new Rect(x, y, w, height);
             Frame(rect, Panel, Line);
             float cy = y + pad;
 
             // header: title + unit toggle
-            GUI.Label(new Rect(x + pad, cy - 2, iw - 60, 24), "HOUSE <color=#2bb3a3>THERMOSTAT</color>", h1);
-            if (GUI.Button(new Rect(x + w - pad - 52, cy, 52, 20), fahrenheit ? "°C" : "°F", button))
+            GUI.Label(new Rect(x + pad, cy - 2, iw - 70f * s, 28f * s), "HOUSE <color=#2bb3a3>THERMOSTAT</color>", h1);
+            if (GUI.Button(new Rect(x + w - pad - 64f * s, cy, 64f * s, 26f * s), fahrenheit ? "°C" : "°F", button))
             { fahrenheit = !fahrenheit; PlayerPrefs.SetInt("EPViewer.fahrenheit", fahrenheit ? 1 : 0); }
-            cy += 28;
+            cy += 34f * s;
 
             // connection badge
             bool liveOn = player.LiveOn;
             string conn = liveOn ? "LIVE" : live && live.listen ? (string.IsNullOrEmpty(live.streamStatus) ? "WAITING" : live.streamStatus.ToUpperInvariant()) : player.data != null ? "REPLAY" : "NO DATA";
             Color connCol = liveOn ? Teal : conn.StartsWith("ERROR") ? Red : Muted;
-            GUI.Label(new Rect(x + pad, cy, 90, 18), "CONNECTION ·", mono);
-            var br = new Rect(x + pad + 84, cy, 130, 18);
+            float rowH = 22f * s;
+            GUI.Label(new Rect(x + pad, cy, 120f * s, rowH), "CONNECTION ·", mono);
+            var br = new Rect(x + pad + 118f * s, cy, 150f * s, rowH);
             Frame(br, Panel, connCol); badge.normal.textColor = connCol; GUI.Label(br, conn, badge);
-            cy += 24;
-            GUI.Label(new Rect(x + pad, cy, iw, 18), "ENERGYPLUS · LESSON 01 HOUSE · MODEL OUTPUT", mono);
-            cy += 22;
+            cy += rowH + 4f * s;
+            GUI.Label(new Rect(x + pad, cy, iw, rowH), "ENERGYPLUS · LESSON 01 HOUSE · MODEL OUTPUT", mono);
+            cy += rowH + 6f * s;
 
             // LCD
             var zone = player.HudZone;
@@ -133,30 +143,31 @@ namespace EPViewer
             string hvac = !hasLoads ? "HVAC · --" : heatKW > ActiveAboveKW ? $"HVAC · HEATING {heatKW:0.00} kW" : coolKW > ActiveAboveKW ? $"HVAC · COOLING {coolKW:0.00} kW" : "HVAC · IDLE";
             string modelTime = liveOn ? live.timeLabel : player.data != null ? player.data.Label(player.CurrentHour) : "--";
             float outdoor = liveOn ? live.outdoor : player.data != null ? player.data.Outdoor(player.CurrentHour) : float.NaN;
-            var lcd = new Rect(x + pad, cy, iw, 124);
+            float lcdH = 156f * s;
+            var lcd = new Rect(x + pad, cy, iw, lcdH);
             Fill(lcd, Lcd);
-            GUI.Label(new Rect(lcd.x + 12, lcd.y + 8, iw - 24, 16), ("ROOM AIR · " + (zone ? zone.zoneName : "--")).ToUpperInvariant(), lcdLabel);
-            GUI.Label(new Rect(lcd.x + 10, lcd.y + 22, iw - 20, 48), Temp(t), lcdTemp);
-            GUI.Label(new Rect(lcd.x + 12, lcd.y + 70, iw - 24, 18), "MODEL TIME · " + modelTime, lcdMono);
-            var mr = new Rect(lcd.x + 12, lcd.y + 94, Mathf.Min(iw - 24, 8 + hvac.Length * 7.2f), 20);
+            GUI.Label(new Rect(lcd.x + 12f * s, lcd.y + 8f * s, iw - 24f * s, 20f * s), ("ROOM AIR · " + (zone ? zone.zoneName : "--")).ToUpperInvariant(), lcdLabel);
+            GUI.Label(new Rect(lcd.x + 10f * s, lcd.y + 28f * s, iw - 20f * s, 58f * s), Temp(t), lcdTemp);
+            GUI.Label(new Rect(lcd.x + 12f * s, lcd.y + 92f * s, iw - 24f * s, 22f * s), "MODEL TIME · " + modelTime, lcdMono);
+            var mr = new Rect(lcd.x + 12f * s, lcd.y + lcdH - 28f * s, Mathf.Min(iw - 24f * s, 12f * s + hvac.Length * 8.2f * s), 22f * s);
             Fill(mr, ModeBg); GUI.Label(mr, hvac, modeStyle);
-            cy += 132;
-            GUI.Label(new Rect(x + pad, cy, iw, 16), "Outdoor " + Temp(outdoor) + (liveOn ? "  ·  live stream" : "  ·  click a surface to pick a zone"), mono);
-            cy += 20;
+            cy += lcdH + 8f * s;
+            GUI.Label(new Rect(x + pad, cy, iw, rowH), "Outdoor " + Temp(outdoor) + (liveOn ? "  ·  live stream" : "  ·  click a surface to pick a zone"), mono);
+            cy += rowH + 6f * s;
 
             // live controls (WebGL talks to flask_app.py; the Editor uses the UDP toggle in the left panel)
             if (live && LiveClient.IsWebBuild)
             {
-                float bw = (iw - 12) / 3f;
+                float bw = (iw - 16f * s) / 3f;
                 var old = GUI.backgroundColor;
                 GUI.backgroundColor = Teal2;
-                if (GUI.Button(new Rect(x + pad, cy, bw, 26), "Run E+", button)) live.RequestStart("energyplus");
+                if (GUI.Button(new Rect(x + pad, cy, bw, 32f * s), "Run E+", button)) live.RequestStart("energyplus");
                 GUI.backgroundColor = Panel2;
-                if (GUI.Button(new Rect(x + pad + bw + 6, cy, bw, 26), "Replay", button)) live.RequestStart("replay");
+                if (GUI.Button(new Rect(x + pad + bw + 8f * s, cy, bw, 32f * s), "Replay", button)) live.RequestStart("replay");
                 GUI.backgroundColor = Red;
-                if (GUI.Button(new Rect(x + pad + 2 * (bw + 6), cy, bw, 26), "Stop", button)) { live.RequestStop(); live.SetListening(false); }
+                if (GUI.Button(new Rect(x + pad + 2 * (bw + 8f * s), cy, bw, 32f * s), "Stop", button)) { live.RequestStop(); live.SetListening(false); }
                 GUI.backgroundColor = old;
-                cy += 32;
+                cy += 40f * s;
             }
 
             // time-step dots
@@ -165,15 +176,15 @@ namespace EPViewer
             {
                 int cols = count <= 30 ? count : count % 32 == 0 ? 32 : 30;
                 int rows = Mathf.CeilToInt(count / (float)cols);
-                float cell = iw / cols, size = 7f;
+                float cell = iw / cols, size = 8f * s, row = 16f * s;
                 for (int i = 0; i < count; i++)
                 {
-                    var c = new Vector2(x + pad + (i % cols + 0.5f) * cell, cy + (i / cols) * 12 + 6);
+                    var c = new Vector2(x + pad + (i % cols + 0.5f) * cell, cy + (i / cols) * row + row * 0.5f);
                     if (i == active) { Dot(c, size + 6, Teal); Dot(c, size + 3, Panel); Dot(c, size, Teal); }
                     else if (i == pending) Dot(c, size, Amber);
                     else Dot(c, size, Line);
                 }
-                cy += rows * 12 + 6;
+                cy += rows * row + 6f * s;
             }
             GUI.Label(new Rect(x + pad, cy, iw, 32), caption, small);
             cy += small.CalcHeight(new GUIContent(caption), iw) + 4;

@@ -69,7 +69,7 @@ def main():
     ax.grid(alpha=.3)
     ax.legend()
     fig.tight_layout()
-    fig.savefig(RESULTS/"temperature_comparison.png", dpi=150)
+    save_figure(fig, "temperature_comparison.png")
     plt.close(fig)
 
     fig, ax = plt.subplots(figsize=(13, 4))
@@ -82,9 +82,17 @@ def main():
     ax.grid(alpha=.3)
     ax.legend()
     fig.tight_layout()
-    fig.savefig(RESULTS/"model_error.png", dpi=150)
+    save_figure(fig, "model_error.png")
     plt.close(fig)
     print(f"PASS: Results in {RESULTS}")
+
+
+def save_figure(fig, name):
+    """results/ stays gitignored; images/ is the copy embedded in the README."""
+    images = ROOT / "images"
+    images.mkdir(exist_ok=True)
+    fig.savefig(images / name, dpi=150)
+    fig.savefig(RESULTS / name, dpi=150)
 
 
 if __name__ == "__main__":

@@ -105,7 +105,10 @@ def main():
     ax.grid(alpha=.3)
     ax.legend()
     fig.tight_layout()
-    fig.savefig(RESULTS/"calibration_objective.png", dpi=150)
+    images = ROOT / "images"
+    images.mkdir(exist_ok=True)
+    fig.savefig(images / "calibration_objective.png", dpi=150)
+    fig.savefig(RESULTS / "calibration_objective.png", dpi=150)
     plt.close(fig)
     print(f"Optimal tau: {tau:.3f} s ({tau/3600:.3f} h)")
     for name, value in scores.items():

@@ -329,6 +329,14 @@ Results from the reference Windows run:
 | Maximum absolute error | 3.427°C |
 | Mean bias | −0.236°C |
 
+![Free-floating house, Chicago January 1–7: outdoor air, EnergyPlus zone air, and the 1R1C interval mean](images/temperature_comparison.png)
+
+*Chicago outdoor air (gray), EnergyPlus zone air for the free-floating Lesson 01 house (blue), and the 1R1C interval mean solved from the same hourly outdoor temperature and window sun (orange). Error is that 1R1C mean minus EnergyPlus. The reference run's RMSE is 1.470 °C (2.65 °F). The first hour sets the initial state and is not scored.*
+
+![Signed temperature error, 1R1C minus EnergyPlus, over the same week](images/model_error.png)
+
+*The same error in °F. Mean bias is −0.236 °C: the one-state model runs a little cool on average. The attic, long-wave radiation, and a layered slab are still missing, which is why the curves are not on top of each other.*
+
 These are reference observations, not hard-coded pass criteria. With UA and C taken straight from the envelope, and no tuning at all, the one-state model tracks the detailed EnergyPlus house to about 1.5°C over a week in which the outdoor temperature swings by more than 24°C. What is left is missing physics: the attic is its own zone that the sun warms by day (up to 8.6°C in this week), surfaces exchange long-wave radiation with each other and with the sky, the slab stores heat in layers rather than as one lump. Both the inputs and the scored temperatures are hourly averages, represented here as constant interval forcing and predicted interval means. Lesson 03 asks how much a calibrated time constant can absorb.
 
 The analytical validation tests the numerical implementation. The EnergyPlus comparison tests the adequacy of the physical approximation. These are two different questions.
