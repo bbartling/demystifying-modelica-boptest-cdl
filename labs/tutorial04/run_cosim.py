@@ -5,8 +5,10 @@ HeatingThermostat.fmu is the controller. At every weather-run zone timestep, aft
 warmup and sizing, this runner:
 
   1. reads ZONE ONE air temperature at t_k (the start of the interval)
-  2. sets that temperature on the FMU and reads the Boolean command at t_k
-  3. calls doStep(t_k, dt) once, with dt = 3600 / steps_per_hour
+  2. sets that temperature on the FMU and calls doStep(t_k, dt) once, with
+     dt = 3600 / steps_per_hour
+  3. reads the Boolean command the CDL block produced from that t_k sensor
+     value (OpenModelica co-simulation FMUs only update outputs inside doStep)
   4. writes the heating setpoint for that same interval: 21.5 C while ON,
      -50 C while OFF
   5. at t_{k+1}, records the end-of-interval zone temperature and the API
@@ -21,7 +23,7 @@ CSV columns (additions keep the old names working):
                          end-of-interval stamp, same convention as Lesson 05
   T_in_C                 temperature presented to the FMU at t_k
   zone_C                 EnergyPlus zone air temperature at t_{k+1}
-  heating                CDL Boolean at t_k, 0 or 1
+  heating                CDL Boolean computed from T_in_C, 0 or 1
   setpoint_C             ideal-loads heating setpoint applied on the interval
   heat_sample_W          API reading at t_{k+1}; a sample, not an interval mean
   cool_sample_W          cooling-rate sample at t_{k+1}, kept separate
@@ -57,6 +59,7 @@ import math
 import re
 import socket
 import sqlite3
+from contextlib import closing
 import subprocess
 import sys
 from pathlib import Path
@@ -90,8 +93,12 @@ COOL_ENERGY = "Zone Air System Sensible Cooling Energy"
 # EnvironmentPeriods.EnvironmentType 3 is the weather-file run period
 # (house_energyplus.py uses the same filter).
 WEATHER_ENVIRONMENT = 3
-# Time.IntervalType 0 is the zone timestep. -1 is a variable HVAC system substep.
-ZONE_INTERVAL_TYPE = 0
+# The reader picks the dictionary whose ReportingFrequency is 'Zone Timestep'.
+# EnergyPlus files HVAC variables such as Zone Air System Sensible Heating Rate
+# under TimestepType 'HVAC System' even at that frequency, and writes those
+# Time rows with IntervalType -1 (checked on OpenStudio 3.11 EnergyPlus).
+# Detailed HVAC substeps live under a different ReportingFrequency, so the
+# dictionary choice, not IntervalType, is what keeps them out.
 # Ideal-loads heating at -50 C should be ~0 W. 50 W covers solver residual.
 OFF_HEAT_TOLERANCE_W = 50.0
 # Outdoors below this, with the sensed room below the heating setpoint, is
@@ -392,8 +399,12 @@ class FmuIntervalClock:
     """One FMI 2.0 communication interval per call, starting at t = 0.
 
     Initialization runs once, on the first advance, and that call still
-    executes doStep(0, dt). Inputs and the returned command belong to t_k,
-    before the step. doStep moves the slave to t_{k+1} = t_k + dt.
+    executes doStep(0, dt). Inputs belong to t_k. doStep moves the slave to
+    t_{k+1} = t_k + dt with that input held, and the command read after the
+    step is the CDL response to the t_k sensor value. It is applied on
+    [t_k, t_{k+1}]. Reading before doStep would return the previous interval's
+    output, because OpenModelica's co-simulation FMUs only update the
+    hysteresis output inside doStep.
 
     The slave needs setReal(refs, values), getBoolean(refs), exitInitializationMode(),
     and doStep(currentCommunicationPoint, communicationStepSize).
@@ -419,7 +430,7 @@ class FmuIntervalClock:
         return bool(self.slave.getBoolean([self.refs["heating"]])[0])
 
     def advance(self, tset_c, room_c):
-        """Set inputs at t_k, read the command, doStep(t_k, dt) exactly once."""
+        """Set inputs at t_k, doStep(t_k, dt) exactly once, return the command from t_k."""
         if not self._initialized:
             self._set(tset_c, room_c)
             self.slave.exitInitializationMode()
@@ -427,8 +438,8 @@ class FmuIntervalClock:
             self.time = 0.0
         t_k = self.time
         self._set(tset_c, room_c)
-        command = self._heating()
         self.slave.doStep(currentCommunicationPoint=t_k, communicationStepSize=self.dt)
+        command = self._heating()
         self.steps.append((t_k, self.dt))
         self.time = t_k + self.dt
         return command
@@ -484,7 +495,6 @@ def _dictionary_id(con, name, zone, units, type_name):
         and row[2] == "Zone Timestep"
         and row[3] == units
         and row[4] == type_name
-        and row[5] == "Zone"
     ]
     if len(hits) != 1:
         described = [(row[1], row[2], row[3], row[4], row[5]) for row in rows]
@@ -515,12 +525,11 @@ def _series(con, dictionary_id):
         WHERE r.ReportDataDictionaryIndex = ?
           AND e.EnvironmentType = ?
           AND t.WarmupFlag = 0
-          AND t.IntervalType = ?
         ORDER BY t.TimeIndex
     """
     out = {}
     for time_index, month, day, hour, minute, interval, value in con.execute(
-        query, (dictionary_id, WEATHER_ENVIRONMENT, ZONE_INTERVAL_TYPE)
+        query, (dictionary_id, WEATHER_ENVIRONMENT)
     ):
         if interval is None or int(interval) <= 0:
             raise CosimCheckError(f"TimeIndex {time_index} has no positive Interval (minutes)")
@@ -538,11 +547,14 @@ def read_zone_timestep_hvac(sql_path, zone=ZONE_NAME):
     """Weather-run zone-timestep heating and cooling for one zone.
 
     Rate rows are averages (W). Energy rows are sums (J). HVAC system substeps
-    (IntervalType -1), warmup rows, and design-day environments are left out.
+    (their own detailed-frequency dictionary), warmup rows, and design-day
+    environments are left out.
     Each returned interval_s is that row's own Time.Interval, in seconds, so a
     shorter zone timestep is not treated as a full 10 minutes.
     """
-    with sqlite3.connect(sql_path) as con:
+    # closing() matters on Windows: sqlite3's own context manager commits but
+    # leaves the file open, so a temp directory cannot be removed afterwards.
+    with closing(sqlite3.connect(sql_path)) as con:
         heat_id = _dictionary_id(con, HEAT_RATE, zone, "W", "Avg")
         heat_e = _dictionary_id(con, HEAT_ENERGY, zone, "J", "Sum")
         cool_id = _optional_dictionary_id(con, COOL_RATE, zone, "W", "Avg")
@@ -877,7 +889,8 @@ def run_cosim(fmu_path: Path, *, end_day: int = 7, steps_per_hour: int = 6, udp:
             fail(f"Non-finite zone temperature at t_k={t_k:.0f} s")
             return
         try:
-            # Command and inputs belong to t_k. advance performs doStep(t_k, dt) once.
+            # Inputs belong to t_k. advance performs doStep(t_k, dt) once and
+            # returns the CDL command computed from this sensor value.
             heating_on = controller.advance(TSET_C, room_c)
         except Exception as exc:  # FMPy raises its own types
             fail(f"FMU step failed at t_k={t_k:.0f} s: {exc}")

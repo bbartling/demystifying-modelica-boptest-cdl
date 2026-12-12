@@ -19,6 +19,14 @@ There is no Modelica here. You need Lesson 01's house; `run_all.py` runs Lesson 
 
 *The Lesson 01 house in Unity with the attic and ceiling hidden, coloured by inside surface temperature at the coldest January hour in the weather file (Jan 7, 06:00-07:00, -22.6 °C outdoors): window 4.6 °C, door 9.5 °C, walls about 15.2 °C, floor 17.1 °C, while the room air is held at 21.0 °C.*
 
+| House dashboard | Drone fly-around |
+|---|---|
+| ![Orbit view of the house with the house dashboard at the coldest January hour](images/unity_dashboard.png) | ![The procedural quadcopter over the house roof, with the dashboard](images/unity_drone.png) |
+| **Zone temperature trend (T)** | **Box plot (B)** |
+| ![BAS-style zone air temperature trend with setpoint, deadband, heating shading and the playback cursor](images/unity_trend.png) | ![Box-and-whisker summary of zone air, outdoor air and delivered heat for the whole year](images/unity_boxplot.png) |
+
+*Real captures from a Windows build of this viewer (1920 x 1080), all at the coldest January hour. Section 4.4 explains the analytics popups and how these four images are regenerated.*
+
 ## Directory checklist — before and after running
 
 ~~~text
@@ -37,7 +45,7 @@ tutorial05/
   csharp_probe/        optional: OpenStudio SDK from C# (loads house.osm, lists zones, translates to IDF)
   images/              two screenshots used in this README
   UnityViewer/         Unity 6 project (URP): Assets, Packages and ProjectSettings only
-    Assets/Scripts/          BuildingLoader, Triangulator, ResultsPlayer, CameraRig, LiveClient, SimDotsHud, ProceduralDrone, ...
+    Assets/Scripts/          BuildingLoader, Triangulator, ResultsPlayer, CameraRig, LiveClient, SimDotsHud, ProceduralDrone, AnalyticsPopup, ScreenshotDirector, ...
     Assets/Scripts/Editor/   ViewerSceneBuilder (Tools > EnergyPlus > Build Viewer Scene), WebGLBuilder (Tools > EnergyPlus > Build WebGL)
     Assets/Scenes/Viewer.unity
 ~~~
@@ -126,7 +134,7 @@ PASS: Lesson 5 complete.
 
 1. In Unity Hub choose **Add > Add project from disk** and pick `labs\tutorial05\UnityViewer`. Open it with Unity 6 (6000.4.6f1 was used; a newer 6000.x should work).
 2. Open `Assets/Scenes/Viewer.unity` and press **Play**. The house is built at Play from `StreamingAssets/geometry.json`, so run `run_all.py` first. If the scene is missing, use **Tools > EnergyPlus > Build Viewer Scene**.
-3. Controls: left-drag orbits, right-drag pans, the wheel zooms, a click selects a surface. **F** toggles a walk mode (WASD, Q/E down and up, Shift to run, drag to look). **Space** plays the year, the arrow keys step an hour (Shift: a day), **H** hides roofs and ceilings, **U** hides the attic, **C** switches between zone air and inside-face temperature colouring, **G** toggles the drone fly-around camera (section 4.3), **Tab** hides the panels. The left panel and the thermostat card scale up with the window and with monitor DPI.
+3. Controls: left-drag orbits, right-drag pans, the wheel zooms, a click selects a surface. **F** toggles a walk mode (WASD, Q/E down and up, Shift to run, drag to look). **Space** plays the year, the arrow keys step an hour (Shift: a day), **H** hides roofs and ceilings, **U** hides the attic, **C** switches between zone air and inside-face temperature colouring, **G** toggles the drone fly-around camera (section 4.3), **T** and **B** open the trend and box plot popups (section 4.4, **Esc** closes them), **Tab** hides the panels. The left panel and the thermostat card scale up with the window and with monitor DPI.
 
 The panel shows the date and hour, the outdoor temperature, a slider over all 8,760 hours, play/pause and speed buttons, **Cold** and **Hot** buttons that jump to the two hours above, and a legend: purple below 0 °C, blue cold, green for 20-24 °C, yellow to red hot. Selecting a surface shows its zone's air temperature, the surface's inside-face temperature, the ideal-loads heating and cooling rate and a sparkline of the past seven days. In inside-face mode, both visible sides of a mesh use the EnergyPlus inside-face result; the exterior view does not display an outside-face temperature.
 
@@ -198,6 +206,24 @@ The mesh is built in `ProceduralDrone.cs` from primitives: a canopy and battery 
 The sounds are adapted from the flyable twin in the `py-bacnet-stacks-playground` vibe code app 21. The body has no collider, so clicking still selects surfaces. To try it: open the viewer, press Play, press **G**, fly with WASD, press **K**, then **R**.
 
 Lesson 4's co-simulation can drive this same view. Start Play, enable **Live UDP 8765**, then in another terminal run `python labs/tutorial04/run_cosim.py --udp 127.0.0.1:8765` after the FMU exists. The year-replay slider still works when live mode is off.
+
+### 4.4 Analytics popups: zone trend and box plot
+
+The dashboard borrows two views from building-automation trend tools and Open-FDD. Click the **ZONE TEMP** card or **Trend chart (T)** for the trend, or **Box plot (B)** for the distribution. Both live in one dark window with tabs, a close button, and **Esc** to hide it.
+
+- **Trend.** The selected zone's air temperature over the loaded hourly results, with **Week**, **Month** and **Year** ranges (week and month follow the playback hour). The amber dashed line and band are the Lesson 04 CDL setpoint, 21.0 °C with its 20.5-21.5 °C deadband. They are a reference, because the annual run used OpenStudio's own thermostat. Red shading and the red strip mark hours with delivered sensible heating above 1 W. The white cursor is the playback hour, with its time, zone temperature and heat in a tag. Clicking in the chart moves playback to that hour.
+- **Box plot.** Box-and-whisker summaries of the whole loaded year: zone air, zone air in heating hours, outdoor dry-bulb (all in °C), and delivered heat in heating hours (W, on its own axis). The box runs from Q1 to Q3, the white line is the median, whiskers reach 1.5 IQR, dots are outliers and the diamond is the mean. The table underneath gives n, min, Q1, median, Q3, max, mean, IQR and the outlier count. For ZONE ONE the zone air median is 23.6 °C and the IQR is 3.0 K. In the 3,417 heating hours the air sits at 21.0 °C and the median delivered heat is 988 W.
+
+Everything is drawn at runtime with IMGUI and one procedural `Texture2D` (`AnalyticsPopup.cs`), so the scene and the material assets are unchanged. The same code runs in the Editor, the Windows player and WebGL. On desktop the HUD uses Segoe UI when Windows has it; WebGL has no OS fonts and keeps Unity's built-in font.
+
+To regenerate the four screenshots above, build the committed scene as a Windows player (**Tools > EnergyPlus > Build Windows player**, or the batch call in `Editor/DesktopBuilder.cs`), then start it with `-epShots`:
+
+~~~powershell
+& "C:\Program Files\Unity\Hub\Editor\6000.4.6f1\Editor\Unity.exe" -batchmode -quit -projectPath labs\tutorial05\UnityViewer -buildTarget Win64 -executeMethod EPViewer.EditorTools.DesktopBuilder.BuildWindows -outDir $env:TEMP\epviewer_win -logFile $env:TEMP\epviewer_build.log
+& "$env:TEMP\epviewer_win\EPViewer.exe" -screen-width 1920 -screen-height 1080 -screen-fullscreen 0 -epShots labs\tutorial05\images
+~~~
+
+`ScreenshotDirector.cs` waits for the house and results, picks the coldest January hour, writes `unity_dashboard.png`, `unity_drone.png`, `unity_trend.png` and `unity_boxplot.png` with audio muted, and quits. Without `-epShots` it does nothing.
 
 ## 5. How the pieces work
 

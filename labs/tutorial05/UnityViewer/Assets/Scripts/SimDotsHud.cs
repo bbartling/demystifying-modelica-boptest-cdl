@@ -67,6 +67,8 @@ namespace EPViewer
             modeStyle = new GUIStyle(GUI.skin.label) { fontSize = F(13), fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { textColor = Lcd } };
             badge = new GUIStyle(GUI.skin.label) { fontSize = F(12), alignment = TextAnchor.MiddleCenter };
             button = new GUIStyle(GUI.skin.button) { fontSize = F(14), fontStyle = FontStyle.Bold };
+            foreach (var st in new[] { h1, kpiValue, small, modeStyle, badge, button }) HudFonts.With(st);
+            foreach (var st in new[] { mono, lcdLabel, lcdTemp, lcdMono }) HudFonts.With(st, true);
         }
 
         void Fill(Rect r, Color c) { var old = GUI.color; GUI.color = c; GUI.DrawTexture(r, white); GUI.color = old; }
@@ -161,12 +163,24 @@ namespace EPViewer
             float gap = 8f * s;
             float cardW = (iw - gap) * 0.5f;
             float cardH = 108f * s;
-            Kpi(new Rect(x + pad, cy, cardW, cardH), "ZONE TEMP · " + (zone ? zone.zoneName : "--"), Temp(t), "zone air, not a surface", Teal);
+            var zoneCard = new Rect(x + pad, cy, cardW, cardH);
+            Kpi(zoneCard, "ZONE TEMP · " + (zone ? zone.zoneName : "--"), Temp(t), "zone air · click for trend", Teal);
+            if (GUI.Button(zoneCard, GUIContent.none, GUIStyle.none)) AnalyticsPopup.Toggle(AnalyticsPopup.Tab.Trend);
             Kpi(new Rect(x + pad + cardW + gap, cy, cardW, cardH), "OUTDOOR TEMP", Temp(outdoor), liveOn ? "live dry-bulb" : "saved hourly dry-bulb", Amber);
             cy += cardH + gap;
             Kpi(new Rect(x + pad, cy, cardW, cardH), "DELIVERED SENSIBLE HEAT", heatValue, heatNote, Red);
             Kpi(new Rect(x + pad + cardW + gap, cy, cardW, cardH), "CDL THERMOSTAT COMMAND", cmdValue, cmdNote, cmdCol);
             cy += cardH + 8f * s;
+            {
+                float abw = (iw - gap) * 0.5f;
+                var oldBg = GUI.backgroundColor;
+                GUI.backgroundColor = Teal2;
+                if (GUI.Button(new Rect(x + pad, cy, abw, 32f * s), "Trend chart  (T)", button)) AnalyticsPopup.Toggle(AnalyticsPopup.Tab.Trend);
+                GUI.backgroundColor = Panel2;
+                if (GUI.Button(new Rect(x + pad + abw + gap, cy, abw, 32f * s), "Box plot  (B)", button)) AnalyticsPopup.Toggle(AnalyticsPopup.Tab.Distribution);
+                GUI.backgroundColor = oldBg;
+                cy += 40f * s;
+            }
             string modelTime = liveOn ? live.timeLabel : player.data != null ? player.data.Label(player.CurrentHour) : "--";
             string cool = hasLoads && coolKW > ActiveAboveKW ? $"  ·  cooling {coolKW * 1000f:0} W" : "";
             GUI.Label(new Rect(x + pad, cy, iw, 22f * s), "MODEL TIME  " + modelTime + cool, mono);
@@ -203,11 +217,11 @@ namespace EPViewer
                 }
                 cy += rows * row + 6f * s;
             }
-            GUI.Label(new Rect(x + pad, cy, iw, 32), caption, small);
+            GUI.Label(new Rect(x + pad, cy, iw, small.CalcHeight(new GUIContent(caption), iw) + 2f), caption, small);
             cy += small.CalcHeight(new GUIContent(caption), iw) + 4;
             string hint = liveOn ? "Dots: one per EnergyPlus zone timestep of the simulated day. Teal = newest timestep received, amber = next one requested."
                                  : "Dots: one per hour of the simulated day. Teal = the hour shown (a stored EnergyPlus result).";
-            GUI.Label(new Rect(x + pad, cy, iw, 40), hint, small);
+            GUI.Label(new Rect(x + pad, cy, iw, small.CalcHeight(new GUIContent(hint), iw) + 2f), hint, small);
             cy += small.CalcHeight(new GUIContent(hint), iw) + pad;
 
             if (Event.current.type == EventType.Repaint) rect.height = cy - y;

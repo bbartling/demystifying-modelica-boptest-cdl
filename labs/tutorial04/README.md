@@ -2,9 +2,9 @@
 
 [Course home](../../README.md) | [Previous: Lesson 03](../tutorial03/README.md) | [Next: Lesson 05 (optional)](../tutorial05/README.md)
 
-![The little house: a 10 m x 8 m x 3 m box with a gable roof over an attic, a south window and a north door, shown in the OpenStudio Application](../tutorial01/images/openstudio_app_house.png)
+![CDL thermostat FMU switching the Lesson 01 house in EnergyPlus, January 1-7](images/cosim_january.png)
 
-*This lesson's building: the Lesson 01 house (Chicago O'Hare TMY3 weather). Every lesson uses the same house, defined once in [labs/house.json](../house.json).*
+*This lesson's result: the CDL thermostat, exported as an FMU, switching the ideal-loads heating of the Lesson 01 house in EnergyPlus for January 1-7 (Chicago O'Hare TMY3 weather). Every lesson uses the same house, defined once in [labs/house.json](../house.json); the OpenStudio view of it is in [Lesson 01](../tutorial01/README.md).*
 
 ## Learning objectives
 
@@ -296,8 +296,8 @@ Each weather-run zone timestep is one interval \([t_k, t_{k+1}]\) of length \(dt
 On each new zone timestep, after sizing and warmup, the runner does one exchange:
 
 1. Read ZONE ONE air temperature at \(t_k\). That value is `T_in_C`, the temperature presented to the FMU.
-2. Set `TSet` and `TRoom` in kelvin and read the Boolean `heating` at \(t_k\), before the step.
-3. Call `doStep(t_k, dt)` once. The first interval is `doStep(0, dt)`. The clock does not initialize and return, and it does not jump `doStep(0, 2 dt)`.
+2. Set `TSet` and `TRoom` in kelvin, then call `doStep(t_k, dt)` once. The first interval is `doStep(0, dt)`. The clock does not initialize and return, and it does not jump `doStep(0, 2 dt)`.
+3. Read the Boolean `heating`. It is the CDL response to the \(t_k\) sensor value, applied on \([t_k, t_{k+1}]\). OpenModelica co-simulation FMUs only update the hysteresis output inside `doStep`, so reading it before the step returns the previous interval's command.
 4. Apply that command for the whole interval. **ON** requests the upper-edge ideal-loads heating setpoint, 21.5 °C. **OFF** lowers the heating setpoint to −50 °C. The CDL block turns off only after the sensed temperature has crossed the upper edge (error &lt; −0.5 K). Ideal loads, while ON, is aiming at that same edge, so the room can sit at the edge with the command still ON. A fixed 5 kW heater, full on or full off, would be a different actuator.
 5. At \(t_{k+1}\), record the zone temperature and an instantaneous API sample of the sensible heating rate (`heat_sample_W`, also written as the legacy column `heat_W`). With `--udp 127.0.0.1:8765`, send the Lesson 05 datagram. `heatW` is still that API sample, in watts. `cdlHeating` is added as `"ON"` or `"OFF"`. Lesson 05's own `live_stream.py` omits `cdlHeating`; the viewer then shows delivered watts and leaves the CDL command blank.
 
@@ -327,7 +327,22 @@ labs/tutorial04/images/cosim_heating.png    command, SQL interval-mean kW, API s
 labs/tutorial04/energyplus/cosim/cosim.csv  the interval table (gitignored)
 ~~~
 
-The two `cosim_*.png` files currently in the repository were written by an earlier export. This revision changes the FMU clock and switches the heating curve to the SQL interval mean, so those images are stale until you regenerate them on a machine with EnergyPlus and FMPy (see the Windows commands at the end of the course README). Do not treat the committed pixels as the result of the corrected run. The PASS kWh, switch count and room range are whatever that re-run prints.
+The two `cosim_*.png` files in the repository come from the 6-step `run_all.py` run on the reference Windows machine (OpenModelica with Buildings 13.0.1, OpenStudio 3.11.0 EnergyPlus, FMPy 0.3.32), after the interval-clock and SQL-energy corrections. Those runs printed:
+
+| January 1-7 | 6 steps/hour (10 min) | 12 steps/hour (5 min) |
+|---|---:|---:|
+| Intervals on a uniform grid | 1,008 x 600 s | 2,016 x 300 s |
+| CDL command switches | 389 | 771 |
+| Observed room range (ZONE ONE) | 19.19-21.88 °C | 18.45-22.16 °C |
+| Sensible heating, SQL interval means (equals the SQL joules) | 262.07 kWh | 217.83 kWh |
+| Same total from end-of-interval API samples | 230.32 kWh (12.1% low) | 146.81 kWh (32.6% low) |
+| Command ON fraction | 0.628 | 0.431 |
+
+Every run also passed the OFF tolerance, the command-to-setpoint mapping and the actuator-effect check. The sample row is why the heating curve and the kWh come from the SQL means: a reading taken at the end of an interval is not that interval's average.
+
+Look at the right half of the plots. From the interval ending Jan 4 23:00 to the end of the week the outdoor air stays between -22.8 and -3.3 °C, the ideal-loads system holds ZONE ONE at 21.49-21.50 °C (its ON setpoint), the sensed error sits at exactly -0.5 K, and the hysteresis keeps its previous output, so the command never switches OFF again and the delivered heat simply follows the load. That is the sampling-and-boundary lesson from the section above, seen in a real run: an ideal plant that lands exactly on the upper edge never crosses it.
+
+![CDL command, SQL interval-mean heating and the API sample at the end of each interval](images/cosim_heating.png)
 
 `run_all.py` runs the checkpoint test, the FMU export, and this January week, in that order. It stops at the first failure.
 

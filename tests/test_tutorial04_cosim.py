@@ -127,7 +127,26 @@ class FakeSlave:
         self.steps.append((currentCommunicationPoint, communicationStepSize))
 
 
+class StepOnlySlave(FakeSlave):
+    """Like OpenModelica CS FMUs: setReal stores inputs, only doStep updates the output."""
+
+    def setReal(self, refs, values):
+        self.inputs = (values[0] - 273.15, values[1] - 273.15)
+
+    def doStep(self, currentCommunicationPoint, communicationStepSize):
+        tset_c, room_c = self.inputs
+        self.heating = run_cosim.heating_command(tset_c, room_c, self.previous)
+        self.previous = self.heating
+        super().doStep(currentCommunicationPoint, communicationStepSize)
+
+
 class ClockAndSequenceTests(unittest.TestCase):
+    def test_command_reflects_the_t_k_sensor_when_outputs_update_in_dostep(self):
+        slave = StepOnlySlave()
+        clock = run_cosim.FmuIntervalClock(slave, {"tset": 1, "troom": 2, "heating": 3}, dt=600)
+        run_cosim.check_heating_sequence(lambda room: clock.advance(21.0, room))
+        self.assertEqual([t for t, _dt in slave.steps], [i * 600.0 for i in range(9)])
+
     def test_clock_steps_from_zero_once_per_interval(self):
         slave = FakeSlave()
         refs = {"tset": 1, "troom": 2, "heating": 3}
@@ -209,19 +228,21 @@ def _weather_sql(path, *, heat_rates, intervals_min, heat_energy=None, include_t
     con.execute("INSERT INTO EnvironmentPeriods VALUES (1, 'WinterDesignDay', 1)")
     con.execute("INSERT INTO EnvironmentPeriods VALUES (2, 'Run Period 1', 3)")
     con.executemany(
-        "INSERT INTO ReportDataDictionary VALUES (?, 0, ?, 'Zone', ?, ?, ?, 'Zone Timestep', '', ?)",
+        "INSERT INTO ReportDataDictionary VALUES (?, 0, ?, 'Zone', ?, ?, ?, ?, '', ?)",
         [
-            (1, "Avg", "Zone", "ZONE ONE", "Zone Air System Sensible Heating Rate", "W"),
-            (2, "Sum", "Zone", "ZONE ONE", "Zone Air System Sensible Heating Energy", "J"),
-            (3, "Avg", "Zone", "ZONE ONE", "Zone Air System Sensible Cooling Rate", "W"),
-            (4, "Sum", "Zone", "ZONE ONE", "Zone Air System Sensible Cooling Energy", "J"),
-            (5, "Avg", "Zone", "ZONE ONE", "Zone Air System Sensible Heating Rate", "kW"),
-            (6, "Avg", "HVAC System", "ZONE ONE", "Zone Air System Sensible Heating Rate", "W"),
+            # Real EnergyPlus files these HVAC variables as TimestepType 'HVAC System'
+            # even at the Zone Timestep frequency.
+            (1, "Avg", "HVAC System", "ZONE ONE", "Zone Air System Sensible Heating Rate", "Zone Timestep", "W"),
+            (2, "Sum", "HVAC System", "ZONE ONE", "Zone Air System Sensible Heating Energy", "Zone Timestep", "J"),
+            (3, "Avg", "HVAC System", "ZONE ONE", "Zone Air System Sensible Cooling Rate", "Zone Timestep", "W"),
+            (4, "Sum", "HVAC System", "ZONE ONE", "Zone Air System Sensible Cooling Energy", "Zone Timestep", "J"),
+            (5, "Avg", "HVAC System", "ZONE ONE", "Zone Air System Sensible Heating Rate", "Zone Timestep", "kW"),
+            (6, "Avg", "HVAC System", "ZONE ONE", "Zone Air System Sensible Heating Rate", "HVAC System Timestep", "W"),
         ],
     )
-    # Dictionary 6 is marked HVAC System timestep type; the frequency string above is
-    # still Zone Timestep so a sloppy name filter would see it. Units on 5 are kW.
-    # The reader must keep only dictionary 1 (Avg, W, Zone, Zone Timestep).
+    # Dictionary 6 is the detailed HVAC-substep report of the same variable, so a
+    # sloppy name filter would see it. Units on 5 are kW.
+    # The reader must keep only dictionary 1 (Avg, W, Zone Timestep).
     report_id = 1
     time_id = 1
     end_min = 0
@@ -229,7 +250,7 @@ def _weather_sql(path, *, heat_rates, intervals_min, heat_energy=None, include_t
         end_min += minutes
         hour, minute = divmod(end_min, 60)
         con.execute(
-            "INSERT INTO Time VALUES (?, 1, 1, ?, ?, 0, ?, 0, 1, 'Monday', 2, 0)",
+            "INSERT INTO Time VALUES (?, 1, 1, ?, ?, 0, ?, -1, 1, 'Monday', 2, 0)",
             (time_id, hour, minute, minutes),
         )
         cool_rate = 250.0 if index == 0 else 0.0
@@ -251,9 +272,10 @@ def _weather_sql(path, *, heat_rates, intervals_min, heat_energy=None, include_t
         con.execute("INSERT INTO ReportData VALUES (?, ?, 1, 8e6)", (report_id, time_id))
         report_id += 1
         time_id += 1
-        # Variable HVAC system substep (IntervalType -1) with a huge rate.
+        # Variable HVAC system substep with a huge rate, filed under the detailed
+        # dictionary 6 as EnergyPlus does.
         con.execute("INSERT INTO Time VALUES (?, 1, 1, 0, 4, 0, 4, -1, 1, 'Monday', 2, 0)", (time_id,))
-        con.execute("INSERT INTO ReportData VALUES (?, ?, 1, 7e6)", (report_id, time_id))
+        con.execute("INSERT INTO ReportData VALUES (?, ?, 6, 7e6)", (report_id, time_id))
     con.commit()
     con.close()
 

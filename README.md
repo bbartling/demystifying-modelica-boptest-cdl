@@ -23,9 +23,9 @@ Lessons 2 and 3 exist so the time constant and the thermostat are visible before
 
 Lesson 5 is the screen on top of EnergyPlus. Stored hourly results replay the year. Live mode listens for the same JSON datagrams `live_stream.py` sends, and Lesson 4 can send those datagrams while the co-simulation runs (`--udp 127.0.0.1:8765`). Future Lesson 6 scales the same idea up to full LBNL BOPTEST: CDL controllers on EnergyPlus test cases, with this viewer still on the live stream.
 
-![The little house used throughout the course](labs/tutorial01/images/openstudio_app_house.png)
+![The Lesson 01 house in the Lesson 05 Unity viewer with the house dashboard](labs/tutorial05/images/unity_dashboard.png)
 
-*The Lesson 01 house in OpenStudio. Lesson 00 starts with the simpler flat-roof box.*
+*The house used throughout the course, in the Lesson 05 Unity viewer at the coldest January hour (-22.6 °C outdoors, 3,737 W of delivered heat). The OpenStudio view of the same house is in [Lesson 01](labs/tutorial01/README.md); Lesson 00 starts with the simpler flat-roof box.*
 
 ## Start with the heat balance
 
@@ -137,7 +137,7 @@ python -m unittest discover -s tests -v
 - **Lesson 1:** the OpenStudio rebuild of the calibrated box matches the Lesson 00 box at the same ACH and lighting. Both report 14,406.6 kWh and 124.7 therms (Lesson 01 README, matched-input outputs). Adding the attic roof, a south window and a north door raises annual electricity to 14,858.1 kWh (cooling up 9.8%) and gas to 128.8 therms (up 3.3%); the house still meets the Guideline 14 monthly limits against the Lesson 00 bills.
 - **Lesson 2:** from the house envelope, UA = 116.03 W/K and C = 15,288,480 J/K, so tau = 36.60 h; the Chicago weather file’s cold 0.4th percentile of −20.0 °C sizes a 5,000 W heater (design load 4,757 W). The analytical check passes (maximum error 0.0004 °F for cooling and heating). With no tuning, the 1R1C house tracks the free-floating EnergyPlus house over Jan 1–7 with RMSE 1.47 °C (2.65 °F) and bias −0.24 °C.
 - **Lesson 3:** starting from the physics tau of 36.60 h, calibration on week 1 gives 32.91 h (implied UA 129.04 W/K); calibration-week RMSE 1.470 → 1.437 °C and held-out week 2 RMSE 2.816 → 2.787 °C; Python and Modelica agree to about 1e-6 °C.
-- **Lesson 4:** the open-loop CDL test passes all nine checkpoints at the 21 °C setpoint and switches at 60, 180, 360 and 480 s. The runner then exports that thermostat as an FMI 2.0 co-simulation FMU and runs it on the Lesson 01 house in the OpenStudio-bundled EnergyPlus for January 1–7 (`pip install FMPy` first). The co-simulation prints its own PASS lines (uniform grid, finite sensors and heating, command-to-setpoint mapping, OFF-state tolerance, actuator effect, then switch count, room range, thermal kWh and command-on fraction as separate numbers). Those January figures are produced by that run. The copies of `cosim_*.png` in the tree predate the interval-clock and SQL-energy correction; regenerate them with the commands below. The optional 1R1C appendix (`run_rc_check.py`, frozen 5,000 W / −20.0 °C scenario) is separate: at 0 °C outdoors, recovery 3.85 h, 3.40 h cycles, duty 0.487; at a constant −20 °C, recovery 24.73 h.
+- **Lesson 4:** the open-loop CDL test passes all nine checkpoints at the 21 °C setpoint and switches at 60, 180, 360 and 480 s. The runner then exports that thermostat as an FMI 2.0 co-simulation FMU and runs it on the Lesson 01 house in the OpenStudio-bundled EnergyPlus for January 1–7 (`pip install FMPy` first). The co-simulation prints its own PASS lines (uniform grid, finite sensors and heating, command-to-setpoint mapping, OFF-state tolerance, actuator effect, then switch count, room range, thermal kWh and command-on fraction as separate numbers). On the reference Windows machine the 6-step week gives 1,008 intervals, 389 switches, a 19.19-21.88 °C room and 262.07 kWh of sensible heat from the SQL interval means (end-of-interval API samples would give 230.32 kWh); the 12-step week gives 2,016 intervals, 771 switches, 18.45-22.16 °C and 217.83 kWh. The committed `cosim_*.png` come from that 6-step run. The optional 1R1C appendix (`run_rc_check.py`, frozen 5,000 W / −20.0 °C scenario) is separate: at 0 °C outdoors, recovery 3.85 h, 3.40 h cycles, duty 0.487; at a constant −20 °C, recovery 24.73 h.
 
 On the Windows machine that has OpenModelica, OpenStudio and FMPy, from the repository root:
 
@@ -149,7 +149,9 @@ On the Windows machine that has OpenModelica, OpenStudio and FMPy, from the repo
 ~~~
 
 The 6-step run rewrites `labs\tutorial04\images\cosim_january.png`, `cosim_heating.png`, and `labs\tutorial04\energyplus\cosim\cosim.csv`. Copy those three files aside before the 12-step command: that command writes the same paths again. Quote the PASS lines from each run. The appendix recovery hours are a different plant.
-- **Lesson 5 (optional):** the house runs a full year in 3.5 s; 2 zones and 13 surfaces get 8,760 hourly values. At the coldest January hour (-22.6 °C outdoors) the room air is held at 21.0 °C but the window's inside face is 4.6 °C and the attic is -23.4 °C; the attic reaches 59.56 °C in August. The live stream delivers 672 of 672 timesteps for Jan 1-7, and the OpenStudio C# SDK loads the house and translates it to 77 IDF objects with 0 errors.
+- **Lesson 5 (optional):** the house runs a full year in 3.5 s; 2 zones and 13 surfaces get 8,760 hourly values. At the coldest January hour (-22.6 °C outdoors) the room air is held at 21.0 °C but the window's inside face is 4.6 °C and the attic is -23.4 °C; the attic reaches 59.56 °C in August. The live stream delivers 672 of 672 timesteps for Jan 1-7, and the OpenStudio C# SDK loads the house and translates it to 77 IDF objects with 0 errors. The viewer has a drone fly-around and BAS-style analytics popups (zone temperature trend and box plot).
+
+![Zone air temperature trend popup in the Lesson 05 viewer](labs/tutorial05/images/unity_trend.png)
 
 Lessons 2 and 3 use an intentionally simplified 1R1C model and approximate hourly input alignment as an educational exercise, not a calibrated real-building model. Lesson 4 checks a CDL thermostat built from Buildings Library blocks and then co-simulates it with the EnergyPlus house; it is not a formal ASHRAE Standard 231 conformance check.
 
