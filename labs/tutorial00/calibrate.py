@@ -16,6 +16,7 @@ import pandas as pd
 
 from make_idf import BASELINE_ACH, BASELINE_LIGHTS_W_M2
 from run_energyplus import simulate
+from selection import best_pass_then_score
 
 ROOT = Path(__file__).resolve().parent
 RESULTS = ROOT / "results"
@@ -82,11 +83,18 @@ def main():
     grid = pd.DataFrame(grid_rows)
     grid.to_csv(RESULTS / "grid.csv", index=False)
 
-    def case_score(frame):
-        return frame["cvrmse_pct"].sum()
-
     grouped = {key: frame for key, frame in grid.groupby(["ach", "lights_w_m2"], sort=False)}
-    best_key = min(grouped, key=lambda key: case_score(grouped[key]))
+    case_rows = []
+    for (ach, lights), frame in grouped.items():
+        case_rows.append({
+            "ach": ach,
+            "lights_w_m2": lights,
+            "score": float(frame["cvrmse_pct"].sum()),
+            "meets_gl14_monthly": bool(frame["meets_limits"].all()),
+        })
+    cases = pd.DataFrame(case_rows)
+    best_index = best_pass_then_score(cases)
+    best_key = (cases.loc[best_index, "ach"], cases.loc[best_index, "lights_w_m2"])
     best = grouped[best_key]
     baseline_key = (BASELINE_ACH, BASELINE_LIGHTS_W_M2)
     if baseline_key not in grouped:

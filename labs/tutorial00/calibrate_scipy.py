@@ -36,6 +36,7 @@ from scipy.optimize import minimize
 from calibrate import CVRMSE_LIMIT, NMBE_LIMIT, RESULTS, ROOT, gl14, passes
 from make_idf import BASELINE_ACH, BASELINE_LIGHTS_W_M2, TRUTH_ACH, TRUTH_LIGHTS_W_M2
 from run_energyplus import monthly_from_hourly, simulate
+from selection import best_pass_then_score
 
 ROOT_EP = ROOT / "energyplus"
 
@@ -126,7 +127,8 @@ def grid_summary():
     cases = pd.DataFrame(cases)
     cases.insert(0, "run", np.arange(1, len(cases) + 1))
     runtime = float(GRID_RUNTIME_FILE.read_text().strip()) if GRID_RUNTIME_FILE.exists() else float("nan")
-    return cases, cases.loc[cases["score"].idxmin()], runtime
+    best = cases.loc[best_pass_then_score(cases)]
+    return cases, best, runtime
 
 
 def first_pass_run(runs, flags):
@@ -141,13 +143,15 @@ def row_for(method, runs, runtime, best, first_pass=None):
         "method": method, "runs": runs,
         "runtime_s": round(runtime, 1),
         "s_per_run": round(runtime / runs, 2) if runs and not pd.isna(runtime) else float("nan"),
-        "best_ach": round(float(best["ach"]), 3),
-        "best_lights_w_m2": round(float(best["lights_w_m2"]), 2),
-        "elec_nmbe": round(float(best["elec_nmbe"]), 2),
-        "elec_cvrmse": round(float(best["elec_cvrmse"]), 2),
-        "gas_nmbe": round(float(best["gas_nmbe"]), 2),
-        "gas_cvrmse": round(float(best["gas_cvrmse"]), 2),
-        "total_score": round(float(best["score"]), 2),
+        # Keep full precision for pass-first winner selection and the hand-off
+        # to Lesson 01. Formatting/rounding happens only when displaying results.
+        "best_ach": float(best["ach"]),
+        "best_lights_w_m2": float(best["lights_w_m2"]),
+        "elec_nmbe": float(best["elec_nmbe"]),
+        "elec_cvrmse": float(best["elec_cvrmse"]),
+        "gas_nmbe": float(best["gas_nmbe"]),
+        "gas_cvrmse": float(best["gas_cvrmse"]),
+        "total_score": float(best["score"]),
         "gl14_monthly_nmbe_limit_pct": NMBE_LIMIT,
         "gl14_monthly_cvrmse_limit_pct": CVRMSE_LIMIT,
         "elec_meets_gl14_monthly": bool(elec_ok),
@@ -420,7 +424,7 @@ def main():
     hist.drop(columns=["reused"]).round(4).to_csv(RESULTS / "scipy_history.csv", index=False)
     sim = hist[~hist["reused"]].reset_index(drop=True)
     scipy_runs = len(sim)
-    best_scipy = hist.loc[hist["score"].idxmin()]
+    best_scipy = hist.loc[best_pass_then_score(hist)]
     x_ret = from_unit(result.x)
     print(f"\n{METHOD} finished: success={result.success}, message={result.message}")
     print(f"{METHOD} returned x=[{x_ret[0]:.3f}, {x_ret[1]:.2f}], fun={result.fun:.2f}, "

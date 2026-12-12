@@ -20,28 +20,20 @@ import sys
 from pathlib import Path
 
 import openstudio
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from house_parameters import load_house_parameters
 
 VARIANT, EPW, OUT = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 DAYS = int(sys.argv[4]) if len(sys.argv) > 4 else 14
-HOUSE = json.loads((Path(__file__).resolve().parent.parent / "house.json").read_text(encoding="utf-8"))
+HOUSE, PARAMETER_SOURCE = load_house_parameters()
 L, W, H = HOUSE["length_m"], HOUSE["width_m"], HOUSE["height_m"]   # Lesson 00 box, metres
 RIDGE = HOUSE["ridge_height_m"]   # ridge height above the ceiling, metres
 ACH, LIGHTS, EQUIP = HOUSE["infiltration_ach"], HOUSE["lights_w_m2"], HOUSE["equipment_w_m2"]
 
-# Hand-off from Lesson 00: use the winning calibrated model when Lesson 00 wrote one,
-# otherwise keep the house.json defaults (0.40 ACH, 8 W/m2).
-BEST = Path(__file__).resolve().parent.parent / "tutorial00" / "results" / "best_model.json"
-if BEST.exists():
-    best = json.loads(BEST.read_text(encoding="utf-8"))
-    ACH, LIGHTS = float(best["infiltration_ach"]), float(best["lighting_w_per_m2"])
-    passed = best.get("gl14_pass", "unknown")
-    passed = str(passed) if isinstance(passed, str) else str(bool(passed))
-    runs = f", {best['n_runs']} runs" if best.get("n_runs") else ""
-    banner = (f"Loaded winning Tutorial 0 model ({best.get('method', 'unknown method')}{runs}): "
-              f"{ACH:.3f} ACH, {LIGHTS:.2f} W/m2, GL14 pass={passed}")
-else:
-    banner = (f"No Tutorial 0 best_model.json found, using house.json defaults: "
-              f"{ACH:.3f} ACH, {LIGHTS:.2f} W/m2")
+passed = PARAMETER_SOURCE["gl14_pass"]
+passed = "unknown" if passed is None else (passed if isinstance(passed, str) else str(bool(passed)))
+banner = (f"Using {PARAMETER_SOURCE['source']}: {ACH:.3f} ACH, {LIGHTS:.2f} W/m2, "
+          f"GL14 pass={passed}")
 print("=" * (len(banner) + 4))
 print(f"  {banner}")
 print(f"  Applied to the {VARIANT} model" + (" (infiltration only; freefloat has no lights)" if VARIANT == "freefloat" else ""))
@@ -82,6 +74,9 @@ fc = HOUSE["floor_concrete"]
 concrete = openstudio.model.StandardOpaqueMaterial(
     m, "MediumRough", fc["thickness_m"], fc["conductivity_w_mk"], fc["density_kg_m3"], fc["specific_heat_j_kgk"])
 concrete.setName("Concrete 100 mm")
+concrete.setThermalAbsorptance(fc["thermal_absorptance"])
+concrete.setSolarAbsorptance(fc["solar_absorptance"])
+concrete.setVisibleAbsorptance(fc["visible_absorptance"])
 floor = construction("Floor concrete", concrete)
 
 # Conditioned room: the same 10 x 8 x 3 m box as Lesson 00.

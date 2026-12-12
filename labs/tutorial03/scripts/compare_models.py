@@ -4,8 +4,11 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT.parent / "tutorial02"))
+from house_rc import sampled_interval_means  # noqa: E402
 DATA, BUILD, RESULTS = ROOT/"data", ROOT/"build", ROOT/"results"
 
 
@@ -13,12 +16,12 @@ def rmse(error):
     return float(np.sqrt(np.mean(np.square(error))))
 
 
-def modelica_hourly(name, timestamps):
+def modelica_hourly_means(name, timestamps, dt):
     data = pd.read_csv(BUILD/name/"RoomWeather_res.csv")
     data = data.drop_duplicates("time", keep="last").sort_values("time")
-    if timestamps[0] < data["time"].iloc[0]-1e-6 or timestamps[-1] > data["time"].iloc[-1]+1e-6:
-        raise RuntimeError(f"Modelica {name} output doesn't cover reference interval")
-    return np.interp(timestamps, data["time"], data["TRoomC"])
+    if data.empty or not np.all(np.isfinite(data[["time", "TRoomC"]].to_numpy(dtype=float))):
+        raise RuntimeError(f"Modelica {name} output is empty or non-finite")
+    return sampled_interval_means(data["time"], data["TRoomC"], timestamps, dt)
 
 
 def main():
@@ -26,7 +29,7 @@ def main():
     df = pd.read_csv(DATA/"python_predictions.csv")
     times = df["time"].to_numpy(dtype=float)
     for name in ("baseline", "calibrated"):
-        df[f"modelica_{name}_C"] = modelica_hourly(name, times)
+        df[f"modelica_{name}_C"] = modelica_hourly_means(name, times, float(np.diff(times)[0]))
         difference = df[f"modelica_{name}_C"]-df[f"python_{name}_C"]
         peak = float(np.max(np.abs(difference)))
         print(f"Python vs Modelica {name} maximum difference: {peak:.8f} C")

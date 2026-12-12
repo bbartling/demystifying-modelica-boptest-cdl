@@ -13,8 +13,8 @@ getErrorString();
 simulate(
     RoomWeather,
     startTime=0,
-    stopTime=601200,
-    numberOfIntervals=10020,
+    stopTime=604800,
+    numberOfIntervals=10080,
     tolerance=1e-6,
     method="dassl",
     outputFormat="csv"

@@ -4,19 +4,22 @@ No eppy. The box is 10 m by 8 m by 3 m. Heating fuel is natural gas
 and cooling fuel is electricity. Lights and plug loads are electric.
 """
 from pathlib import Path
+import json
 
-LENGTH_M = 10.0
-WIDTH_M = 8.0
-HEIGHT_M = 3.0
-EQUIP_W_M2 = 6.0
-HEAT_SETPOINT_C = 21.0
-COOL_SETPOINT_C = 24.0
-WALL_RSI = 2.0
-ROOF_RSI = 3.5
+HOUSE = json.loads((Path(__file__).resolve().parent.parent / "house.json").read_text(encoding="utf-8"))
+LENGTH_M = HOUSE["length_m"]
+WIDTH_M = HOUSE["width_m"]
+HEIGHT_M = HOUSE["height_m"]
+EQUIP_W_M2 = HOUSE["equipment_w_m2"]
+HEAT_SETPOINT_C = HOUSE["heating_setpoint_c"]
+COOL_SETPOINT_C = HOUSE["cooling_setpoint_c"]
+WALL_RSI = HOUSE["wall_rsi"]
+ROOF_RSI = HOUSE["ceiling_rsi"]
+FLOOR = HOUSE["floor_concrete"]
 
 # Parameters of the hidden model that make_bills.py uses to fabricate bills.
-TRUTH_ACH = 0.40
-TRUTH_LIGHTS_W_M2 = 8.0
+TRUTH_ACH = HOUSE["infiltration_ach"]
+TRUTH_LIGHTS_W_M2 = HOUSE["lights_w_m2"]
 
 # Starting guess used before calibration. Both are intentionally off.
 BASELINE_ACH = 1.20
@@ -79,7 +82,9 @@ Schedule:Constant, ControlSched, ControlType, 4;
 
 Material:NoMass, WallInsulation, Rough, {WALL_RSI}, 0.9, 0.7, 0.7;
 Material:NoMass, RoofInsulation, Rough, {ROOF_RSI}, 0.9, 0.7, 0.7;
-Material, ConcreteFloor, MediumRough, 0.1, 1.73, 2240, 837, 0.9, 0.65, 0.65;
+Material, ConcreteFloor, MediumRough,
+  {FLOOR['thickness_m']}, {FLOOR['conductivity_w_mk']}, {FLOOR['density_kg_m3']}, {FLOOR['specific_heat_j_kgk']},
+  {FLOOR['thermal_absorptance']}, {FLOOR['solar_absorptance']}, {FLOOR['visible_absorptance']};
 
 Construction, Wall, WallInsulation;
 Construction, Roof, RoofInsulation;

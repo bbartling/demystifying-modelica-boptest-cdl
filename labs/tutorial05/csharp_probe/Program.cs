@@ -37,6 +37,6 @@ class Program
         var ft = new OpenStudio.EnergyPlusForwardTranslator();
         Workspace ws = ft.translateModel(model);
         Console.WriteLine($"Translated to IDF: {ws.objects().Count} objects, {ft.errors().Count} errors, {ft.warnings().Count} warnings");
-        return 0;
+        return ft.errors().Count == 0 ? 0 : 1;
     }
 }

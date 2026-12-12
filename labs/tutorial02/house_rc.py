@@ -19,6 +19,72 @@ RHO_AIR, CP_AIR = 1.2, 1005.0          # kg/m3, J/(kg K)
 R_IN_WALL, R_IN_UP, R_OUT = 0.12, 0.11, 0.03   # m2K/W: inside vertical, inside heat-flow-up, outside
 
 
+def load_house_parameters():
+    """Load the same infiltration winner/default used by the EnergyPlus house."""
+    sys.path.insert(0, str(LABS / "tutorial01"))
+    from house_parameters import load_house_parameters as load
+    house, _metadata = load()
+    return house
+
+
+def interval_rc(tau, times, outdoor, solar, initial_mean, *, capacitance_value):
+    """Exact means and end states for interval-mean forcing held constant.
+
+    Each forcing sample represents [times[i], times[i+1]]. The first interval
+    conditions the unknown start state to the observed first mean.
+    """
+    import numpy as np
+
+    times = np.asarray(times, dtype=float)
+    outdoor = np.asarray(outdoor, dtype=float)
+    solar = np.asarray(solar, dtype=float)
+    if tau <= 0 or capacitance_value <= 0 or len(times) != len(outdoor) or len(times) != len(solar):
+        raise ValueError("Invalid RC parameters or interval arrays")
+    if len(times) < 1:
+        raise ValueError("At least one interval is required")
+    deltas = np.diff(times)
+    if len(deltas) and (np.any(deltas <= 0) or not np.allclose(deltas, deltas[0])):
+        raise ValueError("Interval times must strictly increase at a fixed spacing")
+    dt = float(deltas[0]) if len(deltas) else 3600.0
+    effective = outdoor + solar * tau / capacitance_value
+    decay = np.exp(-dt / tau)
+    mean_factor = tau / dt * (1.0 - decay)
+    state = effective[0] + (initial_mean - effective[0]) / mean_factor
+    means = np.empty(len(times), dtype=float)
+    states = np.empty(len(times) + 1, dtype=float)
+    states[0] = state
+    for i, forcing in enumerate(effective):
+        means[i] = forcing + (state - forcing) * mean_factor
+        state = forcing + (state - forcing) * decay
+        states[i + 1] = state
+    return means, states
+
+
+def sampled_interval_means(model_times, model_values, interval_starts, interval_seconds):
+    """Average sampled model output over aligned intervals with trapezoidal quadrature."""
+    import numpy as np
+    from scipy.integrate import trapezoid
+
+    model_times = np.asarray(model_times, dtype=float)
+    model_values = np.asarray(model_values, dtype=float)
+    starts = np.asarray(interval_starts, dtype=float)
+    if (len(model_times) < 2 or len(model_times) != len(model_values)
+            or not np.all(np.isfinite(model_times)) or not np.all(np.isfinite(model_values))
+            or not np.all(np.diff(model_times) > 0) or not np.all(np.isfinite(starts))):
+        raise ValueError("Model output must contain finite values at increasing timestamps")
+    if interval_seconds <= 0 or not len(starts):
+        raise ValueError("Positive interval duration and at least one interval are required")
+    if starts[0] < model_times[0] - 1e-7 or starts[-1] + interval_seconds > model_times[-1] + 1e-7:
+        raise ValueError("Model output does not cover all requested averaging intervals")
+    means = []
+    for start in starts:
+        inside = (model_times > start) & (model_times < start + interval_seconds)
+        sample_times = np.r_[start, model_times[inside], start + interval_seconds]
+        sample_values = np.interp(sample_times, model_times, model_values)
+        means.append(float(trapezoid(sample_values, sample_times) / interval_seconds))
+    return np.asarray(means)
+
+
 def envelope():
     """Return a list of (name, area m2, U W/m2K, UA W/K) plus the attic note."""
     L, W, H = HOUSE["length_m"], HOUSE["width_m"], HOUSE["height_m"]
@@ -40,7 +106,8 @@ def envelope():
     ua_vent = RHO_AIR * CP_AIR * attic_volume * HOUSE["attic_vent_ach"] / 3600
     ua_attic_out = ua_roof + ua_gables + ua_vent
     ua_ceiling = 1 / (1 / ua_ceiling_only + 1 / ua_attic_out)
-    ua_infil = RHO_AIR * CP_AIR * L * W * H * HOUSE["infiltration_ach"] / 3600
+    infiltration_ach = load_house_parameters()["infiltration_ach"]
+    ua_infil = RHO_AIR * CP_AIR * L * W * H * infiltration_ach / 3600
     rows = [
         ("Walls (net of window and door)", a_walls, u_wall, a_walls * u_wall),
         ("South window", a_win, win["u_w_m2k"], a_win * win["u_w_m2k"]),
@@ -79,7 +146,10 @@ def house_rc():
     t_design, epw = design_temperature()
     design_load = ua * (HOUSE["heating_setpoint_c"] - t_design)
     heater = 500 * -(-design_load // 500)      # next 500 W step up
+    shared_house = load_house_parameters()
     return {"UA_W_per_K": ua, "C_J_per_K": c, "tau_s": c / ua, "tau_h": c / ua / 3600,
+            "infiltration_ach": shared_house["infiltration_ach"],
+            "parameter_source": "Tutorial 00 best_model.json when present; otherwise house.json defaults",
             "design_temperature_C": t_design, "design_load_W": design_load, "heater_W": heater,
             "heating_setpoint_C": HOUSE["heating_setpoint_c"], "weather_file": str(epw), "attic": attic}
 

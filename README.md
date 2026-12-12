@@ -2,13 +2,27 @@
 
 Video series on YouTube: [Talk Shop With Ben](https://www.youtube.com/@TalkShopWithBen), starting with [the series video](https://youtu.be/x9L6it51Tdg).
 
-Hands-on building physics and HVAC controls labs using open-source tools: EnergyPlus, OpenStudio, Modelica, SciPy, and ASHRAE CDL. Each lesson is a self-contained, runnable lab with a README that explains the engineering, the code and how to check the results. BOPTEST is planned for a later lesson.
+These labs teach building heat transfer and HVAC controls with EnergyPlus, OpenStudio, Modelica, SciPy and the ASHRAE Control Description Language (CDL). Each lesson has a runner and a guide to the engineering, code and results. The Building Optimization Testing Framework (BOPTEST) is planned for a later lesson.
 
 The whole course follows one building: a 10 m × 8 m × 3 m box with a gable roof over an unconditioned attic, a south window and a north door, in Chicago O'Hare TMY3 weather. Lesson 00 calibrates the box, Lesson 01 adds the roof, window and door, Lesson 02 reduces the house to one UA and one C, Lesson 03 calibrates its time constant, and Lesson 04 controls its heater with a CDL thermostat. Its dimensions, constructions and setpoints live in one file, [labs/house.json](labs/house.json).
 
 ![The little house used throughout the course](labs/tutorial01/images/openstudio_app_house.png)
 
-*The little house used throughout the course*
+*The Lesson 01 house in OpenStudio. Lesson 00 starts with the simpler flat-roof box.*
+
+## Start with the heat balance
+
+You can follow the first pass with algebra and unit conversions. The differential equations and optimizer derivations in the lesson deep dives are a second pass. Keep one question in mind as the tools change. **What physical quantity did the model predict, and what evidence would let you check it?**
+
+| Idea | A check you can do before running a solver |
+|---|---|
+| Power and energy | A heater delivering 5 kW for 30 minutes supplies 2.5 kWh of heat. Calculating purchased energy also requires an equipment model or an assumed efficiency. |
+| Air changes per hour (ACH) | The room holds 240 m³ of air. At 0.40 ACH, the modeled outdoor airflow is 96 m³/h. At a given airflow, colder outdoor air takes more heat to bring up to room temperature. |
+| Heat loss, $UA$ | Each kelvin of indoor–outdoor difference costs this simplified house about 116 W. With a 21 K difference, the model loses about 2.44 kW. The units are W/K × K = W. This effective conductance includes infiltration as well as heat flow through the envelope. |
+| Heat storage, $C$ | At the same instant, switching on the 5 kW heater leaves about 2.56 kW to warm the house. Divide by 15.29 MJ/K and multiply by 3,600 s/h to predict an initial rise of about 0.60 K/h. The warming slows as heat loss rises. |
+| Thermostat memory | At 21°C, could the heat be on? Yes. It could also be off. Trace the last crossing of the 20.5°C or 21.5°C threshold to decide. |
+
+The source of the comparison changes along the way. Lesson 00 scores against synthetic bills made by the same simulator. Lesson 01 compares two implementations of the box at matching inputs. Lessons 02–03 compare a one-temperature approximation with an EnergyPlus house, including a separate week for judging the fit. Lesson 04 checks specified switching behavior and a closed-form heat balance. Lesson 05 displays EnergyPlus outputs. Field validation would require independent building measurements.
 
 ## Lessons
 
@@ -29,7 +43,7 @@ The whole course follows one building: a 10 m × 8 m × 3 m box with a gable roo
 | Python 3.10 or newer | All | Tested with 3.14, NumPy, pandas 3, SciPy and Matplotlib from `requirements.txt` |
 | [OpenModelica](https://openmodelica.org/download/) 1.26.3 | Lessons 2, 3, and 4 | `omc` on PATH, or set `OMC_EXE`. Lessons 0 and 1 do not use it |
 | [EnergyPlus](https://energyplus.net/) 26.1 | All lessons | Lesson 0 writes a one-zone IDF and runs a full year. Lessons 1 to 4 read the Chicago weather file from it (Lesson 4 uses it to size the heater). Set `ENERGYPLUS_DIR` if it is not found |
-| [OpenStudio SDK](https://github.com/NatLabRockies/OpenStudio/releases) 3.11.0 | Lessons 1, 2, and 3 | `openstudio` on PATH, the default `C:\openstudio-3.11.0` folder, or set `OPENSTUDIO_DIR`. It bundles EnergyPlus 25.2, which runs the house models; the weather file still comes from the EnergyPlus 26.1 install |
+| [OpenStudio SDK](https://github.com/NatLabRockies/OpenStudio/releases) 3.11.0 | Lessons 1, 2, 3 and 5 | `openstudio` on PATH, the default `C:\openstudio-3.11.0` folder, or set `OPENSTUDIO_DIR`. The bundled EnergyPlus 25.2 runs the house models. The weather file comes from the EnergyPlus 26.1 installation. |
 | Modelica Buildings Library 13.0.1 | Lesson 4 | Installed once with `omc labs\tutorial04\install.mos` (needs network access) |
 | [Unity](https://unity.com/download) 6 (6000.4.6f1 tested) | Lesson 5, optional | Only for the viewer; `run_all.py` does not need it. Set `UNITY_EXE` if it is not under the Unity Hub folder |
 | [.NET SDK](https://dotnet.microsoft.com/download) (10.0 tested) | Lesson 5, optional | Only for the OpenStudio C# probe; the NuGet restore downloads about 680 MB |
@@ -59,7 +73,7 @@ omc .\labs\tutorial04\install.mos        # one time: Buildings Library for Lesso
 .\.venv\Scripts\python.exe run_all.py                       # every lesson, in order
 ~~~
 
-Each runner prints `PASS` lines and exits non-zero on failure. On the reference Windows machine (OpenModelica 1.26.3, EnergyPlus 26.1.0, Python 3.14) each lesson finishes in under a minute (Lessons 2, 3 and 4 took about 37, 27 and 47 seconds). Run `git status --short` afterwards: it should print nothing.
+Each runner prints its checks and exits non-zero on failure. Allow several minutes for the full course. Lesson 00 alone runs a synthetic billing year, a six-case grid and a budgeted 30-evaluation search. Simulation results and compiler products are ignored by Git.
 
 ## Run every lesson
 
@@ -91,7 +105,9 @@ The runner stops when a lesson exits non-zero. `--continue-on-error` runs the re
 
 `python run_all.py --list` prints every discovered runner. Lesson 05 is marked optional because its README is a concept lesson, and the default run still includes `labs/tutorial05/run_all.py`. Skip it with `--skip 5`. The list also names scripts this runner leaves for you to start from the lesson READMEs: Lesson 03 `scripts/free_fit.py`, and Lesson 05 `build_viewer.py`, `build_webgl.py`, `flask_app.py`, and `csharp_probe`. Those are the Unity viewer, the WebGL build, and the OpenStudio C# probe.
 
-The checks for this script are in `tests/` and do not start EnergyPlus:
+`--only` and `--skip` select top-level runners. A selected lesson can still prepare a prerequisite. For example, on a fresh checkout Lesson 05 builds the Lesson 01 house, and Lesson 01 generates synthetic bills if needed. Lessons 02 and 03 each build their own free-floating reference.
+
+The fast tests cover the command-line runner and engineering calculations. Install `requirements.txt` first. The simulation runs in the lesson commands above exercise the external engines.
 
 ~~~bash
 python -m unittest discover -s tests -v
@@ -101,8 +117,8 @@ python -m unittest discover -s tests -v
 
 - **Lesson 0:** synthetic monthly bills (not real utility data). Baseline electricity NMBE -43.27% and CV(RMSE) 44.84% fail the Guideline 14 monthly limits (|NMBE| <= 5%, CV(RMSE) <= 15%; the hourly limits of 10% and 30% are not used). The grid search (6 runs) at 0.40 ACH and 8 W/m² passes (electricity NMBE 0.04%, CV(RMSE) 2.55%; gas NMBE 1.56%, CV(RMSE) 4.11%). SciPy Nelder-Mead (30 runs) also passes at 0.397 ACH and 7.76 W/m² (electricity 1.93% / 3.34%, gas 0.21% / 3.48%), first reaching the Guideline 14 region on run 20. The grid search wins on combined CV(RMSE) (6.66 vs 6.82) and is written to `labs/tutorial00/results/best_model.json`, which Lessons 01 to 03 read.
 - **Lesson 1:** the OpenStudio rebuild of the calibrated box matches Lesson 00 (14,406.9 kWh and 124.7 therms against 14,406.6 kWh and 124.7 therms). Adding the attic roof, a south window and a north door raises annual electricity to 14,858.1 kWh (cooling up 9.8%) and gas to 128.8 therms (up 3.3%); the house still meets the Guideline 14 monthly limits against the Lesson 00 bills.
-- **Lesson 2:** from the house envelope, UA = 116.03 W/K and C = 15,288,480 J/K, so tau = 36.60 h; the Chicago weather file’s cold 0.4th percentile of −20.0 °C sizes a 5,000 W heater (design load 4,757 W). The analytical check passes (maximum error 0.0004 °F for cooling and heating). With no tuning, the 1R1C house tracks the free-floating EnergyPlus house over Jan 1–7 with RMSE 1.46 °C (2.63 °F) and bias −0.23 °C.
-- **Lesson 3:** starting from the physics tau of 36.60 h, calibration on week 1 gives 32.91 h (implied UA 129.05 W/K); calibration-week RMSE 1.463 → 1.431 °C and held-out week 2 RMSE 2.816 → 2.788 °C; Python and Modelica agree to about 1e-6 °C.
+- **Lesson 2:** from the house envelope, UA = 116.03 W/K and C = 15,288,480 J/K, so tau = 36.60 h; the Chicago weather file’s cold 0.4th percentile of −20.0 °C sizes a 5,000 W heater (design load 4,757 W). The analytical check passes (maximum error 0.0004 °F for cooling and heating). With no tuning, the 1R1C house tracks the free-floating EnergyPlus house over Jan 1–7 with RMSE 1.47 °C (2.65 °F) and bias −0.24 °C.
+- **Lesson 3:** starting from the physics tau of 36.60 h, calibration on week 1 gives 32.91 h (implied UA 129.04 W/K); calibration-week RMSE 1.470 → 1.437 °C and held-out week 2 RMSE 2.816 → 2.787 °C; Python and Modelica agree to about 1e-6 °C.
 - **Lesson 4:** nine of nine thermostat checkpoints at the 21 °C house setpoint pass and the output switches at exactly 60, 180, 360 and 480 s. Closed loop with the house: at 0 °C outdoors it recovers from 18 °C in 3.85 h, holds 20.5–21.5 °C and cycles every 3.40 h at a 0.487 duty cycle, matching UA × 21 / 5,000; at a constant −20 °C outdoors the heater recovers in 24.73 h and holds the band.
 - **Lesson 5 (optional):** the house runs a full year in 3.5 s; 2 zones and 13 surfaces get 8,760 hourly values. At the coldest January hour (-22.6 °C outdoors) the room air is held at 21.0 °C but the window's inside face is 4.6 °C and the attic is -23.4 °C; the attic reaches 59.56 °C in August. The live stream delivers 672 of 672 timesteps for Jan 1-7, and the OpenStudio C# SDK loads the house and translates it to 77 IDF objects with 0 errors.
 

@@ -10,6 +10,7 @@ heater, with the house as Lesson 02's 1R1C model, on a mild day (0 C) and on
 the constant cold sizing condition from the tutorial weather file.
 """
 import csv
+import math
 import os
 from pathlib import Path
 import shutil
@@ -73,7 +74,12 @@ getErrorString();
 
 def is_on(row):
     raw = row["heating"].strip().lower()
-    return raw == "true" if raw in ("true", "false") else bool(float(raw))
+    if raw in ("true", "false"):
+        return raw == "true"
+    value = float(raw)
+    if value not in (0, 1):
+        raise ValueError(f"Expected a Boolean heating command, got {raw}")
+    return bool(value)
 
 
 def transitions(rows):
@@ -94,17 +100,24 @@ expected = [False, True, True, False, False, False, True, True, False]
 for i, want in enumerate(expected):
     t = i * 60 + 30
     row = min(rows, key=lambda r: abs(float(r["time"]) - t))
-    assert abs(float(row["time"]) - t) < 0.01
-    assert abs(float(row["TRoom"]) - (TSET + offsets[i])) < 1e-9, row["TRoom"]
+    if abs(float(row["time"]) - t) >= 0.01 or not math.isclose(
+        float(row["TRoom"]), TSET + offsets[i], abs_tol=1e-9
+    ):
+        raise AssertionError(f"Missing temperature checkpoint at {t} s")
+    if not (math.isclose(float(row["ctl.TSet"]), TSET + 273.15, abs_tol=1e-8)
+            and math.isclose(float(row["ctl.TRoom"]), TSET + offsets[i] + 273.15, abs_tol=1e-8)):
+        raise AssertionError(f"Expected kelvins on both controller inputs at {t} s")
     got = is_on(row)
-    assert got == want, (t, got, want)
+    if got != want:
+        raise AssertionError((t, got, want))
     print(f"PASS t={t}s: TRoom={TSET + offsets[i]:.1f} C heating={got}")
 print("PASS: all nine thermostat checkpoints")
 changes = [t for t, _ in transitions(rows)]
 expected_changes = [60, 180, 360, 480]
-assert len(changes) == len(expected_changes), changes
-for got, want in zip(changes, expected_changes):
-    assert abs(got - want) < 1e-3, (got, want)
+if len(changes) != len(expected_changes) or any(
+    abs(got - want) >= 1e-3 for got, want in zip(changes, expected_changes)
+):
+    raise AssertionError(f"Unexpected switching times: {changes}")
 print("PASS: transitions at " + ", ".join(f"{t:g}" for t in changes) + " s")
 
 
@@ -113,33 +126,52 @@ def closed_loop(label, t_out, hours):
     rows = simulate("HouseClosedLoop", stop, hours * 60, name=f"HouseClosedLoop_{label}",
                     simflags=f"-override=TOutC={t_out:g}")
     temps = [(float(r["time"]), float(r["TRoomC"])) for r in rows]
-    reached = next((t for t, temp in temps if temp >= TSET - 0.5), None)
-    assert reached is not None, f"{label}: the house never reached {TSET - 0.5} C"
+    lower, upper = TSET - 0.5, TSET + 0.5
+    reached = next((t for t, temp in temps if temp >= lower), None)
+    if reached is None:
+        raise AssertionError(f"{label}: the house never reached {lower} C")
     after = [temp for t, temp in temps if t >= reached]
     low, high = min(after), max(after)
     # Hysteresis band is setpoint +/- 0.5 K; allow 0.05 K for output sampling.
-    assert low >= TSET - 0.55 and high <= TSET + 0.55, (label, low, high)
+    if low < lower - 0.05 or high > upper + 0.05:
+        raise AssertionError((label, low, high))
     print(f"PASS {label}: outdoor {t_out:.1f} C, 18 C -> {TSET - 0.5:.1f} C in {reached / 3600:.2f} h, "
           f"then held between {low:.2f} and {high:.2f} C")
-    return rows, reached
+    # Constant input on each stroke gives an independent first-order solution.
+    equilibrium = t_out + Q / UA
+    if equilibrium <= upper or t_out >= lower:
+        raise AssertionError(f"{label}: the house cannot cycle across both thresholds")
+    tau = C / UA
+    recovery = tau * math.log((equilibrium - 18) / (equilibrium - lower))
+    if abs(reached - recovery) > 61:  # recovery is observed on a 60-second output grid
+        raise AssertionError(f"{label}: recovery {reached:.1f} s, predicted {recovery:.1f} s")
+    heat_s = tau * math.log((equilibrium - lower) / (equilibrium - upper))
+    coast_s = tau * math.log((upper - t_out) / (lower - t_out))
+    changes = transitions(rows)
+    starts = [t for t, heating in changes if heating and t > reached]
+    if len(starts) < 2:
+        raise AssertionError(f"{label}: no complete cycle after recovery")
+    for (begin, heating), (end, _) in zip(changes, changes[1:]):
+        predicted = heat_s if heating else coast_s
+        if abs(end - begin - predicted) > 2:  # event timestamps are available between output samples
+            raise AssertionError(f"{label}: stroke lasted {end - begin:.1f} s, predicted {predicted:.1f} s")
+    begin, end = starts[0], starts[-1]
+    energy = {float(r["time"]): float(r["EHeat"]) for r in rows}
+    duty = (energy[end] - energy[begin]) / (Q * (end - begin))
+    expected_duty = heat_s / (heat_s + coast_s)
+    if not math.isclose(duty, expected_duty, abs_tol=0.001):
+        raise AssertionError((label, duty, expected_duty))
+    cycles = len(starts) - 1
+    print(f"PASS {label}: {cycles} full cycles of {(end - begin) / cycles / 3600:.2f} h, "
+          f"duty {duty:.3f} vs analytical {expected_duty:.3f}")
 
 
 print("\nLESSON 4 STEP 3/4: closed loop on a mild day (outdoor 0 C, 48 h)", flush=True)
-rows, reached = closed_loop("mild", 0.0, 48)
-ons = [t for t, state in transitions(rows) if state and t > reached]
-assert len(ons) >= 3, f"Expected several heating cycles, got {len(ons)}"
-start, end = ons[0], ons[-1]
-energy = {float(r["time"]): float(r["EHeat"]) for r in rows}
-duty = (energy[end] - energy[start]) / (Q * (end - start))
-expected_duty = UA * (TSET - 0.0) / Q
-cycle_h = (end - start) / (len(ons) - 1) / 3600
-assert abs(duty - expected_duty) < 0.02, (duty, expected_duty)
-print(f"PASS mild: {len(ons) - 1} full cycles of {cycle_h:.2f} h, duty cycle {duty:.3f} "
-      f"vs UA x (TSet - TOut) / Q = {expected_duty:.3f}")
+closed_loop("mild", 0.0, 48)
 
 print(f"\nLESSON 4 STEP 4/4: closed loop at the weather-file sizing condition (outdoor {TDESIGN:.1f} C, 96 h)", flush=True)
-rows, reached = closed_loop("design", TDESIGN, 96)
-print(f"PASS design: the {Q:,.0f} W heater recovers and holds the house against a "
-      f"{UA * (TSET - TDESIGN):,.0f} W design load")
+closed_loop("design", TDESIGN, 96)
+print(f"PASS design: modeled heat loss at setpoint {UA * (TSET - TDESIGN):,.0f} W, "
+      f"delivered heater capacity {Q:,.0f} W")
 
 print("\nPASS: Lesson 4 complete. Outputs: labs/tutorial04/build/")

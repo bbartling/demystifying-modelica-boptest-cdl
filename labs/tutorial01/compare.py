@@ -1,15 +1,15 @@
 """Compare Lesson 01's OpenStudio runs with Lesson 00's EnergyPlus box.
 
-Reads monthly meters from each run's eplusout.sql (SQLite) and Lesson 00's
-results/truth_monthly.csv (the hidden 0.40 ACH, 8 W/m2 box behind the bills).
-The OpenStudio models use the winning calibration from Lesson 00's
-results/best_model.json (house.json defaults if it is missing). Scores both
+Reads monthly meters from each run's eplusout.sql (SQLite), then runs a matched
+Lesson 00 IDF reference using the same selected ACH and lighting as OpenStudio.
+This keeps the software comparison valid even when the optimizer selects an
+off-grid answer. Scores both
 OpenStudio models against Lesson 00's synthetic bills with the same ASHRAE
 Guideline 14 monthly NMBE and CV(RMSE) formulas and limits:
 |NMBE| <= 5% and CV(RMSE) <= 15% for each fuel (hourly data would use 10% and 30%).
 """
-import json
 import sqlite3
+import sys
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -18,8 +18,10 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent
 LESSON00 = ROOT.parent / "tutorial00" / "results"
 RESULTS = ROOT / "results"
-HOUSE = json.loads((ROOT.parent / "house.json").read_text(encoding="utf-8"))
-BEST_MODEL = LESSON00 / "best_model.json"
+sys.path.insert(0, str(ROOT))
+from house_parameters import load_house_parameters  # noqa: E402
+sys.path.insert(0, str(ROOT.parent / "tutorial00"))
+from run_energyplus import simulate  # noqa: E402
 GL14_MONTHLY_NMBE_LIMIT = 5.0
 GL14_MONTHLY_CVRMSE_LIMIT = 15.0
 GL14_TEXT = f"GL14 monthly: |NMBE| <= {GL14_MONTHLY_NMBE_LIMIT:g}%, CV(RMSE) <= {GL14_MONTHLY_CVRMSE_LIMIT:g}%"
@@ -57,26 +59,16 @@ def gl14(bills, model):
     return nmbe, cv
 
 
-def calibration_source():
-    """Where the OpenStudio models got their ACH and lighting (same rule as build_model.py)."""
-    if BEST_MODEL.exists():
-        best = json.loads(BEST_MODEL.read_text(encoding="utf-8"))
-        runs = best.get("n_runs")
-        label = f"Tutorial 00 best_model.json: {best.get('method', 'unknown')}"
-        if runs:
-            label += f" ({runs} runs)"
-        return label, float(best["infiltration_ach"]), float(best["lighting_w_per_m2"])
-    return "house.json defaults", float(HOUSE["infiltration_ach"]), float(HOUSE["lights_w_m2"])
-
-
 def passes(nmbe, cv):
     return abs(nmbe) <= GL14_MONTHLY_NMBE_LIMIT and cv <= GL14_MONTHLY_CVRMSE_LIMIT
 
 
-SOURCE, SRC_ACH, SRC_LIGHTS = calibration_source()
+HOUSE, PARAMETER_SOURCE = load_house_parameters()
+SOURCE = PARAMETER_SOURCE["source"]
+SRC_ACH, SRC_LIGHTS = HOUSE["infiltration_ach"], HOUSE["lights_w_m2"]
 print(f"Calibration inputs: {SOURCE}: {SRC_ACH:.3f} ACH, {SRC_LIGHTS:.2f} W/m2")
-lesson00 = pd.read_csv(LESSON00 / "truth_monthly.csv")
 bills = pd.read_csv(LESSON00 / "utility_bills.csv")
+lesson00 = simulate("tutorial01_matched_reference", SRC_ACH, SRC_LIGHTS)
 box, house = monthly("box"), monthly("house")
 RESULTS.mkdir(exist_ok=True)
 
@@ -90,7 +82,7 @@ print(table.round(1).to_string(index=False))
 
 summary = []
 for name, frame, src, ach, lights in [
-        ("Lesson 00 box (EnergyPlus IDF)", lesson00, "Lesson 00 hidden truth", 0.40, 8.0),
+        ("Lesson 00 box (EnergyPlus IDF, matched inputs)", lesson00, SOURCE, SRC_ACH, SRC_LIGHTS),
         ("Lesson 01 box (OpenStudio)", box, SOURCE, SRC_ACH, SRC_LIGHTS),
         ("Lesson 01 house (roof, window, door)", house, SOURCE, SRC_ACH, SRC_LIGHTS)]:
     e_nmbe, e_cv = gl14(bills["electricity_kwh"], frame["electricity_kwh"])
@@ -119,12 +111,12 @@ for name, frame in [("box", box), ("house", house)]:
 
 fig, axes = plt.subplots(1, 2, figsize=(14, 6.2))
 stats = summary.set_index("model")
-names = (("Lesson 00 box (EnergyPlus IDF)", "L00 box"), ("Lesson 01 box (OpenStudio)", "L01 box"),
+names = (("Lesson 00 box (EnergyPlus IDF, matched inputs)", "L00 box"), ("Lesson 01 box (OpenStudio)", "L01 box"),
          ("Lesson 01 house (roof, window, door)", "L01 house"))
 for ax, col, unit, fuel in [(axes[0], "kwh", "kWh", "elec"), (axes[1], "therms", "therms", "gas")]:
     bill_col = "electricity_kwh" if col == "kwh" else "gas_therms"
     ax.bar(bills["month"], bills[bill_col], color="0.85", label="Lesson 00 synthetic bills")
-    ax.plot(table["month"], table[f"lesson00_{col}"], "k-", label="Lesson 00 box (hidden truth, IDF)")
+    ax.plot(table["month"], table[f"lesson00_{col}"], "k-", label="Lesson 00 box (matched inputs, IDF)")
     ax.plot(table["month"], table[f"box_{col}"], "b--", label="Lesson 01 box (OpenStudio)")
     ax.plot(table["month"], table[f"house_{col}"], "r-o", ms=3, label="Lesson 01 house (roof, window, door)")
     lines = [GL14_TEXT]

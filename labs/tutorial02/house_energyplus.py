@@ -62,12 +62,12 @@ def read_hourly(sql_path):
 
 
 def write_modelica_data(rows, path, package="WeatherData"):
-    """Hourly outdoor temperature and window solar gain as a small Modelica package."""
+    """Hourly interval-mean forcing and the first zone interval mean."""
     temps = ",\n    ".join(f"{r['outdoor_C']:.6f}" for r in rows)
     solar = ",\n    ".join(f"{r['solar_W']:.4f}" for r in rows)
     text = (f"package {package}\n  \"Generated from the free-floating Lesson 01 house; do not edit\"\n\n"
             f"  constant Integer N = {len(rows)};\n  constant Real dt = 3600;\n"
-            f"  constant Real TInitialC = {rows[0]['zone_C']:.6f};\n\n"
+            f"  constant Real TInitialC = {rows[0]['zone_C']:.6f} \"First interval mean\";\n\n"
             f"  constant Real TOutdoorC[N] = {{\n    {temps}\n  }};\n\n"
             f"  constant Real QSolarW[N] = {{\n    {solar}\n  }};\n\nend {package};\n")
     Path(path).write_text(text, encoding="utf-8", newline="\n")

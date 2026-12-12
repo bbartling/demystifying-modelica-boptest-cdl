@@ -2,10 +2,11 @@
 
 The model is dT/dt = (Tout - T)/tau + Qsun/C, with C fixed from the house
 (Lesson 02) and tau free. The baseline is the physics tau, C/UA, from
-data/house_rc.json. Solve the 1R1C exactly for piecewise-linear hourly
-forcing. Validation uses a held-out second week, without reinitializing the state.
+data/house_rc.json. Solve the 1R1C exactly for constant forcing over EnergyPlus hourly
+intervals and compare predicted interval means. Validation uses a held-out second week, without reinitializing the state.
 """
 import json
+import sys
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -14,6 +15,8 @@ import pandas as pd
 from scipy.optimize import minimize_scalar
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT.parent / "tutorial02"))
+from house_rc import interval_rc  # noqa: E402
 DATA, RESULTS = ROOT/"data", ROOT/"results"
 HOUSE = json.loads((DATA/"house_rc.json").read_text(encoding="utf-8"))
 BASELINE_TAU = HOUSE["tau_s"]
@@ -23,19 +26,10 @@ CAPACITANCE = HOUSE["C_J_per_K"]
 def rc_solution(tau, times, outdoor, initial, solar=None, *, capacitance=CAPACITANCE):
     if not np.isfinite(tau) or tau <= 0:
         raise ValueError("tau must be finite and positive")
-    if solar is not None:
-        # Sun acts like a warmer outdoor temperature: Teff = Tout + Qsun*tau/C, still piecewise linear.
-        outdoor = np.asarray(outdoor) + np.asarray(solar)*tau/capacitance
-    result = np.empty(len(times), dtype=float)
-    result[0] = initial
-    for i in range(len(times)-1):
-        dt = float(times[i+1]-times[i])
-        if dt <= 0:
-            raise ValueError("timestamps must strictly increase")
-        u0, u1 = outdoor[i:i+2]
-        slope = (u1-u0)/dt
-        result[i+1] = u1-slope*tau+(result[i]-u0+slope*tau)*np.exp(-dt/tau)
-    return result
+    if solar is None:
+        solar = np.zeros_like(outdoor, dtype=float)
+    means, _states = interval_rc(tau, times, outdoor, solar, initial, capacitance_value=capacitance)
+    return means
 
 
 def rmse(reference, estimate):

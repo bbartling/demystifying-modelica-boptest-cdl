@@ -2,6 +2,7 @@
 *.c
 *.h
 *.o
+*.o.tmp
 *.obj
 *.a
 *.libs

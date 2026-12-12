@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import socket
 import struct
@@ -133,15 +134,25 @@ class LiveHub:
         meta_path = STREAMING / "results_meta.json"
         if not meta_path.exists():
             raise FileNotFoundError("results_meta.json missing; run run_all.py")
-        self._reset("replay")
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         n = meta["hours"]
 
         def load(name):
             raw = (STREAMING / name).read_bytes()
+            if len(raw) % 4:
+                raise ValueError(f"{name} is not a complete float32 array")
             return struct.unpack(f"<{len(raw) // 4}f", raw)
         zone_t, surf_t = load("results_zone_temps.bin"), load("results_surf_temps.bin")
         heat, cool = load("results_heat.bin"), load("results_cool.bin")
+        zones, surfaces = meta["zones"], meta["surfaces"]
+        if (len(meta["month"]) != n or len(meta["day"]) != n or len(meta["hour"]) != n
+                or len(meta["outdoor"]) != n or len(zone_t) != len(zones) * n
+                or len(surf_t) != len(surfaces) * n or len(heat) != len(zones) * n
+                or len(cool) != len(zones) * n):
+            raise ValueError("Replay arrays do not match result metadata dimensions")
+        if not all(math.isfinite(v) for v in (*zone_t, *surf_t, *meta["outdoor"])):
+            raise ValueError("Replay needs finite outdoor, zone-air and inside-surface temperatures for every hour")
+        self._reset("replay")
         stop = self.stop_event
 
         def run():
@@ -149,16 +160,20 @@ class LiveHub:
                 if stop.is_set():
                     return
                 hour = meta["hour"][h]  # 1-24, end of the hour
+                hvac_indices = [z for z in range(len(zones))
+                                if math.isfinite(heat[z * n + h]) and math.isfinite(cool[z * n + h])]
                 msg = {
                     "time": f"{MONTHS[meta['month'][h] - 1]} {meta['day'][h]:02d} {hour:02d}:00",
-                    "outdoor": meta["outdoor"][h] if h < len(meta["outdoor"]) else None,
-                    "names": meta["zones"], "temps": [round(zone_t[z * n + h], 3) for z in range(len(meta["zones"]))],
-                    "surfNames": meta["surfaces"],
-                    "surfTemps": [round(surf_t[s * n + h], 3) for s in range(len(meta["surfaces"]))],
+                    "outdoor": meta["outdoor"][h],
+                    "names": zones, "temps": [round(zone_t[z * n + h], 3) for z in range(len(zones))],
+                    "surfNames": surfaces,
+                    "surfTemps": [round(surf_t[s * n + h], 3) for s in range(len(surfaces))],
                     "month": meta["month"][h], "day": meta["day"][h], "hour": hour, "minute": 0, "stepsPerHour": 1,
-                    "hvacNames": meta["zones"],
-                    "heatW": [round(heat[z * n + h] * 1000, 1) for z in range(len(meta["zones"]))],
-                    "coolW": [round(cool[z * n + h] * 1000, 1) for z in range(len(meta["zones"]))],
+                    # JSON has no NaN. Omit zones without both reported rates so
+                    # the viewer displays HVAC as unavailable instead of IDLE.
+                    "hvacNames": [zones[z] for z in hvac_indices],
+                    "heatW": [round(heat[z * n + h] * 1000, 1) for z in hvac_indices],
+                    "coolW": [round(cool[z * n + h] * 1000, 1) for z in hvac_indices],
                 }
                 self._publish(msg, "replay")
                 stop.wait(delay)
@@ -216,7 +231,7 @@ def live_start():
             get_hub().start_replay(delay)
         else:
             abort(400, description="mode must be energyplus or replay")
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, ValueError, struct.error) as exc:
         abort(409, description=str(exc))
     return jsonify(get_hub().snapshot())
 

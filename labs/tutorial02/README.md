@@ -37,7 +37,7 @@ After the full run, expect the following additional key outputs (not an exhausti
 tutorial02/
   house_rc.json                  # UA, C, tau, weather-file sizing temperature, heater size
   HouseData.mo                   # the same numbers as Modelica constants
-  WeatherData.mo                 # hourly outdoor temperature and window sun
+  WeatherData.mo                 # hourly interval-mean outdoor temperature and window sun
   RoomCooling_res.csv
   RoomHeating_res.csv
   RoomWeather_res.csv
@@ -129,7 +129,7 @@ The room is represented by one thermal state. Its capacitance lumps together the
 & $py house_rc.py
 ~~~
 
-Each opaque path is U = 1 / (R_inside film + R_layer + R_outside film), with ASHRAE design film resistances of 0.12 m²K/W inside a wall, 0.11 m²K/W inside a ceiling (heat flowing up) and 0.03 m²K/W outside.
+Each opaque path is U = 1 / (R_inside film + R_layer + R_outside film), with ASHRAE design film resistances of 0.12 m²K/W inside a wall, 0.11 m²K/W inside a ceiling (heat flowing up) and 0.03 m²K/W outside. Infiltration uses the same Tutorial 00 winning ACH as Lesson 01 when `best_model.json` exists; otherwise both use `house.json`. The displayed 0.40 ACH value is the current winner and also the default.
 
 | Heat path | Area | U, W/(m²K) | UA, W/K |
 |---|---:|---:|---:|
@@ -268,15 +268,15 @@ EnergyPlus resolves much more detailed building physics than our single-state mo
 & $py generate_energyplus.py
 ~~~
 
-The first script checks the EnergyPlus executable and Python API, including creation and deletion of a simulation state. The second calls [house_energyplus.py](house_energyplus.py), which runs Lesson 01's [build_model.py](../tutorial01/build_model.py) with the freefloat variant: the same geometry and constructions as the house, run from January 1 to 7 with hourly outdoor dry-bulb, room and attic air temperatures and the solar radiation transmitted through the south window. The OpenStudio CLI runs the model, and the script reads the hourly values from eplusout.sql.
+The first script checks the EnergyPlus executable and Python API, including creation and deletion of a simulation state. The second calls [house_energyplus.py](house_energyplus.py), which runs Lesson 01's [build_model.py](../tutorial01/build_model.py) with the freefloat variant: the same geometry, constructions and inherited infiltration as the house, run from January 1 to 7 with hourly outdoor dry-bulb, room and attic air temperatures and solar radiation transmitted through the south window. The OpenStudio CLI runs the model, and the script reads hourly interval means from eplusout.sql.
 
 Expected outputs:
 
 - energyplus/house/run/eplusout.sql and eplusout.err: the EnergyPlus run
 - energyplus/weather.csv: 168 cleaned hourly records (outdoor, room, attic, window sun)
-- WeatherData.mo: generated Modelica package with hourly outdoor temperature, window solar gain and the initial room temperature
+- WeatherData.mo: generated Modelica package with hourly interval-mean outdoor temperature, window solar gain and the first room interval mean
 
-The script requires exactly 168 hourly records. The reference run reported outdoor temperatures from −22.57 to 2.01°C, room temperatures from −13.88 to 0.46°C, attic temperatures from −25.46 to 8.61°C, and window solar gain from 0 to 1,259.8 W (mean 152.5 W). EnergyPlus warmup establishes its initial thermal conditions. TMY weather represents a typical meteorological year, not necessarily actual weather from the year printed in the simulation log.
+The script requires exactly 168 hourly records. The reference run reported outdoor temperatures from −22.57 to 2.01°C, room interval means from −13.89 to 0.46°C, attic temperatures from −25.46 to 8.61°C, and window solar gain from 0 to 1,259.8 W (mean 152.5 W). EnergyPlus warmup establishes its initial thermal conditions. TMY weather represents a typical meteorological year, not necessarily actual weather from the year printed in the simulation log.
 
 ## 8. Drive Modelica with the same weather
 
@@ -292,19 +292,16 @@ flowchart TD
     G --> H["Metrics and plots"]
 ~~~
 
-[RoomWeather.mo](RoomWeather.mo) uses the generated packages and interpolates the outdoor temperature and window solar gain between consecutive hourly values:
+[RoomWeather.mo](RoomWeather.mo) uses each EnergyPlus hourly interval mean as a constant forcing over its matching hour. Row i at time i·3600 s represents the interval [i·3600, (i+1)·3600] s. The model's initial state is chosen so the predicted mean over the first interval equals the first EnergyPlus room mean; that conditioning interval is excluded from the reported error.
 
 ~~~modelica
-idx = min(N - 1, max(1, integer(floor(time / dt)) + 1));
-fraction = time / dt - (idx - 1);
-TOutC = WeatherData.TOutdoorC[idx]
-  + fraction * (WeatherData.TOutdoorC[idx + 1] - WeatherData.TOutdoorC[idx]);
-QSolar = WeatherData.QSolarW[idx]
-  + fraction * (WeatherData.QSolarW[idx + 1] - WeatherData.QSolarW[idx]);
+idx = min(N, max(1, integer(floor(time / dt)) + 1));
+TOutC = WeatherData.TOutdoorC[idx];
+QSolar = WeatherData.QSolarW[idx];
 C * der(TRoom) = QSolar - QLoss;
 ~~~
 
-Modelica arrays are one-based. The index is bounded so the final sample can be interpolated without accessing an element outside the array. The sun through the window is the only heat input: the free-floating house has no heater, lights or plugs.
+Modelica arrays are one-based. The index is bounded to the available interval means, including at the final simulation time. The sun through the window is the only heat input: the free-floating house has no heater, lights or plugs.
 
 ~~~powershell
 omc simulate_weather.mos
@@ -312,11 +309,11 @@ Get-Item .\RoomWeather_res.csv
 & $py compare_models.py
 ~~~
 
-The weather simulation spans 601,200 s (167 hours between 168 hourly records) with 10,020 requested one-minute output intervals. The first hourly room value initializes the Modelica state.
+The weather simulation spans 604,800 s (168 complete hourly intervals) with 10,080 requested one-minute output intervals. The first hourly room mean conditions the initial state; the next 167 intervals are scored.
 
 ## 9. Interpret the comparison
 
-The Python script sorts timestamps, removes duplicate Modelica event records, and interpolates the Modelica temperature to the EnergyPlus hourly times. Error is defined as Modelica minus EnergyPlus.
+The Python script sorts timestamps, removes duplicate Modelica event records, and integrates the Modelica trajectory over each EnergyPlus interval using trapezoidal quadrature. It compares interval means, not point states, and excludes the conditioning interval. Error is defined as Modelica minus EnergyPlus.
 
 $$MAE=\frac{1}{n}\sum|e_i|,\qquad RMSE=\sqrt{\frac{1}{n}\sum e_i^2}$$
 
@@ -327,12 +324,12 @@ Results from the reference Windows run:
 | Metric | Value |
 |---|---:|
 | EnergyPlus hourly samples | 168 |
-| MAE | 1.194°C (2.149°F) |
-| RMSE | 1.460°C (2.628°F) |
-| Maximum absolute error | 3.420°C |
-| Mean bias | −0.234°C |
+| MAE | 1.205°C (2.169°F) |
+| RMSE | 1.470°C (2.646°F) |
+| Maximum absolute error | 3.427°C |
+| Mean bias | −0.236°C |
 
-These are reference observations, not hard-coded pass criteria. With UA and C taken straight from the envelope, and no tuning at all, the one-state model tracks the detailed EnergyPlus house to about 1.5°C over a week in which the outdoor temperature swings by more than 24°C. What is left is missing physics: the attic is its own zone that the sun warms by day (up to 8.6°C in this week), surfaces exchange long-wave radiation with each other and with the sky, the slab stores heat in layers rather than as one lump, and hourly averages are treated as instantaneous boundary values. Lesson 03 asks how much a calibrated time constant can absorb.
+These are reference observations, not hard-coded pass criteria. With UA and C taken straight from the envelope, and no tuning at all, the one-state model tracks the detailed EnergyPlus house to about 1.5°C over a week in which the outdoor temperature swings by more than 24°C. What is left is missing physics: the attic is its own zone that the sun warms by day (up to 8.6°C in this week), surfaces exchange long-wave radiation with each other and with the sky, the slab stores heat in layers rather than as one lump. Both the inputs and the scored temperatures are hourly averages, represented here as constant interval forcing and predicted interval means. Lesson 03 asks how much a calibrated time constant can absorb.
 
 The analytical validation tests the numerical implementation. The EnergyPlus comparison tests the adequacy of the physical approximation. These are two different questions.
 
@@ -430,7 +427,7 @@ Modelica declares equations and lets the compiler arrange the unknowns and integ
 
 ### Worked weather interpolation
 
-If outdoor temperature is −10°C at hour zero and −6°C at hour one, the model uses −8°C at 30 minutes. The interpolation fraction is 0.5. This makes the forcing continuous between hourly values. It does not reconstruct actual subhourly weather from hourly averages.
+If the hourly outdoor mean is −10°C for [0, 1 h] and −6°C for [1, 2 h], this lesson holds −10°C over the first interval and −6°C over the second. The hourly averages do not reconstruct actual subhourly weather.
 
 ## Next lesson
 

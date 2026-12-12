@@ -103,7 +103,7 @@ Reference: [Buildings 13.0.1 CDL real blocks](https://simulationresearch.lbl.gov
 
 ## 4. Define the sequence before writing code
 
-The controller receives a room temperature and heating setpoint, both expressed in degrees Celsius in this lab. Their difference is numerically the same in kelvins.
+The room and setpoint are reported to the learner in °C. The harness converts both to kelvins at the CDL inputs. For a setpoint of 21°C and a room at 20°C, the controller subtracts 293.15 K from 294.15 K and gets a heating error of +1 K. Always convert both absolute readings to the same scale before taking their difference. [Buildings Library guidance on signal units](https://simulationresearch.lbl.gov/modelica/userGuide/development.html)
 
 $$e=T_{set}-T_{room}$$
 
@@ -142,8 +142,12 @@ Open [HeatingThermostat.mo](models/HeatingThermostat.mo).
 
 ~~~modelica
 block HeatingThermostat
-  Buildings.Controls.OBC.CDL.Interfaces.RealInput TSet;
-  Buildings.Controls.OBC.CDL.Interfaces.RealInput TRoom;
+  Buildings.Controls.OBC.CDL.Interfaces.RealInput TSet(
+    final quantity="ThermodynamicTemperature", final unit="K", displayUnit="degC")
+    "Heating setpoint";
+  Buildings.Controls.OBC.CDL.Interfaces.RealInput TRoom(
+    final quantity="ThermodynamicTemperature", final unit="K", displayUnit="degC")
+    "Measured room air temperature";
   Buildings.Controls.OBC.CDL.Interfaces.BooleanOutput heating;
   Buildings.Controls.OBC.CDL.Reals.Subtract err;
   Buildings.Controls.OBC.CDL.Reals.Hysteresis hys(
@@ -204,7 +208,7 @@ The runner also stops with a clear message if Buildings 13.0.1 did not load. As 
 ~~~powershell
 Get-Content .\labs\tutorial04\build\ThermostatTest\compiler.log -Tail 40
 Import-Csv .\labs\tutorial04\build\ThermostatTest\ThermostatTest_res.csv |
-    Select-Object -First 10 time,TSet,TRoom,heating
+    Select-Object -First 10 time,TRoom,heating
 ~~~
 
 To inspect transition records:
@@ -228,13 +232,16 @@ Use the installed pandas and matplotlib dependencies to plot the CSV. From the r
 Paste these commands at the Python prompt:
 
 ~~~python
+import json
+from pathlib import Path
 import pandas as pd
 import matplotlib.pyplot as plt
 d = pd.read_csv("labs/tutorial04/build/ThermostatTest/ThermostatTest_res.csv")
+setpoint = json.loads(Path("labs/tutorial04/build/house_rc.json").read_text())["heating_setpoint_C"]
 plt.step(d.time, d.TRoom, where="post", label="Room")
-plt.plot(d.time, d.TSet, label="Setpoint")
-plt.axhline(20.5, linestyle="--")
-plt.axhline(21.5, linestyle="--")
+plt.axhline(setpoint, label="Setpoint")
+plt.axhline(setpoint - 0.5, linestyle="--")
+plt.axhline(setpoint + 0.5, linestyle="--")
 plt.xlabel("Seconds")
 plt.ylabel("Temperature (C)")
 plt.legend()
@@ -264,14 +271,15 @@ model HouseClosedLoop
   parameter Real TOutC = 0;
   parameter Real TStartC = 18;
   HeatingThermostat ctl;
-  Buildings.Controls.OBC.CDL.Reals.Sources.Constant setpoint(k=HouseData.TSetC);
+  Buildings.Controls.OBC.CDL.Reals.Sources.Constant setpoint(
+    k=Modelica.Units.Conversions.from_degC(HouseData.TSetC));
   Real TRoomC(start=TStartC, fixed=true);
   Real QHeat(unit="W");
   Real EHeat(unit="J", start=0, fixed=true);
   Boolean heating;
 equation
   connect(setpoint.y, ctl.TSet);
-  ctl.TRoom = TRoomC;
+  ctl.TRoom = Modelica.Units.Conversions.from_degC(TRoomC);
   heating = ctl.heating;
   QHeat = if heating then QHeater else 0;
   C*der(TRoomC) = UA*(TOutC - TRoomC) + QHeat;
@@ -288,24 +296,29 @@ flowchart LR
     Z -->|TRoom| T
 ~~~
 
-The controller is still pure CDL; the house and heater are native Modelica physics, as in Lesson 02. The house starts at 18°C, below the band, so the heater starts on. EHeat integrates the heat delivered, so Python can check the energy balance. The runner simulates it twice, overriding only the outdoor temperature:
+The controller uses CDL blocks. The house and heater use the native Modelica heat balance from Lesson 02. The house starts at 18°C, below the band, so the heater starts on. EHeat integrates the thermal power delivered to the room. Both runs use the same house, heater, thresholds and starting temperature.
 
 | Run | Outdoor | Length | What it checks |
 |---|---:|---:|---|
 | Mild day | 0°C | 48 h | Recovery, band, cycle length and duty cycle |
 | Cold sizing case | Constant −20.0°C (Chicago weather file’s cold 0.4th percentile) | 96 h | The 5 kW heater sized in Lesson 02 recovers and holds the house |
 
-For each run Python checks that the room reaches 20.5°C and then stays within the hysteresis band, 20.5 to 21.5°C (with 0.05 K allowed for output sampling). For the mild day it also takes the heat delivered between the first and last heater turn-on after recovery, a whole number of cycles, and divides by heater power × elapsed time. Over whole cycles the stored heat returns to where it started, so that duty cycle must equal UA × (21 − 0) / 5,000 = 0.487 to within 0.02. Expected messages from the reference run:
+For each run Python checks the time to the lower threshold, the temperature band after recovery, and the heating and coasting times between successive switches. It checks the measured duty fraction, delivered heat divided by heater power × elapsed time over complete cycles, against the fraction calculated from the two stroke times.
+
+Over a complete cycle the room returns to its starting temperature. The first law then gives $Q_{heater}D = UA(\overline{T}_{room}-T_{out})$, where $D$ is the fraction of time the heater is on and the bar is the **time average** of room temperature. Using the 21°C setpoint gives a quick estimate. The exact calculation below accounts for how long the room spends at each temperature.
 
 ~~~
 PASS mild: outdoor 0.0 C, 18 C -> 20.5 C in 3.85 h, then held between 20.50 and 21.50 C
-PASS mild: 11 full cycles of 3.40 h, duty cycle 0.487 vs UA x (TSet - TOut) / Q = 0.487
+PASS mild: 11 full cycles of 3.40 h, duty 0.487 vs analytical 0.487
 PASS design: outdoor -20.0 C, 18 C -> 20.5 C in 24.73 h, then held between 20.50 and 21.50 C
-PASS design: the 5,000 W heater recovers and holds the house against a 4,757 W design load
+PASS design: 2 full cycles of 18.74 h, duty 0.952 vs analytical 0.952
+PASS design: modeled heat loss at setpoint 4,757 W, delivered heater capacity 5,000 W
 PASS: Lesson 4 complete. Outputs: labs/tutorial04/build/
 ~~~
 
-You can check these numbers by hand with Lesson 02's exponential. On the mild day the heater drives the room toward 0 + 5,000 / 116.03 = 43.09°C, so reaching 20.5°C from 18°C takes tau × ln((43.09 − 18) / (43.09 − 20.5)) = 131,759 s × 0.105 = 3.84 h. A heating stroke from 20.5 to 21.5°C takes tau × ln(22.59 / 21.59) = 5,966 s, a coasting stroke from 21.5 to 20.5°C takes tau × ln(21.5 / 20.5) = 6,275 s, so a cycle is 3.40 h and the heater is on 5,966 / 12,241 = 48.7% of the time. At this constant outdoor temperature the heater only has 5,000 − 4,757 = 243 W to spare at the setpoint, so recovery takes about a day. A 4 kW heater would never get there. This is why the heater was sized from the design load.
+On the **mild run (0°C)**, continuous heating would drive the room toward 0 + 5,000 / 116.03 = 43.09°C. Lesson 02's exponential gives a recovery time from 18°C to 20.5°C of τ × ln((43.09 − 18) / (43.09 − 20.5)) = 3.84 h. The first one-minute output sample inside the band occurs at 3.85 h. Heating from 20.5°C to 21.5°C takes τ × ln(22.59 / 21.59) ≈ 1.66 h. Coasting back takes τ × ln(21.5 / 20.5) ≈ 1.74 h. Together these give a 3.40 h cycle with the heater on for 48.7% of it.
+
+In the **cold sizing case (−20°C)**, heat loss at the 21°C setpoint is 4,757 W. Only 243 W of the 5,000 W heater remains to warm the room at that instant. With a 4,000 W heater the highest attainable steady room temperature would be −20 + 4,000 / 116.03 ≈ 14.5°C. With that smaller heater, even continuous operation would allow the room to cool from its 18°C starting temperature.
 
 To plot the mild day:
 
@@ -322,7 +335,7 @@ plt.legend()
 plt.show()
 ~~~
 
-The heater here has no minimum on or off time, and the room is one lump, so cycles are long (3.4 h) and perfectly regular. A real house with a forced-air furnace cycles in minutes, because the air and surfaces near the thermostat respond much faster than the slab. That is a limit of the 1R1C model, not of the controller.
+The 3.40 h cycle belongs to this one-node house under constant forcing. The model couples the full slab heat capacity directly to the thermostat temperature and delivers heat instantly. Actual cycle times depend on the equipment capacity, sensor location, control settings, and how rapidly air and surfaces exchange heat. A measured cycle time would test those assumptions.
 
 ## 10. Why this matters for BAS interoperability
 
@@ -430,6 +443,6 @@ In the closed loop the Boolean output selects zero or the known 5 kW heating pow
 
 ## Next lesson
 
-This is the last lesson for now. Natural next steps on the same house are a PI heating loop with a modulating heater, a cooling thermostat at the 24°C cooling setpoint, and running the CDL thermostat against the detailed EnergyPlus house instead of the 1R1C model.
+[Lesson 05](../tutorial05/README.md) displays temperatures and HVAC heat rates from the detailed EnergyPlus house. That house uses its own ideal-loads thermostat. Connecting this CDL controller to the detailed house is a separate experiment.
 
 Further reading: [LBNL OpenBuildingControl](https://obc.lbl.gov/), [Modelica Buildings Library](https://simulationresearch.lbl.gov/modelica/), [ASHRAE standards](https://www.ashrae.org/technical-resources/standards-and-guidelines).
