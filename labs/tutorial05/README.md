@@ -147,10 +147,10 @@ The live clock uses EnergyPlus `hour()` (0-23) and the 1-based zone timestep ind
 
 ### 4.1 The thermostat card and its time-step dots
 
-The card at the top right copies the small thermostat page in the Normal Framework BOPTEST SDK example (`nf-boptest-sdk/examples/thermostat`): a dark navy instrument panel, a green LCD with the room temperature, the model time and the HVAC state, a °F/°C toggle (display only, everything stays in °C inside), and a row of time-step dots.
+The card at the top right is a dark dashboard. A mode pill reads **SAVED ANNUAL REPLAY** while the stored year is on screen, and **LIVE CDL + ENERGYPLUS CO-SIM** when Lesson 04's `run_cosim.py --udp` stream is the one arriving (`source` is `cdl-cosim`). A plain Lesson 05 live stream reads **LIVE ENERGYPLUS**. Four KPI cards show zone temperature, outdoor temperature, delivered sensible heating in watts, and the CDL command. The watts are the measured rate (an API sample while live, an hourly mean in the replay). The command card is ON or OFF only when the datagram includes `cdlHeating`. The annual replay leaves that card blank. A °F/°C toggle is display only. Time-step dots sit under the cards.
 
-- **Room temperature** is the zone you clicked, or else the zone with the largest annual ideal-loads energy, picked from the results (not by name). In this house that is ZONE ONE.
-- **HVAC** reads HEATING or COOLING when the zone's sensible rate is above 1 W (the same threshold the thermostat example uses), IDLE otherwise, and `--` when the data has no loads for that zone (the attic).
+- **Zone temperature** is the zone you clicked, or else the zone with the largest annual ideal-loads energy, picked from the results (not by name). In this house that is ZONE ONE.
+- **Delivered sensible heat** is the zone heating rate in watts. Cooling, when it is the active stream, is a separate note on the time line. The attic has no loads and shows `--`.
 - **Dots.** Replaying the year, there are 24 dots, one per hour of the simulated day, and the teal one is the hour on screen. In live mode there is one dot per EnergyPlus zone timestep of the day (96 for 15-minute steps): teal is the newest timestep that actually arrived, and amber is the next one while the stream is still running. The dots show progress only. Nothing is interpolated between timesteps, and missing values show as dashes instead of a plausible number.
 
 ### 4.2 Web build: headless Unity WebGL and a Flask server
@@ -191,11 +191,11 @@ On the reference machine (Unity 6000.4.6f1 with Web Build Support) the first Web
 
 ### 4.3 Drone fly-around (optional)
 
-Press **G**, or the **Drone mode** button on the results panel, to swap the orbit camera for a small procedural quadcopter that the camera chases: **WASD** to fly, **E/Q** (or Page Up/Down) to climb and descend, **Shift** for speed, drag to look around, wheel for the chase distance. **G** or **F** returns to the orbit camera.
+Press **G**, or **Drone G** on the bottom bar, to swap the orbit camera for a procedural quadcopter that the camera chases: **WASD** to fly, **E/Q** (or Page Up/Down) to climb and descend, **Shift** for speed, drag to look around, wheel for the chase distance. The craft banks into the motion. **G** or **F** returns to the orbit camera.
 
-While the drone is flying, the panel shows **Crash / Land Drone (K)** and **Recover Drone (R)**. **K** kills the flight: the drone tumbles to the ground, plays a procedural crash (a thud plus noise, synthesized with `AudioClip.Create`, no audio files), and lies there until **R** lifts it back to where it fell from. A gentle touchdown while you are still flying plays a short bonk. The motor hum loops and its pitch follows how hard you are pushing the sticks. **Space is not used.** Space still plays and pauses the year replay.
+The mesh is built in `ProceduralDrone.cs` from primitives: a canopy and battery pack, a nose camera, carbon-style diagonal arms, motor bells, shrouds, three-blade props with a translucent blur disc, navigation LEDs, and landing skids. Prop speed, blade pitch and the blur disc follow the throttle. **K** (or **Crash K**) tumbles it to the ground, spins the props down, turns the nose lamp amber and then red, and plays the procedural crash. **R** (or **Recover R**) lifts it back to where it fell. A gentle touchdown while you are still flying plays a short bonk. The motor hum loops and its pitch follows how hard you are pushing the sticks. Those clips are still `AudioClip.Create` plus `SetData`, with no audio files. **Space is not used for the drone.** Space still plays and pauses the year replay. The bottom bar also holds Play/Pause and the replay speeds.
 
-The drone is adapted from the flyable twin in the `py-bacnet-stacks-playground` vibe code app 21 (`DroneController` sounds and crash gag, `DRControlPanel` button sizing). It has no collider, so clicking still selects surfaces. To try it: open the viewer, press Play, press **G** or **Drone mode: OFF**, fly with WASD, press **K**, then **R**.
+The sounds are adapted from the flyable twin in the `py-bacnet-stacks-playground` vibe code app 21. The body has no collider, so clicking still selects surfaces. To try it: open the viewer, press Play, press **G**, fly with WASD, press **K**, then **R**.
 
 Lesson 4's co-simulation can drive this same view. Start Play, enable **Live UDP 8765**, then in another terminal run `python labs/tutorial04/run_cosim.py --udp 127.0.0.1:8765` after the FMU exists. The year-replay slider still works when live mode is off.
 

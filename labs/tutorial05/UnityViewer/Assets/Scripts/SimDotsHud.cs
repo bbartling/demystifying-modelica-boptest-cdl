@@ -15,7 +15,7 @@ namespace EPViewer
         public ResultsPlayer player;
         public LiveClient live;
         public bool fahrenheit = true;  // display only; all values stay in degC
-        public const float DesignWidth = 360f;
+        public const float DesignWidth = 560f;
         public static bool PointerOver;
 
         // design tokens from nf-boptest-sdk/examples/AGENTS.md
@@ -25,7 +25,7 @@ namespace EPViewer
         const float ActiveAboveKW = 0.001f;  // 1 W, like the thermostat's heatingActiveAbove
 
         Texture2D dot, white;
-        GUIStyle h1, small, mono, lcdLabel, lcdTemp, lcdMono, modeStyle, button, badge;
+        GUIStyle h1, small, mono, lcdLabel, lcdTemp, lcdMono, modeStyle, button, badge, kpiValue;
         Rect rect;
         float styleScale = -1f;
 
@@ -41,7 +41,7 @@ namespace EPViewer
         void EnsureStyles()
         {
             float s = HudMetrics.Scale;
-            if (dot && h1 != null && Mathf.Abs(styleScale - s) < 0.01f) return;
+            if (dot && h1 != null && kpiValue != null && Mathf.Abs(styleScale - s) < 0.01f) return;
             styleScale = s;
             int F(float px) => Mathf.Max(11, Mathf.RoundToInt(px * s));
             if (!dot)
@@ -57,7 +57,8 @@ namespace EPViewer
             dot.Apply();
             white = Texture2D.whiteTexture;
             }
-            h1 = new GUIStyle(GUI.skin.label) { fontSize = F(18), fontStyle = FontStyle.Bold, richText = true, normal = { textColor = Text } };
+            h1 = new GUIStyle(GUI.skin.label) { fontSize = F(20), fontStyle = FontStyle.Bold, richText = true, normal = { textColor = Text } };
+            kpiValue = new GUIStyle(h1) { fontSize = F(26), wordWrap = false };
             small = new GUIStyle(GUI.skin.label) { fontSize = F(13), wordWrap = true, normal = { textColor = Muted } };
             mono = new GUIStyle(small) { wordWrap = false };
             lcdLabel = new GUIStyle(GUI.skin.label) { fontSize = F(13), normal = { textColor = LcdText } };
@@ -103,7 +104,17 @@ namespace EPViewer
             if (d == null) return;
             int h = player.CurrentHour;
             active = Mathf.Clamp(d.meta.hour[h] - 1, 0, 23);
-            caption = $"Hour {h + 1} of {d.Hours} · hourly EnergyPlus results (eplusout.sql)";
+            caption = $"Hour {h + 1} of {d.Hours} · SAVED ANNUAL REPLAY (hourly eplusout.sql, no CDL command)";
+        }
+
+        void Kpi(Rect r, string kicker, string value, string note, Color accent)
+        {
+            Frame(r, Panel2, Line);
+            Fill(new Rect(r.x, r.y, 4f, r.height), accent);
+            float s = HudMetrics.Scale;
+            GUI.Label(new Rect(r.x + 12f * s, r.y + 6f * s, r.width - 16f * s, 18f * s), kicker, small);
+            GUI.Label(new Rect(r.x + 12f * s, r.y + 24f * s, r.width - 16f * s, 36f * s), value, kpiValue);
+            GUI.Label(new Rect(r.x + 12f * s, r.y + r.height - 36f * s, r.width - 16f * s, 32f * s), note, small);
         }
 
         void OnGUI()
@@ -111,49 +122,55 @@ namespace EPViewer
             if (!player || !player.showUI) { PointerOver = false; return; }
             EnsureStyles();
             float s = HudMetrics.Scale;
-            float w = Mathf.Min(DesignWidth * s, Screen.width * 0.48f);
+            float w = Mathf.Min(DesignWidth * s, Screen.width * 0.52f);
             float x = Screen.width - w - 12f * s, y = 12f * s, pad = 16f * s, iw = w - 2 * pad;
-            float height = rect.height > 0 ? rect.height : 360;
+            float height = rect.height > 0 ? rect.height : 520f * s;
             rect = new Rect(x, y, w, height);
             Frame(rect, Panel, Line);
             float cy = y + pad;
 
-            // header: title + unit toggle
-            GUI.Label(new Rect(x + pad, cy - 2, iw - 70f * s, 28f * s), "HOUSE <color=#2bb3a3>THERMOSTAT</color>", h1);
-            if (GUI.Button(new Rect(x + w - pad - 64f * s, cy, 64f * s, 26f * s), fahrenheit ? "°C" : "°F", button))
+            GUI.Label(new Rect(x + pad, cy - 2, iw - 70f * s, 32f * s), "HOUSE <color=#2bb3a3>DASHBOARD</color>", h1);
+            if (GUI.Button(new Rect(x + w - pad - 64f * s, cy, 64f * s, 28f * s), fahrenheit ? "°C" : "°F", button))
             { fahrenheit = !fahrenheit; PlayerPrefs.SetInt("EPViewer.fahrenheit", fahrenheit ? 1 : 0); }
+            cy += 36f * s;
+
+            bool liveOn = player.LiveOn;
+            string mode = player.ModeLabel;
+            Color modeCol = mode.StartsWith("LIVE CDL") ? Teal : mode.StartsWith("LIVE") ? Amber : mode.StartsWith("SAVED") ? Muted : Red;
+            var pill = new Rect(x + pad, cy, iw, 28f * s);
+            Frame(pill, Panel2, modeCol);
+            badge.normal.textColor = modeCol;
+            GUI.Label(pill, mode, badge);
             cy += 34f * s;
 
-            // connection badge
-            bool liveOn = player.LiveOn;
-            string conn = liveOn ? "LIVE" : live && live.listen ? (string.IsNullOrEmpty(live.streamStatus) ? "WAITING" : live.streamStatus.ToUpperInvariant()) : player.data != null ? "REPLAY" : "NO DATA";
-            Color connCol = liveOn ? Teal : conn.StartsWith("ERROR") ? Red : Muted;
-            float rowH = 22f * s;
-            GUI.Label(new Rect(x + pad, cy, 120f * s, rowH), "CONNECTION ·", mono);
-            var br = new Rect(x + pad + 118f * s, cy, 150f * s, rowH);
-            Frame(br, Panel, connCol); badge.normal.textColor = connCol; GUI.Label(br, conn, badge);
-            cy += rowH + 4f * s;
-            GUI.Label(new Rect(x + pad, cy, iw, rowH), "ENERGYPLUS · LESSON 01 HOUSE · MODEL OUTPUT", mono);
-            cy += rowH + 6f * s;
-
-            // LCD
             var zone = player.HudZone;
             float t = player.HudZoneTemp(zone);
             bool hasLoads = player.HudLoads(zone, out var heatKW, out var coolKW);
-            string hvac = !hasLoads ? "HVAC · --" : heatKW > ActiveAboveKW ? $"HVAC · HEATING {heatKW:0.00} kW" : coolKW > ActiveAboveKW ? $"HVAC · COOLING {coolKW:0.00} kW" : "HVAC · IDLE";
-            string modelTime = liveOn ? live.timeLabel : player.data != null ? player.data.Label(player.CurrentHour) : "--";
             float outdoor = liveOn ? live.outdoor : player.data != null ? player.data.Outdoor(player.CurrentHour) : float.NaN;
-            float lcdH = 156f * s;
-            var lcd = new Rect(x + pad, cy, iw, lcdH);
-            Fill(lcd, Lcd);
-            GUI.Label(new Rect(lcd.x + 12f * s, lcd.y + 8f * s, iw - 24f * s, 20f * s), ("ROOM AIR · " + (zone ? zone.zoneName : "--")).ToUpperInvariant(), lcdLabel);
-            GUI.Label(new Rect(lcd.x + 10f * s, lcd.y + 28f * s, iw - 20f * s, 58f * s), Temp(t), lcdTemp);
-            GUI.Label(new Rect(lcd.x + 12f * s, lcd.y + 92f * s, iw - 24f * s, 22f * s), "MODEL TIME · " + modelTime, lcdMono);
-            var mr = new Rect(lcd.x + 12f * s, lcd.y + lcdH - 28f * s, Mathf.Min(iw - 24f * s, 12f * s + hvac.Length * 8.2f * s), 22f * s);
-            Fill(mr, ModeBg); GUI.Label(mr, hvac, modeStyle);
-            cy += lcdH + 8f * s;
-            GUI.Label(new Rect(x + pad, cy, iw, rowH), "Outdoor " + Temp(outdoor) + (liveOn ? "  ·  live stream" : "  ·  click a surface to pick a zone"), mono);
-            cy += rowH + 6f * s;
+            string cmd = player.CdlCommand;
+            string heatValue = !hasLoads ? "--" : $"{heatKW * 1000f:0} W";
+            string heatNote = !hasLoads ? "no sensible-rate series for this zone"
+                : liveOn ? "API sample of delivered heating rate"
+                : "hourly mean delivered heating";
+            string cmdValue = cmd == "ON" || cmd == "OFF" ? cmd : "—";
+            string cmdNote = cmd == "ON" || cmd == "OFF"
+                ? "Boolean only. ON asks for 21.5 °C"
+                : "no CDL command in this view";
+            Color cmdCol = cmd == "ON" ? Teal : cmd == "OFF" ? Muted : Line;
+
+            float gap = 8f * s;
+            float cardW = (iw - gap) * 0.5f;
+            float cardH = 108f * s;
+            Kpi(new Rect(x + pad, cy, cardW, cardH), "ZONE TEMP · " + (zone ? zone.zoneName : "--"), Temp(t), "zone air, not a surface", Teal);
+            Kpi(new Rect(x + pad + cardW + gap, cy, cardW, cardH), "OUTDOOR TEMP", Temp(outdoor), liveOn ? "live dry-bulb" : "saved hourly dry-bulb", Amber);
+            cy += cardH + gap;
+            Kpi(new Rect(x + pad, cy, cardW, cardH), "DELIVERED SENSIBLE HEAT", heatValue, heatNote, Red);
+            Kpi(new Rect(x + pad + cardW + gap, cy, cardW, cardH), "CDL THERMOSTAT COMMAND", cmdValue, cmdNote, cmdCol);
+            cy += cardH + 8f * s;
+            string modelTime = liveOn ? live.timeLabel : player.data != null ? player.data.Label(player.CurrentHour) : "--";
+            string cool = hasLoads && coolKW > ActiveAboveKW ? $"  ·  cooling {coolKW * 1000f:0} W" : "";
+            GUI.Label(new Rect(x + pad, cy, iw, 22f * s), "MODEL TIME  " + modelTime + cool, mono);
+            cy += 26f * s;
 
             // live controls (WebGL talks to flask_app.py; the Editor uses the UDP toggle in the left panel)
             if (live && LiveClient.IsWebBuild)
