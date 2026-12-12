@@ -38,6 +38,9 @@ def mos_script() -> str:
     return (
         'loadModel(Buildings, {"13.0.1"});\n'
         "getErrorString();\n"
+        # omc does not echo the loadModel argument. getVersion prints
+        # "13.0.1", which export_fmu requires in the log.
+        "getVersion(Buildings);\n"
         f'loadFile("{model}");\n'
         "getErrorString();\n"
         'buildModelFMU(HeatingThermostat, version="2.0", fmuType="cs", '

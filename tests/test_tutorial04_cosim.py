@@ -34,6 +34,16 @@ class ExportScriptTests(unittest.TestCase):
         self.assertIn("HeatingThermostat.mo", script)
         self.assertIn('buildModelFMU(HeatingThermostat, version="2.0", fmuType="cs"', script)
 
+    def test_mos_script_prints_the_loaded_buildings_version(self):
+        """omc does not echo the loadModel version; getVersion must print it.
+
+        export_fmu checks the log for the quoted string "13.0.1". Without
+        getVersion(Buildings) after loadModel, a successful FMU build exits 1.
+        """
+        script = export_fmu.mos_script()
+        load = 'loadModel(Buildings, {"13.0.1"});\ngetErrorString();\n'
+        self.assertIn(load + "getVersion(Buildings);\n", script)
+
 
 class CosimInterfaceTests(unittest.TestCase):
     def test_on_command_uses_the_upper_deadband_and_off_disables_heating(self):
