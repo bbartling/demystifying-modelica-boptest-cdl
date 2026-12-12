@@ -20,7 +20,7 @@ namespace EPViewer
         public bool showUI = true;
         public static bool PointerOverUI;
         /// <summary>Pointer over this panel or the thermostat-style SimDotsHud card.</summary>
-        public static bool PointerOverAnyUI => PointerOverUI || SimDotsHud.PointerOver;
+        public static bool PointerOverAnyUI => PointerOverUI || SimDotsHud.PointerOver || AnalyticsPopup.PointerOver;
         /// <summary>Result index of the zone the HUD shows when nothing is selected: the zone with the most annual ideal-loads energy.</summary>
         public int hudZoneIndex = -1;
 
@@ -248,6 +248,7 @@ namespace EPViewer
             bodyStyle = new GUIStyle(GUI.skin.label) { fontSize = F(15), wordWrap = true };
             buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = F(15), fontStyle = FontStyle.Bold, fixedHeight = F(34) };
             hintStyle = new GUIStyle(bodyStyle) { fontSize = F(13) };
+            HudFonts.With(titleStyle); HudFonts.With(bodyStyle); HudFonts.With(buttonStyle); HudFonts.With(hintStyle);
             panel.width = Mathf.Min(HudMetrics.SideWidth * s, Screen.width * 0.46f);
         }
 
@@ -316,7 +317,7 @@ namespace EPViewer
                 var sr = GUILayoutUtility.GetRect(HudMetrics.Px(420), HudMetrics.Px(84), GUILayout.ExpandWidth(true));
                 if (spark) GUI.DrawTexture(sr, spark);
             }
-            GUILayout.Label("Mouse: left-drag orbit, right-drag pan, wheel zoom, click to select.  F: walk.  G: drone.  K crash, R recover.  Space plays the year.  The bottom bar has the same controls.",
+            GUILayout.Label("Mouse: left-drag orbit, right-drag pan, wheel zoom, click to select.  F: walk.  G: drone.  K crash, R recover.  Space plays the year.  T: zone trend, B: box plot.  The bottom bar has the same controls.",
                 hintStyle);
             GUILayout.EndVertical();
             if (Event.current.type == EventType.Repaint) panel.height = GUILayoutUtility.GetLastRect().height;
