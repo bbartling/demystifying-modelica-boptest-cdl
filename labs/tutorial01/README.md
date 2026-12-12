@@ -20,6 +20,7 @@ There is no Modelica here either. Lesson 02 starts the Modelica part of the cour
 tutorial01/
   README.md
   paths.py          finds the OpenStudio CLI and the Lesson 00 weather file
+  house_parameters.py loads shared house inputs and the optional Lesson 00 winner
   build_model.py    builds the box, the house or the free-floating house (Lessons 02-03) from ../house.json
   compare.py        reads the results and compares them with Lesson 00
   run_all.py
@@ -76,7 +77,7 @@ $epw = & $py -c "import sys; sys.path.insert(0, 'labs/tutorial01'); import paths
 & $os execute_python_script labs\tutorial01\build_model.py box $epw labs\tutorial01\openstudio\box
 ~~~
 
-[build_model.py](build_model.py) is one flat script. It reads every dimension, construction, load and setpoint from [labs/house.json](../house.json), the one file that defines the house for the whole course. For the box it uses the calibrated inputs Lesson 00 found (0.40 ACH, 8 W/m² lights) and Lesson 00's other inputs: a 10 m by 8 m by 3 m room, RSI 2.0 walls, an RSI 3.5 flat roof, an adiabatic 100 mm concrete floor, 6 W/m² plug load, 21 °C heating and 24 °C cooling.
+[build_model.py](build_model.py) reads every dimension, construction, load and setpoint from [labs/house.json](../house.json), the one file that defines the house for the whole course. [house_parameters.py](house_parameters.py) layers Lesson 00's selected infiltration and lighting values over those defaults when `best_model.json` exists; otherwise it uses the defaults unchanged. For the box it uses the calibrated inputs Lesson 00 found (0.40 ACH, 8 W/m² lights) and the other shared inputs: a 10 m by 8 m by 3 m room, RSI 2.0 walls, an RSI 3.5 flat roof, an adiabatic 100 mm concrete floor, 6 W/m² plug load, 21 °C heating and 24 °C cooling.
 
 | Lesson 00 IDF object | OpenStudio Python call |
 |---|---|
@@ -135,7 +136,7 @@ The script prints every surface with its boundary condition and gross and net ar
 & $py labs\tutorial01\compare.py
 ~~~
 
-[compare.py](compare.py) reads six monthly meters from each `eplusout.sql` with one SQL query, converts joules to kWh and therms exactly as Lesson 00 does, and scores each model against Lesson 00's synthetic bills with the same Guideline 14 formulas and the **monthly** limits: |NMBE| <= 5% and CV(RMSE) <= 15% for each fuel. (Guideline 14's hourly limits, ±10% and 30%, apply only to hourly calibration data; there is no separate annual limit. See [Lesson 00, section 4](../tutorial00/README.md#4-guideline-14-monthly-statistics).)
+[compare.py](compare.py) reads monthly meters from each OpenStudio `eplusout.sql` with one SQL query, converts joules to kWh and therms exactly as Lesson 00 does, and runs a matching Lesson 00 IDF reference using the same selected ACH and lighting. That makes the software parity comparison fair if the optimizer selected an off-grid pair. It also scores each model against Lesson 00's synthetic bills with the same Guideline 14 formulas and the **monthly** limits: |NMBE| <= 5% and CV(RMSE) <= 15% for each fuel. (Guideline 14's hourly limits, ±10% and 30%, apply only to hourly calibration data; there is no separate annual limit. See [Lesson 00, section 4](../tutorial00/README.md#4-guideline-14-monthly-statistics).)
 
 `results/summary.csv` has one row per model with `calibration_source` (for example `Tutorial 00 best_model.json: Grid Search (6 runs)`), `infiltration_ach`, `lighting_w_per_m2`, annual kWh and therms, NMBE and CV(RMSE) per fuel, `gl14_monthly_nmbe_limit_pct` (5), `gl14_monthly_cvrmse_limit_pct` (15), and per-fuel and overall pass/fail. `results/monthly_comparison.png` shows the bills and the three models for each fuel, lists NMBE, CV(RMSE) and pass/fail against the monthly limits on each panel, and names the inherited Lesson 00 winner in its title.
 
@@ -143,13 +144,13 @@ Results from the reference run (Chicago O'Hare TMY3; the bills are Lesson 00's m
 
 | Model | Electricity kWh | Gas therms | Elec NMBE % | Elec CV(RMSE) % | Gas NMBE % | Gas CV(RMSE) % | Meets monthly limits |
 |---|---:|---:|---:|---:|---:|---:|---|
-| Lesson 00 box (IDF, EnergyPlus 26.1) | 14,406.6 | 124.7 | 0.04 | 2.55 | 1.56 | 4.11 | yes |
-| Lesson 01 box (OpenStudio, EnergyPlus 25.2) | 14,406.9 | 124.7 | 0.04 | 2.55 | 1.57 | 4.11 | yes |
-| Lesson 01 house (roof, window, door) | 14,858.1 | 128.8 | -3.37 | 4.64 | -2.04 | 5.01 | yes |
+| Lesson 00 box (IDF, matched inputs, EnergyPlus 26.1) | 14,406.6 | 124.7 | 0.04 | 2.55 | 1.56 | 4.11 | yes |
+| Lesson 01 box (OpenStudio, EnergyPlus 25.2) | 14,406.6 | 124.7 | 0.04 | 2.55 | 1.56 | 4.11 | yes |
+| Lesson 01 house (roof, window, door) | 14,857.5 | 128.9 | -3.37 | 4.63 | -2.09 | 5.04 | yes |
 
-Cooling electricity is 4,595.7 kWh for the box and 5,046.9 kWh for the house, up 9.8%. Lights and plugs are 9,811.2 kWh in both, because they are constant loads. Gas goes up 3.3%.
+Cooling electricity is 4,595.4 kWh for the box and 5,046.3 kWh for the house, up 9.8%. Lights and plugs are 9,811.2 kWh in both, because they are constant loads. Gas goes up 3.4%.
 
-**The rebuild.** The OpenStudio box and the Lesson 00 box agree to within 0.3 kWh a year, even though they ran on different EnergyPlus versions. That is the check that matters before you change anything: if the rebuild had not matched, any difference after adding the roof would be meaningless. `compare.py` fails if the two boxes are more than 2% apart in electricity or 5% in gas.
+**The rebuild.** The OpenStudio box and the Lesson 00 box agree to 0.00% for both fuels at the precision printed by `compare.py`, even though they ran on different EnergyPlus versions. The displayed totals are 14,406.6 kWh and 124.7 therms for both models. That is the check that matters before you change anything: if the rebuild had not matched, any difference after adding the roof would be meaningless. `compare.py` fails if the two boxes are more than 2% apart in electricity or 5% in gas. The reference figures here are from the run where the grid search won; if a later calibration picks another pair, the comparison runner regenerates this matched-input IDF reference.
 
 **What the house changed, and why.**
 

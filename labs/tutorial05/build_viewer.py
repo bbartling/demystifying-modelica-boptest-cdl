@@ -19,9 +19,9 @@ log.parent.mkdir(exist_ok=True)
 unity = find_unity()
 print("Unity:", unity, flush=True)
 t0 = time.time()
-subprocess.run([str(unity), "-batchmode", "-projectPath", str(UNITY_PROJECT),
-                "-executeMethod", "EPViewer.EditorTools.ViewerSceneBuilder.BuildAndScreenshot",
-                "-shotsDir", str(shots), "-quit", "-logFile", str(log)], check=False)
+result = subprocess.run([str(unity), "-batchmode", "-projectPath", str(UNITY_PROJECT),
+                         "-executeMethod", "EPViewer.EditorTools.ViewerSceneBuilder.BuildAndScreenshot",
+                         "-shotsDir", str(shots), "-quit", "-logFile", str(log)], check=False)
 text = log.read_text(errors="replace")
 errors = [line for line in text.splitlines() if "error CS" in line]
 for line in text.splitlines():
@@ -30,7 +30,10 @@ for line in text.splitlines():
 if errors:
     print("\n".join(errors[:20]))
     raise SystemExit(f"FAIL: {len(errors)} C# compile errors, see {log}")
+if result.returncode != 0:
+    raise SystemExit(f"FAIL: Unity exited with code {result.returncode}, see {log}")
 pngs = sorted(shots.glob("*.png"))
-if "screenshots written" not in text or len(pngs) < 5:
+fresh = [p for p in pngs if p.stat().st_mtime >= t0 - 1]
+if "screenshots written" not in text or len(fresh) < 5:
     raise SystemExit(f"FAIL: Unity did not write the screenshots, see {log}")
-print(f"PASS: Unity scene built with 0 compile errors and {len(pngs)} screenshots in {shots} ({time.time() - t0:.0f} s)")
+print(f"PASS: Unity scene built with 0 compile errors and {len(fresh)} fresh screenshots in {shots} ({time.time() - t0:.0f} s)")

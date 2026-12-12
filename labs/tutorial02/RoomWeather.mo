@@ -11,8 +11,11 @@ model RoomWeather
 
   parameter Real dt = WeatherData.dt;
 
+  parameter Real tau(unit="s") = C / UA;
+  parameter Real alpha = tau / dt * (1 - exp(-dt / tau));
+  parameter Real firstEffectiveC = WeatherData.TOutdoorC[1] + WeatherData.QSolarW[1] * tau / C;
   Real TRoom(
-    start=WeatherData.TInitialC + 273.15,
+    start=firstEffectiveC + (WeatherData.TInitialC - firstEffectiveC) / alpha + 273.15,
     fixed=true
   );
 
@@ -27,38 +30,16 @@ model RoomWeather
 
   Integer idx;
 
-  Real fraction;
 
 equation
 
   // Determine current weather interval.
 
-  idx = min(
-    N - 1,
-    max(1, integer(floor(time / dt)) + 1)
-  );
+  idx = min(N, max(1, integer(floor(time / dt)) + 1));
 
-  // Fraction of time between weather samples.
-
-  fraction = time / dt - (idx - 1);
-
-  // Linear interpolation of outdoor temperature and window solar gain.
-
-  TOutC =
-    WeatherData.TOutdoorC[idx]
-    + fraction *
-    (
-      WeatherData.TOutdoorC[idx + 1]
-      - WeatherData.TOutdoorC[idx]
-    );
-
-  QSolar =
-    WeatherData.QSolarW[idx]
-    + fraction *
-    (
-      WeatherData.QSolarW[idx + 1]
-      - WeatherData.QSolarW[idx]
-    );
+  // EnergyPlus values are interval means, held over their matching interval.
+  TOutC = WeatherData.TOutdoorC[idx];
+  QSolar = WeatherData.QSolarW[idx];
 
   TOut = TOutC + 273.15;
 

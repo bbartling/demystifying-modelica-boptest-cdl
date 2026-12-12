@@ -12,7 +12,7 @@ Build a one-zone EnergyPlus model, run it for a year, and compare it with monthl
 
 You calibrate two inputs two ways, a 6-run grid search and `scipy.optimize.minimize` (Nelder-Mead, 30 runs), compare their accuracy, run counts and runtime against the Guideline 14 monthly limits, and let the code pick the winner and hand it to Lesson 01 in `results/best_model.json`.
 
-The monthly "utility bills" in this lesson are made-up example bills. They are not real meter data and they are not from a real building.
+The monthly "utility bills" in this lesson are made-up example bills. They are not real meter data and they are not from a real building. Building geometry, envelope, loads, setpoints and preferred weather filename come from [labs/house.json](../house.json); the synthetic hidden case uses that file's infiltration and lighting defaults.
 
 ## Directory checklist — before and after running
 
@@ -73,12 +73,7 @@ EnergyPlus is located the same way as Lesson 02 (`energyplus_paths.py`):
 2. `energyplus` on `PATH`.
 3. A common install folder such as `C:\EnergyPlusV*` (Windows), `/Applications/EnergyPlus-*`, or `/usr/local/EnergyPlus-*`.
 
-The weather file is chosen in this order:
-
-1. `WeatherData/USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw` inside that install, the same file Lessons 01, 02 and 03 use.
-2. If that file is missing, the first `*.epw` in `WeatherData` when the names are sorted.
-
-On the run used to write the numbers below, step 1 found the Chicago O'Hare TMY3 file shipped with EnergyPlus 26.1.0.
+The required weather filename comes from `weather_file` in `labs/house.json`. The runner looks for that exact name under the selected EnergyPlus install's `WeatherData` folder and stops with the expected path if it is missing. It does not silently substitute another climate. On the reference run, this was the Chicago O'Hare TMY3 file shipped with EnergyPlus 26.1.0.
 
 ## 2. The one-zone model
 
@@ -94,7 +89,7 @@ flowchart LR
 
 [make_idf.py](make_idf.py) writes a plain-text IDF. The zone is a 10 m by 8 m by 3 m box (80 m²). Walls are a no-mass layer with RSI 2.0 m²K/W. The roof is RSI 3.5. The floor is 100 mm of concrete and adiabatic. There are no windows.
 
-An ideal-loads system holds 21 °C heating and 24 °C cooling. Heating fuel is natural gas. Cooling fuel is electricity. Lights and a constant 6 W/m² equipment load are also electric. Infiltration is a constant air-change rate (the temperature and wind coefficients are 0).
+An ideal-loads system holds 21 °C heating and 24 °C cooling. Heating fuel is natural gas. Cooling fuel is electricity. Lights and a constant 6 W/m² equipment load are also electric. Infiltration is a constant air-change rate (the temperature and wind coefficients are 0). The ideal system uses a unity-efficiency convention and adds no fan or plant energy, so the reported fuel totals are not a prediction for a real HVAC system.
 
 Two inputs are left free:
 
@@ -131,9 +126,7 @@ $$|\mathrm{NMBE}| \le 5\%,\qquad \mathrm{CV(RMSE)} \le 15\%$$
 | **Monthly** (12 utility bills) | ±5% | 15% | Lessons 00 and 01: every pass/fail, plot, CSV and `best_model.json` in this course |
 | **Hourly** (interval meter or trend data) | ±10% | 30% | Not used here; noted in the plot legends and `best_model.json` for reference |
 
-There is no separate **annual** (yearly) limit. NMBE and CV(RMSE) are defined over the monthly or hourly intervals, so a single annual total cannot be scored with them. NMBE already measures the year-total bias: an NMBE of +2% means the model is about 2% low over the year. Annual totals are still shown for context, for example in the legend of the monthly fuel comparison plot. Each fuel (electricity and gas) is checked on its own, and the model passes only if both fuels pass both tests.
-
-and records the hourly limits, which this lesson does not score, as ±10% and 30%.
+There is no separate **annual** (yearly) limit. NMBE and CV(RMSE) are defined over the monthly or hourly intervals, so a single annual total cannot be scored with them. NMBE summarizes the year-total bias, with the adjustment for `p = 1`: for 12 months, an NMBE of +2% means the model's annual total is about 1.83% below the bills (`2% × 11/12`). Annual totals are still shown for context, for example in the legend of the monthly fuel comparison plot. Each fuel (electricity and gas) is checked on its own, and the model passes only if both fuels pass both tests. The hourly limits are recorded for reference but are not scored in this lesson.
 
 With `n` months and `p = 1`:
 
@@ -203,8 +196,8 @@ What the numbers say:
 
 - **Both methods pass** Guideline 14 monthly on both fuels (|NMBE| <= 5%, CV(RMSE) <= 15%).
 - **Grid search wins here**, with a score of 6.66 against 6.82, because the hidden truth (0.40 ACH, 8 W/m²) was placed on a grid point on purpose. Its first grid case is already the truth.
-- **SciPy found an off-grid answer** (0.397 ACH, 7.76 W/m²) without being told where to look. It has a lower gas NMBE (+0.21% vs +1.56%) but a higher electricity NMBE (+1.93% vs +0.04%). It first reached the Guideline 14 region on run 20 and kept refining until its 30-run budget ran out. In a real building the true values are not on any grid, so this is the method that scales to more parameters.
-- **Cost:** about 3 to 3.5 seconds per EnergyPlus run on the reference machine. A grid with 3 values per parameter costs 3^k runs for k parameters (729 runs for 6 parameters); Nelder-Mead grows much more slowly.
+- **SciPy found an off-grid answer** (0.397 ACH, 7.76 W/m²) without being told where to look. It has a lower gas NMBE (+0.21% vs +1.56%) but a higher electricity NMBE (+1.93% vs +0.04%). It first reached the Guideline 14 region on run 20 and kept refining until its 30-run budget ran out. This example shows how a derivative-free optimizer can search between grid points; it does not establish that Nelder-Mead will be more efficient or reliable for other buildings or larger parameter sets.
+- **Cost:** about 3 to 3.5 seconds per EnergyPlus run on the reference machine. A full grid with 3 values per parameter costs 3^k runs (729 runs for 6 parameters). Nelder-Mead avoids enumerating the full grid, but its evaluation count and success depend on the objective, starting simplex and stopping budget; it is not guaranteed to be cheaper or to find a better fit.
 - `success=False` with "Maximum number of function evaluations has been exceeded" is expected: the budget, not SciPy's tolerance, stops the search. Acceptance is the Guideline 14 check on the best trial, not the optimizer's `success` flag.
 
 ### Why Nelder-Mead beat Powell
@@ -264,21 +257,20 @@ ach, lights = best["infiltration_ach"], best["lighting_w_per_m2"]
 
 ### Choosing a SciPy `minimize` solver for HVAC energy simulations
 
-EnergyPlus is a black box: each call is a full simulation, and the optimizer never sees equations or derivatives. If you do not pass `method`, SciPy picks BFGS, L-BFGS-B or SLSQP (depending on bounds and constraints). All three are gradient-based, which is the wrong default for EnergyPlus.
+EnergyPlus is a black box: each call is a full simulation, and the optimizer does not receive equations or analytic derivatives. SciPy's method defaults depend on whether bounds or constraints are supplied; derivative-based methods can estimate gradients numerically, which adds simulation calls and can be unreliable when the objective is noisy or discontinuous. Choose a method for the problem's bounds, constraints, smoothness and run budget.
 
-**Best picks (derivative-free, bounded)**
+**Methods compared in this exercise**
 
 | Solver | Use it when |
 |---|---|
-| `Nelder-Mead` | Best default for 2-6 coupled HVAC parameters (used here). Give it a sensible `initial_simplex`, bounds and a `maxfev` budget. |
-| `Powell` | Good for loosely coupled parameters. On coupled diagonal valleys like this one it can stall, even with inputs scaled to [0, 1]. |
-| `COBYQA` / `COBYLA` | Derivative-free and supports bounds plus inequality constraints (for example, a minimum ventilation or capacity limit). COBYQA is the newer successor to COBYLA. |
+| `Nelder-Mead` | Used here for two bounded parameters after scaling them to [0, 1]. Provide a sensible initial simplex and evaluation budget; it can terminate at a local point and its performance does not generalize from this example. |
+| `Powell` | Also derivative-free. It can stall on this example's coupled valley; results depend on scaling, starting point and stopping criteria. |
+| `COBYQA` | Derivative-free constrained optimization with bounds and constraints. Available in recent SciPy versions; assess its evaluation cost on the specific model. |
+| `COBYLA` | A separate derivative-free constrained method. It is not a successor to COBYQA or vice versa. |
 
-**Use with caution (finite-difference gradients):** `L-BFGS-B`, `SLSQP`, `BFGS`, `CG`, `TNC`. Their default finite-difference step (about `1e-8`) is far smaller than EnergyPlus solver tolerance and thermostat deadband noise, so the estimated gradient is mostly noise. If you use one, pass a coarse `eps` (for example 0.02) on normalized [0, 1] inputs.
+Methods such as `L-BFGS-B`, `SLSQP`, `BFGS`, `CG`, `TNC` and `trust-constr` can use numerical derivatives when analytic derivatives are unavailable. This may require many EnergyPlus evaluations, and derivative estimates may be poor around controls with switching behavior. The useful perturbation size depends on parameter scaling and simulation response; there is no universal finite-difference `eps` for EnergyPlus. Test candidate methods within a stated run budget.
 
-**Skip for black-box EnergyPlus:** `Newton-CG`, `dogleg`, `trust-ncg`, `trust-exact`, `trust-krylov`, `trust-constr`. They need an analytical Jacobian (`jac`) and often a Hessian (`hess`), which a simulation does not provide.
-
-Optimizer convergence and Guideline 14 acceptance are different things. Always score the best simulated trial with NMBE and CV(RMSE) for each fuel.
+This exercise is deliberately favorable to the grid: the generating parameter pair is one of its six points. Its run counts and scores illustrate these two searches on this synthetic example; they do not identify a universally best optimizer. Optimizer termination and Guideline 14 acceptance are separate checks. Score candidate simulations with NMBE and CV(RMSE) for each fuel, then apply the pass-first selection rule.
 
 ## 7. One-command run
 

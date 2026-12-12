@@ -10,6 +10,7 @@ Writes into UnityViewer/Assets/StreamingAssets/:
 Prints a few facts used in the README and returns them.
 """
 import json
+import math
 import pathlib
 import sqlite3
 import struct
@@ -59,9 +60,31 @@ def export(sql, outdir):
     surf_t = series(con, "Surface Inside Face Temperature")
     zones, surfaces = sorted(zone_t), sorted(surf_t)
     steps = [ti for ti, _ in zone_t[zones[0]]]
+    if not steps or len(set(steps)) != len(steps):
+        raise SystemExit("Zone temperature results have no hourly samples or duplicate TimeIndex values")
     when = {ti: (m, d, h) for ti, m, d, h in con.execute("SELECT TimeIndex, Month, Day, Hour FROM Time")}
     outdoor = series(con, "Site Outdoor Air Drybulb Temperature")
-    outdoor = [round(v, 2) for _, v in next(iter(outdoor.values()))] if outdoor else []
+    if not outdoor:
+        raise SystemExit("No hourly Site Outdoor Air Drybulb Temperature in the run-period SQL data")
+    outdoor_series = next(iter(outdoor.values()))
+    outdoor_values = dict(outdoor_series)
+    if (len(outdoor_series) != len(steps) or set(outdoor_values) != set(steps)
+            or not all(math.isfinite(v) for _, v in outdoor_series)):
+        raise SystemExit("Outdoor temperature TimeIndex values do not match zone results")
+    outdoor = [round(outdoor_values[ti], 2) for ti in steps]
+
+    def require_complete(label, data, keys):
+        missing_keys = [key for key in keys if key not in data]
+        incomplete = [key for key in keys if key in data and
+                      (len(data[key]) != len(steps) or {ti for ti, _ in data[key]} != set(steps) or
+                       not all(math.isfinite(v) for _, v in data[key]))]
+        if missing_keys or incomplete:
+            raise SystemExit(f"{label} results missing/incomplete for names {missing_keys + incomplete}")
+
+    require_complete("Zone Mean Air Temperature", zone_t, zones)
+    require_complete("Surface Inside Face Temperature", surf_t, surfaces)
+    if any(ti not in when for ti in steps):
+        raise SystemExit("Result TimeIndex is missing month/day/hour metadata")
     _, heat = first_present(con, HEAT)
     _, cool = first_present(con, COOL)
 
@@ -69,7 +92,9 @@ def export(sql, outdir):
         with open(outdir / name, "wb") as fh:
             for key in keys:
                 values = dict(data.get(key, []))
-                fh.write(struct.pack(f"<{len(steps)}f", *[values.get(ti, 0.0) * scale for ti in steps]))
+                # Zero is a physical HVAC rate; it must not stand in for an
+                # unreported value (for example the unconditioned attic).
+                fh.write(struct.pack(f"<{len(steps)}f", *[values.get(ti, float("nan")) * scale for ti in steps]))
 
     write("results_zone_temps.bin", zones, zone_t)
     write("results_surf_temps.bin", surfaces, surf_t)

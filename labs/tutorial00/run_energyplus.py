@@ -1,9 +1,7 @@
 """Find EnergyPlus, run one annual IDF, and return 12 monthly fuel totals.
 
-Discovery order matches labs/tutorial02/energyplus_paths.py, then the weather
-file:
-1. WeatherData/USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw if that file exists.
-2. Otherwise the first *.epw in WeatherData, sorted by file name.
+The preferred weather filename is specified in labs/house.json. If that exact
+file is missing, fail instead of silently simulating another climate.
 """
 import subprocess
 from pathlib import Path
@@ -11,12 +9,12 @@ from pathlib import Path
 import pandas as pd
 
 from energyplus_paths import energyplus_exe, find_energyplus_dir
-from make_idf import BASELINE_ACH, BASELINE_LIGHTS_W_M2, write_idf
+from make_idf import BASELINE_ACH, BASELINE_LIGHTS_W_M2, HOUSE, write_idf
 
 ROOT = Path(__file__).resolve().parent
 J_PER_KWH = 3.6e6
 J_PER_THERM = 105505585.262  # 100,000 Btu
-PREFERRED_EPW = "USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw"
+PREFERRED_EPW = HOUSE["weather_file"]
 
 
 def find_install():
@@ -29,10 +27,10 @@ def find_weather(eplus_dir):
     preferred = weather_dir / PREFERRED_EPW
     if preferred.is_file():
         return preferred
-    matches = sorted(weather_dir.glob("*.epw"))
-    if not matches:
-        raise FileNotFoundError(f"No EPW files in {weather_dir}")
-    return matches[0]
+    raise FileNotFoundError(
+        f"Required course weather file not found: {preferred}. "
+        "Install the file named by labs/house.json or update that setting deliberately."
+    )
 
 
 def weather_location(eplus_dir):

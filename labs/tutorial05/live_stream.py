@@ -18,6 +18,7 @@ the physics; this script only reads values with the runtime API and forwards the
 """
 import argparse
 import json
+import math
 import re
 import socket
 import sys
@@ -30,6 +31,12 @@ from lesson05_paths import ROOT, bundled_energyplus_dir, epw_path
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 HEAT_VAR = "Zone Air System Sensible Heating Rate"
 COOL_VAR = "Zone Air System Sensible Cooling Rate"
+
+
+def timestep_end(hour, step, steps_per_hour):
+    """Return the timestep end from EnergyPlus's 0-23 hour and 1-based step index."""
+    n = max(1, steps_per_hour)
+    return divmod(hour * 60 + step * 60 // n, 60)
 
 
 def names_from_idf(idf):
@@ -61,6 +68,8 @@ def main():
     from pyenergyplus.api import EnergyPlusAPI  # noqa: E402  (ships with EnergyPlus)
 
     zones, surfaces = names_from_idf(args.idf)
+    if not zones or not surfaces or len(set(z.upper() for z in zones)) != len(zones) or len(set(s.upper() for s in surfaces)) != len(surfaces):
+        raise SystemExit(f"Invalid IDF export names: {len(zones)} zones and {len(surfaces)} uniquely named surfaces")
     api = EnergyPlusAPI()
     state = api.state_manager.new_state()
     api.runtime.set_console_output_status(state, False)
@@ -99,6 +108,7 @@ def main():
     hvac = []
     sent = [0]
     lows = {}
+    callback_error = []
 
     def on_timestep(st):
         if not api.exchange.api_data_fully_ready(st) or api.exchange.warmup_flag(st):
@@ -113,7 +123,10 @@ def main():
             handles["oat"] = api.exchange.get_variable_handle(st, "Site Outdoor Air Drybulb Temperature", "Environment")
             missing = [k for k, h in handles.items() if h < 0]
             if missing:
-                print("WARNING: no handle for", missing, flush=True)
+                callback_error.append(f"Missing required EnergyPlus handles: {missing}")
+                print("ERROR:", callback_error[-1], flush=True)
+                api.runtime.stop_simulation(st)
+                return
             # HVAC rates exist only for zones with equipment (not the attic): keep the zones that report both
             for z in zones:
                 hh_ = api.exchange.get_variable_handle(st, HEAT_VAR, z)
@@ -121,18 +134,26 @@ def main():
                 if hh_ >= 0 and ch_ >= 0:
                     hvac.append((z, hh_, ch_))
             print(f"  HVAC rates streamed for: {', '.join(z for z, _, _ in hvac) or 'none'}", flush=True)
-        # zone timestep k of n ends at hour + k/n (hour() is 0-23)
         n = max(1, api.exchange.num_time_steps_in_hour(st))
-        hh, mm = divmod(api.exchange.hour(st) * 60 + api.exchange.zone_time_step_number(st) * 60 // n, 60)
+        hh, mm = timestep_end(api.exchange.hour(st), api.exchange.zone_time_step_number(st), n)
         stamp = f"{MONTHS[api.exchange.month(st) - 1]} {api.exchange.day_of_month(st):02d} {hh:02d}:{mm:02d}"
         zt = [round(api.exchange.get_variable_value(st, handles[("z", z)]), 3) for z in zones]
         stv = [round(api.exchange.get_variable_value(st, handles[("s", s)]), 3) for s in surfaces]
         oat = round(api.exchange.get_variable_value(st, handles["oat"]), 2)
+        if not all(math.isfinite(v) for v in (*zt, *stv, oat)):
+            callback_error.append(f"Non-finite required temperature data at {stamp}")
+            print("ERROR:", callback_error[-1], flush=True)
+            api.runtime.stop_simulation(st)
+            return
+        hvac_values = [(z, api.exchange.get_variable_value(st, h), api.exchange.get_variable_value(st, c))
+                       for z, h, c in hvac]
+        hvac_values = [(z, round(h, 1), round(c, 1)) for z, h, c in hvac_values
+                       if math.isfinite(h) and math.isfinite(c)]
         msg = {"time": stamp, "outdoor": oat, "names": zones, "temps": zt, "surfNames": surfaces, "surfTemps": stv,
                "month": api.exchange.month(st), "day": api.exchange.day_of_month(st), "hour": hh, "minute": mm,
-               "stepsPerHour": n, "hvacNames": [z for z, _, _ in hvac],
-               "heatW": [round(api.exchange.get_variable_value(st, h), 1) for _, h, _ in hvac],
-               "coolW": [round(api.exchange.get_variable_value(st, c), 1) for _, _, c in hvac]}
+               "stepsPerHour": n, "hvacNames": [z for z, _, _ in hvac_values],
+               "heatW": [h for _, h, _ in hvac_values],
+               "coolW": [c for _, _, c in hvac_values]}
         sock.sendto(json.dumps(msg).encode(), target)
         for z, t in zip(zones, zt):
             lows[z] = min(lows.get(z, 1e9), t)
@@ -155,11 +176,32 @@ def main():
         listener.close()
     print(f"EnergyPlus exit code {code}; sent {sent[0]} messages in {elapsed:.1f} s; "
           f"lowest streamed zone temps: " + ", ".join(f"{z} {t:.2f} C" for z, t in lows.items()))
+    if callback_error:
+        raise SystemExit(callback_error[0])
     if code != 0:
         raise SystemExit(f"EnergyPlus failed, see {out / 'eplusout.err'}")
     if args.selftest:
-        ok = sent[0] > 0 and len(received) == sent[0] and received[-1]["names"] == zones
-        print(f"Self-test listener received {len(received)} of {sent[0]} messages; last {received[-1]['time'] if received else 'none'}")
+        ok = sent[0] == 672 and len(received) == 672 and received[-1]["names"] == zones
+        if ok:
+            ok = all(m.get("names") == zones and m.get("surfNames") == surfaces
+                     and len(m.get("temps", [])) == len(zones) and len(m.get("surfTemps", [])) == len(surfaces)
+                     and len(m.get("hvacNames", [])) == len(m.get("heatW", [])) == len(m.get("coolW", []))
+                     and set(m.get("hvacNames", [])).issubset(zones)
+                     and all(math.isfinite(float(v)) for v in (*m["temps"], *m["surfTemps"], m["outdoor"]))
+                     for m in received)
+        if len(received) == 672:
+            stamps = [(m["month"], m["day"], m["hour"], m["minute"]) for m in received]
+            expected = []
+            for i in range(672):
+                day = i // 96 + 1
+                end = (i % 96 + 1) * 15
+                hh, mm = divmod(end, 60)
+                expected.append((1, day, hh, mm))
+            ok = ok and stamps == expected
+            if not ok:
+                print("FAIL: live timestep timestamps do not match the 672 quarter-hour ends", flush=True)
+        print(f"Self-test listener received {len(received)} of {sent[0]} expected 672 messages; "
+              f"first {received[0]['time'] if received else 'none'}, last {received[-1]['time'] if received else 'none'}")
         if not ok:
             raise SystemExit("FAIL: live stream self-test")
         print("PASS: live stream self-test")

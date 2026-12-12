@@ -183,7 +183,9 @@ namespace EPViewer
             for (int i = 0; i < N; i++)
             {
                 int hh = h - N + 1 + i;
-                vals[i] = mode == ColorMode.Surfaces ? data.Get(data.surfTemps, selected.resultIndex, hh) : data.Get(data.zoneTemps, selected.zone.resultIndex, hh);
+                // Do not repeat Jan 1 across the unavailable history before the
+                // simulation starts; those hours have no result data.
+                vals[i] = hh < 0 ? float.NaN : mode == ColorMode.Surfaces ? data.Get(data.surfTemps, selected.resultIndex, hh) : data.Get(data.zoneTemps, selected.zone.resultIndex, hh);
                 if (!float.IsNaN(vals[i])) { lo = Mathf.Min(lo, vals[i]); hi = Mathf.Max(hi, vals[i]); }
             }
             int Y(float t) => Mathf.Clamp(Mathf.RoundToInt((t - lo) / (hi - lo) * (Ht - 1)), 0, Ht - 1);
@@ -230,7 +232,7 @@ namespace EPViewer
 
             GUILayout.BeginHorizontal();
             if (GUILayout.Toggle(mode == ColorMode.ZoneAir, "Zone air", "button")) { if (mode != ColorMode.ZoneAir) SetMode(ColorMode.ZoneAir); }
-            if (GUILayout.Toggle(mode == ColorMode.Surfaces, "Inside surfaces (C)", "button")) { if (mode != ColorMode.Surfaces) SetMode(ColorMode.Surfaces); }
+            if (GUILayout.Toggle(mode == ColorMode.Surfaces, "Inside face temp (C)", "button")) { if (mode != ColorMode.Surfaces) SetMode(ColorMode.Surfaces); }
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
             bool roofs = GUILayout.Toggle(building.showRoofs, "Roofs/ceilings (H)");

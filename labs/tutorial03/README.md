@@ -152,7 +152,7 @@ Expect PASS: Generated 336 hourly records. The reference run reported outdoor te
 | Calibration | 0–167 | 167 |
 | Validation | 168–335 | 168 |
 
-Record zero initializes the model and is excluded from calibration error. Validation begins at hour 168. The model propagates continuously across the split without resetting to the observed validation temperature.
+Record zero is excluded from calibration error: its interval mean conditions the unknown starting state of the model (see section 5). Validation begins at hour 168. The model propagates continuously across the split without resetting to the observed validation temperature.
 
 ## 4. Why fit a time constant rather than C and UA?
 
@@ -168,7 +168,7 @@ The baseline is the physics value from Lesson 02: tau = 15,288,480 / 116.03 = 13
 
 Why not fit C and UA freely? With no heat input at all, C and UA could not be separately identified: C = 15.3 MJ/K with UA = 116 W/K gives the same response as C = 30.6 MJ/K with UA = 232 W/K, because both have tau = 36.6 h. This lesson is not quite that case. The window solar gain Qsun is a known input, and it enters as Qsun/C, so doubling both C and UA would halve the sun's effect and change the trajectory. In principle that makes C and UA separately identifiable, provided Qsun is known accurately and varies enough.
 
-In practice we still fix C and fit only tau, for two reasons. The EnergyPlus window transmission is not the same as the heat the room air actually receives (the slab and surfaces absorb it first, and this one-state model does not resolve that), and the whole fit then rests on how well that single term is known. The optional script [free_fit.py](scripts/free_fit.py) reproduces this check. Fitting C and tau together on the calibration week converged to the same answer from three different starting points (a check on optimizer repeatability), but the answer was tau = 16.66 h, C = 3.51 MJ/K and UA = 58.5 W/K with a calibration RMSE of 0.885°C and a held-out week 2 RMSE of 1.367°C, against the envelope values of 15.29 MJ/K and 116.03 W/K. The fit is better, yet the parameters are far from the physical envelope, because they are absorbing the physics the model leaves out. Holding C at its envelope-derived value keeps the fitted tau interpretable. Open `results/capacity_profile.png` to see how quickly the week 1 error rises away from the minimum. For each heat capacity on the horizontal axis, the script refits tau using only the calibration week. A broad, shallow minimum means a range of parameter pairs predicts nearly the same temperatures.
+In practice we still fix C and fit only tau, for two reasons. The EnergyPlus window transmission is not the same as the heat the room air actually receives (the slab and surfaces absorb it first, and this one-state model does not resolve that), and the whole fit then rests on how well that single term is known. The optional script [free_fit.py](scripts/free_fit.py) reproduces this check. Fitting C and tau together on the calibration week converged to the same answer from three different starting points (a check on optimizer repeatability), but the answer was tau = 16.67 h, C = 3.51 MJ/K and UA = 58.5 W/K with a calibration RMSE of 0.897°C and a held-out week 2 RMSE of 1.378°C, against the envelope values of 15.29 MJ/K and 116.03 W/K. The fit is better, yet the parameters are far from the physical envelope, because they are absorbing the physics the model leaves out. Holding C at its envelope-derived value keeps the fitted tau interpretable. Open `results/capacity_profile.png` to see how quickly the week 1 error rises away from the minimum. For each heat capacity on the horizontal axis, the script refits tau using only the calibration week. A broad, shallow minimum means a range of parameter pairs predicts nearly the same temperatures.
 
 Where there is no known heat input, non-identifiability is structural: more samples alone cannot fix it. A known, sufficiently informative heat input, such as Lesson 04's heater, and an adequate physical model can help identify the separate coefficients. This motivates future simulated functional testing.
 
@@ -176,31 +176,30 @@ A fitted tau is an effective parameter for this model and dataset, not a direct 
 
 ## 5. Derive the Python solver
 
-With hourly outdoor temperature linearly interpolated, define u0 and u1 as consecutive outdoor values and h as the time interval:
+EnergyPlus reports hourly means: each outdoor temperature and solar value is treated as the mean over the one-hour interval that starts at its row's time. The solver therefore holds each forcing value constant over its own hour instead of interpolating between samples. For one hour of length h with constant outdoor temperature u, the energy balance dT/dt = (u - T)/tau has an exact solution:
 
-$$m=\frac{u_1-u_0}{h},\qquad u(t)=u_0+mt.$$
+$$T(s)=u+(T_k-u)e^{-s/\tau},\qquad 0\le s\le h.$$
 
-Solve the linear differential equation over one interval using an integrating factor. The exact interval solution is
+At the end of the hour the state is
 
-$$T_{k+1}=u_1-m\tau+(T_k-u_0+m\tau)e^{-h/\tau}.$$
+$$T_{k+1}=u+(T_k-u)e^{-h/\tau}.$$
 
-When the outdoor temperature is constant, m = 0 and this reduces to the exponential solution from Lesson 2.
+The value to compare with EnergyPlus is the mean over the hour, not the end-of-hour state. Averaging T(s) over the hour gives
 
-The sun term does not change this. Writing the equation as dT/dt = (T_eff − T)/tau with an effective outdoor temperature T_eff = T_out + Q_sun × tau / C, T_eff is still piecewise linear between hours, so the same exact recurrence applies with T_eff in place of the outdoor temperature. [calibrate.py](scripts/calibrate.py) does exactly that before the loop:
+$$\bar T_k=u+(T_k-u)\,\frac{\tau}{h}\left(1-e^{-h/\tau}\right).$$
 
-~~~python
-outdoor = np.asarray(outdoor) + np.asarray(solar)*tau/CAPACITANCE
-~~~
-
-The implementation in [calibrate.py](scripts/calibrate.py) is:
+The sun term does not change this. Writing the equation as dT/dt = (T_eff − T)/tau with an effective outdoor temperature T_eff = T_out + Q_sun × tau / C, the forcing is still constant within each hour, so the same recurrence applies with T_eff in place of the outdoor temperature. The starting state is not known either, because EnergyPlus reports only a mean for the first hour. The solver picks the starting state whose first-hour mean equals the observed first value, which is why record zero is not scored. The helper interval_rc in [house_rc.py](../tutorial02/house_rc.py) (Lesson 02) implements this, and [calibrate.py](scripts/calibrate.py) calls it with the solar term folded into the forcing. The core of the loop is:
 
 ~~~python
-u0, u1 = outdoor[i:i+2]
-slope = (u1-u0)/dt
-result[i+1] = u1-slope*tau+(result[i]-u0+slope*tau)*np.exp(-dt/tau)
+effective = outdoor + solar*tau/capacitance
+decay = np.exp(-dt/tau)
+mean_factor = tau/dt*(1-decay)
+for i, forcing in enumerate(effective):
+    means[i] = forcing + (state-forcing)*mean_factor
+    state = forcing + (state-forcing)*decay
 ~~~
 
-This is exact for the assumed piecewise-linear forcing, not for arbitrary real weather or the EnergyPlus building itself. It avoids recompiling Modelica for every candidate parameter.
+This is exact for forcing that is constant over each hour, not for arbitrary real weather or for the EnergyPlus building itself. It avoids recompiling Modelica for every candidate parameter.
 
 ## 6. SciPy optimization
 
@@ -303,7 +302,7 @@ der(TRoomC) = (TOutC-TRoomC)/tau + QSolar/C;
 TRoomF = 1.8*TRoomC+32;
 ~~~
 
-It reads the generated house and weather packages, interpolates the outdoor temperature and window solar gain, and initializes the room from the first hourly room value. Python uses an exact interval recurrence; Modelica uses DASSL numerical integration.
+It reads the generated house and weather packages and holds each outdoor temperature and window solar gain constant over its own hour, the same assumption the Python solver makes. The initial room state is chosen so that the first-hour mean equals the first EnergyPlus value. Python uses an exact interval recurrence; Modelica uses DASSL numerical integration.
 
 ~~~powershell
 .\.venv\Scripts\python.exe labs\tutorial03\scripts\run_modelica.py
@@ -316,7 +315,7 @@ The runner generates separate simulate.mos scripts and launches OMC with each bu
 simflags="-override=tau=131759.096915"
 ~~~
 
-That is the baseline (physics) tau; the calibrated run substitutes the fitted tau. Stop time is 1,206,000 seconds (335 hours), with 20,100 requested one-minute output intervals and tolerance 1e-8. The solver may use different internal steps or output event records.
+That is the baseline (physics) tau; the calibrated run substitutes the fitted tau. Stop time is 1,209,600 seconds (336 hours), with 20,160 requested one-minute output intervals and tolerance 1e-8. The solver may use different internal steps or output event records.
 
 Each run removes its previous result CSV, captures compiler output, checks LOG_SUCCESS and verifies the final timestamp. Expect PASS messages for baseline and calibrated variants.
 
@@ -337,7 +336,7 @@ This is how we keep generated C code, executables, XML, logs and CSV files out o
 Import-Csv .\labs\tutorial03\results\metrics.csv | Format-Table
 ~~~
 
-First, the script sorts and deduplicates OMC output, checks time coverage, interpolates to hourly timestamps, and compares Python and Modelica predictions. For both variants, maximum absolute difference must be at most 0.01°C. Expect PASS: Python and Modelica numerical parity.
+First, the script sorts and deduplicates OMC output, checks time coverage, averages the one-minute Modelica output over each EnergyPlus hour with trapezoid integration, and compares those hourly means with the Python predictions. For both variants, maximum absolute difference must be at most 0.01°C. Expect PASS: Python and Modelica numerical parity.
 
 This is a software/numerical acceptance criterion. It does not require agreement with EnergyPlus within 0.01°C.
 
@@ -356,19 +355,19 @@ Results from the reference Windows run (OpenModelica 1.26.3, EnergyPlus 26.1.0, 
 
 | Quantity | Baseline (house physics) | Calibrated |
 |---|---:|---:|
-| tau | 131,759 s (36.60 h) | 118,472 s (32.91 h) |
-| UA (C / tau, C = 15,288,480 J/K) | 116.03 W/K | 129.05 W/K |
-| Calibration-week RMSE | 1.463°C (2.634°F) | 1.431°C (2.576°F) |
-| Held-out validation RMSE | 2.816°C (5.069°F) | 2.788°C (5.018°F) |
+| tau | 131,759 s (36.60 h) | 118,482 s (32.91 h) |
+| UA (C / tau, C = 15,288,480 J/K) | 116.03 W/K | 129.04 W/K |
+| Calibration-week RMSE | 1.470°C (2.645°F) | 1.437°C (2.587°F) |
+| Held-out validation RMSE | 2.816°C (5.069°F) | 2.787°C (5.017°F) |
 | Calibration-week bias | −0.422°F | −0.773°F |
-| Validation bias | −3.430°F | −3.567°F |
-| Python vs Modelica maximum difference | 1.44e-6°C | 1.35e-6°C |
+| Validation bias | −3.420°F | −3.557°F |
+| Python vs Modelica maximum difference | 2.9e-6°C | 2.2e-6°C |
 
 The optimizer used 11 objective evaluations. The headline is how little calibration has to do: the physics tau is already within 10% of the best fit, and calibration improves the week-1 RMSE by only 0.03°C. The fit nudges tau down, which is the same as saying the house loses heat about 11% faster than the envelope arithmetic suggests. Notice that the bias gets slightly worse in both weeks even as the RMSE improves, which is exactly why the lesson asks you to compare more than one metric.
 
-The held-out week is the real test. Its RMSE is about twice week 1's, with a cold bias of about −3.5°F (−1.9°C) for both tau values. A single time constant cannot fix a systematic error like that: in week 2 the weather and sun differ, and physics the one-state model leaves out (the sun-warmed attic, sky radiation, layered slab storage) matter more. Do not tune against the holdout repeatedly and then call it independent validation.
+The held-out week is the real test. Its RMSE is about twice week 1's, with a cold bias of about −3.4 to −3.6°F (about −1.9°C) for both tau values. A single time constant cannot fix a systematic error like that: in week 2 the weather and sun differ, and physics the one-state model leaves out (the sun-warmed attic, sky radiation, layered slab storage) matter more. Do not tune against the holdout repeatedly and then call it independent validation.
 
-Lesson 2's single-week RMSE of 1.460°C used the same house and the same week 1, so it matches this lesson's baseline calibration-week RMSE of 1.463°C; the tiny difference is that this lesson excludes the initial record from scoring.
+Lesson 2's single-week RMSE of 1.470°C used the same house and the same week 1, so it matches this lesson's baseline calibration-week RMSE of 1.470°C: both treat the hourly values as interval means and neither scores the initial record.
 
 ## 9. Interpret the plots
 
@@ -431,7 +430,7 @@ All four generated directories are gitignored. Run git status --short after the 
 
 ## 12. Limitations and engineering exercises
 
-EnergyPlus reports hourly averages, which this introductory lab treats as instantaneous boundary samples. The first hourly zone average is not the true initial state. The 1R1C model includes the sun through the window but omits the attic as a separate zone, solar on opaque surfaces, layered slab and wall heat storage, surface radiation and other effects. A one-week holdout within the same TMY file does not establish real-building generalization.
+EnergyPlus reports hourly means, so this lab holds the forcing constant over each hour and compares predicted interval means; the first hourly zone mean is used to infer the starting state rather than being scored. The 1R1C model includes the sun through the window but omits the attic as a separate zone, solar on opaque surfaces, layered slab and wall heat storage, surface radiation and other effects. A one-week holdout within the same TMY file does not establish real-building generalization.
 
 - [ ] Run all four stages and verify numerical parity.
 - [ ] Compare baseline (physics) and fitted tau in hours, convert both to UA, and explain the physical effect.
@@ -445,8 +444,8 @@ EnergyPlus reports hourly averages, which this introductory lab treats as instan
   .\.venv\Scripts\python.exe labs\tutorial03\scripts\free_fit.py
   ~~~
 
-  It fits tau and C together on week 1 from three starting points (the physics values, half tau with twice C, and twice tau with half C) and writes results/free_fit.csv. Check that all three starts give tau = 16.66 h, C = 3.51 MJ/K and UA = 58.5 W/K, with calibration RMSE 0.885°C and held-out RMSE 1.367°C. Then explain why this lower error does not make those parameters better estimates of the house's envelope and slab (see section 4).
-- [ ] Propose an improved experiment using instantaneous aligned outputs, distinct weather periods and a 2R2C model with the attic as a second node.
+  It fits tau and C together on week 1 from three starting points (the physics values, half tau with twice C, and twice tau with half C) and writes results/free_fit.csv. Check that all three starts give tau = 16.67 h, C = 3.51 MJ/K and UA = 58.5 W/K, with calibration RMSE 0.897°C and held-out RMSE 1.378°C. Then explain why this lower error does not make those parameters better estimates of the house's envelope and slab (see section 4).
+- [ ] Propose an improved experiment using distinct weather periods, a 2R2C model with the attic as a second node, and, once available, measured rather than simulated data.
 
 ## Engineering deep dive — from heat transfer to system identification
 
@@ -456,34 +455,38 @@ C is thermal capacitance (J/K), the effective ability of the building to store h
 
 For the house, C = 15.3 MJ/K and UA = 116.03 W/K. With indoor/outdoor temperatures 21°C and 0°C, the initial heat loss is 2.44 kW and the initial cooling slope is −2,437 / 15,288,480 = −1.59 × 10⁻⁴ K/s (−0.57 K/h). This slope decreases in magnitude as the room cools.
 
-For a model with zero heat input, dividing the energy balance by C leaves only UA/C. Scaling both parameters by the same factor leaves that trajectory unchanged. However, this lesson includes a prescribed window solar gain Qsun, so the equation also contains Qsun/C. Scaling both parameters changes the solar response. With sufficiently informative and accurately known solar gains, both coefficients may in principle be identifiable. This lab deliberately fixes C at its envelope-derived value and fits only tau; the reported UA = 129.05 W/K is conditional on that assumption.
+For a model with zero heat input, dividing the energy balance by C leaves only UA/C. Scaling both parameters by the same factor leaves that trajectory unchanged. However, this lesson includes a prescribed window solar gain Qsun, so the equation also contains Qsun/C. Scaling both parameters changes the solar response. With sufficiently informative and accurately known solar gains, both coefficients may in principle be identifiable. This lab deliberately fixes C at its envelope-derived value and fits only tau; the reported UA = 129.04 W/K is conditional on that assumption.
 
 ### Derive the exact Python interval solver, step by step
 
-Let local time s start at zero for each hourly interval. Let u(s)=u0+ms, with m=(u1-u0)/h. The differential equation becomes
+Let local time s start at zero for each hourly interval and let the forcing u be constant over the interval, since EnergyPlus reports an hourly mean. The differential equation becomes
 
-$T'(s)+T(s)/\tau=(u_0+ms)/\tau.$
+$T'(s)+T(s)/\tau=u/\tau.$
 
-A particular solution is T_p(s)=u0+ms-m tau: differentiating gives m, which equals (u-T_p)/tau. The homogeneous solution is K exp(-s/tau). Add them and impose T(0)=T_k:
+The constant u is a particular solution (its derivative is zero and (u-u)/tau is zero). The homogeneous solution is K exp(-s/tau). Add them and impose T(0)=T_k:
 
-$T(s)=u_0+ms-m\tau+(T_k-u_0+m\tau)e^{-s/\tau}.$
+$T(s)=u+(T_k-u)e^{-s/\tau}.$
 
-At s=h, u0+mh=u1, yielding the exact recurrence used in calibrate.py:
+At s=h this is the end-of-hour state carried to the next interval:
 
-$T_{k+1}=u_1-m\tau+(T_k-u_0+m\tau)e^{-h/\tau}.$
+$T_{k+1}=u+(T_k-u)e^{-h/\tau},$
 
-In the actual solar-driven solver, u is the effective forcing temperature Tout + Qsun × tau/C, recalculated for every trial tau. The derivation above applies unchanged to that piecewise-linear forcing. The following worked example sets solar gain to zero.
+and averaging T(s) over the hour gives the interval mean that is compared with EnergyPlus:
 
-Every term is a temperature: m has units K/s, m tau has units K, and h/tau is dimensionless. For constant outdoor temperature m=0, the equation reduces to Lesson 2's exponential decay.
+$\bar T_k=u+(T_k-u)\,\dfrac{\tau}{h}\left(1-e^{-h/\tau}\right).$
 
-Worked example (illustrative, not Chicago data, no sun): T_k=21°C, u0=0°C, u1=4°C, h=3600 s, and the house's physics tau=131,759 s. The slope is 4/3600 K/s and m tau=146.40 K. Substitution gives approximately 20.49°C at the next hour: the slab-heavy house loses only about half a degree in an hour even with 21 K of temperature difference. Python repeats this calculation 335 times, carrying each predicted temperature into the next interval. It does not reset the state to the EnergyPlus measurement at every hour.
+In the actual solar-driven solver, u is the effective forcing temperature Tout + Qsun × tau/C, recalculated for every trial tau. The derivation above applies unchanged to that piecewise-constant forcing. The following worked example sets solar gain to zero.
+
+Every term is a temperature, and h/tau is dimensionless. This is the same exponential decay as Lesson 2, applied one hour at a time with a new outdoor temperature each hour.
+
+Worked example (illustrative, not Chicago data, no sun): T_k=21°C, u=0°C, h=3600 s, and the house's physics tau=131,759 s. The decay factor is exp(-h/tau) = 0.97305, so the state at the next hour is 20.43°C and the mean over the hour is 20.72°C: the slab-heavy house loses only about 0.6°C in an hour even with 21 K of temperature difference. Python repeats this calculation for each of the 336 hours, carrying each predicted end-of-hour state into the next interval. It does not reset the state to the EnergyPlus measurement at every hour.
 
 ### What SciPy actually does
 
 ~~~mermaid
 flowchart TD
     A["Choose trial log(tau)"] --> B["exp converts to positive tau"]
-    B --> C["rc_solution predicts 336 temperatures"]
+    B --> C["rc_solution predicts 336 hourly means"]
     C --> D["Compare 167 calibration records"]
     D --> E["Return RMSE to SciPy"]
     E --> F{"Converged?"}
@@ -499,7 +502,7 @@ For a tiny illustrative residual vector [1,-2,2]°C, RMSE = sqrt((1+4+4)/3) = 1.
 
 ### Interpret the actual calibration
 
-The reference run changed tau from the physics value of 36.60 h to 32.91 h, reducing calibration RMSE from 1.463°C to 1.431°C and holdout RMSE from 2.816°C to 2.788°C. The fitted house responds slightly faster than the envelope arithmetic predicts. The validation bias stayed near −3.5°F with either tau. A single effective time constant cannot remove a systematic error caused by omitted physics; the useful finding is that the hand-derived UA and C were already close to the best one-state fit.
+The reference run changed tau from the physics value of 36.60 h to 32.91 h, reducing calibration RMSE from 1.470°C to 1.437°C and holdout RMSE from 2.816°C to 2.787°C. The fitted house responds slightly faster than the envelope arithmetic predicts. The validation bias stayed near −3.4 to −3.6°F with either tau. A single effective time constant cannot remove a systematic error caused by omitted physics; the useful finding is that the hand-derived UA and C were already close to the best one-state fit.
 
 EnergyPlus supplies simulated reference data, Python supplies a fast exact interval solver, SciPy selects a parameter, and OpenModelica independently integrates the same reduced equation. Numerical parity tests implementation; reference error tests model adequacy.
 

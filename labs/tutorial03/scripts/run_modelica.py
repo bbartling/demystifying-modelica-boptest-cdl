@@ -65,7 +65,8 @@ getErrorString();
 def main():
     parameters = json.loads((DATA/"calibration.json").read_text(encoding="utf-8"))
     weather = pd.read_csv(DATA/"weather.csv")
-    stop_time = int(weather["time"].iloc[-1])
+    dt = float(weather["time"].diff().dropna().iloc[0])
+    stop_time = int(weather["time"].iloc[-1] + dt)
     if stop_time <= 0 or stop_time % 60:
         raise RuntimeError("Invalid Modelica stop time")
     executable = find_omc()

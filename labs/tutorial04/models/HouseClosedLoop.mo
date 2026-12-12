@@ -6,7 +6,8 @@ model HouseClosedLoop
   parameter Real TOutC = 0 "Constant outdoor temperature, C";
   parameter Real TStartC = 18 "Room temperature when the run starts, C";
   HeatingThermostat ctl;
-  Buildings.Controls.OBC.CDL.Reals.Sources.Constant setpoint(k=HouseData.TSetC)
+  Buildings.Controls.OBC.CDL.Reals.Sources.Constant setpoint(
+    k=Modelica.Units.Conversions.from_degC(HouseData.TSetC))
     "House heating setpoint";
   Real TRoomC(start=TStartC, fixed=true);
   Real QHeat(unit="W");
@@ -14,7 +15,7 @@ model HouseClosedLoop
   Boolean heating;
 equation
   connect(setpoint.y, ctl.TSet);
-  ctl.TRoom = TRoomC;
+  ctl.TRoom = Modelica.Units.Conversions.from_degC(TRoomC);
   heating = ctl.heating;
   QHeat = if heating then QHeater else 0;
   C*der(TRoomC) = UA*(TOutC - TRoomC) + QHeat;

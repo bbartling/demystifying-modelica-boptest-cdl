@@ -1,6 +1,10 @@
 block HeatingThermostat
-  Buildings.Controls.OBC.CDL.Interfaces.RealInput TSet;
-  Buildings.Controls.OBC.CDL.Interfaces.RealInput TRoom;
+  Buildings.Controls.OBC.CDL.Interfaces.RealInput TSet(
+    final quantity="ThermodynamicTemperature", final unit="K", displayUnit="degC")
+    "Heating setpoint";
+  Buildings.Controls.OBC.CDL.Interfaces.RealInput TRoom(
+    final quantity="ThermodynamicTemperature", final unit="K", displayUnit="degC")
+    "Measured room air temperature";
   Buildings.Controls.OBC.CDL.Interfaces.BooleanOutput heating;
   Buildings.Controls.OBC.CDL.Reals.Subtract err;
   Buildings.Controls.OBC.CDL.Reals.Hysteresis hys(

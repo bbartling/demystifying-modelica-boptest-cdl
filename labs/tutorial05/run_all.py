@@ -8,6 +8,8 @@ Add --webgl to also make the browser build in labs/tutorial05/webgl (needs Unity
 then serve it with:  python flask_app.py
 """
 import json
+import math
+import struct
 import subprocess
 import sys
 import time
@@ -52,17 +54,28 @@ geometry = json.loads((STREAMING / "geometry.json").read_text())
 meta = json.loads((STREAMING / "results_meta.json").read_text())
 zones = {z["name"].upper() for z in geometry["zones"]}
 surfaces = {s["name"].upper() for z in geometry["zones"] for s in z["surfaces"]}
-missing = (zones - set(meta["zones"])) | (surfaces - set(meta["surfaces"]))
-if missing or meta["hours"] != 8760:
-    raise SystemExit(f"FAIL: hours {meta['hours']}, no results for {sorted(missing)}")
+zone_names, surface_names = [z.upper() for z in meta["zones"]], [s.upper() for s in meta["surfaces"]]
+if (len(zone_names) != len(set(zone_names)) or len(surface_names) != len(set(surface_names))
+        or zones != set(zone_names) or surfaces != set(surface_names) or meta["hours"] != 8760):
+    raise SystemExit(f"FAIL: result names/indices do not match geometry; hours={meta['hours']}, "
+                     f"zones missing={sorted(zones - set(zone_names))}, extra={sorted(set(zone_names) - zones)}, "
+                     f"surfaces missing={sorted(surfaces - set(surface_names))}, extra={sorted(set(surface_names) - surfaces)}")
 for name in ("results_zone_temps.bin", "results_surf_temps.bin"):
     count = len(meta["surfaces"] if "surf" in name else meta["zones"])
     size = (STREAMING / name).stat().st_size
     if size != 4 * count * meta["hours"]:
         raise SystemExit(f"FAIL: {name} is {size} bytes, expected {4 * count * meta['hours']}")
+    values = struct.unpack(f"<{size // 4}f", (STREAMING / name).read_bytes())
+    if not all(math.isfinite(value) for value in values):
+        raise SystemExit(f"FAIL: {name} has missing/non-finite required temperatures")
 heat = (STREAMING / "results_heat.bin").read_bytes()
-if not any(heat):
-    raise SystemExit("FAIL: results_heat.bin is all zeros; the HVAC rates did not match the zone names")
+cool = (STREAMING / "results_cool.bin").read_bytes()
+expected_load_bytes = 4 * len(zone_names) * meta["hours"]
+if len(heat) != expected_load_bytes or len(cool) != expected_load_bytes:
+    raise SystemExit(f"FAIL: HVAC arrays must each contain {expected_load_bytes} bytes")
+heat_values = struct.unpack(f"<{len(heat) // 4}f", heat)
+if not any(math.isfinite(value) and value > 0 for value in heat_values):
+    raise SystemExit("FAIL: results_heat.bin has no finite positive heating rate in this conditioned house")
 print(f"PASS: {len(zones)} zones and {len(surfaces)} surfaces each have {meta['hours']} hourly values, with HVAC loads")
 
 step(5, total, "live stream self-test (EnergyPlus Python API, Jan 1-7, UDP to localhost)")

@@ -3,6 +3,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
+from house_rc import sampled_interval_means
 
 
 ROOT = Path(__file__).resolve().parent
@@ -19,6 +20,10 @@ MODELICA_CSV = ROOT / "RoomWeather_res.csv"
 eplus = pd.read_csv(EPLUS_CSV)
 
 modelica = pd.read_csv(MODELICA_CSV)
+if (eplus.empty or modelica.empty
+        or not np.all(np.isfinite(eplus[["time", "zone_C"]].to_numpy(dtype=float)))
+        or not np.all(np.isfinite(modelica[["time", "TRoomC"]].to_numpy(dtype=float)))):
+    raise RuntimeError("EnergyPlus or Modelica output is empty or non-finite")
 
 
 # --------------------------------------------------
@@ -35,12 +40,10 @@ modelica = (
 
 eplus = eplus.sort_values("time")
 
-modelica_at_eplus_times = np.interp(
-    eplus["time"],
-    modelica["time"],
-    modelica["TRoomC"],
+interval = float(np.diff(eplus["time"].to_numpy(dtype=float))[0])
+modelica_at_eplus_times = sampled_interval_means(
+    modelica["time"], modelica["TRoomC"], eplus["time"], interval
 )
-
 
 # --------------------------------------------------
 # Engineering calculations
@@ -69,7 +72,7 @@ comparison["error_C"] = (
 )
 
 
-error = comparison["error_C"]
+error = comparison.loc[comparison["time"] > 0, "error_C"]  # first interval conditions the initial state
 
 mae = np.mean(np.abs(error))
 
@@ -150,9 +153,9 @@ ax.plot(
 )
 
 ax.plot(
-    modelica["time"] / 3600,
-    modelica["TRoomF"],
-    label="Modelica 1R1C house",
+    comparison["hours"],
+    comparison["modelica_F"],
+    label="Modelica 1R1C interval mean",
     color="darkorange",
     linewidth=2,
 )
