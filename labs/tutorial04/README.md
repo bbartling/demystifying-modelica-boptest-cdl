@@ -8,9 +8,11 @@
 
 ## Learning objectives
 
-Build a portable HVAC control sequence for the house using elementary blocks from the LBNL Modelica Buildings Library. Learn typed connectors, signal flow, hysteresis, Boolean memory, initialization, simulation events and independent functional verification. Then close the loop: let the thermostat switch the house's 5 kW heater, with the house as Lesson 02's 1R1C model, and check the result against an energy balance.
+Build a portable HVAC control sequence for the house using elementary blocks from the LBNL Modelica Buildings Library. Learn typed connectors, signal flow, hysteresis, Boolean memory, initialization and an independent functional test. Then leave the 1R1C stand-in from Lessons 2 and 3 behind: export that same thermostat as an FMI co-simulation FMU and run it on the Lesson 01 house in EnergyPlus.
 
-The thermostat uses the house heating setpoint, 21°C, from [labs/house.json](../house.json). The house numbers (UA = 116.03 W/K, C = 15,288,480 J/K, heater 5,000 W, weather-file sizing temperature −20.0°C) come from Lesson 02's house_rc.py, which reads the Chicago weather file, so EnergyPlus must be installed. The lab was run on Windows with OpenModelica 1.26.3, Buildings Library 13.0.1, EnergyPlus 26.1.0 and Python 3.14: all nine checkpoints, all four transition times and both closed-loop runs passed, and the whole runner took about 47 seconds.
+**This lesson's main path does not use SciPy, and it does not integrate the Lesson 02 energy balance.** `scipy.optimize` finished in Lesson 03, where it tuned tau offline. The fitted tau is not an input here. Step 1 simulates only the CDL block against a scripted room temperature. Step 2 is EnergyPlus (the Lesson 01 house, ideal loads, Chicago weather) with the CDL FMU as the heating controller. Unity in Lesson 05 can listen to the same run.
+
+The thermostat's setpoint is 21°C from [labs/house.json](../house.json). Step 1 still reads that setpoint through Lesson 02's `house_rc.py`, which needs the Chicago weather file. The co-simulation uses the OpenStudio-bundled EnergyPlus, because that is the engine the Lesson 01 IDF was written for and it includes `pyenergyplus`. The lab was run on Windows with OpenModelica 1.26.3 and Buildings Library 13.0.1 for the nine checkpoints and the four transition times.
 
 ## Directory checklist — before and after running
 
@@ -22,10 +24,14 @@ tutorial04/
   README.md
   install.mos
   run_all.py
+  export_fmu.py                 # OpenModelica buildModelFMU, FMI 2.0 co-simulation
+  run_cosim.py                  # EnergyPlus Python API + FMPy
+  run_rc_check.py               # optional 1R1C appendix, not started by run_all.py
+  plot_figures.py               # optional 1R1C figures, no OpenModelica required
   models/
     HeatingThermostat.mo
     ThermostatTest.mo
-    HouseClosedLoop.mo
+    HouseClosedLoop.mo          # appendix only
 ~~~
 
 After running the simulation:
@@ -48,7 +54,7 @@ tutorial04/
     ... additional compiler-generated files
 ~~~
 
-The Buildings Library is installed in OpenModelica's library location, not copied into this lesson. The plotting examples display figures interactively; they do not automatically save PNG files. build/ is ignored.
+The Buildings Library is installed in OpenModelica's library location, not copied into this lesson. `build/` and `energyplus/` are ignored, including the FMU. `images/` is tracked: the co-simulation runner writes `cosim_january.png` and `cosim_heating.png` there, and the appendix script writes the 1R1C figures.
 
 ## 1. What is CDL?
 
@@ -201,7 +207,7 @@ PASS: all nine thermostat checkpoints
 PASS: transitions at 60, 180, 360, 480 s
 ~~~
 
-The runner then goes on to the closed-loop runs in section 9 and ends with `PASS: Lesson 4 complete. Outputs: labs/tutorial04/build/`.
+The runner then exports the FMU and co-simulates January 1–7 (section 9) and ends with `PASS: Lesson 4 complete`.
 
 The runner also stops with a clear message if Buildings 13.0.1 did not load. As a sanity check that the test can fail, changing uHigh from 0.5 to 0.4 in a scratch copy makes a checkpoint assertion fail. This is a functional test of a simulated sequence with synthetic inputs, not a formal verification.
 
@@ -259,7 +265,69 @@ plt.show()
 exit()
 ~~~
 
-## 9. Close the loop on the house
+## 9. Co-simulate the CDL thermostat with the EnergyPlus house
+
+Step 1 proved the block on a temperature you typed in. Step 2 lets EnergyPlus compute the room, and lets the thermostat decide the heat.
+
+`export_fmu.py` asks OpenModelica for an FMI 2.0 co-simulation FMU of `HeatingThermostat`:
+
+~~~powershell
+.\.venv\Scripts\python.exe labs\tutorial04\export_fmu.py
+~~~
+
+The script writes `build/export_fmu.mos` (`buildModelFMU(..., version="2.0", fmuType="cs")`) and `build/HeatingThermostat.fmu`. Inputs are `TSet` and `TRoom` in kelvin. The output is the Boolean `heating`. The FMU is a binary for the machine that built it, so it stays gitignored.
+
+`run_cosim.py` loads that FMU with FMPy and the Lesson 01 house (`house.idf` / `house.osm` from `build_model.py house`) with the EnergyPlus Python API. Install FMPy once: `pip install FMPy`. On each weather-run zone timestep, after sizing and warmup:
+
+1. Read ZONE ONE air temperature.
+2. Step the FMU with the 21°C setpoint and that temperature, both in kelvin.
+3. Write the heating setpoint schedule the ideal-loads system already uses. ON sets it to 21.5°C (the top of the deadband), so the plant keeps heating. OFF sets it to −50°C, so the plant heating rate goes to zero.
+4. Record the timestep. With `--udp 127.0.0.1:8765`, also send the JSON datagram Lesson 05's `LiveClient` already parses (`time`, `outdoor`, `names`, `temps`, surface arrays, `hvacNames`, `heatW`, `coolW`).
+
+~~~powershell
+pip install FMPy
+.\.venv\Scripts\python.exe labs\tutorial04\run_cosim.py
+.\.venv\Scripts\python.exe labs\tutorial04\run_cosim.py --udp 127.0.0.1:8765
+~~~
+
+In Unity, turn on **Live UDP 8765** before the second command if you want the house to color itself during the week. Space still plays the stored year; it is not part of the drone or the co-simulation. The default run is January 1–7 at 6 zone timesteps per hour, which matches the week Lesson 05 streams. Plots:
+
+~~~text
+labs/tutorial04/images/cosim_january.png    outdoor air, ZONE ONE, 20.5/21.5 C lines, CDL ON/OFF
+labs/tutorial04/images/cosim_heating.png    CDL command and EnergyPlus zone sensible heating
+labs/tutorial04/energyplus/cosim/cosim.csv  the timestep table (gitignored)
+~~~
+
+`run_all.py` runs the checkpoint test, the FMU export, and this January week, in that order. It stops at the first failure.
+
+## Appendix. Optional 1R1C sanity check
+
+Lessons 2 and 3 reduced the house to one UA and one C so the thermostat could be checked against an energy balance you can differentiate by hand. That plant is still here, and it is optional. It uses Lesson 02's envelope UA and C (116.03 W/K, 15,288,480 J/K, 5 kW heater), not Lesson 03's fitted tau, and it does not call EnergyPlus or SciPy.
+
+~~~powershell
+.\.venv\Scripts\python.exe labs\tutorial04\run_rc_check.py
+.\.venv\Scripts\python.exe labs\tutorial04\plot_figures.py
+~~~
+
+`run_rc_check.py` is the OpenModelica run of [HouseClosedLoop.mo](models/HouseClosedLoop.mo). `plot_figures.py` draws the same closed-form solution without OpenModelica and checks the reference numbers: mild day (0°C) recovery 3.85 h, 11 cycles of 3.40 h, duty 0.487; cold sizing case (constant −20.0°C) recovery 24.73 h, 2 cycles of 18.74 h, duty 0.952.
+
+![Open-loop staircase and the CDL heating command](images/thermostat_open_loop.png)
+
+*The ThermostatTest input (top) and the hysteresis output (bottom). Switches at 60, 180, 360 and 480 s. Equality at ±0.5 K does not by itself change the output.*
+
+![1R1C closed loop on a mild day and on the constant −20°C sizing case](images/closed_loop.png)
+
+*Exact solution of the Lesson 02 energy balance with the same thermostat. This is the appendix, not the EnergyPlus co-simulation.*
+
+The subsections that used to live here described that 1R1C loop in place. The plant equation, for the appendix only, is still:
+
+~~~modelica
+C*der(TRoomC) = UA*(TOutC - TRoomC) + QHeat;
+~~~
+
+### The 1R1C run, in detail
+
+This is the appendix plant only. The lesson runner does not execute it.
 
 The open-loop test feeds the thermostat made-up temperatures. Now the heater changes the room, and the room changes what the thermostat sees next. [HouseClosedLoop.mo](models/HouseClosedLoop.mo) connects the same CDL controller to the house:
 

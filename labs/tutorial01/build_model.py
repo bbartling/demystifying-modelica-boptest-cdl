@@ -137,8 +137,10 @@ if VARIANT != "freefloat":
     equip.setSpace(room)
 
     heat_sp = openstudio.model.ScheduleConstant(m)
+    heat_sp.setName("Heating Setpoint")
     heat_sp.setValue(HOUSE["heating_setpoint_c"])
     cool_sp = openstudio.model.ScheduleConstant(m)
+    cool_sp.setName("Cooling Setpoint")
     cool_sp.setValue(HOUSE["cooling_setpoint_c"])
     tstat = openstudio.model.ThermostatSetpointDualSetpoint(m)
     tstat.setHeatingSetpointTemperatureSchedule(heat_sp)

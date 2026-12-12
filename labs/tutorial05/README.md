@@ -66,7 +66,7 @@ tutorial05/
 
 **EnergyPlus** does the physics: the surface heat balances, the zone air heat balance, the HVAC and the weather. It reads an IDF and writes results. It has no idea what the building looks like on screen.
 
-**Unity** is a game engine. It is very good at the parts EnergyPlus and OpenStudio are not: real-time 3D, lighting, cameras, walking through a space, clicking on things, sliders and animation. In this lesson Unity knows nothing about building physics. It draws polygons and colours them with numbers that EnergyPlus computed.
+**Unity** is a game engine. It is very good at the parts EnergyPlus and OpenStudio are not: real-time 3D, lighting, cameras, walking through a space, clicking on things, sliders and animation. In this lesson Unity knows nothing about building physics. It draws polygons and colours them with numbers that EnergyPlus computed. Lesson 4 can feed those numbers live: its co-simulation sends the same UDP JSON this viewer already reads (`--udp 127.0.0.1:8765`), with the CDL thermostat in the loop. Replaying the stored year does not need that stream.
 
 **OpenStudio** sits in the middle, and it is the part that is easy to underestimate. Why not let Unity write the IDF directly?
 
@@ -126,7 +126,7 @@ PASS: Lesson 5 complete.
 
 1. In Unity Hub choose **Add > Add project from disk** and pick `labs\tutorial05\UnityViewer`. Open it with Unity 6 (6000.4.6f1 was used; a newer 6000.x should work).
 2. Open `Assets/Scenes/Viewer.unity` and press **Play**. The house is built at Play from `StreamingAssets/geometry.json`, so run `run_all.py` first. If the scene is missing, use **Tools > EnergyPlus > Build Viewer Scene**.
-3. Controls: left-drag orbits, right-drag pans, the wheel zooms, a click selects a surface. **F** toggles a walk mode (WASD, Q/E down and up, Shift to run, drag to look). **Space** plays the year, the arrow keys step an hour (Shift: a day), **H** hides roofs and ceilings, **U** hides the attic, **C** switches between zone air and inside-face temperature colouring, **G** toggles the drone fly-around camera (section 4.3), **Tab** hides the panels.
+3. Controls: left-drag orbits, right-drag pans, the wheel zooms, a click selects a surface. **F** toggles a walk mode (WASD, Q/E down and up, Shift to run, drag to look). **Space** plays the year, the arrow keys step an hour (Shift: a day), **H** hides roofs and ceilings, **U** hides the attic, **C** switches between zone air and inside-face temperature colouring, **G** toggles the drone fly-around camera (section 4.3), **Tab** hides the panels. The left panel and the thermostat card scale up with the window and with monitor DPI.
 
 The panel shows the date and hour, the outdoor temperature, a slider over all 8,760 hours, play/pause and speed buttons, **Cold** and **Hot** buttons that jump to the two hours above, and a legend: purple below 0 °C, blue cold, green for 20-24 °C, yellow to red hot. Selecting a surface shows its zone's air temperature, the surface's inside-face temperature, the ideal-loads heating and cooling rate and a sparkline of the past seven days. In inside-face mode, both visible sides of a mesh use the EnergyPlus inside-face result; the exterior view does not display an outside-face temperature.
 
@@ -191,7 +191,13 @@ On the reference machine (Unity 6000.4.6f1 with Web Build Support) the first Web
 
 ### 4.3 Drone fly-around (optional)
 
-Press **G** to swap the orbit camera for a small procedural quadcopter that the camera chases: **WASD** to fly, **E/Q** (or Page Up/Down) to climb and descend, **Shift** for speed, drag to look around, wheel for the chase distance. **G** or **F** returns to the orbit camera. The drone is adapted from the flyable twin drone in the `py-bacnet-stacks-playground` vibe code app 21. It has no colliders, so clicking still selects surfaces.
+Press **G**, or the **Drone mode** button on the results panel, to swap the orbit camera for a small procedural quadcopter that the camera chases: **WASD** to fly, **E/Q** (or Page Up/Down) to climb and descend, **Shift** for speed, drag to look around, wheel for the chase distance. **G** or **F** returns to the orbit camera.
+
+While the drone is flying, the panel shows **Crash / Land Drone (K)** and **Recover Drone (R)**. **K** kills the flight: the drone tumbles to the ground, plays a procedural crash (a thud plus noise, synthesized with `AudioClip.Create`, no audio files), and lies there until **R** lifts it back to where it fell from. A gentle touchdown while you are still flying plays a short bonk. The motor hum loops and its pitch follows how hard you are pushing the sticks. **Space is not used.** Space still plays and pauses the year replay.
+
+The drone is adapted from the flyable twin in the `py-bacnet-stacks-playground` vibe code app 21 (`DroneController` sounds and crash gag, `DRControlPanel` button sizing). It has no collider, so clicking still selects surfaces. To try it: open the viewer, press Play, press **G** or **Drone mode: OFF**, fly with WASD, press **K**, then **R**.
+
+Lesson 4's co-simulation can drive this same view. Start Play, enable **Live UDP 8765**, then in another terminal run `python labs/tutorial04/run_cosim.py --udp 127.0.0.1:8765` after the FMU exists. The year-replay slider still works when live mode is off.
 
 ## 5. How the pieces work
 

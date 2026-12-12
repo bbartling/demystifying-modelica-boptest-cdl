@@ -12,6 +12,10 @@ In Lesson 2 we derived the house's UA and C from its envelope and compared the o
 
 This is a self-contained native Modelica physics lab, not ASHRAE CDL. The Buildings Library is not required.
 
+**What tau is.** tau = C / UA, in seconds (the plots use hours). It is the time scale of the one-state house. After you turn the heat off, the gap between the room and the outdoors shrinks by about a factor of e (about 2.7) every tau. A large tau is a heavy or well-insulated house: it coasts. A small tau is a light or drafty house: it follows the weather. The envelope arithmetic in Lesson 02 gives tau = 36.60 h. This lesson asks whether a slightly different tau tracks the EnergyPlus room better.
+
+**What SciPy does, and what it does not do.** `scipy.optimize.minimize_scalar` runs offline, once, on week 1. It only turns the tau knob. It does not integrate the house during the OpenModelica run. When the fit finishes, SciPy is done. OpenModelica's solver then integrates `der(T) = (T_out - T) / tau + Q_sun / C` with that fixed tau. C stays at the Lesson 02 envelope value. Lesson 04 does not use this fitted tau: it puts the CDL thermostat on the EnergyPlus house and leaves the 1R1C plant here.
+
 ## Directory checklist — before and after running
 
 Immediately after cloning:
@@ -236,6 +240,10 @@ Invoke-Item .\labs\tutorial03\results\calibration_objective.png
 
 The plot sweeps 100 logarithmically spaced candidate values. Look for the minimum and compare the baseline and fitted markers. A broad minimum indicates weak practical identification; a solution near a bound warrants investigation. Compare the training objective against the baseline before drawing conclusions.
 
+![Calibration RMSE against the thermal time constant](images/calibration_objective.png)
+
+*Week-1 RMSE of the 1R1C interval mean against EnergyPlus, over 100 candidate values of tau. The physics tau from the envelope is 36.60 h. The offline fit lands at 32.91 h. SciPy only searches this curve; it does not replace the EnergyPlus plant or the OpenModelica integrator.*
+
 ### 6.1 What SciPy is doing (and what Modelica is doing)
 
 Recall Lesson 00: the optimizer chooses infiltration and lighting, calls a simulator, and receives one error score. Here the pattern is identical. Only the simulator, adjustable parameters and score change.
@@ -376,7 +384,15 @@ Invoke-Item .\labs\tutorial03\results\temperature_comparison.png
 Invoke-Item .\labs\tutorial03\results\model_error.png
 ~~~
 
-The temperature plot shows Chicago weather, EnergyPlus reference, baseline and calibrated Modelica trajectories. A vertical marker indicates the start of validation. The error plot shows the signed residuals for both variants.
+The temperature plot shows Chicago weather, the EnergyPlus reference, and the baseline and calibrated 1R1C trajectories. A vertical marker indicates the start of validation. The error plot shows the signed residuals for both variants. On the reference machine OpenModelica matches the Python interval means to about 1e-6 °C, so the curves below are that solution. The RMSE values are the ones in the table above (week 1: 1.470 °C to 1.437 °C; week 2: 2.816 °C to 2.787 °C).
+
+![EnergyPlus zone air and the baseline and calibrated 1R1C models over two January weeks](images/temperature_comparison.png)
+
+*Outdoor air, the free-floating EnergyPlus room, and the 1R1C model at the envelope tau and at the fitted tau. The dotted line is where the held-out week starts. Week 2 is not used to choose tau.*
+
+![1R1C minus EnergyPlus over the calibration week and the held-out week](images/model_error.png)
+
+*Signed error, model minus EnergyPlus. The fitted tau trims the week-1 RMSE a little and does not remove the cold bias on the held-out week.*
 
 Ask: Does the fitted model respond too quickly or too slowly? Does the residual correlate with weather? Does calibration reduce bias, or simply smooth the temperature response? Are errors larger during the second week?
 
@@ -516,6 +532,6 @@ If a sufficiently informative heating experiment and adequate measurements allow
 
 ## Next lesson
 
-[Lesson 04](../tutorial04/README.md) introduces ASHRAE CDL thermostat logic and elementary control blocks. It first tests the controller on its own at the house setpoint, then closes the loop with the house's 1R1C model and its 5 kW heater. The physics model does not need to be CDL compliant; the portable control sequence does.
+[Lesson 04](../tutorial04/README.md) introduces ASHRAE CDL thermostat logic and elementary control blocks. It first tests the controller on its own at the house setpoint, then exports it as an FMI co-simulation FMU and runs it on the EnergyPlus house. The 1R1C closed loop stays an optional appendix. The physics model does not need to be CDL compliant; the portable control sequence does.
 
 References: [SciPy minimize_scalar](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.minimize_scalar.html), [OpenModelica user guide](https://openmodelica.org/doc/OpenModelicaUsersGuide/latest/), [EnergyPlus documentation](https://bigladdersoftware.com/epx/docs/).

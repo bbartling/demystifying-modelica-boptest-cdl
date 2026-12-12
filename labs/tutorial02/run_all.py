@@ -45,5 +45,5 @@ run("generate_energyplus.py (free-floating house, Jan 1-7)", sys.executable, "ge
 simulate("simulate_weather.mos", "RoomWeather_res.csv")
 run("compare_models.py", sys.executable, "compare_models.py")
 
-print("\nPASS: Lesson 2 complete. Plots: labs/tutorial02/temperature_comparison.png, "
+print("\nPASS: Lesson 2 complete. Plots: labs/tutorial02/images/temperature_comparison.png, "
       "model_error.png")

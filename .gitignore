@@ -38,7 +38,8 @@ sqlite.err
 labs/tutorial01/openstudio/
 labs/tutorial01/results/
 
-# Lesson 2 generated tables and images
+# Lesson 2 generated tables and working-copy images.
+# labs/tutorial02/images/*.png (and the same folder in Lessons 03 and 04) are published README figures and stay tracked.
 labs/tutorial02/comparison.csv
 labs/tutorial02/energyplus/
 labs/tutorial02/WeatherData.mo

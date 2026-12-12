@@ -29,7 +29,9 @@ namespace EPViewer
         int lastHour = -1, sparkHour = -1;
         SurfaceView sparkFor;
         float sparkLo, sparkHi;
-        Rect panel = new Rect(10, 10, 440, 0);
+        Rect panel = new Rect(12, 12, 620, 0);
+        GUIStyle titleStyle, bodyStyle, buttonStyle, hintStyle;
+        float styleScale = -1f;
 
         void Start()
         {
@@ -204,66 +206,99 @@ namespace EPViewer
             sparkLo = lo; sparkHi = hi;
         }
 
+        void EnsureGui()
+        {
+            float s = HudMetrics.Scale;
+            if (titleStyle != null && Mathf.Abs(styleScale - s) < 0.01f) return;
+            styleScale = s;
+            int F(float px) => Mathf.Max(12, Mathf.RoundToInt(px * s));
+            titleStyle = new GUIStyle(GUI.skin.label) { richText = true, fontSize = F(18), fontStyle = FontStyle.Bold, wordWrap = true };
+            bodyStyle = new GUIStyle(GUI.skin.label) { fontSize = F(15), wordWrap = true };
+            buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = F(15), fontStyle = FontStyle.Bold, fixedHeight = F(34) };
+            hintStyle = new GUIStyle(bodyStyle) { fontSize = F(13) };
+            panel.width = Mathf.Min(620f * s, Screen.width * 0.5f);
+        }
+
         void OnGUI()
         {
             if (!showUI) { PointerOverUI = false; return; }
+            EnsureGui();
             int h = H;
             bool liveOn = live && live.Active;
             GUILayout.BeginArea(new Rect(panel.x, panel.y, panel.width, Screen.height - 20));
             GUILayout.BeginVertical("box");
-            GUILayout.Label("<b>EnergyPlus results viewer</b>", new GUIStyle(GUI.skin.label) { richText = true, fontSize = 15 });
-            if (liveOn) GUILayout.Label($"LIVE  {live.timeLabel}   outdoor {live.outdoor:0.0} C   messages {live.messages}");
+            GUILayout.Label("<b>EnergyPlus results viewer</b>", titleStyle);
+            if (liveOn) GUILayout.Label($"LIVE  {live.timeLabel}   outdoor {live.outdoor:0.0} C   messages {live.messages}", bodyStyle);
             else if (data != null)
             {
                 float oat = data.Outdoor(h);
-                GUILayout.Label($"{data.Label(h)}     outdoor {(float.IsNaN(oat) ? "n/a" : oat.ToString("0.0") + " C")}");
+                GUILayout.Label($"{data.Label(h)}     outdoor {(float.IsNaN(oat) ? "n/a" : oat.ToString("0.0") + " C")}", bodyStyle);
                 float nh = GUILayout.HorizontalSlider(hour, 0, data.Hours - 1);
                 if (Mathf.Abs(nh - hour) > 0.01f) { hour = nh; Apply(true); }
                 GUILayout.Space(6);
                 GUILayout.BeginHorizontal();
-                if (GUILayout.Button(playing ? "Pause" : "Play", GUILayout.Width(64))) playing = !playing;
-                if (GUILayout.Button("Cold", GUILayout.Width(48))) SetHour(data.ColdJanuaryHour());
-                if (GUILayout.Button("Hot", GUILayout.Width(44))) SetHour(data.HotJulyAfternoon());
+                if (GUILayout.Button(playing ? "Pause" : "Play", buttonStyle, GUILayout.Width(HudMetrics.Px(88)))) playing = !playing;
+                if (GUILayout.Button("Cold", buttonStyle, GUILayout.Width(HudMetrics.Px(72)))) SetHour(data.ColdJanuaryHour());
+                if (GUILayout.Button("Hot", buttonStyle, GUILayout.Width(HudMetrics.Px(64)))) SetHour(data.HotJulyAfternoon());
                 foreach (var s in Speeds)
-                    if (GUILayout.Toggle(Mathf.Approximately(hoursPerSecond, s), s >= 168 ? (s / 24) + "d/s" : s + "h/s", "button", GUILayout.Width(46))) hoursPerSecond = s;
+                    if (GUILayout.Toggle(Mathf.Approximately(hoursPerSecond, s), s >= 168 ? (s / 24) + "d/s" : s + "h/s", buttonStyle, GUILayout.Width(HudMetrics.Px(72)))) hoursPerSecond = s;
                 GUILayout.EndHorizontal();
             }
-            else GUILayout.Label("No results loaded. Run labs/tutorial05/run_all.py");
+            else GUILayout.Label("No results loaded. Run labs/tutorial05/run_all.py", bodyStyle);
 
             GUILayout.BeginHorizontal();
-            if (GUILayout.Toggle(mode == ColorMode.ZoneAir, "Zone air", "button")) { if (mode != ColorMode.ZoneAir) SetMode(ColorMode.ZoneAir); }
-            if (GUILayout.Toggle(mode == ColorMode.Surfaces, "Inside face temp (C)", "button")) { if (mode != ColorMode.Surfaces) SetMode(ColorMode.Surfaces); }
+            if (GUILayout.Toggle(mode == ColorMode.ZoneAir, "Zone air", buttonStyle)) { if (mode != ColorMode.ZoneAir) SetMode(ColorMode.ZoneAir); }
+            if (GUILayout.Toggle(mode == ColorMode.Surfaces, "Inside face temp (C)", buttonStyle)) { if (mode != ColorMode.Surfaces) SetMode(ColorMode.Surfaces); }
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
-            bool roofs = GUILayout.Toggle(building.showRoofs, "Roofs/ceilings (H)");
+            bool roofs = GUILayout.Toggle(building.showRoofs, "Roofs/ceilings (H)", buttonStyle);
             if (roofs != building.showRoofs) building.SetRoofsVisible(roofs);
-            bool upper = GUILayout.Toggle(building.showUpperZones, "Upper zones/attic (U)");
+            bool upper = GUILayout.Toggle(building.showUpperZones, "Upper zones/attic (U)", buttonStyle);
             if (upper != building.showUpperZones) building.SetUpperZonesVisible(upper);
             if (live)
             {
-                bool l = GUILayout.Toggle(live.listen, LiveClient.IsWebBuild ? "Live (Flask /api/live)" : "Live UDP " + live.port);
+                bool l = GUILayout.Toggle(live.listen, LiveClient.IsWebBuild ? "Live (Flask /api/live)" : "Live UDP " + live.port, buttonStyle);
                 if (l != live.listen) { live.SetListening(l); Apply(true); }
             }
             GUILayout.EndHorizontal();
 
+            var rig = FindAnyObjectByType<CameraRig>();
+            if (rig)
+            {
+                GUILayout.Space(4);
+                string droneLabel = rig.droneMode ? "Drone mode: ON  (G)" : "Drone mode: OFF  (G)";
+                if (GUILayout.Button(droneLabel, buttonStyle)) rig.SetDrone(!rig.droneMode);
+                if (rig.droneMode)
+                {
+                    GUILayout.BeginHorizontal();
+                    if (GUILayout.Button("Crash / Land Drone  (K)", buttonStyle)) rig.CrashDrone();
+                    if (GUILayout.Button("Recover Drone  (R)", buttonStyle)) rig.RecoverDrone();
+                    GUILayout.EndHorizontal();
+                    GUILayout.Label(rig.DroneDown
+                        ? "Drone is down. K crashed it. Press R or Recover Drone to fly again."
+                        : "Flying. K tumbles the drone to the ground. R picks it back up. Space still plays the year.",
+                        bodyStyle);
+                }
+            }
+
             GUILayout.Space(4);
-            var r = GUILayoutUtility.GetRect(410, 16, GUILayout.ExpandWidth(false));
+            var r = GUILayoutUtility.GetRect(HudMetrics.Px(480), HudMetrics.Px(22), GUILayout.ExpandWidth(true));
             if (legend) GUI.DrawTexture(r, legend);
             GUILayout.BeginHorizontal();
-            GUILayout.Label($"{TempColors.Min:0} C"); GUILayout.FlexibleSpace(); GUILayout.Label("0"); GUILayout.FlexibleSpace();
-            GUILayout.Label("20-24 green"); GUILayout.FlexibleSpace(); GUILayout.Label($"{TempColors.Max:0} C");
+            GUILayout.Label($"{TempColors.Min:0} C", bodyStyle); GUILayout.FlexibleSpace(); GUILayout.Label("0", bodyStyle); GUILayout.FlexibleSpace();
+            GUILayout.Label("20-24 green", bodyStyle); GUILayout.FlexibleSpace(); GUILayout.Label($"{TempColors.Max:0} C", bodyStyle);
             GUILayout.EndHorizontal();
 
-            GUILayout.Label(Info(h));
+            GUILayout.Label(Info(h), bodyStyle);
             if (selected && data != null && !liveOn)
             {
                 BuildSpark(h);
-                GUILayout.Label($"past 7 days, {(mode == ColorMode.Surfaces ? "surface" : "zone air")} ({sparkLo:0} to {sparkHi:0} C, lines at 20 and 24 C)");
-                var sr = GUILayoutUtility.GetRect(336, 60, GUILayout.ExpandWidth(false));
+                GUILayout.Label($"past 7 days, {(mode == ColorMode.Surfaces ? "surface" : "zone air")} ({sparkLo:0} to {sparkHi:0} C, lines at 20 and 24 C)", bodyStyle);
+                var sr = GUILayoutUtility.GetRect(HudMetrics.Px(420), HudMetrics.Px(84), GUILayout.ExpandWidth(true));
                 if (spark) GUI.DrawTexture(sr, spark);
             }
-            GUILayout.Label("Mouse: left-drag orbit, right-drag pan, wheel zoom, click to select.  F: walk mode (WASD, Q/E down/up, Shift run, drag to look).  G: drone fly-around (WASD, E/Q up/down, drag to look, wheel = chase distance).  Space: play.  Arrows: step an hour (Shift: a day).  Tab: hide panel.",
-                new GUIStyle(GUI.skin.label) { wordWrap = true, fontSize = 11 });
+            GUILayout.Label("Mouse: left-drag orbit, right-drag pan, wheel zoom, click to select.  F: walk (WASD, Q/E, Shift).  G: drone mode.  In drone mode, K crash-lands (tumble, silly impact sound) and R recovers.  Space still plays the year.  Arrows: step an hour (Shift: a day).  Tab: hide panel.",
+                hintStyle);
             GUILayout.EndVertical();
             if (Event.current.type == EventType.Repaint) panel.height = GUILayoutUtility.GetLastRect().height;
             GUILayout.EndArea();

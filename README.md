@@ -4,7 +4,24 @@ Video series on YouTube: [Talk Shop With Ben](https://www.youtube.com/@TalkShopW
 
 These labs teach building heat transfer and HVAC controls with EnergyPlus, OpenStudio, Modelica, SciPy and the ASHRAE Control Description Language (CDL). Each lesson has a runner and a guide to the engineering, code and results. The Building Optimization Testing Framework (BOPTEST) is planned for a later lesson.
 
-The whole course follows one building: a 10 m × 8 m × 3 m box with a gable roof over an unconditioned attic, a south window and a north door, in Chicago O'Hare TMY3 weather. Lesson 00 calibrates the box, Lesson 01 adds the roof, window and door, Lesson 02 reduces the house to one UA and one C, Lesson 03 calibrates its time constant, and Lesson 04 controls its heater with a CDL thermostat. Its dimensions, constructions and setpoints live in one file, [labs/house.json](labs/house.json).
+The whole course follows one building: a 10 m × 8 m × 3 m box with a gable roof over an unconditioned attic, a south window and a north door, in Chicago O'Hare TMY3 weather. Lesson 00 calibrates the box, Lesson 01 adds the roof, window and door, Lessons 02 and 03 practice on a one-state Modelica stand-in, Lesson 04 puts a CDL thermostat back on the EnergyPlus house, and Lesson 05 draws that house. Its dimensions, constructions and setpoints live in one file, [labs/house.json](labs/house.json).
+
+## How the lessons fit together
+
+EnergyPlus is the building. The Modelica 1R1C model in Lessons 2 and 3 is a small stand-in so you can learn tau and, in the Lesson 4 appendix, see a CDL thermostat on a plant you can solve by hand. Unity only draws. It does not run a heat balance.
+
+| Lesson | Building physics | SciPy | ASHRAE CDL | Handoff |
+| --- | --- | --- | --- | --- |
+| [00](labs/tutorial00/README.md) | EnergyPlus, the flat-roof box | Yes. Grid search and Nelder-Mead, scored against synthetic monthly bills | No | `best_model.json`: the winning ACH and lighting |
+| [01](labs/tutorial01/README.md) | EnergyPlus, built with the OpenStudio SDK | No | No | The house: gable roof, attic, south window, north door |
+| [02](labs/tutorial02/README.md) | EnergyPlus is the reference. A Modelica 1R1C (one UA, one C) is the stand-in | No | No | UA, C, tau = C/UA, and a 5 kW heater |
+| [03](labs/tutorial03/README.md) | EnergyPlus is still the reference. The 1R1C stand-in is what gets adjusted | Yes, offline only. `minimize_scalar` tunes the single number tau on week 1 | No | A fitted tau. After the fit, SciPy is done |
+| [04](labs/tutorial04/README.md) | EnergyPlus again, the Lesson 01 house | No | Yes. `HeatingThermostat.mo`, checked on its own, then exported as an FMU | January 1–7 of that house under the CDL controller, with an optional UDP stream Lesson 05 already understands |
+| [05](labs/tutorial05/README.md) | EnergyPlus. Unity is the dashboard | No | No | Zone and surface colors from a year of results, or from live datagrams |
+
+Lessons 2 and 3 exist so the time constant and the thermostat are visible before the plant gets detailed. tau = C/UA is how slowly that stand-in forgets its temperature. Lesson 4 leaves the stand-in behind: OpenModelica writes the CDL block as an FMI 2.0 co-simulation FMU, and `run_cosim.py` steps that FMU on every EnergyPlus zone timestep, passing zone air temperature in and writing the heating setpoint the ideal-loads system follows.
+
+Lesson 5 is the screen on top of EnergyPlus. Stored hourly results replay the year. Live mode listens for the same JSON datagrams `live_stream.py` sends, and Lesson 4 can send those datagrams while the co-simulation runs (`--udp 127.0.0.1:8765`). Future Lesson 6 scales the same idea up to full LBNL BOPTEST: CDL controllers on EnergyPlus test cases, with this viewer still on the live stream.
 
 ![The little house used throughout the course](labs/tutorial01/images/openstudio_app_house.png)
 
@@ -32,7 +49,7 @@ The source of the comparison changes along the way. Lesson 00 scores against syn
 | [Lesson 01](labs/tutorial01/README.md) | The Lesson 00 winning model (read from `best_model.json`) rebuilt with the OpenStudio SDK, then a gable roof over an attic, a window and a door; optional OpenStudio MCP server for AI agents | OpenStudio SDK, EnergyPlus, Python | `labs\tutorial01\run_all.py` |
 | [Lesson 02](labs/tutorial02/README.md) | The house as one UA and one C derived from its envelope, heater sized from the design load, analytical validation, comparison with the free-floating house in EnergyPlus for a Chicago week | OpenModelica, EnergyPlus, OpenStudio SDK, Python | `labs\tutorial02\run_all.py` |
 | [Lesson 03](labs/tutorial03/README.md) | 14 days of the free-floating house in EnergyPlus, SciPy calibration of the house time constant from its physics value, hold-out validation, Python-to-OpenModelica numerical parity | OpenModelica, EnergyPlus, OpenStudio SDK, SciPy | `labs\tutorial03\run_all.py` |
-| [Lesson 04](labs/tutorial04/README.md) | Introduction to ASHRAE CDL: a heating thermostat at the house setpoint built from Buildings Library blocks, tested against nine independent checkpoints, then closed-loop with the house and its 5 kW heater | OpenModelica, Modelica Buildings Library | `labs\tutorial04\run_all.py` |
+| [Lesson 04](labs/tutorial04/README.md) | ASHRAE CDL heating thermostat, checked on a scripted temperature staircase, exported as an FMI co-simulation FMU, then run on the Lesson 01 house in EnergyPlus. Optional 1R1C appendix | OpenModelica, Buildings Library, EnergyPlus, FMPy | `labs\tutorial04\run_all.py` |
 | [Lesson 05](labs/tutorial05/README.md) (optional) | Concept lesson: Unity as a front end for EnergyPlus and OpenStudio. The house exported from IDF and SQL to a Unity viewer coloured by zone air and inside surface temperature, a live EnergyPlus Python API stream, and the OpenStudio SDK called from C# | EnergyPlus (bundled with OpenStudio), OpenStudio SDK, Python, Unity 6, .NET | `labs\tutorial05\run_all.py` |
 
 ## Prerequisites
@@ -42,9 +59,10 @@ The source of the comparison changes along the way. Lesson 00 scores against syn
 | Windows with PowerShell and Git | All | The commands in the lessons are PowerShell |
 | Python 3.10 or newer | All | Tested with 3.14, NumPy, pandas 3, SciPy and Matplotlib from `requirements.txt` |
 | [OpenModelica](https://openmodelica.org/download/) 1.26.3 | Lessons 2, 3, and 4 | `omc` on PATH, or set `OMC_EXE`. Lessons 0 and 1 do not use it |
-| [EnergyPlus](https://energyplus.net/) 26.1 | All lessons | Lesson 0 writes a one-zone IDF and runs a full year. Lessons 1 to 4 read the Chicago weather file from it (Lesson 4 uses it to size the heater). Set `ENERGYPLUS_DIR` if it is not found |
+| [EnergyPlus](https://energyplus.net/) 26.1 | All lessons | Lesson 0 writes a one-zone IDF and runs a full year. Lessons 1 to 4 read the Chicago weather file from it. Lesson 4 also co-simulates the house with the EnergyPlus that ships inside OpenStudio (it has the Python API). Set `ENERGYPLUS_DIR` if the weather file is not found |
 | [OpenStudio SDK](https://github.com/NatLabRockies/OpenStudio/releases) 3.11.0 | Lessons 1, 2, 3 and 5 | `openstudio` on PATH, the default `C:\openstudio-3.11.0` folder, or set `OPENSTUDIO_DIR`. The bundled EnergyPlus 25.2 runs the house models. The weather file comes from the EnergyPlus 26.1 installation. |
-| Modelica Buildings Library 13.0.1 | Lesson 4 | Installed once with `omc labs\tutorial04\install.mos` (needs network access) |
+| Modelica Buildings Library 13.0.1 | Lesson 4 | Installed once with `omc labs\tutorial04\install.mos` (needs network access). The CDL thermostat and its FMU export both load it |
+| [FMPy](https://github.com/CATIA-Systems/FMPy) | Lesson 4 co-simulation | `pip install FMPy`. Steps the exported thermostat FMU. Not required for the unit tests |
 | [Unity](https://unity.com/download) 6 (6000.4.6f1 tested) | Lesson 5, optional | Only for the viewer; `run_all.py` does not need it. Set `UNITY_EXE` if it is not under the Unity Hub folder |
 | [.NET SDK](https://dotnet.microsoft.com/download) (10.0 tested) | Lesson 5, optional | Only for the OpenStudio C# probe; the NuGet restore downloads about 680 MB |
 
@@ -119,12 +137,12 @@ python -m unittest discover -s tests -v
 - **Lesson 1:** the OpenStudio rebuild of the calibrated box matches Lesson 00 (14,406.9 kWh and 124.7 therms against 14,406.6 kWh and 124.7 therms). Adding the attic roof, a south window and a north door raises annual electricity to 14,858.1 kWh (cooling up 9.8%) and gas to 128.8 therms (up 3.3%); the house still meets the Guideline 14 monthly limits against the Lesson 00 bills.
 - **Lesson 2:** from the house envelope, UA = 116.03 W/K and C = 15,288,480 J/K, so tau = 36.60 h; the Chicago weather file’s cold 0.4th percentile of −20.0 °C sizes a 5,000 W heater (design load 4,757 W). The analytical check passes (maximum error 0.0004 °F for cooling and heating). With no tuning, the 1R1C house tracks the free-floating EnergyPlus house over Jan 1–7 with RMSE 1.47 °C (2.65 °F) and bias −0.24 °C.
 - **Lesson 3:** starting from the physics tau of 36.60 h, calibration on week 1 gives 32.91 h (implied UA 129.04 W/K); calibration-week RMSE 1.470 → 1.437 °C and held-out week 2 RMSE 2.816 → 2.787 °C; Python and Modelica agree to about 1e-6 °C.
-- **Lesson 4:** nine of nine thermostat checkpoints at the 21 °C house setpoint pass and the output switches at exactly 60, 180, 360 and 480 s. Closed loop with the house: at 0 °C outdoors it recovers from 18 °C in 3.85 h, holds 20.5–21.5 °C and cycles every 3.40 h at a 0.487 duty cycle, matching UA × 21 / 5,000; at a constant −20 °C outdoors the heater recovers in 24.73 h and holds the band.
+- **Lesson 4:** the open-loop CDL test passes all nine checkpoints at the 21 °C setpoint and switches at 60, 180, 360 and 480 s. The runner then exports that thermostat as an FMI 2.0 co-simulation FMU and runs it on the Lesson 01 house in EnergyPlus for January 1–7. Plots go to `labs/tutorial04/images/`. The optional 1R1C appendix (`run_rc_check.py`) still closes the same thermostat around Lesson 02's plant: at 0 °C outdoors, recovery 3.85 h, 3.40 h cycles, duty 0.487; at a constant −20 °C, recovery 24.73 h.
 - **Lesson 5 (optional):** the house runs a full year in 3.5 s; 2 zones and 13 surfaces get 8,760 hourly values. At the coldest January hour (-22.6 °C outdoors) the room air is held at 21.0 °C but the window's inside face is 4.6 °C and the attic is -23.4 °C; the attic reaches 59.56 °C in August. The live stream delivers 672 of 672 timesteps for Jan 1-7, and the OpenStudio C# SDK loads the house and translates it to 77 IDF objects with 0 errors.
 
-Lessons 2 and 3 use an intentionally simplified 1R1C model and approximate hourly input alignment as an educational exercise, not a calibrated real-building model. Lesson 4 is a functional test of a CDL-style controller built from Buildings Library blocks; it is not a formal ASHRAE Standard 231 conformance check.
+Lessons 2 and 3 use an intentionally simplified 1R1C model and approximate hourly input alignment as an educational exercise, not a calibrated real-building model. Lesson 4 checks a CDL thermostat built from Buildings Library blocks and then co-simulates it with the EnergyPlus house; it is not a formal ASHRAE Standard 231 conformance check.
 
-All compiler-generated C sources, executables, CSV results, EnergyPlus output, optimization data and plots are ignored by Git, including the generated `HouseData.mo` and `WeatherData.mo` packages.
+Compiler output, EnergyPlus runs, FMUs, and working-copy plots are ignored by Git, including the generated `HouseData.mo` and `WeatherData.mo` packages. The figures embedded from `labs/tutorial02/images`, `labs/tutorial03/images`, and `labs/tutorial04/images` are tracked so the comparisons are visible on GitHub.
 
 ## Planned PyBog lesson
 
