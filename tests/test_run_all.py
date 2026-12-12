@@ -1,0 +1,346 @@
+"""CLI and selection tests for the repository-root lesson runner.
+
+The tests use the real labs/ tree for discovery and a temporary tree where
+they need a lesson that does not exist in the course. They never start
+EnergyPlus, OpenStudio, or OpenModelica.
+"""
+import io
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import run_all  # noqa: E402
+
+
+class TokenTests(unittest.TestCase):
+    def test_numeric_and_named_forms_match_the_same_lesson(self):
+        samples = (
+            "2",
+            "02",
+            "tutorial02",
+            "tutorial2",
+            "lesson2",
+            "lesson02",
+            "Lesson 2",
+            "LESSON02",
+            "labs/tutorial02",
+            "labs/tutorial02/run_all.py",
+            r"labs\tutorial02\run_all.py",
+        )
+        for token in samples:
+            with self.subTest(token=token):
+                self.assertEqual(run_all.token_to_number(token), 2)
+
+    def test_lesson_zero_keeps_its_number(self):
+        self.assertEqual(run_all.token_to_number("0"), 0)
+        self.assertEqual(run_all.token_to_number("tutorial00"), 0)
+        self.assertEqual(run_all.token_to_number("lesson0"), 0)
+
+    def test_unknown_text_is_rejected(self):
+        for token in ("", "tutorial", "lesson", "not-a-lesson", "run_all.py"):
+            with self.subTest(token=token):
+                with self.assertRaises(ValueError):
+                    run_all.token_to_number(token)
+
+
+class DiscoverTests(unittest.TestCase):
+    def test_real_labs_are_numeric_and_point_at_each_runner(self):
+        lessons = run_all.discover_lessons(ROOT / "labs")
+        self.assertEqual(
+            [lesson.key for lesson in lessons],
+            ["tutorial00", "tutorial01", "tutorial02", "tutorial03", "tutorial04", "tutorial05"],
+        )
+        for lesson in lessons:
+            self.assertEqual(lesson.script.name, "run_all.py")
+            self.assertEqual(lesson.directory, lesson.script.parent)
+            self.assertTrue(lesson.script.is_file())
+        by_key = {lesson.key: lesson for lesson in lessons}
+        self.assertFalse(by_key["tutorial00"].optional)
+        self.assertTrue(by_key["tutorial05"].optional)
+        self.assertIn("scripts/free_fit.py", by_key["tutorial03"].not_invoked)
+        self.assertIn("build_viewer.py", by_key["tutorial05"].not_invoked)
+        self.assertIn("build_webgl.py", by_key["tutorial05"].not_invoked)
+        self.assertIn("flask_app.py", by_key["tutorial05"].not_invoked)
+        self.assertIn("csharp_probe", by_key["tutorial05"].not_invoked)
+
+    def test_discovery_sorts_numerically_and_ignores_folders_without_a_runner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            labs = Path(tmp)
+            (labs / "tutorial10").mkdir()
+            (labs / "tutorial10" / "run_all.py").write_text("print('ten')\n", encoding="utf-8")
+            (labs / "tutorial2").mkdir()
+            (labs / "tutorial2" / "run_all.py").write_text("print('two')\n", encoding="utf-8")
+            (labs / "notes").mkdir()
+            (labs / "notes" / "run_all.py").write_text("print('nope')\n", encoding="utf-8")
+            (labs / "tutorial01").mkdir()
+            lessons = run_all.discover_lessons(labs)
+        self.assertEqual([lesson.number for lesson in lessons], [2, 10])
+        self.assertEqual([lesson.key for lesson in lessons], ["tutorial2", "tutorial10"])
+
+
+class SelectionTests(unittest.TestCase):
+    def setUp(self):
+        self.lessons = run_all.discover_lessons(ROOT / "labs")
+
+    def test_skip_forms_remove_the_same_lessons(self):
+        forms = (
+            ["2", "3"],
+            ["02", "03"],
+            ["tutorial02", "tutorial03"],
+            ["tutorial2", "lesson3"],
+            ["2,3"],
+            ["2", "lesson03"],
+        )
+        for tokens in forms:
+            with self.subTest(tokens=tokens):
+                chosen, skipped = run_all.select_lessons(self.lessons, skip=tokens, only=[])
+                self.assertEqual([lesson.number for lesson in chosen], [0, 1, 4, 5])
+                self.assertEqual([lesson.number for lesson in skipped], [2, 3])
+
+    def test_only_keeps_the_requested_lessons_in_course_order(self):
+        chosen, skipped = run_all.select_lessons(
+            self.lessons, skip=[], only=["lesson4", "0"]
+        )
+        self.assertEqual([lesson.number for lesson in chosen], [0, 4])
+        self.assertEqual([lesson.number for lesson in skipped], [1, 2, 3, 5])
+
+    def test_skip_and_only_together_are_rejected(self):
+        with self.assertRaises(ValueError):
+            run_all.select_lessons(self.lessons, skip=["1"], only=["2"])
+
+    def test_unknown_lesson_names_a_real_lesson(self):
+        with self.assertRaises(ValueError) as caught:
+            run_all.select_lessons(self.lessons, skip=["not-a-lesson"], only=[])
+        self.assertIn("not-a-lesson", str(caught.exception))
+        self.assertIn("tutorial00", str(caught.exception))
+
+        with self.assertRaises(ValueError) as missing:
+            run_all.select_lessons(self.lessons, skip=["99"], only=[])
+        self.assertIn("99", str(missing.exception))
+
+
+class ParseArgsTests(unittest.TestCase):
+    def test_repeated_flags_and_commas_flatten(self):
+        args = run_all.parse_args(["--skip", "2,3", "--skip", "lesson4", "--dry-run"])
+        self.assertEqual(run_all.flatten_selectors(args.skip), ["2", "3", "lesson4"])
+        self.assertTrue(args.dry_run)
+        self.assertFalse(args.continue_on_error)
+
+    def test_only_and_continue_on_error(self):
+        args = run_all.parse_args(["--only", "tutorial00", "--continue-on-error"])
+        self.assertEqual(run_all.flatten_selectors(args.only), ["tutorial00"])
+        self.assertTrue(args.continue_on_error)
+        self.assertEqual(args.skip, [])
+
+
+class ExecuteTests(unittest.TestCase):
+    def setUp(self):
+        self.lessons = run_all.discover_lessons(ROOT / "labs")
+
+    def test_dry_run_prints_interpreter_script_and_cwd_without_calling_runner(self):
+        called = []
+
+        def runner(lesson):
+            called.append(lesson)
+            return 0
+
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            results = run_all.execute(
+                self.lessons,
+                skip=["2", "3"],
+                only=[],
+                dry_run=True,
+                continue_on_error=False,
+                runner=runner,
+            )
+        text = buffer.getvalue()
+        self.assertEqual(called, [])
+        by_status = {result.lesson.key: result.status for result in results}
+        self.assertEqual(by_status["tutorial00"], "DRY-RUN")
+        self.assertEqual(by_status["tutorial02"], "SKIP")
+        self.assertEqual(by_status["tutorial03"], "SKIP")
+        self.assertIn(sys.executable, text)
+        self.assertIn(str(self.lessons[0].script), text)
+        self.assertIn(str(self.lessons[0].directory), text)
+        self.assertNotIn(str(self.lessons[2].script), text)
+        summary = run_all.format_summary(results)
+        self.assertIn("DRY-RUN", summary)
+        self.assertIn("SKIP", summary)
+
+    def test_runner_receives_the_lesson_and_a_failure_stops_the_rest(self):
+        seen = []
+
+        def runner(lesson):
+            seen.append(lesson.key)
+            return 1 if lesson.number == 1 else 0
+
+        with redirect_stdout(io.StringIO()):
+            results = run_all.execute(
+                self.lessons,
+                skip=[],
+                only=[],
+                dry_run=False,
+                continue_on_error=False,
+                runner=runner,
+            )
+        self.assertEqual(seen, ["tutorial00", "tutorial01"])
+        by_status = {result.lesson.key: result.status for result in results}
+        self.assertEqual(by_status["tutorial00"], "PASS")
+        self.assertEqual(by_status["tutorial01"], "FAIL")
+        self.assertEqual(by_status["tutorial02"], "NOT-RUN")
+        failed = next(result for result in results if result.lesson.number == 1)
+        self.assertIsNotNone(failed.seconds)
+        self.assertGreaterEqual(failed.seconds, 0.0)
+        self.assertEqual(run_all.exit_code(results), 1)
+        summary = run_all.format_summary(results)
+        self.assertIn("PASS", summary)
+        self.assertIn("FAIL", summary)
+        self.assertIn("NOT-RUN", summary)
+        self.assertRegex(summary, r"\d+\.\d s")
+
+    def test_continue_on_error_runs_later_lessons(self):
+        seen = []
+
+        def runner(lesson):
+            seen.append(lesson.number)
+            return 1 if lesson.number == 0 else 0
+
+        with redirect_stdout(io.StringIO()):
+            results = run_all.execute(
+                self.lessons,
+                skip=["5"],
+                only=[],
+                dry_run=False,
+                continue_on_error=True,
+                runner=runner,
+            )
+        self.assertEqual(seen, [0, 1, 2, 3, 4])
+        by_status = {result.lesson.number: result.status for result in results}
+        self.assertEqual(by_status[0], "FAIL")
+        self.assertEqual(by_status[4], "PASS")
+        self.assertEqual(by_status[5], "SKIP")
+        self.assertEqual(run_all.exit_code(results), 1)
+
+    def test_passing_run_exits_zero(self):
+        with redirect_stdout(io.StringIO()):
+            results = run_all.execute(
+                self.lessons,
+                skip=["0", "1", "2", "3", "4", "5"],
+                only=[],
+                dry_run=False,
+                continue_on_error=False,
+                runner=lambda lesson: 0,
+            )
+        self.assertTrue(all(result.status == "SKIP" for result in results))
+        self.assertEqual(run_all.exit_code(results), 0)
+
+    def test_default_runner_uses_this_interpreter_and_the_lesson_directory(self):
+        lesson = self.lessons[0]
+        captured = {}
+
+        def fake_run(command, cwd):
+            captured["command"] = command
+            captured["cwd"] = cwd
+
+            class Completed:
+                returncode = 0
+
+            return Completed()
+
+        original = run_all.subprocess.run
+        run_all.subprocess.run = fake_run
+        try:
+            code = run_all.default_runner(lesson)
+        finally:
+            run_all.subprocess.run = original
+        self.assertEqual(code, 0)
+        self.assertEqual(captured["command"], [sys.executable, str(lesson.script)])
+        self.assertEqual(captured["cwd"], lesson.directory)
+
+
+class CliTests(unittest.TestCase):
+    def run_cli(self, *args):
+        return subprocess.run(
+            [sys.executable, str(ROOT / "run_all.py"), *args],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_list_names_lessons_paths_and_optional_scripts(self):
+        completed = self.run_cli("--list")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        for key in ("tutorial00", "tutorial01", "tutorial02", "tutorial03", "tutorial04", "tutorial05"):
+            self.assertIn(key, completed.stdout)
+            self.assertIn(str(ROOT / "labs" / key / "run_all.py"), completed.stdout)
+        self.assertIn("optional", completed.stdout.lower())
+        self.assertIn("build_viewer.py", completed.stdout)
+        self.assertIn("free_fit.py", completed.stdout)
+
+    def test_dry_run_prints_commands_and_returns_quickly(self):
+        completed = self.run_cli("--dry-run", "--skip", "2", "3")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn(sys.executable, completed.stdout)
+        self.assertIn(str(ROOT / "labs" / "tutorial00" / "run_all.py"), completed.stdout)
+        self.assertIn(str(ROOT / "labs" / "tutorial00"), completed.stdout)
+        self.assertNotIn(str(ROOT / "labs" / "tutorial02" / "run_all.py"), completed.stdout)
+        self.assertIn("SKIP", completed.stdout)
+        self.assertIn("DRY-RUN", completed.stdout)
+        self.assertLess(completed.stdout.lower().count("energyplus completed"), 1)
+
+    def test_skip_and_only_together_exit_nonzero(self):
+        completed = self.run_cli("--skip", "2", "--only", "3")
+        self.assertEqual(completed.returncode, 2, completed.stdout)
+        self.assertIn("not both", completed.stderr)
+
+    def test_invalid_lesson_exits_nonzero(self):
+        completed = self.run_cli("--skip", "not-a-lesson")
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("not-a-lesson", completed.stderr)
+        self.assertIn("tutorial00", completed.stderr)
+
+    def test_help_mentions_skip_and_continue(self):
+        completed = self.run_cli("--help")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("--skip", completed.stdout)
+        self.assertIn("--only", completed.stdout)
+        self.assertIn("--list", completed.stdout)
+        self.assertIn("--dry-run", completed.stdout)
+        self.assertIn("--continue-on-error", completed.stdout)
+
+
+class MainTests(unittest.TestCase):
+    def test_main_list_returns_zero(self):
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            code = run_all.main(["--list"])
+        self.assertEqual(code, 0)
+        self.assertIn("tutorial04", buffer.getvalue())
+
+    def test_main_invalid_writes_stderr_and_returns_two(self):
+        error = io.StringIO()
+        with redirect_stderr(error):
+            code = run_all.main(["--only", "lesson99"])
+        self.assertEqual(code, 2)
+        self.assertIn("lesson99", error.getvalue())
+
+    def test_main_dry_run_only_reports_one_command(self):
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            code = run_all.main(["--only", "tutorial2", "--dry-run"])
+        self.assertEqual(code, 0)
+        text = buffer.getvalue()
+        self.assertEqual(text.count("run_all.py"), 1)
+        self.assertIn("tutorial02", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

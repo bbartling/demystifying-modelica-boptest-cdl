@@ -56,9 +56,46 @@ omc .\labs\tutorial04\install.mos        # one time: Buildings Library for Lesso
 .\.venv\Scripts\python.exe labs\tutorial03\run_all.py
 .\.venv\Scripts\python.exe labs\tutorial04\run_all.py
 .\.venv\Scripts\python.exe labs\tutorial05\run_all.py        # optional concept lesson
+.\.venv\Scripts\python.exe run_all.py                       # every lesson, in order
 ~~~
 
 Each runner prints `PASS` lines and exits non-zero on failure. On the reference Windows machine (OpenModelica 1.26.3, EnergyPlus 26.1.0, Python 3.14) each lesson finishes in under a minute (Lessons 2, 3 and 4 took about 37, 27 and 47 seconds). Run `git status --short` afterwards: it should print nothing.
+
+## Run every lesson
+
+`run_all.py` in the repository root runs `labs/tutorial00/run_all.py` through `labs/tutorial05/run_all.py` in that order. It launches each one with the same Python you used to start it, and with that lesson's folder as the working directory, so the command is the same in PowerShell, Command Prompt, and a Unix shell.
+
+~~~powershell
+.\.venv\Scripts\python.exe run_all.py
+.\.venv\Scripts\python.exe run_all.py --skip 2 3
+~~~
+
+~~~bash
+python run_all.py
+python run_all.py --skip 2 3
+python run_all.py --skip 02 03
+python run_all.py --skip tutorial02 tutorial03
+python run_all.py --skip tutorial2
+python run_all.py --skip lesson2
+python run_all.py --skip 2,3
+python run_all.py --skip 2 --skip 3
+python run_all.py --only 0 1
+python run_all.py --list
+python run_all.py --dry-run
+python run_all.py --continue-on-error
+~~~
+
+A selector is a lesson number (`2` or `02`), `tutorial02`, `tutorial2`, or `lesson2`. Spaces, commas, and a repeated `--skip` or `--only` all select the same lessons. `--only` runs the chosen lessons in course order. An unknown name exits with status 2 and prints the known lesson keys. `--skip` together with `--only` is the same kind of error.
+
+The runner stops when a lesson exits non-zero. `--continue-on-error` runs the remaining lessons anyway. Either way it finishes with a summary of PASS, SKIP, FAIL, and NOT-RUN (lessons left unstarted after a failure) and the elapsed time for each lesson that actually ran. The process exits non-zero when any lesson failed.
+
+`python run_all.py --list` prints every discovered runner. Lesson 05 is marked optional because its README is a concept lesson, and the default run still includes `labs/tutorial05/run_all.py`. Skip it with `--skip 5`. The list also names scripts this runner leaves for you to start from the lesson READMEs: Lesson 03 `scripts/free_fit.py`, and Lesson 05 `build_viewer.py`, `build_webgl.py`, `flask_app.py`, and `csharp_probe`. Those are the Unity viewer, the WebGL build, and the OpenStudio C# probe.
+
+The checks for this script are in `tests/` and do not start EnergyPlus:
+
+~~~bash
+python -m unittest discover -s tests -v
+~~~
 
 ## What to expect
 

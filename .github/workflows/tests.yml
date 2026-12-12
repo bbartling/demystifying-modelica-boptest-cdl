@@ -1,0 +1,25 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  runner:
+    name: Root runner checks
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Unit and CLI tests
+        run: python -m unittest discover -s tests -v
+      - name: List discovered lessons
+        run: python run_all.py --list
+      - name: Dry run every lesson
+        run: python run_all.py --dry-run

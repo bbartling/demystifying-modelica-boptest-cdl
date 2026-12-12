@@ -22,6 +22,8 @@ The course [README](README.md) has the lesson table, prerequisites and expected 
 Reference Windows machine: PowerShell, Python 3.14 (`.venv`, from `requirements.txt`: NumPy, pandas 3, SciPy, Matplotlib), OpenModelica 1.26.3 (`omc` on PATH or `OMC_EXE`), EnergyPlus 26.1.0 (`ENERGYPLUS_DIR`, e.g. `C:\EnergyPlusV26-1-0`), OpenStudio SDK 3.11.0 (`OPENSTUDIO_DIR`; bundles EnergyPlus 25.2), Modelica Buildings Library 13.0.1 (`omc labs\tutorial04\install.mos`, once).
 
 ~~~powershell
+.\.venv\Scripts\python.exe run_all.py                        # lessons 00-05, in order
+.\.venv\Scripts\python.exe run_all.py --skip 2 3
 .\.venv\Scripts\python.exe labs\tutorial00\run_all.py
 .\.venv\Scripts\python.exe labs\tutorial01\run_all.py
 .\.venv\Scripts\python.exe labs\tutorial02\run_all.py
@@ -45,7 +47,7 @@ What passing looks like (reference values from the 2026-12-10 run; exit code 0 f
 | 04 | Nine checkpoint `PASS` lines, `PASS: transitions at 60, 180, 360, 480 s`, mild and cold closed-loop `PASS` lines, `PASS: Lesson 4 complete` | Mild: recovery 3.85 h, 11 cycles of 3.40 h, duty 0.487; cold sizing case (-20.0 C): recovery 24.73 h |
 | 05 | `PASS: 2 zones and 13 surfaces each have 8760 hourly values`, `PASS: live stream self-test`, `PASS: Lesson 5 complete`; optional `build_viewer.py`: `PASS: Unity scene built with 0 compile errors and 5 screenshots` | House run with OpenStudio's bundled EnergyPlus 25.2 (5 warnings, 0 severe); coldest January hour Jan 07 06:00-07:00 at -22.6 C outdoors: attic -23.4 C, room 21.0 C, window inside face 4.6 C; attic peaks 59.56 C (Aug 21); live stream 672 of 672 messages for Jan 1-7; C# probe lists 2 thermal zones and translates to 77 IDF objects |
 
-Known harmless noise: OpenStudio's default meters, monthly reports and life-cycle cost objects give 9 to 13 EnergyPlus warnings per run, with 0 severe. Lesson 04 logs an OpenModelica warning "overriding TOutC with a small value or zero" on the 0 C mild day. When PowerShell captures output with `*>`, EnergyPlus's stderr line "EnergyPlus Completed Successfully." shows up as a `NativeCommandError`; that is not a failure. The repo has no pytest suite or linter config.
+Known harmless noise: OpenStudio's default meters, monthly reports and life-cycle cost objects give 9 to 13 EnergyPlus warnings per run, with 0 severe. Lesson 04 logs an OpenModelica warning "overriding TOutC with a small value or zero" on the 0 C mild day. When PowerShell captures output with `*>`, EnergyPlus's stderr line "EnergyPlus Completed Successfully." shows up as a `NativeCommandError`; that is not a failure. The root `run_all.py` checks live in `tests/` and run with `python -m unittest discover -s tests -v`. GitHub Actions runs those checks plus `--list` and `--dry-run`. There is no pytest suite or linter config, and CI does not install EnergyPlus, OpenStudio, or OpenModelica.
 
 ## Conventions
 
@@ -101,6 +103,7 @@ Dates are commit dates in America/Chicago (CT).
 | 2026-12-10 | PR #14 | Wording sweep (done): Lesson 02 README "design temperature" changed to "weather-file sizing temperature" (directory checklist, file table, exercise); Lesson 04 README exercise "design-day run" changed to "cold sizing case (constant -20.0 C outdoors)"; `capacity_profile.png` added to both Lesson 03 directory checklists. Docs only; no code or numbers changed. |
 | 2026-12-10 | PR #15 | Optional Lesson 05 concept lesson: Lesson 01 house exported from IDF and SQL to a Unity 6 URP viewer (zone air and inside surface colouring over 8,760 hours, walk mode), live EnergyPlus Python API stream over UDP with a self-test, OpenStudio SDK C# probe via the NuGet package, README on why OpenStudio stays the middle layer. |
 | 2026-12-11 | PR #16 | Lesson 00: SciPy `minimize` (Nelder-Mead, 30 runs) compared with the 6-run grid search; Powell dropped (stalled on the diagonal ACH/lighting valley). Winner picked in code (GL14 monthly pass, then lowest combined CV(RMSE)) and written to `results/best_model.json` with run counts, runtimes and the GL14 monthly (5% / 15%) and hourly (10% / 30%) limits. Lesson 01 `build_model.py` reads it (Lessons 02 and 03 inherit it through `freefloat`). Plots, legends and CSVs show run counts, the winner and the GL14 monthly limits; READMEs add the GL14 monthly vs hourly table and a SciPy solver guide for EnergyPlus.
+| 2026-12-12 | (this change) | Root `run_all.py` runs Lessons 00-05 in order with the current Python and each lesson directory as the working directory. `--skip`, `--only`, `--list`, `--dry-run`, and `--continue-on-error` select lessons and print a pass/skip/fail summary. Lesson 05's CLI runner is included; `free_fit.py`, the Unity/WebGL scripts, and the C# probe are listed and not started. `tests/test_run_all.py` and `.github/workflows/tests.yml` cover parsing, listing, dry-run, and invalid names. Lesson simulations stay on a machine with EnergyPlus, OpenStudio, and OpenModelica. |
 
 ## Planned / open items
 
