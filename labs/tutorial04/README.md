@@ -265,6 +265,18 @@ plt.show()
 exit()
 ~~~
 
+## The plant, before the FMU
+
+The controller in sections 4–8 has been tested on a temperature you typed in. The next program connects it to a building. Write the one-state balance and name the sign and the unit before using it:
+
+$$C\frac{dT}{dt}=UA(T_{out}-T)+Q_{solar}+Q_{heat}.$$
+
+\(UA(T_{out}-T)\) and \(Q_{heat}\) are watts. The loss term is negative when the room is warmer than outdoors. Lesson 03 set \(Q_{heat}=0\) and fit \(\tau=C/UA\) offline. At 21 °C indoors, 0 °C outdoors and zero gains, the appendix predicts about 2.44 kW of loss (\(116\,\mathrm{W/K}\times 21\,\mathrm{K}\); the envelope value is 116.03 W/K). With 5 kW delivered and \(C=15.29\,\mathrm{MJ/K}\), the initial rise is about 0.60 K/h (0.60 °C/h). That arithmetic is the optional appendix at the bottom of this lesson. The EnergyPlus run below does not take the fitted \(\tau\) and does not take the 5 kW heater.
+
+EnergyPlus integrates a zone-air control volume. The air exchanges heat by convection with the inside faces, receives convective internal gains, exchanges outdoor air by infiltration, and receives the sensible HVAC rate. Solar transmitted through the window is absorbed by the surfaces it hits, including the slab; that storage is in the construction, and the zone air sees only the later convection. The attic exchanges heat with the room through the ceiling construction even when there is no interzone airflow. This house has internal gains and a cooling setpoint that is scheduled on its own. Lesson 02's \(C\) is slab plus air in one node. The zone air capacitance is much smaller, so a real 5 kW input would heat the air faster than 0.60 K/h while the surfaces catch up. Expect a different trajectory.
+
+Read the EnergyPlus 25.2 Engineering Reference sections [Basis for the Zone and Air System Integration](https://bigladdersoftware.com/epx/docs/25-2/engineering-reference/basis-for-the-zone-and-air-system-integration.html) and [Ideal Loads Air System](https://bigladdersoftware.com/epx/docs/25-2/engineering-reference/ideal-loads-air-system.html). The analytical appendix stays optional.
+
 ## 9. Co-simulate the CDL thermostat with the EnergyPlus house
 
 Step 1 proved the block on a temperature you typed in. Step 2 lets EnergyPlus compute the room, and lets the thermostat decide the heat.
@@ -277,26 +289,45 @@ Step 1 proved the block on a temperature you typed in. Step 2 lets EnergyPlus co
 
 The script writes `build/export_fmu.mos` (`buildModelFMU(..., version="2.0", fmuType="cs")`) and `build/HeatingThermostat.fmu`. Inputs are `TSet` and `TRoom` in kelvin. The output is the Boolean `heating`. The FMU is a binary for the machine that built it, so it stays gitignored.
 
-`run_cosim.py` loads that FMU with FMPy and the Lesson 01 house (`house.idf` / `house.osm` from `build_model.py house`) with the EnergyPlus Python API. Install FMPy once: `pip install FMPy`. On each weather-run zone timestep, after sizing and warmup:
+`run_cosim.py` loads that FMU with FMPy and the Lesson 01 house (`house.idf` / `house.osm` from `build_model.py house`) with the EnergyPlus Python API that ships inside OpenStudio (EnergyPlus 25.2). FMPy is not in `requirements.txt`. Install it only for this co-simulation: `pip install FMPy`.
 
-1. Read ZONE ONE air temperature.
-2. Step the FMU with the 21°C setpoint and that temperature, both in kelvin.
-3. Write the heating setpoint schedule the ideal-loads system already uses. ON sets it to 21.5°C (the top of the deadband), so the plant keeps heating. OFF sets it to −50°C, so the plant heating rate goes to zero.
-4. Record the timestep. With `--udp 127.0.0.1:8765`, also send the JSON datagram Lesson 05's `LiveClient` already parses (`time`, `outdoor`, `names`, `temps`, surface arrays, `hvacNames`, `heatW`, `coolW`).
+Each weather-run zone timestep is one interval \([t_k, t_{k+1}]\) of length \(dt=3600/N\) seconds, where \(N\) is `--steps-per-hour` (the alias is `--cadence`). The default \(N=6\) is 10 minutes. \(N=12\) is 5 minutes. That flag changes both clocks: the EnergyPlus zone timestep and the FMU communication interval. They stay locked. A 5-minute run is a different experiment from a 10-minute run, because the controller is sampled less often or more often and the zone heat balance takes a different step.
+
+On each new zone timestep, after sizing and warmup, the runner does one exchange:
+
+1. Read ZONE ONE air temperature at \(t_k\). That value is `T_in_C`, the temperature presented to the FMU.
+2. Set `TSet` and `TRoom` in kelvin and read the Boolean `heating` at \(t_k\), before the step.
+3. Call `doStep(t_k, dt)` once. The first interval is `doStep(0, dt)`. The clock does not initialize and return, and it does not jump `doStep(0, 2 dt)`.
+4. Apply that command for the whole interval. **ON** requests the upper-edge ideal-loads heating setpoint, 21.5 °C. **OFF** lowers the heating setpoint to −50 °C. The CDL block turns off only after the sensed temperature has crossed the upper edge (error &lt; −0.5 K). Ideal loads, while ON, is aiming at that same edge, so the room can sit at the edge with the command still ON. A fixed 5 kW heater, full on or full off, would be a different actuator.
+5. At \(t_{k+1}\), record the zone temperature and an instantaneous API sample of the sensible heating rate (`heat_sample_W`, also written as the legacy column `heat_W`). With `--udp 127.0.0.1:8765`, send the Lesson 05 datagram. `heatW` is still that API sample, in watts. `cdlHeating` is added as `"ON"` or `"OFF"`. Lesson 05's own `live_stream.py` omits `cdlHeating`; the viewer then shows delivered watts and leaves the CDL command blank.
+
+After EnergyPlus finishes, the runner reads `eplusout.sql` for the weather-run environment only (environment type 3, warmup flag 0, zone timestep, not the variable HVAC system substeps). It keeps `Zone Air System Sensible Heating Rate` (W, average) and `Zone Air System Sensible Heating Energy` (J, sum) for ZONE ONE, and the matching cooling variables when they are present. Cooling is reported on its own. The published heating curve and the weekly kWh use the interval-mean rate. The check is \(\sum W_{mean}\Delta t / 3.6\times 10^6\) against the reported joules, with each row's own interval length. The API sample is drawn as points so it is not mistaken for that mean. Delivered thermal watts are not electric input and not gas input. The Boolean command is not, by itself, proof that the coil ran.
+
+An illustrative two-row reading of `cosim.csv` (these watts are labels for the columns, not a Chicago result):
+
+| | sensor at \(t_k\) | CDL command | setpoint applied on \([t_k,t_{k+1}]\) | delivered sensible | room at \(t_{k+1}\) |
+|---|---|---|---|---|---|
+| \(t_k=0\), \(t_{k+1}=600\,\mathrm{s}\) | `T_in_C` = 18.0 °C | ON | 21.5 °C | `heat_mean_W` from SQL (the API sample is `heat_sample_W` at 600 s) | `zone_C` |
+| \(t_k=600\,\mathrm{s}\), \(t_{k+1}=1200\,\mathrm{s}\) | `T_in_C` = previous `zone_C` | command from that sensor | 21.5 °C if ON, −50 °C if OFF | SQL mean over that 600 s | `zone_C` at 1200 s |
+
+The command step plot uses `where="post"` from \(t_k\), so the first interval is on the chart. The PASS lines then report, as separate quantities, the switch count, the observed room range, the thermal kWh, and the fraction of time the command is ON. ON with little or zero delivered heat is allowed when the room is already warm. OFF is checked against a 50 W tolerance, because the heating setpoint is −50 °C and ideal-loads sensible heating should be about zero; the tolerance is there for solver residual. The 1R1C cycle period and the 20.5/21.5 °C band are not pass/fail limits for this EnergyPlus run. Under heating demand (outdoor below 15 °C and the sensed room below 21 °C) the ON intervals have to deliver at least 100 W more than the OFF intervals, which is the check that the actuator was not ignored.
 
 ~~~powershell
 pip install FMPy
 .\.venv\Scripts\python.exe labs\tutorial04\run_cosim.py
+.\.venv\Scripts\python.exe labs\tutorial04\run_cosim.py --steps-per-hour 12
 .\.venv\Scripts\python.exe labs\tutorial04\run_cosim.py --udp 127.0.0.1:8765
 ~~~
 
-In Unity, turn on **Live UDP 8765** before the second command if you want the house to color itself during the week. Space still plays the stored year; it is not part of the drone or the co-simulation. The default run is January 1–7 at 6 zone timesteps per hour, which matches the week Lesson 05 streams. Plots:
+In Unity, turn on **Live UDP 8765** before the UDP command if you want the house to color itself during the week. The card's mode pill should read **LIVE CDL + ENERGYPLUS CO-SIM**. Delivered sensible watts and the CDL ON/OFF command are separate readouts. Space still plays the stored year; that mode pill reads **SAVED ANNUAL REPLAY**, which has hourly ideal-loads rates and no CDL command. The default run is January 1–7 at 6 zone timesteps per hour. Repeat it with `--steps-per-hour 12` when you want the 5-minute case. Plots:
 
 ~~~text
-labs/tutorial04/images/cosim_january.png    outdoor air, ZONE ONE, 20.5/21.5 C lines, CDL ON/OFF
-labs/tutorial04/images/cosim_heating.png    CDL command and EnergyPlus zone sensible heating
-labs/tutorial04/energyplus/cosim/cosim.csv  the timestep table (gitignored)
+labs/tutorial04/images/cosim_january.png    outdoor air, ZONE ONE, deadband, CDL command held from t_k
+labs/tutorial04/images/cosim_heating.png    command, SQL interval-mean kW, API sample at t_end
+labs/tutorial04/energyplus/cosim/cosim.csv  the interval table (gitignored)
 ~~~
+
+The two `cosim_*.png` files currently in the repository were written by an earlier export. This revision changes the FMU clock and switches the heating curve to the SQL interval mean, so those images are stale until you regenerate them on a machine with EnergyPlus and FMPy (see the Windows commands at the end of the course README). Do not treat the committed pixels as the result of the corrected run. The PASS kWh, switch count and room range are whatever that re-run prints.
 
 `run_all.py` runs the checkpoint test, the FMU export, and this January week, in that order. It stops at the first failure.
 
@@ -309,7 +340,9 @@ Lessons 2 and 3 reduced the house to one UA and one C so the thermostat could be
 .\.venv\Scripts\python.exe labs\tutorial04\plot_figures.py
 ~~~
 
-`run_rc_check.py` is the OpenModelica run of [HouseClosedLoop.mo](models/HouseClosedLoop.mo). `plot_figures.py` draws the same closed-form solution without OpenModelica and checks the reference numbers: mild day (0°C) recovery 3.85 h, 11 cycles of 3.40 h, duty 0.487; cold sizing case (constant −20.0°C) recovery 24.73 h, 2 cycles of 18.74 h, duty 0.952.
+`run_rc_check.py` is the OpenModelica run of [HouseClosedLoop.mo](models/HouseClosedLoop.mo). `plot_figures.py` draws the same closed-form solution without OpenModelica. It freezes one reference scenario: the Lesson 02 envelope UA and C, a 5,000 W heater (the 500 W round-up of that UA at the weather-file cold 0.4th percentile), and outdoor temperatures 0 °C and −20.0 °C. It refuses to draw if the live envelope no longer matches that freeze, so the figure cannot mix a new UA with the old 5,000 W heater. The checked numbers are mild day (0°C) recovery 3.85 h, 11 cycles of 3.40 h, duty 0.487; cold sizing case (constant −20.0°C) recovery 24.73 h, 2 cycles of 18.74 h, duty 0.952.
+
+Three different artifacts live next to each other. `thermostat_open_loop.png` is the native Modelica staircase (`ThermostatTest.mo`), reproduced by `plot_figures.py` without OpenModelica. `closed_loop.png` is the frozen 1R1C appendix, also from `plot_figures.py`, and `run_rc_check.py` is the OpenModelica integration of that same scenario. `cosim_january.png` and `cosim_heating.png` are the EnergyPlus co-simulation, and they are regenerated only by `run_cosim.py`.
 
 ![Open-loop staircase and the CDL heating command](images/thermostat_open_loop.png)
 
@@ -507,10 +540,10 @@ The documented Windows run passed both checks. This verifies the selected test c
 
 ### What closing the loop adds
 
-In the closed loop the Boolean output selects zero or the known 5 kW heating power, and the house model produces the next temperature. Unlike the synthetic test, controller action now affects the future sensor value. Lesson 03 chose to fit only tau = C/UA while holding C fixed; here we use the C and UA derived from the envelope in Lesson 02 rather than claiming both were calibrated. Because the heater power is known, a run like this is also the kind of informative excitation that could identify C and UA separately. Production sequences still require equipment interlocks, minimum run times, limits and fail-safe behavior.
+In the appendix the Boolean output selects zero or the known 5 kW heating power, and the one-state house produces the next temperature. Controller action then affects the future sensor value. Lesson 03 fit only tau = C/UA while holding C fixed. The appendix uses the C and UA derived from the envelope in Lesson 02. Because that heater power is known, a run like the appendix is the kind of excitation that can separate C and UA in the one-state model. The EnergyPlus co-simulation in section 9 is a different plant: ideal loads, surface capacitance, gains and a cooling setpoint. Production sequences still require equipment interlocks, minimum run times, limits and fail-safe behavior.
 
 ## Next lesson
 
-[Lesson 05](../tutorial05/README.md) displays temperatures and HVAC heat rates from the detailed EnergyPlus house. That house uses its own ideal-loads thermostat. Connecting this CDL controller to the detailed house is a separate experiment.
+[Lesson 05](../tutorial05/README.md) draws this house. The saved year is an annual replay of the Lesson 01 ideal-loads run. The same viewer can listen to section 9: `run_cosim.py --udp 127.0.0.1:8765` sends delivered sensible watts and the CDL command as separate fields. Space still plays the stored year.
 
 Further reading: [LBNL OpenBuildingControl](https://obc.lbl.gov/), [Modelica Buildings Library](https://simulationresearch.lbl.gov/modelica/), [ASHRAE standards](https://www.ashrae.org/technical-resources/standards-and-guidelines).

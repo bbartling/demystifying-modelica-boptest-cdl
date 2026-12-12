@@ -522,16 +522,30 @@ The reference run changed tau from the physics value of 36.60 h to 32.91 h, redu
 
 EnergyPlus supplies simulated reference data, Python supplies a fast exact interval solver, SciPy selects a parameter, and OpenModelica independently integrates the same reduced equation. Numerical parity tests implementation; reference error tests model adequacy.
 
-### Why functional testing is the next engineering opportunity
+### The plant Lesson 04 actually controls
 
-With known heating Q, the equation contains two coefficients:
+Write the one-state balance with every term visible, then drop the ones that are zero in the experiment you are looking at:
 
-$T'=aQ+b(T_{out}-T),\qquad a=1/C,\quad b=UA/C.$
+$$C\frac{dT}{dt}=UA(T_{out}-T)+Q_{solar}+Q_{heat}.$$
 
-If a sufficiently informative heating experiment and adequate measurements allow a and b to be identified, then C=1/a and UA=b/a. Lesson 04 switches the house's 5 kW heater on and off, which is exactly that kind of excitation in simulation. In real buildings, commanded heater percentage is not necessarily delivered thermal power. Measurement uncertainty, solar gains, airflow, safety constraints and model structure must be addressed. This is a motivation for controlled functional testing, not authorization to override live equipment.
+Before any number, state the sign and the unit. \(UA(T_{out}-T)\) is in watts. It is negative when the room is warmer than outdoors, so the room loses heat. \(Q_{heat}\) is watts delivered to the room air. \(C\) is joules per kelvin, so the left side is watts as well.
+
+This lesson is the free-floating case: \(Q_{heat}=0\), and the solar term is the window transmission carried in from EnergyPlus. SciPy fits \(\tau=C/UA\) offline on that record. It does not turn a heater on.
+
+The optional Lesson 04 appendix puts a known heater back into the same equation. At 21 °C indoors, 0 °C outdoors, and zero gains, \(116\,\mathrm{W/K}\times 21\,\mathrm{K}\) is about 2.44 kW of loss (the envelope UA is 116.03 W/K; 116 W/K is the rounded factor). With 5 kW delivered and \(C=15.29\,\mathrm{MJ/K}\),
+
+$$\frac{dT}{dt}=\frac{5000-116\times 21}{15.29\times 10^6}\times 3600\approx 0.60\,\mathrm{K/h}$$
+
+(0.60 °C/h) at that first instant. The rise slows as the loss grows. That trajectory belongs to the appendix. Lesson 04's main EnergyPlus run does not receive the fitted \(\tau\), and it does not receive this 5 kW heater.
+
+The EnergyPlus zone-air control volume is a different storage term. Its air balance exchanges heat by convection with the inside faces of the surfaces, adds convective internal gains, adds infiltration (outdoor air exchanged with zone air), and adds the sensible rate the HVAC system delivers to the air. Transmitted solar is absorbed by the surfaces it strikes, including the slab; the slab's storage sits in the construction, and only the convective fraction of that surface heat reaches the zone air. The attic can lose or gain heat through the ceiling construction without any interzone airflow. The Lesson 01 house also has internal gains and a cooling setpoint that is independent of the heating setpoint. The Lesson 02 \(C\) lumps slab and air into one node tied directly to the thermostat temperature. EnergyPlus's zone capacitance is the air (plus a small multiplier), so the same 5 kW would move the air temperature much faster than 0.60 K/h, while the surfaces lag behind. The hand curve and the EnergyPlus curve are different experiments.
+
+The zone-air integration and the ideal-loads equipment are described in the EnergyPlus 25.2 Engineering Reference: [Basis for the Zone and Air System Integration](https://bigladdersoftware.com/epx/docs/25-2/engineering-reference/basis-for-the-zone-and-air-system-integration.html) and [Ideal Loads Air System](https://bigladdersoftware.com/epx/docs/25-2/engineering-reference/ideal-loads-air-system.html). The 1R1C appendix stays optional.
+
+A known thermal input can separate \(C\) and \(UA\) in the one-state model, because \(T'=aQ+b(T_{out}-T)\) with \(a=1/C\) and \(b=UA/C\). In a real building, a commanded heater percentage is a different quantity from delivered thermal power. Measurement uncertainty, solar gains, airflow, safety limits and model structure all sit between those two. That is a reason to test sequences in simulation before anyone touches live equipment.
 
 ## Next lesson
 
-[Lesson 04](../tutorial04/README.md) introduces ASHRAE CDL thermostat logic and elementary control blocks. It first tests the controller on its own at the house setpoint, then exports it as an FMI co-simulation FMU and runs it on the EnergyPlus house. The 1R1C closed loop stays an optional appendix. The physics model does not need to be CDL compliant; the portable control sequence does.
+[Lesson 04](../tutorial04/README.md) introduces ASHRAE CDL thermostat logic and elementary control blocks. It first tests the controller on its own at the house setpoint, then exports it as an FMI co-simulation FMU and runs it on the EnergyPlus house (ideal loads, its own constructions, gains and cooling setpoint). The 1R1C closed loop, including the 5 kW heater above, stays an optional appendix. The physics model does not need to be CDL compliant; the portable control sequence does.
 
 References: [SciPy minimize_scalar](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.minimize_scalar.html), [OpenModelica user guide](https://openmodelica.org/doc/OpenModelicaUsersGuide/latest/), [EnergyPlus documentation](https://bigladdersoftware.com/epx/docs/).

@@ -23,6 +23,8 @@ namespace EPViewer
         // zones that report HVAC loads, with their sensible heating and cooling rates in W
         public string[] hvacNames; public float[] heatW, coolW;
         public string source;
+        // "ON" / "OFF" from Lesson 04 co-simulation. Empty when the stream has no CDL command.
+        public string cdlHeating;
     }
 
     /// <summary>GET /api/live from flask_app.py: the newest message, its sequence number and the stream status.</summary>

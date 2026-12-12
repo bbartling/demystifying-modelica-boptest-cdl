@@ -11,6 +11,8 @@ namespace EPViewer
     public static class HudMetrics
     {
         public const float DesignScale = 1.5f;
+        public const float DashboardWidth = 560f;
+        public const float SideWidth = 440f;
 
         public static float Scale
         {
@@ -20,10 +22,10 @@ namespace EPViewer
                 float dpiScale = Mathf.Clamp(dpi / 96f, 1f, 2.25f);
                 float heightScale = Mathf.Clamp(Screen.height / 1000f, 1f, 2.1f);
                 float s = Mathf.Max(DesignScale, dpiScale, heightScale);
-                float widthNeed = (360f + 620f) * s + 40f;
+                float widthNeed = (DashboardWidth + SideWidth) * s + 48f;
                 if (Screen.width > 1f && widthNeed > Screen.width)
                     s *= Screen.width / widthNeed;
-                float heightNeed = 640f * s;
+                float heightNeed = 780f * s;
                 if (Screen.height > 1f && heightNeed > Screen.height - 16f)
                     s *= (Screen.height - 16f) / heightNeed;
                 return Mathf.Clamp(s, 1.2f, 2.25f);
