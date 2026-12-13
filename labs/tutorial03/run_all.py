@@ -1,51 +1,83 @@
-"""Lesson 3: deploy the Lesson 2 CDL sequence as Niagara .bog + Normal Framework JS.
+"""Lesson 3: CDL Modelica -> JSON -> graph JSONL.
 
-Does not need OpenModelica, EnergyPlus, or Workbench installed for the automated
-checks. The generated .bog must still be opened and checked by hand in Workbench.
+Always produces results/HeatingThermostat.graph.jsonl from the checked-in
+fixture (or from modelica-json output when that tool is available).
 """
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+from json_to_graph import DEFAULT_JSON, load_graph_jsonl, write_graph_jsonl
+
 ROOT = Path(__file__).resolve().parent
 RESULTS = ROOT / "results"
 PY = sys.executable
+MO = ROOT.parent / "tutorial02" / "models" / "HeatingThermostat.mo"
 
 
 def main() -> int:
-    print("LESSON 3 STEP 1/3: generate Niagara starter .bog from the CDL block graph", flush=True)
-    subprocess.run([PY, str(ROOT / "generate_bog.py")], cwd=ROOT, check=True)
-    bog = RESULTS / "HeatingThermostat.bog"
-    wire = RESULTS / "wire_sheet.json"
-    if not bog.is_file() or not wire.is_file():
-        raise SystemExit("FAIL: generate_bog.py did not write results/")
-    graph = json.loads(wire.read_text(encoding="utf-8"))
-    types = {b["cdl"] for b in graph["blocks"]}
+    RESULTS.mkdir(parents=True, exist_ok=True)
+
+    print("LESSON 3 STEP 1/3: optional modelica-json (SKIP if Node/tool missing)", flush=True)
+    subprocess.run([PY, str(ROOT / "try_modelica_json.py")], cwd=ROOT, check=True)
+
+    print("\nLESSON 3 STEP 2/3: CDL/CXF-style JSON -> graph JSONL", flush=True)
+    live = RESULTS / "HeatingThermostat.modelica-json.json"
+    source = DEFAULT_JSON
+    if live.is_file():
+        try:
+            candidate = json.loads(live.read_text(encoding="utf-8"))
+            if "instances" in candidate and "connections" in candidate:
+                source = live
+                print(f"Using modelica-json output: {live}")
+            else:
+                print("Live JSON lacks instances/connections; using fixture")
+        except json.JSONDecodeError:
+            print("Live JSON not parseable; using fixture")
+    else:
+        print(f"Using checked-in fixture: {DEFAULT_JSON}")
+
+    doc = json.loads(source.read_text(encoding="utf-8"))
+    graph_path = RESULTS / "HeatingThermostat.graph.jsonl"
+    write_graph_jsonl(doc, graph_path)
+    rows = load_graph_jsonl(graph_path)
+    nodes = [r for r in rows if r.get("op") == "node"]
+    edges = [r for r in rows if r.get("op") == "edge"]
+    types = {n.get("cdl") for n in nodes}
     if "CDL.Reals.Subtract" not in types or "CDL.Reals.Hysteresis" not in types:
-        raise SystemExit("FAIL: wire sheet missing CDL Subtract/Hysteresis blocks")
-    print("PASS: wire sheet includes Subtract and Hysteresis")
+        raise SystemExit(f"FAIL: graph missing Subtract/Hysteresis, got {types}")
+    if len(edges) < 3:
+        raise SystemExit("FAIL: expected at least 3 edges")
+    print(f"PASS: graph JSONL has {len(nodes)} nodes and {len(edges)} edges")
 
-    print("\nLESSON 3 STEP 2/3: smoke-check the Normal Framework JS hook with Node", flush=True)
-    hook = ROOT / "normal_hook.js"
-    completed = subprocess.run(["node", str(hook)], cwd=ROOT, capture_output=True, text=True)
-    print(completed.stdout, end="")
-    if completed.returncode != 0:
-        print(completed.stderr, file=sys.stderr)
-        raise SystemExit("FAIL: normal_hook.js staircase did not pass")
-    print("PASS: Normal Framework hook smoke check")
-
-    print("\nLESSON 3 STEP 3/3: Python reference staircase", flush=True)
-    subprocess.run([PY, str(ROOT / "reference.py")], cwd=ROOT, check=True)
-    print("PASS: Python reference staircase")
-
-    print(
-        "\nNOTE: Open labs/tutorial03/results/HeatingThermostat.bog in Niagara "
-        "Workbench and verify the wire sheet by hand before use."
+    # Side-by-side snapshot for the README
+    snapshot = RESULTS / "side_by_side.md"
+    mo_text = MO.read_text(encoding="utf-8") if MO.is_file() else "(missing HeatingThermostat.mo)"
+    json_text = source.read_text(encoding="utf-8")
+    graph_text = graph_path.read_text(encoding="utf-8")
+    snapshot.write_text(
+        "# HeatingThermostat: .mo / JSON / graph JSONL\n\n"
+        "## Modelica (Lesson 2)\n\n```modelica\n"
+        + mo_text.rstrip()
+        + "\n```\n\n## CDL JSON (fixture or modelica-json)\n\n```json\n"
+        + json_text.rstrip()
+        + "\n```\n\n## Graph JSONL (nodes and edges)\n\n```jsonl\n"
+        + graph_text.rstrip()
+        + "\n```\n",
+        encoding="utf-8",
+        newline="\n",
     )
-    print("PASS: Lesson 3 complete")
+    print(f"PASS: wrote {snapshot}")
+
+    print("\nLESSON 3 STEP 3/3: copy graph JSONL for Lesson 4 deploy", flush=True)
+    handoff = RESULTS / "for_deploy.graph.jsonl"
+    shutil.copyfile(graph_path, handoff)
+    print(f"PASS: {handoff}")
+    print("\nPASS: Lesson 3 complete")
     return 0
 
 

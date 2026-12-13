@@ -5,9 +5,9 @@ Each lesson is started with this interpreter (sys.executable) and with the
 lesson directory as the working directory, so the same command works in
 PowerShell, Command Prompt, and a Unix shell.
 
---smoke runs Lessons 0-3 only (no viewer, no BOPTEST/Alfalfa server).
-Lessons 5-6 skip cleanly inside their runners when BOPTEST_URL / ALFALFA_URL
-are unset. Lesson 4 Unity/WebGL extras are listed by --list and not started.
+--smoke runs Lessons 0-5 (everything that does not need a BOPTEST/Alfalfa server).
+Lessons 6-7 skip cleanly inside their runners when BOPTEST_URL / ALFALFA_URL
+are unset. Lesson 5 Unity/WebGL extras (build_viewer, WebGL) are listed by --list and not started.
 """
 from __future__ import annotations
 
@@ -24,10 +24,11 @@ LABS = ROOT / "labs"
 
 LESSON_DIR = re.compile(r"^tutorial(\d+)$")
 SELECTOR = re.compile(r"(?:tutorial|lesson)?0*(\d+)")
-SMOKE_LESSONS = (0, 1, 2, 3)
+SMOKE_LESSONS = (0, 1, 2, 3, 4, 5)
 EXTRA_CANDIDATES = (
     "plot_figures.py",
     "export_sequence.py",
+    "json_to_graph.py",
     "generate_bog.py",
     "normal_hook.js",
     "client.py",
@@ -275,9 +276,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "  python run_all.py --continue-on-error\n"
             "\n"
             "Selectors accept a lesson number (2 or 02), tutorial02, tutorial2, or lesson2.\n"
-            "--smoke runs Lessons 0-3 only (EnergyPlus/OpenStudio/CDL/deploy smoke).\n"
-            "Lessons 5-6 skip inside their runners when BOPTEST_URL / ALFALFA_URL are unset.\n"
-            "Lesson 4 Unity/WebGL extras are listed by --list and are not started here.\n"
+            "--smoke runs Lessons 0-5 (no BOPTEST/Alfalfa server).\n"
+            "Lessons 6-7 skip inside their runners when BOPTEST_URL / ALFALFA_URL are unset.\n"
+            "Lesson 5 Unity/WebGL extras are listed by --list and are not started here.\n"
         ),
     )
     parser.add_argument(
@@ -299,7 +300,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--smoke",
         action="store_true",
-        help="Run Lessons 0-3 only (same as --only 0 1 2 3). For a local Windows end-to-end check.",
+        help="Run Lessons 0-5 only (same as --only 0 1 2 3 4 5). Local Windows check without BOPTEST/Alfalfa.",
     )
     parser.add_argument(
         "--list",

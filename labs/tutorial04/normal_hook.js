@@ -1,13 +1,12 @@
 /**
- * Normal Framework hook: same heating hysteresis as Lesson 2 CDL / Python.
+ * Normal Framework hook generated from Lesson 3 graph JSONL.
+ * Graph: labs/tutorial03/results/HeatingThermostat.graph.jsonl
  *
- * error = tSetC - tRoomC
- * ON when error > bandK, OFF when error < -bandK, else hold.
+ * Same heating hysteresis as Lesson 2 CDL. No heat-balance math.
  *
- * Load this file in a Normal Framework point/program hook that can call
- * stepHeating(tSetC, tRoomC) each scan. Defaults match labs/house.json (21 C).
- *
- * This is application logic only — no heat-balance math.
+ *   const { stepHeating, resetHeating } = require("./normal_hook.js");
+ *   resetHeating(false);
+ *   const heating = stepHeating(tSetC, tRoomC);
  */
 
 const DEFAULT_TSET_C = 21.0;
@@ -19,12 +18,6 @@ function resetHeating(initial = false) {
   heating = Boolean(initial);
 }
 
-/**
- * @param {number} tSetC heating setpoint, C
- * @param {number} tRoomC measured room air temperature, C
- * @param {number} [bandK=0.5] half-band in kelvin / degC
- * @returns {boolean} heating command
- */
 function stepHeating(tSetC, tRoomC, bandK = DEFAULT_BAND_K) {
   const errorK = Number(tSetC) - Number(tRoomC);
   if (!heating && errorK > bandK) {
@@ -35,11 +28,6 @@ function stepHeating(tSetC, tRoomC, bandK = DEFAULT_BAND_K) {
   return heating;
 }
 
-/**
- * Run the Lesson 2 open-loop staircase for a given setpoint.
- * @param {number} [tSetC=21]
- * @returns {{tRoomC:number, heating:boolean}[]}
- */
 function runStaircase(tSetC = DEFAULT_TSET_C) {
   resetHeating(false);
   const offsets = [0, -1, 0, 1, 0, -0.5, -1, 0.5, 1];
@@ -57,7 +45,6 @@ module.exports = {
   runStaircase,
 };
 
-// Allow `node normal_hook.js` smoke check without a test harness.
 if (require.main === module) {
   const expected = [false, true, true, false, false, false, true, true, false];
   const rows = runStaircase(DEFAULT_TSET_C);

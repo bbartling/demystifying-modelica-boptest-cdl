@@ -25,7 +25,7 @@ from viewer_paths import ROOT, STREAMING, UNITY_PROJECT, WEBGL_DIR, find_unity_w
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--out", default=str(WEBGL_DIR), help="output folder (default labs/tutorial04/webgl)")
+    ap.add_argument("--out", default=str(WEBGL_DIR), help="output folder (default labs/tutorial05/webgl)")
     ap.add_argument("--nographics", action="store_true", help="pass -nographics to Unity (see the note above)")
     ap.add_argument("--timeout", type=float, default=60, help="minutes to wait for Unity (first builds are slow)")
     args = ap.parse_args()

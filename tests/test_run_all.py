@@ -62,6 +62,7 @@ class DiscoverTests(unittest.TestCase):
                 "tutorial04",
                 "tutorial05",
                 "tutorial06",
+                "tutorial07",
             ],
         )
         for lesson in lessons:
@@ -70,16 +71,18 @@ class DiscoverTests(unittest.TestCase):
             self.assertTrue(lesson.script.is_file())
         by_key = {lesson.key: lesson for lesson in lessons}
         self.assertFalse(by_key["tutorial00"].optional)
-        self.assertTrue(by_key["tutorial05"].optional)
+        self.assertFalse(by_key["tutorial03"].optional)
         self.assertTrue(by_key["tutorial06"].optional)
-        self.assertIn("build_viewer.py", by_key["tutorial04"].not_invoked)
-        self.assertIn("build_webgl.py", by_key["tutorial04"].not_invoked)
-        self.assertIn("flask_app.py", by_key["tutorial04"].not_invoked)
-        self.assertIn("csharp_probe", by_key["tutorial04"].not_invoked)
-        self.assertIn("client.py", by_key["tutorial05"].not_invoked)
+        self.assertTrue(by_key["tutorial07"].optional)
+        self.assertIn("build_viewer.py", by_key["tutorial05"].not_invoked)
+        self.assertIn("build_webgl.py", by_key["tutorial05"].not_invoked)
+        self.assertIn("flask_app.py", by_key["tutorial05"].not_invoked)
+        self.assertIn("csharp_probe", by_key["tutorial05"].not_invoked)
         self.assertIn("client.py", by_key["tutorial06"].not_invoked)
-        self.assertIn("generate_bog.py", by_key["tutorial03"].not_invoked)
-        self.assertIn("normal_hook.js", by_key["tutorial03"].not_invoked)
+        self.assertIn("client.py", by_key["tutorial07"].not_invoked)
+        self.assertIn("generate_bog.py", by_key["tutorial04"].not_invoked)
+        self.assertIn("normal_hook.js", by_key["tutorial04"].not_invoked)
+        self.assertIn("json_to_graph.py", by_key["tutorial03"].not_invoked)
 
     def test_discovery_sorts_numerically_and_ignores_folders_without_a_runner(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -112,7 +115,7 @@ class SelectionTests(unittest.TestCase):
         for tokens in forms:
             with self.subTest(tokens=tokens):
                 chosen, skipped = run_all.select_lessons(self.lessons, skip=tokens, only=[])
-                self.assertEqual([lesson.number for lesson in chosen], [0, 1, 4, 5, 6])
+                self.assertEqual([lesson.number for lesson in chosen], [0, 1, 4, 5, 6, 7])
                 self.assertEqual([lesson.number for lesson in skipped], [2, 3])
 
     def test_only_keeps_the_requested_lessons_in_course_order(self):
@@ -120,7 +123,7 @@ class SelectionTests(unittest.TestCase):
             self.lessons, skip=[], only=["lesson4", "0"]
         )
         self.assertEqual([lesson.number for lesson in chosen], [0, 4])
-        self.assertEqual([lesson.number for lesson in skipped], [1, 2, 3, 5, 6])
+        self.assertEqual([lesson.number for lesson in skipped], [1, 2, 3, 5, 6, 7])
 
     def test_skip_and_only_together_are_rejected(self):
         with self.assertRaises(ValueError):
@@ -272,6 +275,7 @@ class CliTests(unittest.TestCase):
             "tutorial04",
             "tutorial05",
             "tutorial06",
+            "tutorial07",
         ):
             self.assertIn(key, completed.stdout)
             self.assertIn(str(ROOT / "labs" / key / "run_all.py"), completed.stdout)
@@ -279,12 +283,20 @@ class CliTests(unittest.TestCase):
         self.assertIn("build_viewer.py", completed.stdout)
         self.assertIn("generate_bog.py", completed.stdout)
 
-    def test_smoke_dry_run_only_lessons_0_through_3(self):
+    def test_smoke_dry_run_only_lessons_0_through_5(self):
         completed = self.run_cli("--smoke", "--dry-run")
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        for key in ("tutorial00", "tutorial01", "tutorial02", "tutorial03"):
+        for key in (
+            "tutorial00",
+            "tutorial01",
+            "tutorial02",
+            "tutorial03",
+            "tutorial04",
+            "tutorial05",
+        ):
             self.assertIn(key, completed.stdout)
-        self.assertNotIn(str(ROOT / "labs" / "tutorial04" / "run_all.py"), completed.stdout)
+        self.assertNotIn(str(ROOT / "labs" / "tutorial06" / "run_all.py"), completed.stdout)
+        self.assertNotIn(str(ROOT / "labs" / "tutorial07" / "run_all.py"), completed.stdout)
         self.assertIn("SKIP", completed.stdout)
 
     def test_dry_run_prints_commands_and_returns_quickly(self):

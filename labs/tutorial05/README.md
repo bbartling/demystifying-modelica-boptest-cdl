@@ -1,45 +1,72 @@
-# Lesson 5 — BOPTEST (black-box REST, optional)
+# Lesson 5 — See the house (Unity / WebGL viewer)
 
 [Course home](../../README.md) | [Previous: Lesson 4](../tutorial04/README.md) | [Next: Lesson 6](../tutorial06/README.md)
 
-Drive a **BOPTEST** server as a black box over its **REST API**, using the same CDL / Guideline 36-style heating controller from [Lesson 2](../tutorial02/README.md) and [Lesson 3](../tutorial03/README.md).
+![Unity viewer with house dashboard](images/unity_dashboard.png)
 
-You do **not** need Modelica physics, heat-balance equations, or solver talk. The server owns the building. You read sensors, compute the next heating command, write actuators, and advance time.
+*EnergyPlus results on the Lesson 1 house. Unity only draws; it does not run a heat balance.*
 
-Compare with [Lesson 6 (Alfalfa)](../tutorial06/README.md): same controller pattern, EnergyPlus-backed Alfalfa instead of a BOPTEST test case.
+## Folder note
 
-## Status
+This lesson lives in `labs/tutorial05` (was `tutorial04` before the CDL→JSON insert). The Unity project folder name remains `UnityViewer/`; only the lesson number changed. Do not rename `Viewer.unity` or `Assets/Materials/*.mat`.
 
-Placeholder + Python client stub. CI and default local runs **skip cleanly** when `BOPTEST_URL` is not set (exit 0).
+## What you learn
+
+EnergyPlus (through OpenStudio) is still the engine. This lesson exports geometry and hourly results into a Unity 6 viewer, self-tests a live UDP stream, and optionally builds WebGL.
+
+Do **not** edit `Assets/Scenes/Viewer.unity` or `Assets/Materials/*.mat` unless you know why. Drone audio uses a **runtime** AudioListener (`ViewerAudio`); do not bake one into the scene.
 
 ## Run on Windows (PowerShell)
 
-From the repository root, with the course venv:
-
 ~~~powershell
-# Without a server (smoke / CI): skips the live client
 .\.venv\Scripts\python.exe labs\tutorial05\run_all.py
-
-# With a local or remote BOPTEST server
-$env:BOPTEST_URL = "http://127.0.0.1:80"
-.\.venv\Scripts\python.exe labs\tutorial05\run_all.py
-.\.venv\Scripts\python.exe labs\tutorial05\client.py
 ~~~
 
-## What the stub does
+Expected: `PASS: 2 zones and 13 surfaces each have 8760 hourly values`, `PASS: live stream self-test`, `PASS: Lesson 5 complete`.
 
-1. Reads `BOPTEST_URL`
-2. Advances the simulation
-3. GETs measurements, runs `HeatingThermostat` (Lesson 3 `reference.py`)
-4. PUTs heating setpoint inputs
+If the Lesson 1 house IDF is missing, the runner builds it first.
 
-Edit `KEYS` in [client.py](client.py) to match your test-case point names.
+## Optional Unity / WebGL
 
-## References
+~~~powershell
+.\.venv\Scripts\python.exe labs\tutorial05\run_all.py --unity
+.\.venv\Scripts\python.exe labs\tutorial05\run_all.py --webgl
+.\.venv\Scripts\python.exe -m pip install -r labs\tutorial05\requirements.txt
+.\.venv\Scripts\python.exe labs\tutorial05\flask_app.py
+~~~
 
-- [BOPTEST](https://ibpsa.github.io/project1-boptest/)
-- Controller logic: [Lesson 2 sequence export](../tutorial02/README.md), [Lesson 3 deploy](../tutorial03/README.md)
+Same steps with shorter forms (also used by the audio unit test):
+
+~~~text
+pip install -r labs\tutorial05\requirements.txt
+python labs\tutorial05\build_webgl.py
+python labs\tutorial05\flask_app.py
+~~~
+
+Open http://127.0.0.1:5005/. The first click enables sound.
+
+Open `labs\tutorial05\UnityViewer` in Unity Hub, open `Assets\Scenes\Viewer.unity`, press Play.
+
+Live CDL co-sim from Lesson 2:
+
+~~~powershell
+.\.venv\Scripts\python.exe labs\tutorial02\run_cosim.py --udp 127.0.0.1:8765
+~~~
+
+## Drone fly-around and audio
+
+Press **G** (or **Drone G**) for the procedural quadcopter chase: **WASD** fly, **E/Q** climb/descend, **Shift** speed, drag to look, wheel for chase distance. **K** (Crash) tumbles and plays the dying sound; **R** (Recover) brings the hum back. A gentle touchdown plays a short bonk. **Space** still plays/pauses the year replay — not the drone.
+
+**Hearing it.** Play, then **G**. The saved scene camera has no AudioListener (so Play used to be silent). `ViewerAudio` adds one on that camera at runtime, including during the drone chase. Sources are 2D (`spatialBlend` 0).
+
+Clips are vibe code app 21 waveforms (`DroneHumLoud`, `DroneCrashSilly`, `DroneBonk`) from `DroneAudioSynth` via `AudioClip.Create` + `SetData` (no audio asset files). Pitch/loudness follow throttle load the VCA21 way. WebGL unlocks the browser audio context on the first click or key (`Assets/Plugins/WebGL/EPViewerAudioUnlock.jslib`).
+
+Unit check (no Unity required):
+
+~~~powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_tutorial05_drone_audio -v
+~~~
 
 ## Next
 
-[Lesson 6](../tutorial06/README.md) repeats the same controller against an Alfalfa EnergyPlus server so you can compare the two stacks.
+[Lesson 6](../tutorial06/README.md) is BOPTEST over REST. [Lesson 7](../tutorial07/README.md) is the Alfalfa EnergyPlus alternative.

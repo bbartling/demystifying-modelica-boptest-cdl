@@ -18,6 +18,14 @@ This lesson:
 
 No Modelica. No calibration math beyond what Lesson 0 already did.
 
+
+## What is the heat balance? (high level)
+
+A zone's **heat balance** is the bookkeeping of energy into and out of the air (and surfaces): conduction through walls, solar through windows, internal gains, infiltration, and HVAC. **EnergyPlus solves that balance every timestep** so zone temperatures and loads stay consistent with the weather and the controls.
+
+You do not write the heat-balance equations in this course. OpenStudio builds the model; EnergyPlus does the solving. Later lessons treat EnergyPlus as the **plant**: it returns temperatures (sensors); your CDL sequence returns commands (actuators).
+
+
 ## Run it
 
 ~~~powershell
@@ -38,4 +46,4 @@ Expected: `PASS: the OpenStudio rebuild reproduces the Lesson 00 box` and `PASS:
 
 ## Next
 
-[Lesson 2](../tutorial02/README.md) adds an ASHRAE CDL heating sequence and runs it on this house.
+[Lesson 2](../tutorial02/README.md) — ASHRAE CDL on this EnergyPlus house (controller in the loop; EnergyPlus is the plant).

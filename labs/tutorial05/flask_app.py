@@ -246,7 +246,7 @@ def live_stop():
 def index():
     root = find_build_root()
     if root is None:
-        abort(404, description="WebGL build missing. Run build_webgl.py (writes labs/tutorial04/webgl/).")
+        abort(404, description="WebGL build missing. Run build_webgl.py (writes labs/tutorial05/webgl/).")
     return send_from_directory(root, "index.html")
 
 
@@ -295,7 +295,7 @@ def main():
         get_hub().start_energyplus(args.delay)
     elif args.live == "replay":
         get_hub().start_replay(args.delay)
-    print(f"Lesson 4 viewer: http://{args.host}:{args.port}/  (live API /api/live, UDP in on 127.0.0.1:{args.udp_port})", flush=True)
+    print(f"Lesson 5 viewer: http://{args.host}:{args.port}/  (live API /api/live, UDP in on 127.0.0.1:{args.udp_port})", flush=True)
     app.run(host=args.host, port=args.port, debug=False, threaded=True, use_reloader=False)
 
 

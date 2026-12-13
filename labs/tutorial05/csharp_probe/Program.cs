@@ -1,4 +1,4 @@
-// Lesson 4 OpenStudio C# probe: load the Lesson 01 house.osm with the OpenStudio SDK's
+// Lesson 5 OpenStudio C# probe: load the Lesson 01 house.osm with the OpenStudio SDK's
 // C# bindings (NuGet package "OpenStudio"), list its thermal zones and surfaces, and
 // translate it to an EnergyPlus IDF. This is the same SDK a Unity front end would call.
 using System;
