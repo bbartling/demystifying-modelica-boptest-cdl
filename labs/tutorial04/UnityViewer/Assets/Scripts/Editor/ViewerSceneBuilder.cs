@@ -34,6 +34,7 @@ namespace EPViewer.EditorTools
             var cam = camGo.AddComponent<Camera>();
             cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(0.12f, 0.13f, 0.16f);
             cam.nearClipPlane = 0.05f; cam.farClipPlane = 2000f; cam.fieldOfView = 50;
+            camGo.AddComponent<AudioListener>();
             var rig = camGo.AddComponent<CameraRig>();
 
             var ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
