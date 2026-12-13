@@ -34,55 +34,49 @@ eplustbl.*
 eplusmtr.*
 sqlite.err
 
+# Lesson 0
+labs/tutorial00/energyplus/
+labs/tutorial00/results/
+
 # Lesson 1 OpenStudio models, EnergyPlus runs, and comparison results
 labs/tutorial01/openstudio/
 labs/tutorial01/results/
 
-# Lesson 2 generated tables and working-copy images.
-# labs/tutorial02/images/*.png (and the same folder in Lessons 03 and 04) are published README figures and stay tracked.
-labs/tutorial02/comparison.csv
+# Lesson 2 CDL / FMU / cosim working copies (published images stay tracked)
+labs/tutorial02/build/
 labs/tutorial02/energyplus/
-labs/tutorial02/WeatherData.mo
-labs/tutorial02/HouseData.mo
-labs/tutorial02/house_rc.json
+labs/tutorial02/results/
 labs/tutorial02/*.png
 
-# Lesson 0 generated IDF, EnergyPlus output, synthetic bills, and plots
-labs/tutorial00/energyplus/
-labs/tutorial00/results/
-
-# Lesson 3: keep handwritten model and scripts only
-labs/tutorial03/build/
-labs/tutorial03/data/
+# Lesson 3 Niagara / Normal Framework generated outputs
 labs/tutorial03/results/
-labs/tutorial03/energyplus/
 
-# Lesson 4
+# Lesson 4 Unity / WebGL viewer generated data and build folders
 labs/tutorial04/build/
+labs/tutorial04/energyplus/
+labs/tutorial04/results/
+labs/tutorial04/csharp_probe/bin/
+labs/tutorial04/csharp_probe/obj/
+labs/tutorial04/UnityViewer/[Ll]ibrary/
+labs/tutorial04/UnityViewer/[Tt]emp/
+labs/tutorial04/UnityViewer/[Ll]ogs/
+labs/tutorial04/UnityViewer/[Oo]bj/
+labs/tutorial04/UnityViewer/[Uu]ser[Ss]ettings/
+labs/tutorial04/UnityViewer/[Bb]uild*/
+labs/tutorial04/UnityViewer/.vs/
+labs/tutorial04/UnityViewer/*.csproj
+labs/tutorial04/UnityViewer/*.sln
+labs/tutorial04/UnityViewer/*.slnx
+labs/tutorial04/UnityViewer/.vsconfig
+labs/tutorial04/UnityViewer/Assets/StreamingAssets/geometry.json*
+labs/tutorial04/UnityViewer/Assets/StreamingAssets/results_*
+!labs/tutorial04/UnityViewer/Assets/Materials/*.mat
+labs/tutorial04/webgl/
+labs/tutorial04/dist/
 
-# Lesson 5: generated IDFs, EnergyPlus output, exported viewer data, Unity and .NET build folders
-labs/tutorial05/energyplus/
+# Lessons 5-6 REST stub outputs
 labs/tutorial05/results/
-labs/tutorial05/csharp_probe/bin/
-labs/tutorial05/csharp_probe/obj/
-labs/tutorial05/UnityViewer/[Ll]ibrary/
-labs/tutorial05/UnityViewer/[Tt]emp/
-labs/tutorial05/UnityViewer/[Ll]ogs/
-labs/tutorial05/UnityViewer/[Oo]bj/
-labs/tutorial05/UnityViewer/[Uu]ser[Ss]ettings/
-labs/tutorial05/UnityViewer/[Bb]uild*/
-labs/tutorial05/UnityViewer/.vs/
-labs/tutorial05/UnityViewer/*.csproj
-labs/tutorial05/UnityViewer/*.sln
-labs/tutorial05/UnityViewer/*.slnx
-labs/tutorial05/UnityViewer/.vsconfig
-labs/tutorial05/UnityViewer/Assets/StreamingAssets/geometry.json*
-labs/tutorial05/UnityViewer/Assets/StreamingAssets/results_*
-!labs/tutorial05/UnityViewer/Assets/Materials/*.mat
-labs/tutorial05/webgl/
-labs/tutorial05/dist/
-labs/tutorial05/results/unity_webgl.log
-labs/tutorial05/results/flask_live_stream.log
+labs/tutorial06/results/
 
 # Local Python environments, editor / OS caches
 __pycache__/
