@@ -1,10 +1,12 @@
-"""Lesson 2: ASHRAE CDL heating sequence — check, export, run on EnergyPlus.
+"""Lesson 2: ASHRAE CDL heat+cool sequence — check, export, run on EnergyPlus.
 
-1. Open-loop CDL thermostat on a scripted room-temperature staircase
+1. Open-loop CDL thermostat on scripted room-temperature staircases
 2. Export the sequence as readable JSON and Python
 3. Export an FMI 2.0 co-simulation FMU and run it on the Lesson 01 house
 
-No Modelica heat-balance / room / tau models. EnergyPlus is the plant.
+EnergyPlus is the plant. The CDL block is the only thing that decides when
+heating and cooling run (IdealLoads availability actuators). No Modelica
+heat-balance / room / tau models.
 Needs omc, Buildings 13.0.1, FMPy, and the OpenStudio-bundled EnergyPlus.
 """
 from __future__ import annotations
@@ -27,9 +29,13 @@ omc = os.environ.get("OMC_EXE") or shutil.which("omc")
 if not omc:
     raise SystemExit("Set OMC_EXE or add omc to PATH")
 
-print("LESSON 2 STEP 1/4: house setpoint, then the open-loop CDL test", flush=True)
-TSET = write_house_data(BUILD)
-print(f"Setpoint {TSET:.1f} C from labs/house.json")
+print("LESSON 2 STEP 1/4: house setpoints, then the open-loop CDL test", flush=True)
+SETPOINTS = write_house_data(BUILD)
+TSET_HEAT = float(SETPOINTS["heating_setpoint_c"])
+TSET_COOL = float(SETPOINTS["cooling_setpoint_c"])
+print(
+    f"Heat {TSET_HEAT:.1f} C / cool {TSET_COOL:.1f} C from {SETPOINTS['source']}"
+)
 
 
 def simulate(model, stop, intervals, name=None, simflags=""):
@@ -75,54 +81,84 @@ getErrorString();
     return rows
 
 
-def is_on(row):
-    raw = row["heating"].strip().lower()
+def is_flag(row, key):
+    raw = row[key].strip().lower()
     if raw in ("true", "false"):
         return raw == "true"
     value = float(raw)
     if value not in (0, 1):
-        raise ValueError(f"Expected a Boolean heating command, got {raw}")
+        raise ValueError(f"Expected a Boolean {key} command, got {raw}")
     return bool(value)
 
 
-def transitions(rows):
+def transitions(rows, key="heating"):
     changes, previous = [], None
     for row in rows:
-        state = is_on(row)
+        state = is_flag(row, key)
         if previous is not None and state != previous:
             changes.append((float(row["time"]), state))
         previous = state
     return changes
 
 
-print("\nOpen-loop thermostat test around the house setpoint", flush=True)
-rows = simulate("ThermostatTest", 540, 540)
-offsets = [0, -1, 0, 1, 0, -0.5, -1, 0.5, 1]
-expected = [False, True, True, False, False, False, True, True, False]
-for i, want in enumerate(expected):
+print("\nOpen-loop thermostat test around the house setpoints", flush=True)
+rows = simulate("ThermostatTest", 1080, 1080)
+heat_offsets = [0, -1, 0, 1, 0, -0.5, -1, 0.5, 1]
+heat_expected = [False, True, True, False, False, False, True, True, False]
+for i, want in enumerate(heat_expected):
     t = i * 60 + 30
     row = min(rows, key=lambda r: abs(float(r["time"]) - t))
     if abs(float(row["time"]) - t) >= 0.01 or not math.isclose(
-        float(row["TRoom"]), TSET + offsets[i], abs_tol=1e-9
+        float(row["TRoom"]), TSET_HEAT + heat_offsets[i], abs_tol=1e-9
     ):
-        raise AssertionError(f"Missing temperature checkpoint at {t} s")
+        raise AssertionError(f"Missing heating temperature checkpoint at {t} s")
     if not (
-        math.isclose(float(row["ctl.TSet"]), TSET + 273.15, abs_tol=1e-8)
-        and math.isclose(float(row["ctl.TRoom"]), TSET + offsets[i] + 273.15, abs_tol=1e-8)
+        math.isclose(float(row["ctl.TSetHeat"]), TSET_HEAT + 273.15, abs_tol=1e-8)
+        and math.isclose(float(row["ctl.TRoom"]), TSET_HEAT + heat_offsets[i] + 273.15, abs_tol=1e-8)
     ):
-        raise AssertionError(f"Expected kelvins on both controller inputs at {t} s")
-    got = is_on(row)
-    if got != want:
-        raise AssertionError((t, got, want))
-    print(f"PASS t={t}s: TRoom={TSET + offsets[i]:.1f} C heating={got}")
-print("PASS: all nine thermostat checkpoints")
-changes = [t for t, _ in transitions(rows)]
-expected_changes = [60, 180, 360, 480]
-if len(changes) != len(expected_changes) or any(
-    abs(got - want) >= 1e-3 for got, want in zip(changes, expected_changes)
+        raise AssertionError(f"Expected kelvins on controller inputs at {t} s")
+    got = is_flag(row, "heating")
+    cool = is_flag(row, "cooling")
+    if got != want or cool:
+        raise AssertionError((t, got, want, cool))
+    print(f"PASS t={t}s: TRoom={TSET_HEAT + heat_offsets[i]:.1f} C heating={got} cooling={cool}")
+print("PASS: all nine heating checkpoints")
+
+cool_offsets = [0, 1, 0, -1, 0, 0.5, 1, -0.5, -1]
+cool_expected = [False, True, True, False, False, False, True, True, False]
+for i, want in enumerate(cool_expected):
+    t = 540 + i * 60 + 30
+    row = min(rows, key=lambda r: abs(float(r["time"]) - t))
+    if abs(float(row["time"]) - t) >= 0.01 or not math.isclose(
+        float(row["TRoom"]), TSET_COOL + cool_offsets[i], abs_tol=1e-9
+    ):
+        raise AssertionError(f"Missing cooling temperature checkpoint at {t} s")
+    got = is_flag(row, "cooling")
+    heat = is_flag(row, "heating")
+    if got != want or heat:
+        raise AssertionError((t, got, want, heat))
+    print(f"PASS t={t}s: TRoom={TSET_COOL + cool_offsets[i]:.1f} C heating={heat} cooling={got}")
+print("PASS: all nine cooling checkpoints")
+
+heat_changes = [t for t, _ in transitions(rows, "heating") if t < 540]
+cool_changes = [t for t, _ in transitions(rows, "cooling") if t >= 540]
+expected_heat_changes = [60, 180, 360, 480]
+expected_cool_changes = [600, 720, 900, 1020]
+if len(heat_changes) != len(expected_heat_changes) or any(
+    abs(got - want) >= 1e-3 for got, want in zip(heat_changes, expected_heat_changes)
 ):
-    raise AssertionError(f"Unexpected switching times: {changes}")
-print("PASS: transitions at " + ", ".join(f"{t:g}" for t in changes) + " s")
+    raise AssertionError(f"Unexpected heating switching times: {heat_changes}")
+if len(cool_changes) != len(expected_cool_changes) or any(
+    abs(got - want) >= 1e-3 for got, want in zip(cool_changes, expected_cool_changes)
+):
+    raise AssertionError(f"Unexpected cooling switching times: {cool_changes}")
+print(
+    "PASS: heating transitions at "
+    + ", ".join(f"{t:g}" for t in heat_changes)
+    + " s; cooling at "
+    + ", ".join(f"{t:g}" for t in cool_changes)
+    + " s"
+)
 
 print("\nLESSON 2 STEP 2/4: export the sequence as JSON and Python", flush=True)
 subprocess.run([sys.executable, str(ROOT / "export_sequence.py")], cwd=ROOT, check=True)
@@ -130,7 +166,7 @@ subprocess.run([sys.executable, str(ROOT / "export_sequence.py")], cwd=ROOT, che
 print("\nLESSON 2 STEP 3/4: export HeatingThermostat as an FMI 2.0 co-simulation FMU", flush=True)
 subprocess.run([sys.executable, str(ROOT / "export_fmu.py")], cwd=ROOT, check=True)
 
-print("\nLESSON 2 STEP 4/4: EnergyPlus + CDL FMU for January 1-7", flush=True)
+print("\nLESSON 2 STEP 4/4: EnergyPlus + CDL FMU (winter + summer windows)", flush=True)
 subprocess.run([sys.executable, str(ROOT / "run_cosim.py")], cwd=ROOT, check=True)
 
 print("\nPASS: Lesson 2 complete. Plots: labs/tutorial02/images/cosim_january.png, cosim_heating.png")

@@ -77,7 +77,7 @@ def control_step(ctl: HeatingThermostat, points: dict) -> dict:
             f"Keys: {sorted(points)[:20]}"
         )
     t_room = float(raw)
-    heating = ctl.step(t_room)
+    heating, _cooling = ctl.step(t_room)
     t_cmd = ctl.t_set_C if heating else ctl.t_set_C - 10.0
     return {
         KEYS["heating_setpoint"]: t_cmd,

@@ -1,34 +1,34 @@
-# Lesson 2 — ASHRAE CDL and a small Guideline 36-style sequence
+# Lesson 2 — External ASHRAE CDL thermostat on EnergyPlus
 
 [Course home](../../README.md) | [Previous: Lesson 1](../tutorial01/README.md) | [Next: Lesson 3](../tutorial03/README.md)
 
 ![CDL thermostat on the EnergyPlus house](images/cosim_january.png)
 
-*CDL heating command switching the Lesson 1 house in EnergyPlus (January 1–7).*
+*CDL heating and cooling calls switching the Lesson 1 house in EnergyPlus (winter + summer windows).*
 
 ## What you learn
 
-**CDL** (Control Description Language, ASHRAE Standard 231P) describes portable control sequences as Modelica *blocks*.
+**EnergyPlus is the building. CDL is the thermostat.** Each zone timestep EnergyPlus hands the room temperature to Python, the CDL sequence decides whether heating and cooling should run, and Python flips the equipment on or off. That is the same per-timestep loop a real BAS or digital twin runs.
 
-**CDL requires no heat-balance inputs.** A CDL sequence takes **sensor and setpoint signals in** and produces **commands out**. It does not know about UA, capacitance, or EnergyPlus surfaces. EnergyPlus (or a script, or later BOPTEST/Alfalfa) is the **plant**.
+**CDL** (Control Description Language, ASHRAE Standard 231P) describes portable control sequences as Modelica *blocks*. A CDL sequence takes **sensor and setpoint signals in** and produces **commands out**. It does not know about constructions, UA, or EnergyPlus surfaces.
 
 In this lesson you:
 
-1. Build a heating thermostat from Buildings Library CDL blocks (subtract + hysteresis)
-2. Test it on a **scripted** room-temperature staircase (no plant model)
+1. Build a heat+cool thermostat from Buildings Library CDL blocks (two subtract + hysteresis pairs)
+2. Test it on **scripted** room-temperature staircases (no plant model)
 3. Export a readable sequence snapshot (`results/sequence.json`, `results/sequence.py`)
-4. Co-simulate: each EnergyPlus zone timestep, **E+ outputs → CDL FMU → E+ actuators** (reuse the existing EP FMU path in `run_cosim.py`)
+4. Co-simulate: each EnergyPlus zone timestep, **E+ sensor → CDL FMU → IdealLoads availability actuators**
 
-Guideline 36 zone heating uses a setpoint and a deadband so equipment does not chatter. This lab is that idea as one CDL block. Full G36 is the direction of travel for [Lesson 6 / BOPTEST](../tutorial06/README.md).
+Guideline 36 zone terminal control uses heating and cooling setpoints with a deadband so equipment does not chatter. This lab is that idea as two CDL Boolean calls. Full G36 is the direction of travel for [Lesson 6 / BOPTEST](../tutorial06/README.md).
 
 ## Controller and plant (co-simulation)
 
 | Role | Who | What moves each timestep |
 | --- | --- | --- |
-| Plant | EnergyPlus (Lesson 1 house) | Zone air temperature and other sensors |
-| Controller | CDL FMU (`HeatingThermostat`) | Boolean heating command |
+| Plant | EnergyPlus (Lesson 1 house) | Zone air temperature and delivered heat/cool |
+| Controller | CDL FMU (`HeatingThermostat`) | Boolean heating call and Boolean cooling call |
 
-Loop: read zone temperature → step the CDL FMU → write the heating actuator → advance EnergyPlus. That is the same shape later lessons reuse against BOPTEST and Alfalfa REST APIs.
+Loop: read zone temperature → step the CDL FMU → write heating and cooling **availability** schedules (1 = ON, 0 = OFF) → advance EnergyPlus. IdealLoads still has a DualSetpoint thermostat object because EnergyPlus requires one; its setpoints are pinned wide so it only delivers capacity, and the CDL availability actuators are what turn heat and cool on and off.
 
 ## What this lesson is not
 
@@ -46,14 +46,18 @@ omc .\labs\tutorial02\install.mos
 .\.venv\Scripts\python.exe labs\tutorial02\run_all.py
 ~~~
 
-Expected: nine checkpoint `PASS` lines, sequence export `PASS` lines, co-simulation `PASS` lines, then `PASS: Lesson 2 complete`.
+Expected: nine heating and nine cooling checkpoint `PASS` lines, sequence export `PASS` lines, co-simulation `PASS` lines (including never heat+cool together, and OFF ≈ 0 W), then `PASS: Lesson 2 complete`.
+
+Default co-sim runs a short January window and a short July window so both heat and cool show up, with about the same total timesteps as a single winter week.
 
 ## Sequence in plain language
 
-Setpoint is 21 °C from `labs/house.json`. Total deadband 1 K.
+Heating setpoint 21 °C and cooling setpoint 24 °C from `labs/house.json` (or Lesson 0 `g36_controls.json` when present). Total deadband 1 K on each call.
 
 - Heating **off** → turn **on** only when room is below 20.5 °C
 - Heating **on** → turn **off** only when room is above 21.5 °C
+- Cooling **off** → turn **on** only when room is above 24.5 °C
+- Cooling **on** → turn **off** only when room is below 23.5 °C
 - In between, keep the last command
 
 The Modelica source is [models/HeatingThermostat.mo](models/HeatingThermostat.mo). After `run_all.py`, open `results/sequence.json` and `results/sequence.py` for the same rules without Modelica.
@@ -62,15 +66,15 @@ The Modelica source is [models/HeatingThermostat.mo](models/HeatingThermostat.mo
 
 | File | Role |
 | --- | --- |
-| `models/HeatingThermostat.mo` | CDL block |
+| `models/HeatingThermostat.mo` | CDL heat+cool block |
 | `models/ThermostatTest.mo` | Scripted open-loop test |
 | `export_sequence.py` | CDL → JSON + Python |
 | `export_fmu.py` | FMI 2.0 co-simulation FMU |
-| `run_cosim.py` | EnergyPlus + FMPy on the Lesson 1 house |
-| `house_setpoint.py` | Reads setpoint from `house.json` only |
+| `run_cosim.py` | EnergyPlus + FMPy; availability actuators |
+| `house_setpoint.py` | Reads heat/cool setpoints from `house.json` / G36 |
 | `run_all.py` | Checkpoints → export → cosim |
 
-Optional UDP into the Lesson 5 viewer:
+Optional UDP into the Lesson 5 viewer (`cdlHeating` and `cdlCooling`):
 
 ~~~powershell
 .\.venv\Scripts\python.exe labs\tutorial02\run_cosim.py --udp 127.0.0.1:8765

@@ -42,6 +42,14 @@ class ReferenceStaircaseTests(unittest.TestCase):
         self.assertEqual(len(rows), 9)
         for row in rows:
             self.assertEqual(row["heating"], row["expected"], msg=row)
+            self.assertFalse(row["cooling"], msg=row)
+
+    def test_cooling_staircase_matches_lesson2_expected(self):
+        rows = reference.cool_staircase_cases(t_set_cool_C=24.0)
+        self.assertEqual(len(rows), 9)
+        for row in rows:
+            self.assertEqual(row["cooling"], row["expected"], msg=row)
+            self.assertFalse(row["heating"], msg=row)
 
 
 class BogGeneratorTests(unittest.TestCase):
@@ -90,8 +98,11 @@ class NormalHookTests(unittest.TestCase):
         rows = reference.staircase_cases(t_set_C=21.0)
         heats = []
         for line in completed.stdout.splitlines():
-            if "heating=" in line:
-                heats.append(line.strip().endswith("heating=true"))
+            if "heating=" not in line:
+                continue
+            match = re.search(r"heating=(true|false)", line.strip())
+            if match:
+                heats.append(match.group(1) == "true")
         self.assertEqual(heats, [r["heating"] for r in rows])
 
 

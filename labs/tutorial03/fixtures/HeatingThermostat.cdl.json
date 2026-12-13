@@ -11,7 +11,14 @@
   },
   "instances": [
     {
-      "name": "TSet",
+      "name": "TSetHeat",
+      "type": "Buildings.Controls.OBC.CDL.Interfaces.RealInput",
+      "kind": "input",
+      "quantity": "ThermodynamicTemperature",
+      "unit": "K"
+    },
+    {
+      "name": "TSetCool",
       "type": "Buildings.Controls.OBC.CDL.Interfaces.RealInput",
       "kind": "input",
       "quantity": "ThermodynamicTemperature",
@@ -25,12 +32,27 @@
       "unit": "K"
     },
     {
-      "name": "err",
+      "name": "errHea",
       "type": "Buildings.Controls.OBC.CDL.Reals.Subtract",
       "kind": "block"
     },
     {
-      "name": "hys",
+      "name": "hysHea",
+      "type": "Buildings.Controls.OBC.CDL.Reals.Hysteresis",
+      "kind": "block",
+      "parameters": {
+        "uHigh": 0.5,
+        "uLow": -0.5,
+        "pre_y_start": false
+      }
+    },
+    {
+      "name": "errCoo",
+      "type": "Buildings.Controls.OBC.CDL.Reals.Subtract",
+      "kind": "block"
+    },
+    {
+      "name": "hysCoo",
       "type": "Buildings.Controls.OBC.CDL.Reals.Hysteresis",
       "kind": "block",
       "parameters": {
@@ -43,12 +65,21 @@
       "name": "heating",
       "type": "Buildings.Controls.OBC.CDL.Interfaces.BooleanOutput",
       "kind": "output"
+    },
+    {
+      "name": "cooling",
+      "type": "Buildings.Controls.OBC.CDL.Interfaces.BooleanOutput",
+      "kind": "output"
     }
   ],
   "connections": [
-    {"from": "TSet", "to": "err.u1"},
-    {"from": "TRoom", "to": "err.u2"},
-    {"from": "err.y", "to": "hys.u"},
-    {"from": "hys.y", "to": "heating"}
+    {"from": "TSetHeat", "to": "errHea.u1"},
+    {"from": "TRoom", "to": "errHea.u2"},
+    {"from": "errHea.y", "to": "hysHea.u"},
+    {"from": "hysHea.y", "to": "heating"},
+    {"from": "TRoom", "to": "errCoo.u1"},
+    {"from": "TSetCool", "to": "errCoo.u2"},
+    {"from": "errCoo.y", "to": "hysCoo.u"},
+    {"from": "hysCoo.y", "to": "cooling"}
   ]
 }

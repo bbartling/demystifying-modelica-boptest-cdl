@@ -2,58 +2,82 @@
  * Normal Framework hook generated from Lesson 3 graph JSONL.
  * Graph: labs/tutorial03/results/HeatingThermostat.graph.jsonl
  *
- * Same heating hysteresis as Lesson 2 CDL. No heat-balance math.
+ * Same heat+cool hysteresis as Lesson 2 CDL. No heat-balance math.
  *
- *   const { stepHeating, resetHeating } = require("./normal_hook.js");
- *   resetHeating(false);
- *   const heating = stepHeating(tSetC, tRoomC);
+ *   const { stepHvac, resetHvac } = require("./normal_hook.js");
+ *   resetHvac();
+ *   const { heating, cooling } = stepHvac(tSetHeatC, tSetCoolC, tRoomC);
  */
 
-const DEFAULT_TSET_C = 21.0;
+const DEFAULT_TSET_HEAT_C = 21.0;
+const DEFAULT_TSET_COOL_C = 24.0;
+const DEFAULT_TSET_C = DEFAULT_TSET_HEAT_C;
 const DEFAULT_BAND_K = 0.5;
 
 let heating = false;
+let cooling = false;
+
+function resetHvac(initialHeat = false, initialCool = false) {
+  heating = Boolean(initialHeat);
+  cooling = Boolean(initialCool);
+}
 
 function resetHeating(initial = false) {
-  heating = Boolean(initial);
+  resetHvac(initial, false);
+}
+
+function stepHvac(tSetHeatC, tSetCoolC, tRoomC, bandK = DEFAULT_BAND_K) {
+  const heatErrorK = Number(tSetHeatC) - Number(tRoomC);
+  if (!heating && heatErrorK > bandK) {
+    heating = true;
+  } else if (heating && heatErrorK < -bandK) {
+    heating = false;
+  }
+
+  const coolErrorK = Number(tRoomC) - Number(tSetCoolC);
+  if (!cooling && coolErrorK > bandK) {
+    cooling = true;
+  } else if (cooling && coolErrorK < -bandK) {
+    cooling = false;
+  }
+  return { heating, cooling };
 }
 
 function stepHeating(tSetC, tRoomC, bandK = DEFAULT_BAND_K) {
-  const errorK = Number(tSetC) - Number(tRoomC);
-  if (!heating && errorK > bandK) {
-    heating = true;
-  } else if (heating && errorK < -bandK) {
-    heating = false;
-  }
-  return heating;
+  return stepHvac(tSetC, DEFAULT_TSET_COOL_C, tRoomC, bandK).heating;
 }
 
-function runStaircase(tSetC = DEFAULT_TSET_C) {
-  resetHeating(false);
+function runStaircase(tSetC = DEFAULT_TSET_HEAT_C) {
+  resetHvac(false, false);
   const offsets = [0, -1, 0, 1, 0, -0.5, -1, 0.5, 1];
   return offsets.map((offset) => {
     const tRoomC = tSetC + offset;
-    return { tRoomC, heating: stepHeating(tSetC, tRoomC) };
+    const out = stepHvac(tSetC, DEFAULT_TSET_COOL_C, tRoomC);
+    return { tRoomC, heating: out.heating, cooling: out.cooling };
   });
 }
 
 module.exports = {
   DEFAULT_TSET_C,
+  DEFAULT_TSET_HEAT_C,
+  DEFAULT_TSET_COOL_C,
   DEFAULT_BAND_K,
+  resetHvac,
   resetHeating,
+  stepHvac,
   stepHeating,
   runStaircase,
 };
 
 if (require.main === module) {
   const expected = [false, true, true, false, false, false, true, true, false];
-  const rows = runStaircase(DEFAULT_TSET_C);
+  const rows = runStaircase(DEFAULT_TSET_HEAT_C);
   let ok = true;
   rows.forEach((row, i) => {
     const pass = row.heating === expected[i];
     if (!pass) ok = false;
     console.log(
-      `${pass ? "PASS" : "FAIL"} TRoom=${row.tRoomC.toFixed(1)} heating=${row.heating}`,
+      `${pass ? "PASS" : "FAIL"} TRoom=${row.tRoomC.toFixed(1)} heating=${row.heating} cooling=${row.cooling}`,
     );
   });
   if (!ok) process.exit(1);

@@ -28,7 +28,7 @@ After the run, open `results/side_by_side.md` for the `.mo`, the JSON, and the g
 
 | Layer | What you see |
 | --- | --- |
-| `.mo` | `err` (Subtract), `hys` (Hysteresis), ports `TSet` / `TRoom` / `heating` |
+| `.mo` | `errHea`/`errCoo` (Subtract), `hysHea`/`hysCoo` (Hysteresis), ports `TSetHeat` / `TSetCool` / `TRoom` / `heating` / `cooling` |
 | JSON fixture | `instances` + `connections` |
 | Graph JSONL | `{"op":"node","id":"hys","cdl":"CDL.Reals.Hysteresis",…}` and `{"op":"edge","from":"err.y","to":"hys.u"}` |
 

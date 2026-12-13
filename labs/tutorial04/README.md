@@ -10,7 +10,7 @@ One CDL sequence → one graph JSONL (Lesson 3) → **both** a Niagara Workbench
 2. `normal_hook.js` — same hysteresis in JavaScript for Normal Framework / Node smoke tests.
 3. `results/wire_sheet.json` — readable dump of nodes and edges from the graph.
 
-No heat-balance inputs. Same sensor/setpoint in, Boolean heating out.
+No heat-balance inputs. Same sensor/setpoint in, Boolean heating and cooling out.
 
 ## Run on Windows (PowerShell)
 

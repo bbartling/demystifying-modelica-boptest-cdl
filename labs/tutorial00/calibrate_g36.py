@@ -46,8 +46,10 @@ HEAT_BOUNDS = (20.0, 22.0)
 COOL_BOUNDS = (23.0, 26.0)
 MIN_DEADBAND_K = 1.0
 MAXFEV = 8
-# Soft weight: one discomfort hour ≈ this many kWh of site energy.
-COMFORT_PENALTY_KWH = 2.0
+# Hard-ish comfort: reject candidates with too many uncomfortable hours, and
+# weight any remaining discomfort heavily so energy alone cannot win.
+MAX_COMFORT_HOURS = 24.0
+COMFORT_PENALTY_KWH = 500.0
 
 history: list[dict] = []
 cache: dict[tuple, dict] = {}
@@ -103,16 +105,20 @@ def score_controls(ach, lights, heat_c, cool_c, tag):
     elec = float(monthly["electricity_kwh"].sum())
     gas = float(monthly["gas_therms"].sum())
     energy = site_energy_kwh_eq(elec, gas)
-    objective = energy + COMFORT_PENALTY_KWH * comfort_hours
+    comfort_ok = float(comfort_hours) <= MAX_COMFORT_HOURS
+    objective = energy + COMFORT_PENALTY_KWH * float(comfort_hours)
+    if not comfort_ok:
+        # Still record the run, but mark it infeasible so pick_best skips it.
+        objective = 1e9 + objective
     row = {
         "heat_setpoint_c": heat_c,
         "cool_setpoint_c": cool_c,
         "elec_kwh": elec,
         "gas_therms": gas,
         "energy_kwh_eq": energy,
-        "comfort_hours": comfort_hours,
+        "comfort_hours": float(comfort_hours),
         "objective": objective,
-        "feasible": True,
+        "feasible": comfort_ok,
         "tag": tag,
         "reused": False,
     }
@@ -207,11 +213,13 @@ def write_g36_results(grid: pd.DataFrame, scipy_df: pd.DataFrame, winner: pd.Ser
         "about": (
             "Guideline 36–style control tuning on the G14-calibrated envelope. "
             "Objective = site energy (kWh-eq) + "
-            f"{COMFORT_PENALTY_KWH:g} * hours outside [{COMFORT_LOW_C:g}, {COMFORT_HIGH_C:g}] C."
+            f"{COMFORT_PENALTY_KWH:g} * hours outside [{COMFORT_LOW_C:g}, {COMFORT_HIGH_C:g}] C. "
+            f"Candidates with more than {MAX_COMFORT_HOURS:g} uncomfortable hours are rejected."
         ),
         "comfort_low_c": COMFORT_LOW_C,
         "comfort_high_c": COMFORT_HIGH_C,
         "comfort_penalty_kwh_per_hour": COMFORT_PENALTY_KWH,
+        "max_comfort_hours": MAX_COMFORT_HOURS,
         "heating_setpoint_c": float(winner["heat_setpoint_c"]),
         "cooling_setpoint_c": float(winner["cool_setpoint_c"]),
         "objective": float(winner["objective"]),
@@ -256,6 +264,7 @@ def main() -> int:
     print(
         f"\nPASS: G36 controls → heat={winner['heat_setpoint_c']:.2f} C, "
         f"cool={winner['cool_setpoint_c']:.2f} C, "
+        f"comfort_hours={winner['comfort_hours']:.0f}, "
         f"obj={winner['objective']:.1f} ({winner.get('method')})"
     )
     print(f"PASS: wrote {RESULTS / 'g36_controls.json'} in {time.perf_counter() - started:.1f} s")

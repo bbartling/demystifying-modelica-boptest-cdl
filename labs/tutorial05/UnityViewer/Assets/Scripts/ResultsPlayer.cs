@@ -96,14 +96,20 @@ namespace EPViewer
             }
         }
 
-        /// <summary>"ON", "OFF", or empty when this view has no CDL command (annual replay, or Lesson 5's own stream).</summary>
+        /// <summary>"ON", "OFF", heat/cool summary, or empty when this view has no CDL command.</summary>
         public string CdlCommand
         {
             get
             {
                 if (!LiveOn || live.last == null) return "";
-                var c = live.last.cdlHeating;
-                return c == "ON" || c == "OFF" ? c : "";
+                var h = live.last.cdlHeating;
+                var c = live.last.cdlCooling;
+                var heat = h == "ON" || h == "OFF" ? h : "";
+                var cool = c == "ON" || c == "OFF" ? c : "";
+                if (heat == "" && cool == "") return "";
+                if (cool == "") return heat;
+                if (heat == "") return cool;
+                return $"H:{heat} C:{cool}";
             }
         }
         public int CurrentHour => H;

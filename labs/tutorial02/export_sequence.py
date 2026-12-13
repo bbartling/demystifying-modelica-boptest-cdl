@@ -1,4 +1,4 @@
-"""Export the CDL heating sequence as readable JSON and Python.
+"""Export the CDL heat+cool sequence as readable JSON and Python.
 
 The Modelica CDL block in HeatingThermostat.mo is the source of truth for the
 OpenModelica / FMU path. This script writes the same logic in two forms an
@@ -14,32 +14,42 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from house_setpoint import load_setpoint_C
+from house_setpoint import load_setpoints
 
 ROOT = Path(__file__).resolve().parent
 RESULTS = ROOT / "results"
 RESULTS.mkdir(exist_ok=True)
 
-TSET = load_setpoint_C()
-BAND_K = 0.5
+_SETPOINTS = load_setpoints()
+TSET_HEAT = float(_SETPOINTS["heating_setpoint_c"])
+TSET_COOL = float(_SETPOINTS["cooling_setpoint_c"])
+BAND_K = float(_SETPOINTS["deadband_K"])
 
 SEQUENCE = {
     "standard": "ASHRAE CDL (ANSI/ASHRAE Standard 231P)",
     "name": "HeatingThermostat",
     "source_modelica": "models/HeatingThermostat.mo",
     "guideline_36_note": (
-        "Guideline 36 zone heating uses a setpoint and a deadband so the "
-        "heater does not chatter. This lab's sequence is that idea as one "
-        "CDL hysteresis block. Full G36 has more modes (occupied, setback, "
-        "OA lockouts, AHU staging); those come later on BOPTEST."
+        "Guideline 36 zone terminal control uses heating and cooling setpoints "
+        "with a deadband so equipment does not chatter. This lab's sequence is "
+        "that idea as two CDL hysteresis blocks (heat call and cool call). "
+        "Full G36 has more modes (occupied, setback, OA lockouts, AHU staging); "
+        "those come later on BOPTEST."
     ),
     "inputs": [
         {
-            "name": "TSet",
+            "name": "TSetHeat",
             "unit": "K",
             "display": "degC",
             "description": "Heating setpoint",
-            "lab_value_C": TSET,
+            "lab_value_C": TSET_HEAT,
+        },
+        {
+            "name": "TSetCool",
+            "unit": "K",
+            "display": "degC",
+            "description": "Cooling setpoint",
+            "lab_value_C": TSET_COOL,
         },
         {
             "name": "TRoom",
@@ -52,25 +62,48 @@ SEQUENCE = {
         {
             "name": "heating",
             "type": "Boolean",
-            "description": "True when heating should be on",
-        }
+            "description": "True when heating equipment should run",
+        },
+        {
+            "name": "cooling",
+            "type": "Boolean",
+            "description": "True when cooling equipment should run",
+        },
     ],
     "blocks": [
-        {"type": "CDL.Reals.Subtract", "role": "error = TSet - TRoom"},
+        {"type": "CDL.Reals.Subtract", "role": "heat error = TSetHeat - TRoom"},
         {
             "type": "CDL.Reals.Hysteresis",
-            "role": "turn on above +0.5 K error, turn off below -0.5 K error",
+            "role": "heating: turn on above +0.5 K error, turn off below -0.5 K error",
+            "uHigh_K": BAND_K,
+            "uLow_K": -BAND_K,
+            "pre_y_start": False,
+        },
+        {"type": "CDL.Reals.Subtract", "role": "cool error = TRoom - TSetCool"},
+        {
+            "type": "CDL.Reals.Hysteresis",
+            "role": "cooling: turn on above +0.5 K error, turn off below -0.5 K error",
             "uHigh_K": BAND_K,
             "uLow_K": -BAND_K,
             "pre_y_start": False,
         },
     ],
     "rules": [
-        f"Setpoint is {TSET:.1f} C (from labs/house.json).",
-        "error = TSet - TRoom (both in kelvin inside CDL).",
-        f"If heating is OFF and error > {BAND_K} K (room below {TSET - BAND_K:.1f} C), turn ON.",
-        f"If heating is ON and error < -{BAND_K} K (room above {TSET + BAND_K:.1f} C), turn OFF.",
+        f"Heating setpoint is {TSET_HEAT:.1f} C; cooling setpoint is {TSET_COOL:.1f} C "
+        f"(from {_SETPOINTS['source']}).",
+        "heat_error = TSetHeat - TRoom (kelvin inside CDL).",
+        f"If heating is OFF and heat_error > {BAND_K} K "
+        f"(room below {TSET_HEAT - BAND_K:.1f} C), turn heating ON.",
+        f"If heating is ON and heat_error < -{BAND_K} K "
+        f"(room above {TSET_HEAT + BAND_K:.1f} C), turn heating OFF.",
+        "cool_error = TRoom - TSetCool (kelvin inside CDL).",
+        f"If cooling is OFF and cool_error > {BAND_K} K "
+        f"(room above {TSET_COOL + BAND_K:.1f} C), turn cooling ON.",
+        f"If cooling is ON and cool_error < -{BAND_K} K "
+        f"(room below {TSET_COOL - BAND_K:.1f} C), turn cooling OFF.",
         "Between the thresholds, keep the previous command (no chatter).",
+        "With these setpoints the heat and cool bands do not overlap, so both "
+        "calls should never be ON in the same timestep.",
     ],
 }
 
@@ -83,28 +116,53 @@ from __future__ import annotations
 
 
 class HeatingThermostat:
-    """Guideline 36-style heating with a {2 * BAND_K:.1f} K total deadband."""
+    """Guideline 36-style heat+cool with a {2 * BAND_K:.1f} K total deadband each."""
 
-    def __init__(self, t_set_C: float = {TSET:.1f}, band_K: float = {BAND_K}):
-        self.t_set_C = t_set_C
+    def __init__(
+        self,
+        t_set_heat_C: float = {TSET_HEAT:.1f},
+        t_set_cool_C: float = {TSET_COOL:.1f},
+        band_K: float = {BAND_K},
+    ):
+        self.t_set_heat_C = t_set_heat_C
+        self.t_set_cool_C = t_set_cool_C
+        self.t_set_C = t_set_heat_C  # alias used by Lessons 6/7
         self.band_K = band_K
         self.heating = False
+        self.cooling = False
 
-    def step(self, t_room_C: float) -> bool:
-        error_K = self.t_set_C - t_room_C
-        if (not self.heating) and error_K > self.band_K:
+    def step(self, t_room_C: float) -> tuple[bool, bool]:
+        heat_error_K = self.t_set_heat_C - t_room_C
+        if (not self.heating) and heat_error_K > self.band_K:
             self.heating = True
-        elif self.heating and error_K < -self.band_K:
+        elif self.heating and heat_error_K < -self.band_K:
             self.heating = False
-        return self.heating
+
+        cool_error_K = t_room_C - self.t_set_cool_C
+        if (not self.cooling) and cool_error_K > self.band_K:
+            self.cooling = True
+        elif self.cooling and cool_error_K < -self.band_K:
+            self.cooling = False
+        return self.heating, self.cooling
 
 
 if __name__ == "__main__":
     ctl = HeatingThermostat()
-    # Same staircase idea as ThermostatTest.mo (offsets from setpoint)
+    print("Heating staircase (offsets from heat setpoint)")
     for offset in (0, -1, 0, 1, 0, -0.5, -1, 0.5, 1):
-        on = ctl.step(ctl.t_set_C + offset)
-        print(f"TRoom={{ctl.t_set_C + offset:.1f}} C -> heating={{on}}")
+        heat, cool = ctl.step(ctl.t_set_heat_C + offset)
+        print(
+            f"TRoom={{ctl.t_set_heat_C + offset:.1f}} C -> "
+            f"heating={{heat}} cooling={{cool}}"
+        )
+    ctl = HeatingThermostat()
+    print("Cooling staircase (offsets from cool setpoint)")
+    for offset in (0, 1, 0, -1, 0, 0.5, 1, -0.5, -1):
+        heat, cool = ctl.step(ctl.t_set_cool_C + offset)
+        print(
+            f"TRoom={{ctl.t_set_cool_C + offset:.1f}} C -> "
+            f"heating={{heat}} cooling={{cool}}"
+        )
 '''
 
 
@@ -115,15 +173,27 @@ def main() -> None:
     py_path.write_text(PYTHON, encoding="utf-8", newline="\n")
     print(f"PASS: wrote {json_path}")
     print(f"PASS: wrote {py_path}")
-    # Smoke-check the generated Python
     ns: dict = {}
     exec(py_path.read_text(encoding="utf-8"), ns)
     ctl = ns["HeatingThermostat"]()
-    assert ctl.step(TSET) is False
-    assert ctl.step(TSET - 1.0) is True
-    assert ctl.step(TSET) is True
-    assert ctl.step(TSET + 1.0) is False
-    print("PASS: generated Python matches the hysteresis rules")
+    heat, cool = ctl.step(TSET_HEAT)
+    assert heat is False and cool is False
+    heat, cool = ctl.step(TSET_HEAT - 1.0)
+    assert heat is True and cool is False
+    heat, cool = ctl.step(TSET_HEAT)
+    assert heat is True and cool is False
+    heat, cool = ctl.step(TSET_HEAT + 1.0)
+    assert heat is False and cool is False
+    ctl2 = ns["HeatingThermostat"]()
+    heat, cool = ctl2.step(TSET_COOL)
+    assert heat is False and cool is False
+    heat, cool = ctl2.step(TSET_COOL + 1.0)
+    assert heat is False and cool is True
+    heat, cool = ctl2.step(TSET_COOL)
+    assert heat is False and cool is True
+    heat, cool = ctl2.step(TSET_COOL - 1.0)
+    assert heat is False and cool is False
+    print("PASS: generated Python matches the heat and cool hysteresis rules")
 
 
 if __name__ == "__main__":

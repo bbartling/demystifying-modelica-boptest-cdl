@@ -26,7 +26,20 @@ class FixtureTests(unittest.TestCase):
         self.assertIn("instances", doc)
         self.assertIn("connections", doc)
         names = {i["name"] for i in doc["instances"]}
-        self.assertEqual(names, {"TSet", "TRoom", "err", "hys", "heating"})
+        self.assertEqual(
+            names,
+            {
+                "TSetHeat",
+                "TSetCool",
+                "TRoom",
+                "errHea",
+                "hysHea",
+                "errCoo",
+                "hysCoo",
+                "heating",
+                "cooling",
+            },
+        )
 
 
 class GraphConversionTests(unittest.TestCase):
