@@ -11,11 +11,15 @@ namespace EPViewer
     ///   EPViewer.exe -screen-width 1920 -screen-height 1080 -screen-fullscreen 0 -epShots C:\temp\shots
     /// It waits for the building and results, picks the coldest January hour, then writes
     /// unity_dashboard.png (orbit view + dashboard), unity_drone.png (drone chase view),
-    /// unity_trend.png and unity_boxplot.png (analytics popup), and quits. Audio is muted.
+    /// unity_trend.png and unity_boxplot.png (analytics popup), and quits. AudioListener.volume
+    /// is set to 0 only for this -epShots run and restored when the director is destroyed.
     /// </summary>
     public class ScreenshotDirector : MonoBehaviour
     {
         public string outDir;
+        float _volumeBefore = 1f;
+        bool _pauseBefore;
+        bool _savedListener;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Attach()
@@ -32,6 +36,9 @@ namespace EPViewer
 
         IEnumerator Start()
         {
+            _volumeBefore = AudioListener.volume;
+            _pauseBefore = AudioListener.pause;
+            _savedListener = true;
             AudioListener.volume = 0f;
             Directory.CreateDirectory(outDir);
             float t0 = Time.realtimeSinceStartup;
@@ -72,6 +79,13 @@ namespace EPViewer
             yield return Shot("unity_boxplot.png");
             Debug.Log("[EPViewer] screenshots written to " + outDir);
             Application.Quit(0);
+        }
+
+        void OnDestroy()
+        {
+            if (!_savedListener) return;
+            AudioListener.volume = _volumeBefore;
+            AudioListener.pause = _pauseBefore;
         }
 
         static IEnumerator Settle(float seconds)

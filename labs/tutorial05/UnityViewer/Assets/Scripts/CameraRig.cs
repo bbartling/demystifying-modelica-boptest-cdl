@@ -115,6 +115,7 @@ namespace EPViewer
         /// <summary>G: spawn a little drone above the house and chase it; G again (or F) returns to the orbit camera.</summary>
         public void SetDrone(bool on)
         {
+            ViewerAudio.EnsureListener();
             droneMode = on;
             if (on)
             {
