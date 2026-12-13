@@ -24,7 +24,7 @@ def add_outputs(text):
     lines = [f"Output:Variable,*,{name},Hourly;" for name in OUTPUTS]
     if "Output:SQLite" not in text:
         lines.append("Output:SQLite,SimpleAndTabular;")
-    return text.rstrip() + "\n\n! Lesson 4 viewer outputs\n" + "\n".join(lines) + "\n"
+    return text.rstrip() + "\n\n! Lesson 5 viewer outputs\n" + "\n".join(lines) + "\n"
 
 
 def set_run_period(text, end_month, end_day):

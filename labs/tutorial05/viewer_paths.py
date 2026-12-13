@@ -1,4 +1,4 @@
-r"""Find the tools Lesson 4 uses.
+r"""Find the tools Lesson 5 uses.
 
 - OpenStudio CLI and the Chicago weather file: the Lesson 01 helpers (same rules).
 - EnergyPlus: the copy bundled with OpenStudio (OPENSTUDIO_DIR\EnergyPlus), because the
@@ -26,7 +26,7 @@ HUB_EDITORS = r"C:\Program Files\Unity\Hub\Editor\*\Editor\Unity.exe"
 
 
 def bundled_energyplus_dir():
-    env = os.environ.get("LESSON04_ENERGYPLUS_DIR") or os.environ.get("LESSON05_ENERGYPLUS_DIR")
+    env = os.environ.get("LESSON05_ENERGYPLUS_DIR") or os.environ.get("LESSON05_ENERGYPLUS_DIR")
     if env:
         return Path(env)
     eplus = find_openstudio().resolve().parent.parent / "EnergyPlus"
@@ -34,7 +34,7 @@ def bundled_energyplus_dir():
         return eplus
     raise FileNotFoundError(
         f"No EnergyPlus with pyenergyplus next to the OpenStudio CLI ({eplus}). "
-        "Set LESSON04_ENERGYPLUS_DIR."
+        "Set LESSON05_ENERGYPLUS_DIR."
     )
 
 

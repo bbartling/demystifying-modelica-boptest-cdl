@@ -1,86 +1,46 @@
-# Lesson 3 — Deploy the CDL sequence (Niagara .bog + Normal Framework)
+# Lesson 3 — CDL to JSON
 
 [Course home](../../README.md) | [Previous: Lesson 2](../tutorial02/README.md) | [Next: Lesson 4](../tutorial04/README.md)
 
-Take the same Guideline 36-style heating sequence from [Lesson 2](../tutorial02/README.md) and emit **runnable** forms:
+How a CDL Modelica model becomes JSON, then a **graph** that deploy tools can read.
 
-1. A starter **Niagara Workbench** wire sheet (`.bog`)
-2. A **Normal Framework** JavaScript hook
+## Plain story
 
-No Modelica physics. No EnergyPlus required for this lesson’s automated checks.
+1. **Modelica CDL** — Lesson 2's [HeatingThermostat.mo](../tutorial02/models/HeatingThermostat.mo): blocks and connections only (no heat balance).
+2. **JSON** — LBNL [modelica-json](https://github.com/lbl-srg/modelica-json) can emit raw JSON and CDL/CXF JSON-LD from `.mo`. This lesson ships a small checked-in stand-in at [fixtures/HeatingThermostat.cdl.json](fixtures/HeatingThermostat.cdl.json) so Windows labs without Node still pass.
+3. **Graph JSONL** — [json_to_graph.py](json_to_graph.py) turns that JSON into one line per node/edge (`op: node` / `op: edge`). That graph shape is what **pybog** and **Normal Framework** OBC/CDL tooling consume. Lesson 4 reads the same file.
 
-## What you get
+Nodes = blocks (Subtract, Hysteresis, inputs, outputs). Edges = connections.
 
-| Output | Path |
-| --- | --- |
-| Wire-sheet graph (JSON) | `results/wire_sheet.json` |
-| Readable bog XML | `results/HeatingThermostat.bog.xml` |
-| Starter `.bog` (zip) | `results/HeatingThermostat.bog` |
-| Normal Framework hook | `normal_hook.js` |
-
-Mapping (starter subset only):
-
-| CDL block | Niagara-style type in the generator |
-| --- | --- |
-| `CDL.Reals.Subtract` | `kitControl:NumericSubtract` |
-| `CDL.Reals.Hysteresis` | `kitControl:Hysteresis` |
-| Real inputs | `control:NumericWritable` |
-| Boolean output | `control:BooleanWritable` |
-
-**The `.bog` must be checked by hand in Workbench.** Slot names, kit revisions, and link polarity differ across stations. Treat the file as a starting wire sheet, not a drop-in commissionable export.
-
-## Run it
+## Run on Windows (PowerShell)
 
 ~~~powershell
 .\.venv\Scripts\python.exe labs\tutorial03\run_all.py
 ~~~
 
-Needs Python and Node.js on PATH (`node`). Does not need Niagara or Normal Framework installed for the PASS checks.
+Optional: if you have modelica-json on PATH (or set `MODELICA_JSON_CMD`), Step 1 tries it and may write `results/HeatingThermostat.modelica-json.json`. Otherwise you see `SKIP` and the fixture is used — that is expected.
 
-Expected: `PASS: Lesson 3 complete`.
+Expected: `PASS: graph JSONL has … nodes and … edges`, then `PASS: Lesson 3 complete`.
 
-Unit tests (from repo root):
+## Side by side
 
-~~~powershell
-.\.venv\Scripts\python.exe -m unittest tests.test_tutorial03_deploy -v
-~~~
+After the run, open `results/side_by_side.md` for the `.mo`, the JSON, and the graph JSONL together. Short sketch:
 
-## Import the `.bog` into Niagara Workbench
+| Layer | What you see |
+| --- | --- |
+| `.mo` | `err` (Subtract), `hys` (Hysteresis), ports `TSet` / `TRoom` / `heating` |
+| JSON fixture | `instances` + `connections` |
+| Graph JSONL | `{"op":"node","id":"hys","cdl":"CDL.Reals.Hysteresis",…}` and `{"op":"edge","from":"err.y","to":"hys.u"}` |
 
-1. Run `run_all.py` (or `generate_bog.py`) so `results/HeatingThermostat.bog` exists.
-2. In Workbench, open your station (or a sandbox station).
-3. Use **File → Open** (or drag-and-drop, depending on your Workbench version) on `HeatingThermostat.bog`.
-4. Confirm you see components for `TSet`, `TRoom`, `err` (subtract), `hys` (hysteresis), and `heating`.
-5. **Check by hand:** link direction (setpoint minus room), hysteresis high/low (+0.5 / −0.5 K), and Boolean out. Fix any kit type that your station’s `kitControl` revision does not provide.
-6. Do not point this at live equipment until that review is done.
+## Files
 
-Also open `results/wire_sheet.json` if you prefer a plain list of blocks and links while rebuilding the sheet manually.
-
-## Load the Normal Framework hook
-
-1. Copy `labs/tutorial03/normal_hook.js` into your Normal Framework project (or reference it from a hook that can `require` local files).
-2. From a scan/program hook, call:
-
-~~~javascript
-const { stepHeating, resetHeating } = require("./normal_hook.js");
-resetHeating(false);
-const heating = stepHeating(tSetC, tRoomC); // both in C
-~~~
-
-3. Write `heating` to your Boolean point / command. Drive `tRoomC` from the BAS or from EnergyPlus/BOPTEST later; the hook does not model the building.
-
-Smoke-check without Normal Framework:
-
-~~~powershell
-node labs\tutorial03\normal_hook.js
-~~~
-
-## Logic (same as Lesson 2)
-
-- Setpoint default 21 °C (`labs/house.json`)
-- `error = TSet - TRoom`
-- ON when `error > 0.5`, OFF when `error < -0.5`, else hold
+| File | Role |
+| --- | --- |
+| `fixtures/HeatingThermostat.cdl.json` | Checked-in CDL/CXF-style JSON |
+| `json_to_graph.py` | JSON → `results/HeatingThermostat.graph.jsonl` |
+| `try_modelica_json.py` | Optional live translation; SKIP if missing |
+| `run_all.py` | Fixture (or live) → graph JSONL + handoff copy |
 
 ## Next
 
-[Lesson 4](../tutorial04/README.md) is the Unity / WebGL viewer for the EnergyPlus house. [Lesson 5](../tutorial05/README.md) is the BOPTEST REST placeholder that reuses this controller.
+[Lesson 4](../tutorial04/README.md) builds a Niagara starter `.bog` and a Normal Framework JS hook **from that same graph JSONL**.

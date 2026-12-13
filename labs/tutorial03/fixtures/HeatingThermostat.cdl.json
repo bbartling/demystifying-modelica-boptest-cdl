@@ -1,0 +1,54 @@
+{
+  "about": "Checked-in stand-in for LBNL modelica-json output of HeatingThermostat.mo. Used when modelica-json / Node is not available. Shape is illustrative CDL/CXF-style JSON (blocks + connections), not a formal Standards dump.",
+  "name": "HeatingThermostat",
+  "sourceModelica": "labs/tutorial02/models/HeatingThermostat.mo",
+  "standard": "ASHRAE CDL (ANSI/ASHRAE Standard 231P)",
+  "format": "cdl-json-fixture",
+  "parameters": {
+    "uHigh_K": 0.5,
+    "uLow_K": -0.5,
+    "pre_y_start": false
+  },
+  "instances": [
+    {
+      "name": "TSet",
+      "type": "Buildings.Controls.OBC.CDL.Interfaces.RealInput",
+      "kind": "input",
+      "quantity": "ThermodynamicTemperature",
+      "unit": "K"
+    },
+    {
+      "name": "TRoom",
+      "type": "Buildings.Controls.OBC.CDL.Interfaces.RealInput",
+      "kind": "input",
+      "quantity": "ThermodynamicTemperature",
+      "unit": "K"
+    },
+    {
+      "name": "err",
+      "type": "Buildings.Controls.OBC.CDL.Reals.Subtract",
+      "kind": "block"
+    },
+    {
+      "name": "hys",
+      "type": "Buildings.Controls.OBC.CDL.Reals.Hysteresis",
+      "kind": "block",
+      "parameters": {
+        "uHigh": 0.5,
+        "uLow": -0.5,
+        "pre_y_start": false
+      }
+    },
+    {
+      "name": "heating",
+      "type": "Buildings.Controls.OBC.CDL.Interfaces.BooleanOutput",
+      "kind": "output"
+    }
+  ],
+  "connections": [
+    {"from": "TSet", "to": "err.u1"},
+    {"from": "TRoom", "to": "err.u2"},
+    {"from": "err.y", "to": "hys.u"},
+    {"from": "hys.y", "to": "heating"}
+  ]
+}

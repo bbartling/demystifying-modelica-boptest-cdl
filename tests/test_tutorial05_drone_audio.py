@@ -1,4 +1,4 @@
-"""Lesson 4 drone audio, without Unity.
+"""Lesson 5 drone audio, without Unity.
 
 The OpenStudio csharp_probe is a net10 win-x64 console program and is not
 invoked by CI, so it cannot host this check. These tests lock the VCA21
@@ -10,13 +10,13 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / "labs" / "tutorial04" / "UnityViewer" / "Assets" / "Scripts"
-SCENE = ROOT / "labs" / "tutorial04" / "UnityViewer" / "Assets" / "Scenes" / "Viewer.unity"
-README = ROOT / "labs" / "tutorial04" / "README.md"
+SCRIPTS = ROOT / "labs" / "tutorial05" / "UnityViewer" / "Assets" / "Scripts"
+SCENE = ROOT / "labs" / "tutorial05" / "UnityViewer" / "Assets" / "Scenes" / "Viewer.unity"
+README = ROOT / "labs" / "tutorial05" / "README.md"
 JSLIB = (
     ROOT
     / "labs"
-    / "tutorial04"
+    / "tutorial05"
     / "UnityViewer"
     / "Assets"
     / "Plugins"
@@ -179,9 +179,9 @@ class DroneOutputTests(unittest.TestCase):
         self.assertIn("SetData(", audio)
         self.assertIn("NotifyGesture", audio)
         readme = _text(README)
-        self.assertIn("pip install -r labs\\tutorial04\\requirements.txt", readme)
-        self.assertIn("python labs\\tutorial04\\build_webgl.py", readme)
-        self.assertIn("python labs\\tutorial04\\flask_app.py", readme)
+        self.assertIn("pip install -r labs\\tutorial05\\requirements.txt", readme)
+        self.assertIn("python labs\\tutorial05\\build_webgl.py", readme)
+        self.assertIn("python labs\\tutorial05\\flask_app.py", readme)
         self.assertIn("http://127.0.0.1:5005/", readme)
         self.assertIn("first click enables sound", readme.lower())
 

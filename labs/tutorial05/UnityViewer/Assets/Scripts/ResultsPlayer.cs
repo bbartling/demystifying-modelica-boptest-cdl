@@ -96,7 +96,7 @@ namespace EPViewer
             }
         }
 
-        /// <summary>"ON", "OFF", or empty when this view has no CDL command (annual replay, or Lesson 4's own stream).</summary>
+        /// <summary>"ON", "OFF", or empty when this view has no CDL command (annual replay, or Lesson 5's own stream).</summary>
         public string CdlCommand
         {
             get
@@ -276,7 +276,7 @@ namespace EPViewer
                 if (GUILayout.Button("Hot", buttonStyle, GUILayout.Width(HudMetrics.Px(64)))) SetHour(data.HotJulyAfternoon());
                 GUILayout.EndHorizontal();
             }
-            else GUILayout.Label("No results loaded. Run labs/tutorial04/run_all.py", bodyStyle);
+            else GUILayout.Label("No results loaded. Run labs/tutorial05/run_all.py", bodyStyle);
 
             GUILayout.BeginHorizontal();
             if (GUILayout.Toggle(mode == ColorMode.ZoneAir, "Zone air", buttonStyle)) { if (mode != ColorMode.ZoneAir) SetMode(ColorMode.ZoneAir); }

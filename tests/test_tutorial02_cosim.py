@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "labs" / "tutorial02"))
-sys.path.insert(0, str(ROOT / "labs" / "tutorial04"))
+sys.path.insert(0, str(ROOT / "labs" / "tutorial05"))
 
 import export_fmu  # noqa: E402
 import run_cosim  # noqa: E402

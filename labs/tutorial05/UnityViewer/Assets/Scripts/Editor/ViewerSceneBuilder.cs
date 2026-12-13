@@ -102,7 +102,7 @@ namespace EPViewer.EditorTools
             var rig = cam.GetComponent<CameraRig>();
             loader.Build();
             player.Init();
-            if (player.data == null) throw new Exception("No results in StreamingAssets; run labs/tutorial04/run_all.py first");
+            if (player.data == null) throw new Exception("No results in StreamingAssets; run labs/tutorial05/run_all.py first");
             var outDir = Path.GetFullPath(Arg("-shotsDir", Path.Combine(Application.dataPath, "..", "..", "results", "screenshots")));
             Directory.CreateDirectory(outDir);
             int cold = player.data.ColdJanuaryHour(), hot = player.data.HotJulyAfternoon();

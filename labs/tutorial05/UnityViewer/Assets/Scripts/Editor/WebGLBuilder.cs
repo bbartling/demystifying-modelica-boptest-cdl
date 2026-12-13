@@ -25,7 +25,7 @@ namespace EPViewer.EditorTools
             return fallback;
         }
 
-        [MenuItem("Tools/EnergyPlus/Build WebGL (labs/tutorial04/webgl)")]
+        [MenuItem("Tools/EnergyPlus/Build WebGL (labs/tutorial05/webgl)")]
         public static void BuildMenu() => Build(DefaultOut());
 
         /// <summary>Batch entry point. Exits with code 1 on any failure so scripts can tell.</summary>
@@ -49,7 +49,7 @@ namespace EPViewer.EditorTools
             var t0 = DateTime.Now;
             foreach (var f in new[] { "geometry.json", "results_meta.json" })
                 if (!File.Exists(Path.Combine(Application.streamingAssetsPath, f)))
-                    throw new FileNotFoundException("StreamingAssets/" + f + " is missing; run labs/tutorial04/run_all.py first");
+                    throw new FileNotFoundException("StreamingAssets/" + f + " is missing; run labs/tutorial05/run_all.py first");
 
             ViewerSceneBuilder.BuildScene();
             Configure();

@@ -35,7 +35,7 @@ CSV columns (additions keep the old names working):
 
 UDP datagrams keep every Lesson 3 key. `cdlHeating` is added as "ON" or "OFF".
 `heatW` stays the API sample so the existing LiveClient field still parses.
-Lesson 3's own live_stream.py omits `cdlHeating`; the viewer treats that as
+Lesson 5's own live_stream.py omits `cdlHeating`; the viewer treats that as
 "no CDL command in this stream".
 
     python labs/tutorial02/export_fmu.py
@@ -67,7 +67,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 LABS = ROOT.parent
 LESSON01 = LABS / "tutorial01"
-LESSON04 = LABS / "tutorial04"
+LESSON05 = LABS / "tutorial05"
 HOUSE_JSON = json.loads((LABS / "house.json").read_text(encoding="utf-8"))
 TSET_C = float(HOUSE_JSON["heating_setpoint_c"])
 DEADBAND_K = 0.5
@@ -77,7 +77,7 @@ BUILD = ROOT / "build"
 FMU_PATH = BUILD / "HeatingThermostat.fmu"
 IMAGES = ROOT / "images"
 
-# Lesson 4 LiveClient.LiveMsg keys, plus cdlHeating for this co-simulation.
+# Lesson 5 LiveClient.LiveMsg keys, plus cdlHeating for this co-simulation.
 # live_stream.py does not send cdlHeating. JsonUtility leaves that field empty.
 LIVE_KEYS = (
     "time", "outdoor", "names", "temps", "surfNames", "surfTemps",
@@ -227,13 +227,13 @@ def resolve_fmu_variables(variables):
 
 def live_packet(*, month, day, hour, minute, steps_per_hour, outdoor, zones, zone_temps,
                 surfaces, surface_temps, hvac_names, heat_w, cool_w, cdl_heating=""):
-    """One JSON object in the Lesson 4 live_stream.py datagram shape.
+    """One JSON object in the Lesson 5 live_stream.py datagram shape.
 
     heat_w is the API sample of sensible heating rate (W), the same quantity
     Lesson 3 already plots. cdl_heating is "ON" or "OFF" from this co-simulation
     and is empty for streams that have no CDL command.
     """
-    sys.path.insert(0, str(LESSON04))
+    sys.path.insert(0, str(LESSON05))
     from live_stream import MONTHS  # noqa: E402
 
     stamp = f"{MONTHS[month - 1]} {day:02d} {hour:02d}:{minute:02d}"
@@ -764,7 +764,7 @@ def ensure_house_idf() -> Path:
 
 
 def energyplus_dir() -> Path:
-    sys.path.insert(0, str(LESSON04))
+    sys.path.insert(0, str(LESSON05))
     from viewer_paths import bundled_energyplus_dir  # noqa: E402
 
     return bundled_energyplus_dir()
@@ -780,7 +780,7 @@ def run_cosim(fmu_path: Path, *, end_day: int = 7, steps_per_hour: int = 6, udp:
     except ImportError as exc:
         raise SystemExit("FMPy is not installed. pip install FMPy") from exc
 
-    sys.path.insert(0, str(LESSON04))
+    sys.path.insert(0, str(LESSON05))
     from viewer_paths import epw_path  # noqa: E402
     from live_stream import (  # noqa: E402
         COOL_VAR, HEAT_VAR, names_from_idf, timestep_end,
@@ -972,7 +972,7 @@ def run_cosim(fmu_path: Path, *, end_day: int = 7, steps_per_hour: int = 6, udp:
     out = work / "output"
     print(f"EnergyPlus {eplus} + {fmu_path.name} for January 1-{end_day}, {steps_per_hour} steps/hour", flush=True)
     if target:
-        print(f"UDP {target[0]}:{target[1]} (Lesson 4 LiveClient)", flush=True)
+        print(f"UDP {target[0]}:{target[1]} (Lesson 5 LiveClient)", flush=True)
     code = api.runtime.run_energyplus(state, ["-d", str(out), "-w", str(epw_path()), str(idf)])
     controller.close()
     if sock is not None:
@@ -1039,7 +1039,7 @@ def main(argv=None):
         help="Zone timesteps per hour. Sets both the EnergyPlus zone timestep and the "
              "FMU communication interval (6 = 10 min, 12 = 5 min). The two stay locked together.",
     )
-    parser.add_argument("--udp", default="", help="host:port for Lesson 4 live datagrams, e.g. 127.0.0.1:8765")
+    parser.add_argument("--udp", default="", help="host:port for Lesson 5 live datagrams, e.g. 127.0.0.1:8765")
     args = parser.parse_args(argv)
     if args.days < 1 or args.days > 31:
         raise SystemExit("--days must be from 1 to 31")

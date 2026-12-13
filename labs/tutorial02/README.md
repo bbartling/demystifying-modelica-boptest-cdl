@@ -8,22 +8,33 @@
 
 ## What you learn
 
-**CDL** (Control Description Language, ASHRAE Standard 231P) is how ASHRAE writes portable control sequences in Modelica *blocks* — not building physics.
+**CDL** (Control Description Language, ASHRAE Standard 231P) describes portable control sequences as Modelica *blocks*.
+
+**CDL requires no heat-balance inputs.** A CDL sequence takes **sensor and setpoint signals in** and produces **commands out**. It does not know about UA, capacitance, or EnergyPlus surfaces. EnergyPlus (or a script, or later BOPTEST/Alfalfa) is the **plant**.
 
 In this lesson you:
 
 1. Build a heating thermostat from Buildings Library CDL blocks (subtract + hysteresis)
 2. Test it on a **scripted** room-temperature staircase (no plant model)
-3. Export the same sequence as readable **JSON** and **Python** (`results/sequence.json`, `results/sequence.py`)
-4. Export an FMU and run it on the **EnergyPlus** house (Lesson 1 IDF is the plant)
+3. Export a readable sequence snapshot (`results/sequence.json`, `results/sequence.py`)
+4. Co-simulate: each EnergyPlus zone timestep, **E+ outputs → CDL FMU → E+ actuators** (reuse the existing EP FMU path in `run_cosim.py`)
 
-Guideline 36 zone heating uses a setpoint and a deadband so equipment does not chatter. This lab is that idea as one CDL block. Full G36 (occupied/setback, OA lockouts, AHU staging) is the direction of travel for [Lesson 5 / BOPTEST](../tutorial05/README.md).
+Guideline 36 zone heating uses a setpoint and a deadband so equipment does not chatter. This lab is that idea as one CDL block. Full G36 is the direction of travel for [Lesson 6 / BOPTEST](../tutorial06/README.md).
+
+## Controller and plant (co-simulation)
+
+| Role | Who | What moves each timestep |
+| --- | --- | --- |
+| Plant | EnergyPlus (Lesson 1 house) | Zone air temperature and other sensors |
+| Controller | CDL FMU (`HeatingThermostat`) | Boolean heating command |
+
+Loop: read zone temperature → step the CDL FMU → write the heating actuator → advance EnergyPlus. That is the same shape later lessons reuse against BOPTEST and Alfalfa REST APIs.
 
 ## What this lesson is not
 
 - No Modelica room / thermal-mass / tau models
-- No ODE or solver discussion
-- EnergyPlus (or a script) supplies temperatures; CDL only decides on/off
+- No ODE or heat-balance derivations
+- CDL never receives construction or weather as sequence inputs — only signals
 
 ## Run it
 
@@ -59,7 +70,7 @@ The Modelica source is [models/HeatingThermostat.mo](models/HeatingThermostat.mo
 | `house_setpoint.py` | Reads setpoint from `house.json` only |
 | `run_all.py` | Checkpoints → export → cosim |
 
-Optional UDP into the Lesson 4 viewer:
+Optional UDP into the Lesson 5 viewer:
 
 ~~~powershell
 .\.venv\Scripts\python.exe labs\tutorial02\run_cosim.py --udp 127.0.0.1:8765
@@ -67,4 +78,4 @@ Optional UDP into the Lesson 4 viewer:
 
 ## Next
 
-[Lesson 3](../tutorial03/README.md) deploys this sequence as a Niagara .bog and a Normal Framework hook. [Lesson 4](../tutorial04/README.md) draws the house in Unity / WebGL.
+[Lesson 3](../tutorial03/README.md) — translate this CDL model to JSON / graph JSONL for deploy tools.

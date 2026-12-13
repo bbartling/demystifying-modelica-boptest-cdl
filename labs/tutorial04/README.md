@@ -1,68 +1,38 @@
-# Lesson 4 — See the house (Unity / WebGL viewer)
+# Lesson 4 — Deploy: Niagara .bog and Normal Framework hook
 
 [Course home](../../README.md) | [Previous: Lesson 3](../tutorial03/README.md) | [Next: Lesson 5](../tutorial05/README.md)
 
-![Unity viewer with house dashboard](images/unity_dashboard.png)
+One CDL sequence → one graph JSONL (Lesson 3) → **both** a Niagara Workbench starter and a Normal Framework JS hook.
 
-*EnergyPlus results on the Lesson 1 house. Unity only draws; it does not run a heat balance.*
+## What you get
 
-## What you learn
+1. `results/HeatingThermostat.bog` — starter zip (kitControl-style mapping). **Open it in Workbench and check the wire sheet by hand.**
+2. `normal_hook.js` — same hysteresis in JavaScript for Normal Framework / Node smoke tests.
+3. `results/wire_sheet.json` — readable dump of nodes and edges from the graph.
 
-EnergyPlus (through OpenStudio) is still the engine. This lesson exports geometry and hourly results into a Unity 6 viewer, self-tests a live UDP stream, and optionally builds WebGL.
-
-Do **not** edit `Assets/Scenes/Viewer.unity` or `Assets/Materials/*.mat` unless you know why. Drone audio uses a **runtime** AudioListener (`ViewerAudio`); do not bake one into the scene.
+No heat-balance inputs. Same sensor/setpoint in, Boolean heating out.
 
 ## Run on Windows (PowerShell)
 
 ~~~powershell
+# Lesson 3 first if you have not already
+.\.venv\Scripts\python.exe labs\tutorial03\run_all.py
 .\.venv\Scripts\python.exe labs\tutorial04\run_all.py
 ~~~
 
-Expected: `PASS: 2 zones and 13 surfaces each have 8760 hourly values`, `PASS: live stream self-test`, `PASS: Lesson 4 complete`.
+`run_all.py` will call Lesson 3 if `HeatingThermostat.graph.jsonl` is missing. Needs `node` on PATH for the JS smoke check.
 
-If the Lesson 1 house IDF is missing, the runner builds it first.
+Expected: `PASS: mapped … nodes and … edges from graph JSONL`, staircase `PASS` lines from `normal_hook.js`, then `PASS: Lesson 4 complete`.
 
-## Optional Unity / WebGL
+## Files
 
-~~~powershell
-.\.venv\Scripts\python.exe labs\tutorial04\run_all.py --unity
-.\.venv\Scripts\python.exe labs\tutorial04\run_all.py --webgl
-.\.venv\Scripts\python.exe -m pip install -r labs\tutorial04\requirements.txt
-.\.venv\Scripts\python.exe labs\tutorial04\flask_app.py
-~~~
-
-Same steps with shorter forms (also used by the audio unit test):
-
-~~~text
-pip install -r labs\tutorial04\requirements.txt
-python labs\tutorial04\build_webgl.py
-python labs\tutorial04\flask_app.py
-~~~
-
-Open http://127.0.0.1:5005/. The first click enables sound.
-
-Open `labs\tutorial04\UnityViewer` in Unity Hub, open `Assets\Scenes\Viewer.unity`, press Play.
-
-Live CDL co-sim from Lesson 2:
-
-~~~powershell
-.\.venv\Scripts\python.exe labs\tutorial02\run_cosim.py --udp 127.0.0.1:8765
-~~~
-
-## Drone fly-around and audio
-
-Press **G** (or **Drone G**) for the procedural quadcopter chase: **WASD** fly, **E/Q** climb/descend, **Shift** speed, drag to look, wheel for chase distance. **K** (Crash) tumbles and plays the dying sound; **R** (Recover) brings the hum back. A gentle touchdown plays a short bonk. **Space** still plays/pauses the year replay — not the drone.
-
-**Hearing it.** Play, then **G**. The saved scene camera has no AudioListener (so Play used to be silent). `ViewerAudio` adds one on that camera at runtime, including during the drone chase. Sources are 2D (`spatialBlend` 0).
-
-Clips are vibe code app 21 waveforms (`DroneHumLoud`, `DroneCrashSilly`, `DroneBonk`) from `DroneAudioSynth` via `AudioClip.Create` + `SetData` (no audio asset files). Pitch/loudness follow throttle load the VCA21 way. WebGL unlocks the browser audio context on the first click or key (`Assets/Plugins/WebGL/EPViewerAudioUnlock.jslib`).
-
-Unit check (no Unity required):
-
-~~~powershell
-.\.venv\Scripts\python.exe -m unittest tests.test_tutorial04_drone_audio -v
-~~~
+| File | Role |
+| --- | --- |
+| `generate_bog.py` | Graph JSONL → `.bog` + `wire_sheet.json` |
+| `generate_nf_hook.py` | Graph JSONL → `normal_hook.js` |
+| `reference.py` | Shared Python thermostat (Lessons 6–7 reuse it) |
+| `run_all.py` | Generate both artifacts and smoke-check the hook |
 
 ## Next
 
-[Lesson 5](../tutorial05/README.md) is BOPTEST over REST. [Lesson 6](../tutorial06/README.md) is the Alfalfa EnergyPlus alternative.
+[Lesson 5](../tutorial05/README.md) is the Unity viewer (unchanged assets). Then BOPTEST and Alfalfa run the same controller over REST.
