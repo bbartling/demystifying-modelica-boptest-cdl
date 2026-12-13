@@ -167,6 +167,14 @@ print("\nLESSON 2 STEP 3/4: export HeatingThermostat as an FMI 2.0 co-simulation
 subprocess.run([sys.executable, str(ROOT / "export_fmu.py")], cwd=ROOT, check=True)
 
 print("\nLESSON 2 STEP 4/4: EnergyPlus + CDL FMU (winter + summer windows)", flush=True)
-subprocess.run([sys.executable, str(ROOT / "run_cosim.py")], cwd=ROOT, check=True)
+# Require the real FMU — no quiet Python-shim fallback on the lesson path.
+subprocess.run(
+    [sys.executable, str(ROOT / "run_cosim.py"), "--controller", "fmu"],
+    cwd=ROOT,
+    check=True,
+)
 
-print("\nPASS: Lesson 2 complete. Plots: labs/tutorial02/images/cosim_january.png, cosim_heating.png")
+print(
+    "\nPASS: Lesson 2 complete. Plots: labs/tutorial02/results/cosim_january.png, "
+    "cosim_heating.png (use run_cosim.py --update-images to refresh tracked images/)"
+)

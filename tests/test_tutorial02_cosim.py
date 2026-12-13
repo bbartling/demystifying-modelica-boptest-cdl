@@ -154,6 +154,26 @@ class CosimInterfaceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             run_cosim.supply_air_command(True, True)
 
+    def test_default_plot_paths_are_under_results_not_tracked_images(self):
+        """Running cosim must not dirty tracked images/ unless --update-images."""
+        plot_dir = run_cosim.default_plot_dir()
+        self.assertEqual(plot_dir, run_cosim.RESULTS)
+        self.assertNotEqual(plot_dir.resolve(), run_cosim.IMAGES.resolve())
+        for name in run_cosim.COSIM_PLOT_NAMES:
+            self.assertEqual((plot_dir / name).parent, plot_dir)
+        # open-loop figure helper follows the same rule
+        import plot_figures  # noqa: E402
+
+        self.assertEqual(plot_figures.default_plot_dir(), plot_figures.RESULTS)
+        self.assertNotEqual(
+            plot_figures.default_plot_dir().resolve(),
+            plot_figures.IMAGES.resolve(),
+        )
+
+    def test_run_all_requires_fmu_controller(self):
+        text = (ROOT / "labs" / "tutorial02" / "run_all.py").read_text(encoding="utf-8")
+        self.assertIn('str(ROOT / "run_cosim.py"), "--controller", "fmu"', text)
+
     def test_patch_does_not_mutate_equipment_list(self):
         """EquipmentList mentions IdealLoadsAirSystem as a field, not a class header."""
         before = HOUSE_IDF
@@ -473,6 +493,9 @@ class CosimValidationTests(unittest.TestCase):
         self.assertEqual(summary["actuator"], "changed")
         self.assertEqual(summary["simultaneous_heat_cool"], 0)
         self.assertGreaterEqual(summary["band_fraction"], run_cosim.BAND_FRACTION_MIN)
+        self.assertIn("comfort_fraction", summary)
+        self.assertEqual(summary["comfort_low_C"], run_cosim.COMFORT_REPORT_LOW_C)
+        self.assertEqual(summary["comfort_high_C"], run_cosim.COMFORT_REPORT_HIGH_C)
 
     def test_missing_cooling_actuator_fails_when_required(self):
         with self.assertRaises(run_cosim.CosimCheckError) as caught:

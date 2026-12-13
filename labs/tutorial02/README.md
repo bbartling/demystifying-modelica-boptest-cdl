@@ -28,7 +28,13 @@ Guideline 36 zone terminal control uses heating and cooling setpoints with a dea
 | Plant | EnergyPlus (Lesson 1 house) | Zone air temperature and delivered heat/cool |
 | Controller | CDL FMU (`HeatingThermostat`) | Boolean heating call and Boolean cooling call |
 
-**CDL call = BAS binary output; EnergyPlus IdealLoads supply air = the equipment.** Loop: read zone temperature → step the CDL FMU → set Ideal Loads Air System actuators `Air Mass Flow Rate` and `Air Temperature` (heat call → design flow at ~40 °C, cool call → same flow at ~13 °C, neither → flow 0). DualSetpoint stays at the house heating/cooling setpoints (heat < cool) only so EnergyPlus input processing is valid; it does not stage the unit. Actuator names come from `api.exchange.list_available_api_data_csv` (component `Ideal Loads Air System`).
+**CDL call = BAS binary output; EnergyPlus IdealLoads supply air = the equipment.** Loop: read zone temperature → step the CDL FMU → set Ideal Loads Air System actuators `Air Mass Flow Rate`, `Air Temperature`, and `Air Humidity Ratio` (heat call → design flow at ~40 °C, cool call → same flow at ~12 °C, neither → flow 0; humidity held at 0.007 kg/kg when flowing so supply air stays unsaturated). DualSetpoint stays at the house heating/cooling setpoints (heat < cool) only so EnergyPlus input processing is valid; it does not stage the unit. Actuator names come from `api.exchange.list_available_api_data_csv` (component `Ideal Loads Air System`).
+
+`run_all.py` always passes `--controller fmu`. A missing or broken FMU **fails** — there is no quiet Python fallback on the lesson path. `--controller python` exists for cloud CI without OpenModelica and prints a loud **NOT the CDL FMU** banner when used.
+
+## Comfort reporting (honest)
+
+The PASS check uses a **validator band** of the heating/cooling setpoints ± 1.5 K (at 21/24 °C that is about 19.5–25.5 °C). That is wider than a typical occupied comfort window. The PASS line also prints the fraction of timesteps inside **20–26 °C** so summer overshoot is not hidden. A July day can still briefly climb above 26 °C with this single-stage supply; the lab is teaching external control, not fine-tuning capacity.
 
 ## What this lesson is not
 
@@ -48,7 +54,13 @@ omc .\labs\tutorial02\install.mos
 
 Expected: nine heating and nine cooling checkpoint `PASS` lines, sequence export `PASS` lines, co-simulation `PASS` lines (including never heat+cool together, and OFF ≈ 0 W), then `PASS: Lesson 2 complete`.
 
-Default co-sim runs a short January window and a short July window so both heat and cool show up, with about the same total timesteps as a single winter week.
+Default co-sim runs a short January window and a short July window so both heat and cool show up, with about the same total timesteps as a single winter week. Plots land in gitignored `results/`; refresh the README figures with:
+
+~~~powershell
+.\.venv\Scripts\python.exe labs\tutorial02\run_cosim.py --controller fmu --update-images
+~~~
+
+EnergyPlus may still log IdealLoads humidity notes if the humidity actuator is unavailable on an older build; with the `Air Humidity Ratio` override they should stay quiet.
 
 ## Sequence in plain language
 

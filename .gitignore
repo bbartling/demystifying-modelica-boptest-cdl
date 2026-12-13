@@ -42,7 +42,7 @@ labs/tutorial00/results/
 labs/tutorial01/openstudio/
 labs/tutorial01/results/
 
-# Lesson 2 CDL / FMU / cosim working copies (published images stay tracked)
+# Lesson 2 CDL / FMU / cosim working copies (tracked images/ only via --update-images)
 labs/tutorial02/build/
 labs/tutorial02/energyplus/
 labs/tutorial02/results/

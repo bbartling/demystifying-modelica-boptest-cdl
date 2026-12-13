@@ -38,6 +38,7 @@ import json
 import math
 import os
 import re
+import shutil
 import socket
 import sqlite3
 from contextlib import closing
@@ -62,17 +63,22 @@ DEADBAND_K = float(_HOUSE_SETPOINTS["deadband_K"])
 ZONE_NAME = "ZONE ONE"
 BUILD = ROOT / "build"
 FMU_PATH = BUILD / "HeatingThermostat.fmu"
+RESULTS = ROOT / "results"
 IMAGES = ROOT / "images"
+COSIM_PLOT_NAMES = ("cosim_january.png", "cosim_heating.png")
 
 # IdealLoads Python-API actuators (verified via api.exchange.list_available_api_data_csv).
 IDEAL_LOADS_COMPONENT = "Ideal Loads Air System"
 ACTUATOR_FLOW = "Air Mass Flow Rate"  # kg/s
 ACTUATOR_TEMP = "Air Temperature"  # C
-# Fixed-capacity single-stage supply: heat ~40 C, cool ~13 C, sized ~5 kW heating.
+ACTUATOR_HUMIDITY = "Air Humidity Ratio"  # kgWater/kgDryAir
+# Fixed-capacity single-stage supply: heat ~40 C, cool ~12 C, sized ~5 kW heating.
 HEAT_SUPPLY_AIR_C = 40.0
-COOL_SUPPLY_AIR_C = 13.0
+COOL_SUPPLY_AIR_C = 12.0
 DESIGN_HEAT_W = 5000.0
 CP_AIR_J_PER_KG_K = 1006.0
+# Keep supply air unsaturated when forcing T + flow (quiets IdealLoads saturation warnings).
+SUPPLY_HUMIDITY_RATIO = 0.007
 
 LIVE_KEYS = (
     "time", "outdoor", "names", "temps", "surfNames", "surfTemps",
@@ -90,9 +96,12 @@ OFF_COOL_TOLERANCE_W = 50.0
 DEMAND_OUTDOOR_BELOW_C = 15.0
 DEMAND_OUTDOOR_ABOVE_C = 22.0
 MIN_ACTUATOR_EFFECT_W = 100.0
-# Most intervals should keep the room inside the heat/cool setpoint band.
+# Validator band: setpoints ± BAND_TOLERANCE_K (can reach ~19.5–25.5 C at 21/24).
 BAND_TOLERANCE_K = 1.5
 BAND_FRACTION_MIN = 0.85
+# Honest "occupied comfort" window reported alongside the validator band (not a fail gate).
+COMFORT_REPORT_LOW_C = 20.0
+COMFORT_REPORT_HIGH_C = 26.0
 JOULES_PER_KWH = 3.6e6
 CSV_FIELDS = (
     "t_start_s", "t_end_s", "time_s", "time",
@@ -472,8 +481,22 @@ def interval_heat_series(rows, key):
     return xs, ys
 
 
-def write_plots(rows, images: Path = IMAGES):
-    """Zone temperature, CDL heat/cool calls, and SQL interval-mean rates."""
+def default_plot_dir() -> Path:
+    """Generated cosim plots go under gitignored results/ (not tracked images/)."""
+    return RESULTS
+
+
+def write_plots(
+    rows,
+    images: Path | None = None,
+    *,
+    update_tracked: bool = False,
+):
+    """Zone temperature, CDL heat/cool calls, and SQL interval-mean rates.
+
+    Default output is labs/tutorial02/results/ (gitignored). Pass
+    update_tracked=True (CLI --update-images) to also copy into images/.
+    """
     import matplotlib
 
     matplotlib.use("Agg")
@@ -483,8 +506,14 @@ def write_plots(rows, images: Path = IMAGES):
         raise RuntimeError("No co-simulation rows to plot")
     if any(not str(row.get("heat_mean_W", "")).strip() for row in rows):
         raise RuntimeError("Refusing to plot heating before SQL interval means are attached")
+    out_dir = default_plot_dir() if images is None else Path(images)
+    if out_dir.resolve() == IMAGES.resolve() and not update_tracked:
+        raise RuntimeError(
+            "Refusing to write plots into tracked images/ without update_tracked=True "
+            "(use --update-images, or omit images= to write under results/)"
+        )
     hours = [_fnum(row, "t_end_s") / 3600.0 for row in rows]
-    images.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
     heat_x, heat_y = command_step_series(rows, "heating")
     cool_x, cool_y = command_step_series(rows, "cooling")
 
@@ -507,7 +536,8 @@ def write_plots(rows, images: Path = IMAGES):
     axes[1].grid(alpha=0.3)
     axes[1].legend(loc="best")
     fig.tight_layout()
-    fig.savefig(images / "cosim_january.png", dpi=150)
+    jan_path = out_dir / COSIM_PLOT_NAMES[0]
+    fig.savefig(jan_path, dpi=150)
     plt.close(fig)
 
     rate_x, rate_y = interval_heat_series(rows, "heat_mean_W")
@@ -526,9 +556,16 @@ def write_plots(rows, images: Path = IMAGES):
     ax.set_title("CDL calls vs SQL interval-mean heat/cool")
     ax.grid(alpha=0.3)
     fig.tight_layout()
-    fig.savefig(images / "cosim_heating.png", dpi=150)
+    heat_path = out_dir / COSIM_PLOT_NAMES[1]
+    fig.savefig(heat_path, dpi=150)
     plt.close(fig)
-    return images / "cosim_january.png", images / "cosim_heating.png"
+    paths = (jan_path, heat_path)
+    if update_tracked:
+        IMAGES.mkdir(parents=True, exist_ok=True)
+        for path in paths:
+            shutil.copy2(path, IMAGES / path.name)
+        print(f"PASS: refreshed tracked images under {IMAGES}", flush=True)
+    return paths
 
 
 def heating_command(setpoint_c, room_c, previous, half_band=DEADBAND_K):
@@ -707,16 +744,29 @@ class PythonHysteresisController:
         return None
 
 
+def _announce_python_shim(reason: str) -> None:
+    banner = (
+        "\n"
+        "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n"
+        "  NOT the CDL FMU — PythonHysteresisController test-only shim\n"
+        f"  {reason}\n"
+        "  Lab / Lesson 2 path is --controller fmu (HeatingThermostat.fmu).\n"
+        "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n"
+    )
+    print(banner, flush=True)
+
+
 def make_controller(fmu_path: Path, dt: float, *, mode: str = "auto"):
-    """Return (controller, label). mode is fmu | python | auto."""
+    """Return (controller, label). mode is fmu | python | auto.
+
+    Lesson 2 run_all.py always passes --controller fmu so a missing FMU fails.
+    Use --controller python only for cloud CI / machines without OpenModelica.
+    """
     mode = (mode or "auto").strip().lower()
     if mode not in {"fmu", "python", "auto"}:
         raise SystemExit("--controller must be fmu, python, or auto")
     if mode == "python":
-        print(
-            "NOTE: using PythonHysteresisController (test-only shim; not the Lesson 2 FMU path)",
-            flush=True,
-        )
+        _announce_python_shim("requested via --controller python")
         return PythonHysteresisController(), "python-shim"
     if fmu_path.is_file():
         try:
@@ -724,19 +774,21 @@ def make_controller(fmu_path: Path, dt: float, *, mode: str = "auto"):
             return CdlFmu(fmu_path, dt), "fmu"
         except ImportError as exc:
             if mode == "fmu":
-                raise SystemExit("FMPy is not installed. pip install FMPy") from exc
-            print(f"NOTE: FMPy missing ({exc}); falling back to Python hysteresis shim", flush=True)
+                raise SystemExit(
+                    f"FAIL: FMPy is not installed (need FMU path). pip install FMPy. ({exc})"
+                ) from exc
+            _announce_python_shim(f"FMPy missing ({exc}); auto fallback")
         except Exception as exc:  # FMU load/instantiate can fail without OpenModelica runtime bits
             if mode == "fmu":
-                raise
-            print(f"NOTE: FMU load failed ({exc}); falling back to Python hysteresis shim", flush=True)
+                raise SystemExit(f"FAIL: could not load CDL FMU {fmu_path}: {exc}") from exc
+            _announce_python_shim(f"FMU load failed ({exc}); auto fallback")
     elif mode == "fmu":
-        raise SystemExit(f"Missing {fmu_path}. Run: python labs/tutorial02/export_fmu.py")
-    print(
-        "NOTE: using PythonHysteresisController shim "
-        "(proves EnergyPlus IdealLoads supply-air actuation; rebuild the FMU with OpenModelica for the lesson path)",
-        flush=True,
-    )
+        raise SystemExit(
+            f"FAIL: missing CDL FMU {fmu_path}. "
+            "Run: python labs/tutorial02/export_fmu.py (needs OpenModelica + Buildings)."
+        )
+    else:
+        _announce_python_shim(f"FMU {fmu_path} missing; auto fallback")
     return PythonHysteresisController(), "python-shim"
 
 
@@ -1044,6 +1096,12 @@ def validate_cosim_rows(
             f"Room stayed in [{low:.1f}, {high:.1f}] C for only {band_fraction:.1%} of "
             f"timesteps (need >= {BAND_FRACTION_MIN:.0%})"
         )
+    comfort_in = sum(
+        1
+        for row in rows
+        if COMFORT_REPORT_LOW_C <= _fnum(row, "zone_C") <= COMFORT_REPORT_HIGH_C
+    )
+    comfort_fraction = comfort_in / len(rows)
 
     switches = 0
     previous = (_flag(rows[0], "heating"), _flag(rows[0], "cooling"))
@@ -1065,7 +1123,12 @@ def validate_cosim_rows(
         "switches": switches,
         "room_min_C": min(zone),
         "room_max_C": max(zone),
+        "band_low_C": low,
+        "band_high_C": high,
         "band_fraction": band_fraction,
+        "comfort_low_C": COMFORT_REPORT_LOW_C,
+        "comfort_high_C": COMFORT_REPORT_HIGH_C,
+        "comfort_fraction": comfort_fraction,
         "heat_kWh": heat_j / JOULES_PER_KWH,
         "cool_kWh": (cool_j / JOULES_PER_KWH) if cool_present else None,
         "command_on_fraction": heat_on_seconds / total_seconds if total_seconds else 0.0,
@@ -1139,6 +1202,7 @@ def run_cosim(
     steps_per_hour: int = 6,
     udp: str | None = None,
     controller_mode: str = "auto",
+    update_images: bool = False,
 ) -> Path:
     global TSET_HEAT_C, TSET_COOL_C, TSET_C
     # Prefer Lesson 0 G36 results when present; module defaults stay house.json for tests.
@@ -1215,6 +1279,7 @@ def run_cosim(
     handles = {}
     flow_act = [-1]
     temp_act = [-1]
+    humid_act = [-1]
     errors = []
     clock = {"index": 0, "key": None}
     pending = {}
@@ -1257,6 +1322,9 @@ def run_cosim(
         temp_act[0] = api.exchange.get_actuator_handle(
             st, IDEAL_LOADS_COMPONENT, ACTUATOR_TEMP, ideal_unit
         )
+        humid_act[0] = api.exchange.get_actuator_handle(
+            st, IDEAL_LOADS_COMPONENT, ACTUATOR_HUMIDITY, ideal_unit
+        )
         if flow_act[0] < 0 or temp_act[0] < 0:
             # Dump IdealLoads rows from the API catalog to help debug name mismatches.
             try:
@@ -1272,11 +1340,22 @@ def run_cosim(
                 f"API catalog Ideal Loads rows:\n{hint}"
             )
             return False
+        if humid_act[0] < 0:
+            print(
+                f"WARNING: no {ACTUATOR_HUMIDITY!r} actuator for {ideal_unit!r}; "
+                "IdealLoads may warn about supply humidity vs saturation",
+                flush=True,
+            )
         return True
 
     def apply_supply(st, flow_kg_s: float, temp_c: float):
         api.exchange.set_actuator_value(st, flow_act[0], float(flow_kg_s))
         api.exchange.set_actuator_value(st, temp_act[0], float(temp_c))
+        if humid_act[0] >= 0:
+            if float(flow_kg_s) > 0.0:
+                api.exchange.set_actuator_value(st, humid_act[0], SUPPLY_HUMIDITY_RATIO)
+            else:
+                api.exchange.reset_actuator(st, humid_act[0])
 
     def on_begin(st):
         if not api.exchange.api_data_fully_ready(st):
@@ -1287,6 +1366,8 @@ def run_cosim(
         if api.exchange.kind_of_sim(st) != 3 or api.exchange.warmup_flag(st):
             api.exchange.reset_actuator(st, flow_act[0])
             api.exchange.reset_actuator(st, temp_act[0])
+            if humid_act[0] >= 0:
+                api.exchange.reset_actuator(st, humid_act[0])
             return
         if not ensure_handles(st):
             return
@@ -1468,7 +1549,7 @@ def run_cosim(
         writer = csv.DictWriter(handle, fieldnames=list(CSV_FIELDS))
         writer.writeheader()
         writer.writerows(rows)
-    figures = write_plots(rows)
+    figures = write_plots(rows, update_tracked=update_images)
     print(f"PASS: {summary['rows']} timesteps on a uniform {dt:.0f} s grid ({n_days} days)")
     print("PASS: sensor temperatures and room HVAC values are finite")
     print(
@@ -1491,7 +1572,10 @@ def run_cosim(
     print(f"PASS: switches {summary['switches']}")
     print(
         f"PASS: room {summary['room_min_C']:.2f} to {summary['room_max_C']:.2f} C; "
-        f"in band {summary['band_fraction']:.1%} of timesteps"
+        f"validator band [{summary['band_low_C']:.1f}, {summary['band_high_C']:.1f}] C "
+        f"(setpoints ±{BAND_TOLERANCE_K} K) {summary['band_fraction']:.1%}; "
+        f"comfort [{summary['comfort_low_C']:.0f}, {summary['comfort_high_C']:.0f}] C "
+        f"{summary['comfort_fraction']:.1%}"
     )
     rel = "n/a" if heat_rel is None else f"{heat_rel:.3e}"
     sql_note = "energy variable absent" if heat_sql_kwh is None else f"SQL energy {heat_sql_kwh:.4f} kWh, relative {rel}"
@@ -1506,7 +1590,7 @@ def run_cosim(
         f"cooling ON fraction {summary['cooling_on_fraction']:.4f}"
     )
     print(f"PASS: wrote {csv_path}")
-    print(f"PASS: plots {figures[0].name}, {figures[1].name}")
+    print(f"PASS: plots under {figures[0].parent}: {figures[0].name}, {figures[1].name}")
     return csv_path
 
 
@@ -1531,29 +1615,34 @@ def main(argv=None):
         "--controller",
         choices=("auto", "fmu", "python"),
         default="auto",
-        help="fmu = require HeatingThermostat.fmu; python = test-only hysteresis shim; "
-             "auto = FMU when present else shim",
+        help="fmu = require HeatingThermostat.fmu (Lesson 2 run_all uses this); "
+             "python = test-only hysteresis shim (NOT the CDL FMU; for CI without OpenModelica); "
+             "auto = FMU when present else loud shim fallback",
+    )
+    parser.add_argument(
+        "--update-images",
+        action="store_true",
+        help="Also copy cosim_*.png into tracked labs/tutorial02/images/ "
+             "(default writes only to gitignored results/)",
     )
     args = parser.parse_args(argv)
+    common = dict(
+        steps_per_hour=args.steps_per_hour,
+        udp=args.udp or None,
+        controller_mode=args.controller,
+        update_images=args.update_images,
+    )
     if args.days is not None:
         if args.days < 1 or args.days > 31:
             raise SystemExit("--days must be from 1 to 31")
-        run_cosim(
-            args.fmu,
-            end_day=args.days,
-            steps_per_hour=args.steps_per_hour,
-            udp=args.udp or None,
-            controller_mode=args.controller,
-        )
+        run_cosim(args.fmu, end_day=args.days, **common)
     else:
         if args.winter_days < 1 or args.summer_days < 1:
             raise SystemExit("--winter-days and --summer-days must be at least 1")
         run_cosim(
             args.fmu,
             periods=default_periods(winter_days=args.winter_days, summer_days=args.summer_days),
-            steps_per_hour=args.steps_per_hour,
-            udp=args.udp or None,
-            controller_mode=args.controller,
+            **common,
         )
 
 
