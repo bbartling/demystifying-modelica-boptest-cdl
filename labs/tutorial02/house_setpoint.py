@@ -1,10 +1,14 @@
-"""Read heating/cooling setpoints from labs/house.json (or G36 results).
+"""Read heating/cooling setpoints from labs/house.json (optionally G36 results).
 
 CDL tests need only the setpoints. EnergyPlus does the heat balance; this file
 does not compute UA, C, or heater size.
 
-Prefer labs/tutorial00/results/g36_controls.json when present so Lesson 2
-uses the same occupied setpoints Lesson 0 tuned. Otherwise house.json.
+`load_house_setpoints()` always reads labs/house.json — use this in unit tests
+and for tracked Lesson 4 defaults so generated g36_controls.json cannot drift
+committed files.
+
+`load_setpoints()` prefers labs/tutorial00/results/g36_controls.json when present
+so live Lesson 2/0 hand-off uses the tuned occupied setpoints.
 """
 from __future__ import annotations
 
@@ -18,18 +22,11 @@ G36_JSON = LABS / "tutorial00" / "results" / "g36_controls.json"
 DEADBAND_K = 0.5
 
 
-def load_setpoints() -> dict[str, float]:
-    """Return heating_setpoint_c, cooling_setpoint_c, and deadband_K."""
+def load_house_setpoints() -> dict[str, float]:
+    """Documented defaults from labs/house.json only (never G36 results)."""
     house = json.loads(HOUSE_JSON.read_text(encoding="utf-8"))
     heat = float(house["heating_setpoint_c"])
     cool = float(house["cooling_setpoint_c"])
-    source = "labs/house.json"
-    if G36_JSON.is_file():
-        g36 = json.loads(G36_JSON.read_text(encoding="utf-8"))
-        if "heating_setpoint_c" in g36 and "cooling_setpoint_c" in g36:
-            heat = float(g36["heating_setpoint_c"])
-            cool = float(g36["cooling_setpoint_c"])
-            source = "labs/tutorial00/results/g36_controls.json"
     if cool - heat < 1.0:
         raise SystemExit(
             f"FAIL: cooling setpoint {cool} C must be at least 1 K above heating {heat} C"
@@ -38,12 +35,37 @@ def load_setpoints() -> dict[str, float]:
         "heating_setpoint_c": heat,
         "cooling_setpoint_c": cool,
         "deadband_K": DEADBAND_K,
-        "source": source,
+        "source": "labs/house.json",
     }
 
 
+def load_setpoints(*, prefer_g36: bool = True) -> dict[str, float]:
+    """Return heating_setpoint_c, cooling_setpoint_c, and deadband_K.
+
+    When prefer_g36 is True and g36_controls.json exists, use those values.
+    """
+    values = load_house_setpoints()
+    if prefer_g36 and G36_JSON.is_file():
+        g36 = json.loads(G36_JSON.read_text(encoding="utf-8"))
+        if "heating_setpoint_c" in g36 and "cooling_setpoint_c" in g36:
+            heat = float(g36["heating_setpoint_c"])
+            cool = float(g36["cooling_setpoint_c"])
+            if cool - heat < 1.0:
+                raise SystemExit(
+                    f"FAIL: G36 cooling setpoint {cool} C must be at least 1 K "
+                    f"above heating {heat} C"
+                )
+            return {
+                "heating_setpoint_c": heat,
+                "cooling_setpoint_c": cool,
+                "deadband_K": DEADBAND_K,
+                "source": "labs/tutorial00/results/g36_controls.json",
+            }
+    return values
+
+
 def load_setpoint_C() -> float:
-    """Heating setpoint only (kept for older callers)."""
+    """Heating setpoint only (kept for older callers). Prefers G36 when present."""
     return float(load_setpoints()["heating_setpoint_c"])
 
 

@@ -25,6 +25,9 @@ def main() -> int:
     print("LESSON 3 STEP 1/3: optional modelica-json (SKIP if Node/tool missing)", flush=True)
     subprocess.run([PY, str(ROOT / "try_modelica_json.py")], cwd=ROOT, check=True)
 
+    print("\nLESSON 3 STEP 1b/3: fixture must match HeatingThermostat.mo", flush=True)
+    subprocess.run([PY, str(ROOT / "check_fixture.py")], cwd=ROOT, check=True)
+
     print("\nLESSON 3 STEP 2/3: CDL/CXF-style JSON -> graph JSONL", flush=True)
     live = RESULTS / "HeatingThermostat.modelica-json.json"
     source = DEFAULT_JSON

@@ -3,6 +3,7 @@
  * Graph: labs/tutorial03/results/HeatingThermostat.graph.jsonl
  *
  * Same heat+cool hysteresis as Lesson 2 CDL. No heat-balance math.
+ * Documented defaults are labs/house.json (21.0/24.0 C).
  *
  *   const { stepHvac, resetHvac } = require("./normal_hook.js");
  *   resetHvac();
@@ -57,6 +58,16 @@ function runStaircase(tSetC = DEFAULT_TSET_HEAT_C) {
   });
 }
 
+function runCoolStaircase(tSetCoolC = DEFAULT_TSET_COOL_C) {
+  resetHvac(false, false);
+  const offsets = [0, 1, 0, -1, 0, 0.5, 1, -0.5, -1];
+  return offsets.map((offset) => {
+    const tRoomC = tSetCoolC + offset;
+    const out = stepHvac(DEFAULT_TSET_HEAT_C, tSetCoolC, tRoomC);
+    return { tRoomC, heating: out.heating, cooling: out.cooling };
+  });
+}
+
 module.exports = {
   DEFAULT_TSET_C,
   DEFAULT_TSET_HEAT_C,
@@ -67,6 +78,7 @@ module.exports = {
   stepHvac,
   stepHeating,
   runStaircase,
+  runCoolStaircase,
 };
 
 if (require.main === module) {
@@ -74,12 +86,20 @@ if (require.main === module) {
   const rows = runStaircase(DEFAULT_TSET_HEAT_C);
   let ok = true;
   rows.forEach((row, i) => {
-    const pass = row.heating === expected[i];
+    const pass = row.heating === expected[i] && row.cooling === false;
     if (!pass) ok = false;
     console.log(
-      `${pass ? "PASS" : "FAIL"} TRoom=${row.tRoomC.toFixed(1)} heating=${row.heating} cooling=${row.cooling}`,
+      `${pass ? "PASS" : "FAIL"} heat TRoom=${row.tRoomC.toFixed(1)} heating=${row.heating} cooling=${row.cooling}`,
+    );
+  });
+  const coolRows = runCoolStaircase(DEFAULT_TSET_COOL_C);
+  coolRows.forEach((row, i) => {
+    const pass = row.cooling === expected[i] && row.heating === false;
+    if (!pass) ok = false;
+    console.log(
+      `${pass ? "PASS" : "FAIL"} cool TRoom=${row.tRoomC.toFixed(1)} heating=${row.heating} cooling=${row.cooling}`,
     );
   });
   if (!ok) process.exit(1);
-  console.log("PASS: normal_hook.js staircase matches Lesson 2 reference");
+  console.log("PASS: normal_hook.js heat and cool staircases match Lesson 2 reference");
 }

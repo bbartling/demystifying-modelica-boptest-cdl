@@ -25,25 +25,34 @@ def _lab_value(name: str) -> float | None:
     return None
 
 
-def default_setpoints() -> tuple[float, float]:
+def documented_setpoints() -> tuple[float, float]:
+    """labs/house.json only — stable defaults for tracked Lesson 4 artifacts."""
+    house = json.loads(HOUSE_JSON.read_text(encoding="utf-8"))
+    return float(house["heating_setpoint_c"]), float(house["cooling_setpoint_c"])
+
+
+def live_setpoints() -> tuple[float, float]:
+    """Prefer Lesson 2 sequence.json, then G36 results, then house.json."""
     heat = _lab_value("TSetHeat")
     cool = _lab_value("TSetCool")
     if heat is not None and cool is not None:
         return heat, cool
-    # Older sequence.json used a single TSet input.
     legacy = _lab_value("TSet")
     if G36_JSON.is_file():
         g36 = json.loads(G36_JSON.read_text(encoding="utf-8"))
         if "heating_setpoint_c" in g36 and "cooling_setpoint_c" in g36:
             return float(g36["heating_setpoint_c"]), float(g36["cooling_setpoint_c"])
-    house = json.loads(HOUSE_JSON.read_text(encoding="utf-8"))
-    heat = float(legacy if legacy is not None else house["heating_setpoint_c"])
-    cool = float(house["cooling_setpoint_c"])
-    return heat, cool
+    heat_h, cool_h = documented_setpoints()
+    return float(legacy if legacy is not None else heat_h), cool_h
+
+
+def default_setpoints() -> tuple[float, float]:
+    """Alias of documented_setpoints for callers that must stay git-stable."""
+    return documented_setpoints()
 
 
 def default_setpoint_C() -> float:
-    return default_setpoints()[0]
+    return documented_setpoints()[0]
 
 
 class HeatingThermostat:

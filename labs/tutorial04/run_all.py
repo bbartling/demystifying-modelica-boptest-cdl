@@ -34,13 +34,18 @@ def main() -> int:
     print("PASS: wire sheet includes Subtract and Hysteresis from graph JSONL")
 
     print("\nLESSON 4 STEP 2/3: generate Normal Framework JS hook from the same graph", flush=True)
+    # Live (possibly G36) hook goes under gitignored results/. Tracked normal_hook.js
+    # keeps labs/house.json defaults so Lesson 0 cannot dirty git.
     subprocess.run(
         [PY, str(ROOT / "generate_nf_hook.py"), "--graph", str(GRAPH)],
         cwd=ROOT,
         check=True,
     )
+    live_hook = RESULTS / "normal_hook.js"
+    if not live_hook.is_file():
+        raise SystemExit("FAIL: generate_nf_hook.py did not write results/normal_hook.js")
 
-    print("\nLESSON 4 STEP 3/3: smoke-check the NF hook with Node", flush=True)
+    print("\nLESSON 4 STEP 3/3: smoke-check the tracked NF hook with Node", flush=True)
     completed = subprocess.run(
         ["node", str(ROOT / "normal_hook.js")],
         cwd=ROOT,
@@ -51,7 +56,18 @@ def main() -> int:
     if completed.returncode != 0:
         print(completed.stderr, file=sys.stderr)
         raise SystemExit("FAIL: normal_hook.js staircase did not pass")
-    print("PASS: Normal Framework hook smoke check")
+    print("PASS: Normal Framework hook smoke check (tracked house.json defaults)")
+    live_check = subprocess.run(
+        ["node", str(live_hook)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if live_check.returncode != 0:
+        print(live_check.stdout, end="")
+        print(live_check.stderr, file=sys.stderr)
+        raise SystemExit("FAIL: results/normal_hook.js staircase did not pass")
+    print("PASS: results/normal_hook.js smoke check")
 
     print(
         "\nNOTE: Open labs/tutorial04/results/HeatingThermostat.bog in Niagara "

@@ -46,13 +46,15 @@ LABS = ROOT.parent
 LESSON01 = LABS / "tutorial01"
 LESSON05 = LABS / "tutorial05"
 sys.path.insert(0, str(ROOT))
-from house_setpoint import load_setpoints  # noqa: E402
+from house_setpoint import load_house_setpoints, load_setpoints  # noqa: E402
 
-_SETPOINTS = load_setpoints()
-TSET_HEAT_C = float(_SETPOINTS["heating_setpoint_c"])
-TSET_COOL_C = float(_SETPOINTS["cooling_setpoint_c"])
+# Module-level defaults always come from labs/house.json so unit tests do not
+# depend on a generated g36_controls.json left behind by Lesson 0.
+_HOUSE_SETPOINTS = load_house_setpoints()
+TSET_HEAT_C = float(_HOUSE_SETPOINTS["heating_setpoint_c"])
+TSET_COOL_C = float(_HOUSE_SETPOINTS["cooling_setpoint_c"])
 TSET_C = TSET_HEAT_C  # alias for older callers / tests
-DEADBAND_K = float(_SETPOINTS["deadband_K"])
+DEADBAND_K = float(_HOUSE_SETPOINTS["deadband_K"])
 ZONE_NAME = "ZONE ONE"
 BUILD = ROOT / "build"
 FMU_PATH = BUILD / "HeatingThermostat.fmu"
@@ -184,32 +186,71 @@ def _set_schedule_constant_value(text: str, name: str, value: float) -> str:
     return pattern.sub(rf"\g<1>{value:g}", text, count=1)
 
 
+def _patch_field_by_comment(raw: str, comment: str, value: str) -> str | None:
+    """Replace the value on the line whose !- comment contains ``comment``.
+
+    Returns the rewritten object text, or None if the comment is missing.
+    """
+    pattern = re.compile(
+        rf"^(\s*)([^,!]*)(,\s*!-.*{re.escape(comment)}.*)$",
+        re.IGNORECASE | re.MULTILINE,
+    )
+    if not pattern.search(raw):
+        return None
+    return pattern.sub(rf"\g<1>{value}\g<3>", raw, count=1)
+
+
+def _rewrite_ideal_loads_object(raw: str, heat_sched: str, cool_sched: str) -> str:
+    """Rewrite one IdealLoads object (including its trailing ';')."""
+    by_heat = _patch_field_by_comment(raw, "Heating Availability Schedule Name", heat_sched)
+    by_cool = (
+        _patch_field_by_comment(by_heat, "Cooling Availability Schedule Name", cool_sched)
+        if by_heat is not None
+        else None
+    )
+    if by_heat is not None and by_cool is not None:
+        return by_cool
+    body = re.sub(r"!.*", "", raw).rstrip().rstrip(";")
+    fields = [part.strip() for part in body.split(",")]
+    while len(fields) < 18:
+        fields.append("")
+    fields[16] = heat_sched
+    fields[17] = cool_sched
+    return fields[0] + ",\n  " + ",\n  ".join(fields[1:]) + ";"
+
+
 def _patch_ideal_loads_availability(text: str, heat_sched: str, cool_sched: str) -> str:
     """Set Heating/Cooling Availability Schedule Name on each IdealLoads object.
 
-    Field order matches EnergyPlus IdealLoadsAirSystem: after Maximum Total
-    Cooling Capacity come Heating Availability and Cooling Availability.
+    Splits the IDF on ';' and patches only objects whose *class name* is
+    ZoneHVAC:IdealLoadsAirSystem. EquipmentList rows that list IdealLoads as a
+    field type (often on its own line) stay byte-identical. Prefers !- comment
+    field names when present; otherwise sets fields 16/17 (Heating/Cooling
+    Availability after Maximum Total Cooling Capacity).
     """
-    pattern = re.compile(
-        r"(ZoneHVAC:IdealLoadsAirSystem\s*,)([^;]*);",
-        re.IGNORECASE | re.DOTALL,
-    )
-
-    def rewrite(match: re.Match) -> str:
-        head, body = match.group(1), match.group(2)
-        fields = [part.strip() for part in body.split(",")]
-        # fields[0] is the object name (first field after the type).
-        while len(fields) < 17:
-            fields.append("")
-        fields[15] = heat_sched  # Heating Availability Schedule Name
-        fields[16] = cool_sched  # Cooling Availability Schedule Name
-        rebuilt = head + "\n  " + ",\n  ".join(fields) + ";"
-        return rebuilt
-
-    new_text, count = pattern.subn(rewrite, text)
-    if count < 1:
+    out: list[str] = []
+    patched = 0
+    # Walk the original text so whitespace/comments outside objects are preserved.
+    cursor = 0
+    length = len(text)
+    while cursor < length:
+        # Skip leading whitespace/comments between objects; copy them through.
+        next_semi = text.find(";", cursor)
+        if next_semi < 0:
+            out.append(text[cursor:])
+            break
+        raw = text[cursor : next_semi + 1]
+        body_no_comments = re.sub(r"!.*", "", raw).strip().rstrip(";").strip()
+        class_name = body_no_comments.split(",", 1)[0].strip() if body_no_comments else ""
+        if class_name.lower() == "zonehvac:idealloadsairsystem":
+            out.append(_rewrite_ideal_loads_object(raw, heat_sched, cool_sched))
+            patched += 1
+        else:
+            out.append(raw)
+        cursor = next_semi + 1
+    if patched < 1:
         raise RuntimeError("No ZoneHVAC:IdealLoadsAirSystem objects to patch")
-    return new_text
+    return "".join(out)
 
 
 def prepare_idf(
@@ -756,8 +797,19 @@ def validate_cosim_rows(
     forced_off_mean_W=None,
     off_tolerance_W=OFF_HEAT_TOLERANCE_W,
     off_cool_tolerance_W=OFF_COOL_TOLERANCE_W,
+    require_heating_actuator: bool = True,
+    require_cooling_actuator: bool = True,
+    heat_setpoint_c: float | None = None,
+    cool_setpoint_c: float | None = None,
 ):
-    """Check the co-simulation table. Returns a summary dict."""
+    """Check the co-simulation table. Returns a summary dict.
+
+    By default both heating and cooling actuators must be exercised (ON under
+    demand delivers heat/cool, OFF stays near zero). Unit tests that only cover
+    one season can set require_cooling_actuator=False (or heating) explicitly.
+    """
+    heat_sp = TSET_HEAT_C if heat_setpoint_c is None else float(heat_setpoint_c)
+    cool_sp = TSET_COOL_C if cool_setpoint_c is None else float(cool_setpoint_c)
     if steps_per_hour not in ALLOWED_STEPS_PER_HOUR:
         raise CosimCheckError(f"steps_per_hour must be one of {ALLOWED_STEPS_PER_HOUR}")
     if n_days < 1:
@@ -766,6 +818,7 @@ def validate_cosim_rows(
     if len(rows) != expected:
         raise CosimCheckError(f"Expected {expected} rows, found {len(rows)} (truncated or extra)")
     dt = 3600.0 / steps_per_hour
+    simultaneous = 0
     for i, row in enumerate(rows):
         t0 = _fnum(row, "t_start_s")
         t1 = _fnum(row, "t_end_s")
@@ -780,6 +833,7 @@ def validate_cosim_rows(
         heat_on = _flag(row, "heating")
         cool_on = _flag(row, "cooling")
         if heat_on and cool_on:
+            simultaneous += 1
             raise CosimCheckError(f"Row {i}: heating and cooling both ON")
         if abs(_fnum(row, "heat_avail") - availability_value(heat_on)) > 1e-6:
             raise CosimCheckError(f"Row {i}: heat_avail does not match heating call")
@@ -798,10 +852,10 @@ def validate_cosim_rows(
                 )
 
     def heat_demand(row):
-        return _fnum(row, "outdoor_C") < DEMAND_OUTDOOR_BELOW_C and _fnum(row, "T_in_C") < TSET_HEAT_C
+        return _fnum(row, "outdoor_C") < DEMAND_OUTDOOR_BELOW_C and _fnum(row, "T_in_C") < heat_sp
 
     def cool_demand(row):
-        return _fnum(row, "outdoor_C") > DEMAND_OUTDOOR_ABOVE_C and _fnum(row, "T_in_C") > TSET_COOL_C
+        return _fnum(row, "outdoor_C") > DEMAND_OUTDOOR_ABOVE_C and _fnum(row, "T_in_C") > cool_sp
 
     on_heat = [row for row in rows if _flag(row, "heating") and heat_demand(row)]
     off_heat = [row for row in rows if (not _flag(row, "heating")) and heat_demand(row)]
@@ -822,11 +876,15 @@ def validate_cosim_rows(
                 f"Ignored heating actuator: ON under demand averages {on_mean:.1f} W"
             )
         actuator = "changed"
+    elif on_heat and max(_fnum(row, "heat_mean_W") for row in on_heat) >= MIN_ACTUATOR_EFFECT_W:
+        # ON delivers heat under demand even if the OFF-under-demand set is empty.
+        actuator = "changed"
 
     on_cool = [row for row in rows if _flag(row, "cooling") and cool_demand(row)]
     off_cool = [row for row in rows if (not _flag(row, "cooling")) and cool_demand(row)]
     cool_actuator = "not exercised"
-    if on_cool and off_cool and any(str(row.get("cool_mean_W", "")).strip() for row in rows):
+    cool_present = any(str(row.get("cool_mean_W", "")).strip() for row in rows)
+    if on_cool and off_cool and cool_present:
         on_mean = sum(_fnum(row, "cool_mean_W") for row in on_cool) / len(on_cool)
         off_mean = sum(_fnum(row, "cool_mean_W") for row in off_cool) / len(off_cool)
         if on_mean < off_mean + MIN_ACTUATOR_EFFECT_W:
@@ -835,22 +893,37 @@ def validate_cosim_rows(
                 f"OFF mean {off_mean:.1f} W"
             )
         cool_actuator = "changed"
+    elif on_cool and cool_present:
+        if max(_fnum(row, "cool_mean_W") for row in on_cool) >= MIN_ACTUATOR_EFFECT_W:
+            cool_actuator = "changed"
 
     heat_on_rows = [row for row in rows if _flag(row, "heating")]
     heat_off_rows = [row for row in rows if not _flag(row, "heating")]
     cool_on_rows = [row for row in rows if _flag(row, "cooling")]
     cool_off_rows = [row for row in rows if not _flag(row, "cooling")]
     if heat_on_rows and max(_fnum(row, "heat_mean_W") for row in heat_on_rows) < MIN_ACTUATOR_EFFECT_W:
-        # Allow ON with no delivered heat when there is never heating demand.
         if any(heat_demand(row) for row in heat_on_rows):
             raise CosimCheckError("Heating call ON under demand but delivered heat stayed near zero")
-    if cool_on_rows and any(str(row.get("cool_mean_W", "")).strip() for row in cool_on_rows):
+    if cool_on_rows and cool_present:
         if max(_fnum(row, "cool_mean_W") for row in cool_on_rows) < MIN_ACTUATOR_EFFECT_W:
             if any(cool_demand(row) for row in cool_on_rows):
                 raise CosimCheckError("Cooling call ON under demand but delivered cool stayed near zero")
 
-    low = TSET_HEAT_C - BAND_TOLERANCE_K
-    high = TSET_COOL_C + BAND_TOLERANCE_K
+    if require_heating_actuator and actuator != "changed":
+        raise CosimCheckError(
+            "Heating actuator was not exercised (need CDL heat ON with delivered heat "
+            "and OFF near zero under winter demand)"
+        )
+    if require_cooling_actuator and cool_actuator != "changed":
+        raise CosimCheckError(
+            "Cooling actuator was not exercised (need CDL cool ON with delivered cool "
+            "and OFF near zero under summer demand)"
+        )
+    if simultaneous != 0:
+        raise CosimCheckError(f"Found {simultaneous} simultaneous heat+cool timesteps")
+
+    low = heat_sp - BAND_TOLERANCE_K
+    high = cool_sp + BAND_TOLERANCE_K
     in_band = sum(1 for row in rows if low <= _fnum(row, "zone_C") <= high)
     band_fraction = in_band / len(rows)
     if band_fraction < BAND_FRACTION_MIN:
@@ -872,7 +945,6 @@ def validate_cosim_rows(
     total_seconds = _fnum(rows[-1], "t_end_s") - _fnum(rows[0], "t_start_s")
     heat_j = sum(_fnum(row, "heat_mean_W") * (_fnum(row, "t_end_s") - _fnum(row, "t_start_s")) for row in rows)
     cool_j = 0.0
-    cool_present = any(str(row.get("cool_mean_W", "")).strip() for row in rows)
     if cool_present:
         cool_j = sum(_fnum(row, "cool_mean_W") * (_fnum(row, "t_end_s") - _fnum(row, "t_start_s")) for row in rows)
     return {
@@ -887,9 +959,24 @@ def validate_cosim_rows(
         "cooling_on_fraction": cool_on_seconds / total_seconds if total_seconds else 0.0,
         "actuator": actuator,
         "cool_actuator": cool_actuator,
+        "simultaneous_heat_cool": simultaneous,
         "heat_off_rows": len(heat_off_rows),
         "cool_off_rows": len(cool_off_rows),
     }
+
+
+def energyplus_error_summary(err_path: Path, *, max_lines: int = 40) -> str:
+    """Return Severe/Fatal lines from eplusout.err (or a short note if missing)."""
+    if not err_path.is_file():
+        return f"(no error file at {err_path})"
+    lines = err_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    interesting = [
+        line for line in lines
+        if "** Severe **" in line or "** Fatal **" in line or line.strip().startswith("Fatal")
+    ]
+    if not interesting:
+        interesting = lines[-max_lines:]
+    return "\n".join(interesting[-max_lines:])
 
 
 def ensure_house_idf() -> Path:
@@ -933,6 +1020,17 @@ def run_cosim(
     steps_per_hour: int = 6,
     udp: str | None = None,
 ) -> Path:
+    global TSET_HEAT_C, TSET_COOL_C, TSET_C
+    # Prefer Lesson 0 G36 results when present; module defaults stay house.json for tests.
+    runtime_setpoints = load_setpoints()
+    TSET_HEAT_C = float(runtime_setpoints["heating_setpoint_c"])
+    TSET_COOL_C = float(runtime_setpoints["cooling_setpoint_c"])
+    TSET_C = TSET_HEAT_C
+    print(
+        f"Setpoints heat={TSET_HEAT_C:.2f} C / cool={TSET_COOL_C:.2f} C "
+        f"({runtime_setpoints['source']})",
+        flush=True,
+    )
     if steps_per_hour not in ALLOWED_STEPS_PER_HOUR:
         raise SystemExit(f"--steps-per-hour must be one of {ALLOWED_STEPS_PER_HOUR}")
     if end_day is not None:
@@ -1162,14 +1260,25 @@ def run_cosim(
     )
     if target:
         print(f"UDP {target[0]}:{target[1]} (Lesson 5 LiveClient)", flush=True)
+    err_path = out / "eplusout.err"
     code = api.runtime.run_energyplus(state, ["-d", str(out), "-w", str(epw_path()), str(idf)])
-    controller.close()
     if sock is not None:
         sock.close()
+    if errors or code != 0:
+        # Surface EnergyPlus Severe/Fatal lines before FMU teardown can mask them.
+        print("EnergyPlus error summary:", flush=True)
+        print(energyplus_error_summary(err_path), flush=True)
+    try:
+        controller.close()
+    except Exception as exc:  # FMPy can raise status 3 after a failed EP run
+        print(f"WARNING: FMU close failed: {exc}", flush=True)
     if errors:
         raise SystemExit(errors[0])
     if code != 0:
-        raise SystemExit(f"EnergyPlus failed (exit {code}); see {out / 'eplusout.err'}")
+        raise SystemExit(
+            f"EnergyPlus failed (exit {code}); see {err_path}\n"
+            f"{energyplus_error_summary(err_path)}"
+        )
     if not rows:
         raise SystemExit("Co-simulation produced no timesteps")
     sql_path = out / "eplusout.sql"
@@ -1186,7 +1295,17 @@ def run_cosim(
             cool_kwh, cool_sql_kwh, cool_rel = reconcile_sensible_energy(
                 intervals, rate_key="cool_mean_W", energy_key="cool_energy_J",
             )
-        summary = validate_cosim_rows(rows, n_days=n_days, steps_per_hour=steps_per_hour)
+        # Default winter+summer windows must exercise both actuators.
+        months = {int(row["month"]) for row in rows}
+        summary = validate_cosim_rows(
+            rows,
+            n_days=n_days,
+            steps_per_hour=steps_per_hour,
+            require_heating_actuator=True,
+            require_cooling_actuator=(7 in months) or (6 in months) or (8 in months),
+            heat_setpoint_c=TSET_HEAT_C,
+            cool_setpoint_c=TSET_COOL_C,
+        )
     except CosimCheckError as exc:
         raise SystemExit(f"Co-simulation check failed: {exc}") from exc
     if abs(summary["heat_kWh"] - heat_kwh) > 1e-6:
@@ -1207,8 +1326,14 @@ def run_cosim(
         f"PASS: heating OFF <= {OFF_HEAT_TOLERANCE_W:.0f} W; "
         f"cooling OFF <= {OFF_COOL_TOLERANCE_W:.0f} W"
     )
-    print("PASS: never heat and cool in the same timestep")
-    print(f"PASS: heating actuator effect {summary['actuator']}; cooling actuator effect {summary['cool_actuator']}")
+    print(
+        f"PASS: simultaneous heat+cool timesteps = {summary['simultaneous_heat_cool']} "
+        "(must be 0)"
+    )
+    print(
+        f"PASS: heating actuator effect {summary['actuator']}; "
+        f"cooling actuator effect {summary['cool_actuator']}"
+    )
     print(f"PASS: switches {summary['switches']}")
     print(
         f"PASS: room {summary['room_min_C']:.2f} to {summary['room_max_C']:.2f} C; "

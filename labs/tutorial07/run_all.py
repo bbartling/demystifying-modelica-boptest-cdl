@@ -1,6 +1,6 @@
 r"""Lesson 7: Alfalfa EnergyPlus server stub (compare with Lesson 6 BOPTEST).
 
-Exits 0 with SKIP when ALFALFA_URL is unset.
+Exits 0 with SKIP only when ALFALFA_URL is unset.
 
   $env:ALFALFA_URL = "http://127.0.0.1:8000"
   .\.venv\Scripts\python.exe labs\tutorial07\run_all.py
@@ -22,13 +22,12 @@ text = readme.read_text(encoding="utf-8")
 if "Alfalfa" not in text:
     raise SystemExit("FAIL: Lesson 7 README should describe Alfalfa")
 
-print("PASS: Lesson 7 README present (Alfalfa EnergyPlus REST)")
 base = server_url()
 if not base:
     print(f"SKIP: no {ENV_URL} set — client stub not run against a live server")
-    print("PASS: Lesson 7 complete (placeholder / skip)")
     raise SystemExit(0)
 
+print("PASS: Lesson 7 README present (Alfalfa EnergyPlus REST)")
 print(f"ALFALFA_URL={base}")
 completed = subprocess.run([sys.executable, str(ROOT / "client.py")], cwd=ROOT)
 if completed.returncode != 0:

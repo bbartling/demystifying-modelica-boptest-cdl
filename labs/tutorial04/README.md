@@ -7,7 +7,7 @@ One CDL sequence → one graph JSONL (Lesson 3) → **both** a Niagara Workbench
 ## What you get
 
 1. `results/HeatingThermostat.bog` — starter zip (kitControl-style mapping). **Open it in Workbench and check the wire sheet by hand.**
-2. `normal_hook.js` — same hysteresis in JavaScript for Normal Framework / Node smoke tests.
+2. `normal_hook.js` — tracked hook with `labs/house.json` defaults (21/24 C). Live G36-aware copies go under gitignored `results/normal_hook.js`.
 3. `results/wire_sheet.json` — readable dump of nodes and edges from the graph.
 
 No heat-balance inputs. Same sensor/setpoint in, Boolean heating and cooling out.

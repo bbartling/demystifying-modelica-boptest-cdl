@@ -46,6 +46,7 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11, OpenModelica 1.26.3 + 
 | 2026-12-13 | this change | Second pass (PR #27): insert Lesson 3 CDL→JSON (graph JSONL); Lesson 4 deploy from that JSONL; renumber viewer/BOPTEST/Alfalfa to 5/6/7; L1 heat-balance blurb; L2 co-sim wording; Alfalfa comparison + digital-twin note; `--smoke` = 0–5. |
 | 2026-12-13 | follow-up | Lesson 4: repo-relative paths in `normal_hook.js` / `.bog` (byte-stable); Lesson 0 G36 control step after G14. |
 | 2026-12-13 | this change | Lesson 2 external thermostat: CDL heat+cool Booleans drive IdealLoads availability (not DualSetpoint decisions); winter+summer windows; UDP `cdlCooling`; Lesson 0 G36 comfort hard-ish constraint. |
+| 2026-12-13 | follow-up | Fix IdealLoads IDF patcher (do not rewrite EquipmentList); E+ Severe/Fatal before FMU close; tests ignore G36 JSON; tracked `normal_hook.js` stays on house.json defaults; require heat/cool actuation; Lesson 3 .mo/fixture check; Lessons 6/7 SKIP-only + heat/cool overrides. |
 
 ## Planned
 

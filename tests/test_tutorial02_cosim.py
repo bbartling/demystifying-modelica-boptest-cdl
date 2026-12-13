@@ -1,4 +1,5 @@
 """Lesson 2 co-simulation interface, without EnergyPlus, OpenModelica, or FMPy."""
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -26,6 +27,12 @@ ThermostatSetpoint:DualSetpoint,
   Zone One Thermostat,          !- Name
   Heating Setpoint,             !- Heating Setpoint Temperature Schedule Name
   Cooling Setpoint;             !- Cooling Setpoint Temperature Schedule Name
+ZoneHVAC:EquipmentList,
+  ZONE ONE Equipment List,      !- Name
+  ZoneHVAC:IdealLoadsAirSystem, !- Zone Equipment 1 Object Type
+  ZONE ONE Ideal Loads Air System, !- Zone Equipment 1 Name
+  1,                            !- Zone Equipment 1 Cooling Sequence
+  1;                            !- Zone Equipment 1 Heating or No-Load Sequence
 ZoneHVAC:IdealLoadsAirSystem,
   ZONE ONE Ideal Loads Air System, !- Name
   ,                                !- Availability Schedule Name
@@ -48,7 +55,6 @@ ZoneHVAC:IdealLoadsAirSystem,
 RunPeriod,
   Annual, 1, 1, 2024, 12, 31, UseWeatherFile, Yes, Yes, No, Yes, Yes;
 """
-
 
 class ExportScriptTests(unittest.TestCase):
     def test_mos_exports_a_cs_fmu_of_the_thermostat(self):
@@ -131,8 +137,47 @@ class CosimInterfaceTests(unittest.TestCase):
         # IdealLoads availability fields point at the CDL schedules.
         self.assertRegex(
             text,
-            r"ZoneHVAC:IdealLoadsAirSystem[\s\S]*CDL Heating Availability[\s\S]*CDL Cooling Availability",
+            r"(?m)^\s*ZoneHVAC:IdealLoadsAirSystem\s*,[\s\S]*?"
+            r"CDL Heating Availability[\s\S]*?CDL Cooling Availability",
         )
+
+    def test_patch_does_not_mutate_equipment_list(self):
+        """EquipmentList mentions IdealLoadsAirSystem as a field, not a class header."""
+        before = HOUSE_IDF
+        after = run_cosim._patch_ideal_loads_availability(
+            before, "CDL Heating Availability", "CDL Cooling Availability"
+        )
+        self.assertIn("ZoneHVAC:EquipmentList,", after)
+
+        def objects_by_class(text: str) -> dict[str, str]:
+            found: dict[str, str] = {}
+            cursor = 0
+            while cursor < len(text):
+                nxt = text.find(";", cursor)
+                if nxt < 0:
+                    break
+                raw = text[cursor : nxt + 1]
+                body = re.sub(r"!.*", "", raw).strip().rstrip(";").strip()
+                class_name = body.split(",", 1)[0].strip() if body else ""
+                if class_name:
+                    found[class_name.lower()] = raw
+                cursor = nxt + 1
+            return found
+
+        before_objs = objects_by_class(before)
+        after_objs = objects_by_class(after)
+        self.assertEqual(
+            before_objs["zonehvac:equipmentlist"],
+            after_objs["zonehvac:equipmentlist"],
+        )
+        self.assertNotIn("CDL Heating Availability", after_objs["zonehvac:equipmentlist"])
+        ideal = after_objs["zonehvac:idealloadsairsystem"]
+        fields = [part.strip() for part in re.sub(r"!.*", "", ideal).rstrip().rstrip(";").split(",")]
+        self.assertEqual(fields[16], "CDL Heating Availability")
+        self.assertEqual(fields[17], "CDL Cooling Availability")
+        self.assertIn("!- Heating Availability Schedule Name", ideal)
+        self.assertIn("CDL Heating Availability", ideal)
+        self.assertIn("CDL Cooling Availability", ideal)
 
 
 class FakeSlave:
@@ -396,12 +441,30 @@ class CosimValidationTests(unittest.TestCase):
                 value(rows)
         return rows
 
+    def _validate(self, rows, **kwargs):
+        defaults = {
+            "n_days": 1,
+            "steps_per_hour": 1,
+            "require_heating_actuator": True,
+            "require_cooling_actuator": False,  # synthetic day is winter-only
+            "heat_setpoint_c": 21.0,
+            "cool_setpoint_c": 24.0,
+        }
+        defaults.update(kwargs)
+        return run_cosim.validate_cosim_rows(rows, **defaults)
+
     def test_a_uniform_day_passes_without_an_rc_cycle_limit(self):
-        summary = run_cosim.validate_cosim_rows(self._day(), n_days=1, steps_per_hour=1)
+        summary = self._validate(self._day())
         self.assertEqual(summary["rows"], 24)
         self.assertGreater(summary["switches"], 0)
         self.assertEqual(summary["actuator"], "changed")
+        self.assertEqual(summary["simultaneous_heat_cool"], 0)
         self.assertGreaterEqual(summary["band_fraction"], run_cosim.BAND_FRACTION_MIN)
+
+    def test_missing_cooling_actuator_fails_when_required(self):
+        with self.assertRaises(run_cosim.CosimCheckError) as caught:
+            self._validate(self._day(), require_cooling_actuator=True)
+        self.assertIn("Cooling actuator was not exercised", str(caught.exception))
 
     def test_simultaneous_heat_and_cool_fails(self):
         def both(rows):
@@ -410,18 +473,18 @@ class CosimValidationTests(unittest.TestCase):
             rows[2]["heat_avail"] = "1.0"
             rows[2]["cool_avail"] = "1.0"
         with self.assertRaises(run_cosim.CosimCheckError) as caught:
-            run_cosim.validate_cosim_rows(self._day(mutate=both), n_days=1, steps_per_hour=1)
+            self._validate(self._day(mutate=both))
         self.assertIn("both ON", str(caught.exception))
 
     def test_missing_heating_output_fails(self):
         def blank(rows):
             rows[3]["heat_mean_W"] = ""
         with self.assertRaises(run_cosim.CosimCheckError):
-            run_cosim.validate_cosim_rows(self._day(mutate=blank), n_days=1, steps_per_hour=1)
+            self._validate(self._day(mutate=blank))
 
     def test_truncated_run_fails(self):
         with self.assertRaises(run_cosim.CosimCheckError) as caught:
-            run_cosim.validate_cosim_rows(self._day(drop=10), n_days=1, steps_per_hour=1)
+            self._validate(self._day(drop=10))
         self.assertIn("Expected 24", str(caught.exception))
 
     def test_ignored_actuator_under_demand_fails(self):
@@ -432,7 +495,7 @@ class CosimValidationTests(unittest.TestCase):
                 row["heat_mean_W"] = "0.0000"
                 row["heat_sample_W"] = "0.0000"
         with self.assertRaises(run_cosim.CosimCheckError) as caught:
-            run_cosim.validate_cosim_rows(self._day(mutate=flat), n_days=1, steps_per_hour=1)
+            self._validate(self._day(mutate=flat))
         self.assertIn("Ignored heating actuator", str(caught.exception))
 
     def test_off_above_the_tolerance_fails(self):
@@ -441,8 +504,20 @@ class CosimValidationTests(unittest.TestCase):
                 if row["heating"] == "0":
                     row["heat_mean_W"] = "500.0000"
         with self.assertRaises(run_cosim.CosimCheckError) as caught:
-            run_cosim.validate_cosim_rows(self._day(mutate=leak), n_days=1, steps_per_hour=1)
+            self._validate(self._day(mutate=leak))
         self.assertIn("heating OFF delivered", str(caught.exception))
+
+    def test_energyplus_error_summary_prefers_severe_lines(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "eplusout.err"
+            path.write_text(
+                "Program Version\n** Severe ** bad object\n** Fatal ** Ends\n",
+                encoding="utf-8",
+            )
+            text = run_cosim.energyplus_error_summary(path)
+        self.assertIn("** Severe **", text)
+        self.assertIn("** Fatal **", text)
 
 
 if __name__ == "__main__":

@@ -12,11 +12,12 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from house_setpoint import load_setpoint_C
+from house_setpoint import load_house_setpoints
 
 ROOT = Path(__file__).resolve().parent
 IMAGES = ROOT / "images"
-T_SET = load_setpoint_C()
+# Always house.json — unit tests must not depend on generated G36 results.
+T_SET = float(load_house_setpoints()["heating_setpoint_c"])
 
 
 def heating_command(offset, heating):

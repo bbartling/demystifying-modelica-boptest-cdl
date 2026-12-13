@@ -1,6 +1,6 @@
-r"""Lesson 6: BOPTEST black-box REST placeholder + client stub.
+r"""Lesson 6: BOPTEST black-box REST client stub.
 
-Exits 0 with SKIP when BOPTEST_URL is unset (CI and machines without a server).
+Exits 0 with SKIP only when BOPTEST_URL is unset (CI and machines without a server).
 On Windows (PowerShell):
 
   $env:BOPTEST_URL = "http://127.0.0.1:80"
@@ -23,13 +23,12 @@ text = readme.read_text(encoding="utf-8")
 if "BOPTEST" not in text:
     raise SystemExit("FAIL: Lesson 6 README should describe BOPTEST")
 
-print("PASS: Lesson 6 README present (BOPTEST black-box REST)")
 base = server_url()
 if not base:
     print(f"SKIP: no {ENV_URL} set — client stub not run against a live server")
-    print("PASS: Lesson 6 complete (placeholder / skip)")
     raise SystemExit(0)
 
+print("PASS: Lesson 6 README present (BOPTEST black-box REST)")
 print(f"BOPTEST_URL={base}")
 completed = subprocess.run([sys.executable, str(ROOT / "client.py")], cwd=ROOT)
 if completed.returncode != 0:
