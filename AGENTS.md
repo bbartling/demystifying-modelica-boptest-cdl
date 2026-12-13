@@ -10,7 +10,7 @@ HVAC controls course: EnergyPlus does all heat balance; CDL (ASHRAE 231P) for co
 | --- | --- | --- |
 | [labs/tutorial00](labs/tutorial00/README.md) | EnergyPlus: G14 ACH/lights, then G36-style setpoint tuning | `run_all.py` |
 | [labs/tutorial01](labs/tutorial01/README.md) | OpenStudio house; high-level heat balance | `run_all.py` |
-| [labs/tutorial02](labs/tutorial02/README.md) | External CDL heat+cool thermostat; E+ plant via availability actuators | `run_all.py` |
+| [labs/tutorial02](labs/tutorial02/README.md) | External CDL heat+cool thermostat; E+ plant via IdealLoads supply-air actuators | `run_all.py` |
 | [labs/tutorial03](labs/tutorial03/README.md) | CDL → JSON → graph JSONL (fixture if modelica-json missing) | `run_all.py` |
 | [labs/tutorial04](labs/tutorial04/README.md) | Niagara `.bog` + NF hook from graph JSONL | `run_all.py` |
 | [labs/tutorial05](labs/tutorial05/README.md) | Unity / WebGL viewer (`UnityViewer/` name kept) | `run_all.py` |
