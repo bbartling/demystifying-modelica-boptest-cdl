@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -15,7 +16,9 @@ T04 = ROOT / "labs" / "tutorial04"
 sys.path.insert(0, str(T04))
 
 import generate_bog  # noqa: E402
+import generate_nf_hook  # noqa: E402
 import reference  # noqa: E402
+from deploy_paths import GRAPH_REL  # noqa: E402
 
 
 def ensure_graph() -> Path:
@@ -90,6 +93,42 @@ class NormalHookTests(unittest.TestCase):
             if "heating=" in line:
                 heats.append(line.strip().endswith("heating=true"))
         self.assertEqual(heats, [r["heating"] for r in rows])
+
+
+_ABS_PATH = re.compile(
+    r"(?:[A-Za-z]:[\\/]|/(?:agent|Users|home|tmp|var|opt)/|\\\\)"
+)
+
+
+class AbsolutePathAndStabilityTests(unittest.TestCase):
+    def test_hook_and_bog_use_repo_relative_paths_and_are_byte_stable(self):
+        graph_path = ensure_graph()
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            hook_a = out / "a.js"
+            hook_b = out / "b.js"
+            generate_nf_hook.write_hook(graph_path, hook_a)
+            generate_nf_hook.write_hook(graph_path, hook_b)
+            self.assertEqual(hook_a.read_bytes(), hook_b.read_bytes())
+            hook_text = hook_a.read_text(encoding="utf-8")
+            self.assertIn(GRAPH_REL, hook_text)
+            self.assertIsNone(_ABS_PATH.search(hook_text), msg=hook_text[:200])
+
+            a = generate_bog.write_outputs(graph_path, out / "bog_a")
+            b = generate_bog.write_outputs(graph_path, out / "bog_b")
+            self.assertEqual(a["xml"].read_bytes(), b["xml"].read_bytes())
+            self.assertEqual(a["json"].read_bytes(), b["json"].read_bytes())
+            self.assertEqual(a["bog"].read_bytes(), b["bog"].read_bytes())
+            for label, path in (("xml", a["xml"]), ("json", a["json"])):
+                body = path.read_text(encoding="utf-8")
+                self.assertIsNone(_ABS_PATH.search(body), msg=f"{label}: {body[:300]}")
+                self.assertIn(GRAPH_REL, body)
+
+            tracked = T04 / "normal_hook.js"
+            generate_nf_hook.write_hook(graph_path, tracked)
+            tracked_text = tracked.read_text(encoding="utf-8")
+            self.assertIn(GRAPH_REL, tracked_text)
+            self.assertIsNone(_ABS_PATH.search(tracked_text))
 
 
 if __name__ == "__main__":

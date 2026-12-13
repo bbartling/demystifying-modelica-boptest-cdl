@@ -8,7 +8,7 @@ Hands-on course for HVAC controls techs: **EnergyPlus** does the heat balance, y
 
 | Lesson | Folder | What you do |
 | --- | --- | --- |
-| **0** | [labs/tutorial00](labs/tutorial00/README.md) | EnergyPlus heat balance. Grid search + SciPy Nelder-Mead tune ACH/lights (Guideline 14 / G36-style setpoints and loads). |
+| **0** | [labs/tutorial00](labs/tutorial00/README.md) | EnergyPlus heat balance. Step 1: grid + SciPy tune ACH/lights to Guideline 14. Step 2: on that model, tune G36-style zone setpoints (energy + comfort). |
 | **1** | [labs/tutorial01](labs/tutorial01/README.md) | OpenStudio house + high-level heat-balance idea (EnergyPlus solves it every timestep). |
 | **2** | [labs/tutorial02](labs/tutorial02/README.md) | CDL (ASHRAE 231P): no heat-balance inputs. Scripted test, then co-sim: E+ plant ↔ CDL FMU each timestep. |
 | **3** | [labs/tutorial03](labs/tutorial03/README.md) | CDL → JSON → graph JSONL (nodes/edges for pybog / Normal Framework). Fixture if modelica-json missing. |

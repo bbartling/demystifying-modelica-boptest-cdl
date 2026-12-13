@@ -10,14 +10,19 @@
 
 EnergyPlus does the heat balance every timestep. You do not write ODEs or Modelica room models.
 
-You:
+Two different questions, two steps:
 
-1. Build a one-zone EnergyPlus box from `labs/house.json`
-2. Make synthetic monthly “bills” (example data, not a real meter)
-3. Tune two common inputs — infiltration (ACH) and lighting (W/m²) — with a grid search and SciPy `optimize.minimize` (Nelder-Mead)
-4. Score both against ASHRAE Guideline 14 monthly limits and save the winner to `results/best_model.json`
+1. **Guideline 14 (calibrate the model)** — tune infiltration (ACH) and lighting (W/m²) so the EnergyPlus year matches synthetic monthly bills (NMBE / CV(RMSE)). Winner → `results/best_model.json` for Lesson 01.
+2. **Guideline 36–style (tune the controls)** — freeze that calibrated envelope, then grid search + SciPy on zone heating/cooling setpoints to cut site energy while limiting hours outside a comfort band. Results → `results/g36_controls.json`.
 
-Those two knobs are the same kind of dials you use when you calibrate or commission an energy model (setpoints, schedules, infiltration, internal loads, sizing). Later lessons keep this winner when they build the OpenStudio house.
+| | Guideline 14 | Guideline 36 (this lab’s slice) |
+| --- | --- | --- |
+| Question | Does the **model** match the meter/bills? | What **control parameters** run the building best? |
+| Knobs | ACH, lighting W/m² | Zone heat / cool setpoints (IdealLoads box) |
+| Score | Monthly NMBE / CV(RMSE) vs bills | Site energy (kWh-eq) + comfort-hour penalty |
+| Output | `best_model.json` | `g36_controls.json` (also annotated on `best_model.json`) |
+
+This IdealLoads box has no real AHU, so there is no full G36 SAT reset or trim-and-respond here — only the zone dual setpoints the house model supports. Real G36 sequences show up later with CDL.
 
 ## What EnergyPlus does under the hood (high level only)
 
@@ -38,15 +43,18 @@ $env:ENERGYPLUS_DIR = "C:\EnergyPlusV26-1-0"
 
 Expected final line: `PASS: Lesson 0 complete`. Then `git status --short` should print nothing.
 
+Step 2 is intentionally small (4 grid + ≤8 SciPy EnergyPlus years) so the whole lesson stays in the couple-of-minutes range on a lab PC.
+
 ## Files
 
 | File | Role |
 | --- | --- |
-| `make_idf.py` | Writes the one-zone IDF |
+| `make_idf.py` | Writes the one-zone IDF (optional setpoint / IdealLoads SAT knobs) |
 | `make_bills.py` | Hidden “truth” year + noise → synthetic bills |
-| `calibrate.py` | Baseline + 6-run grid search |
-| `calibrate_scipy.py` | Nelder-Mead vs grid; writes `best_model.json` |
-| `run_all.py` | Runs the three steps in order |
+| `calibrate.py` | Baseline + 6-run grid search (G14) |
+| `calibrate_scipy.py` | Nelder-Mead vs grid; writes `best_model.json` (G14) |
+| `calibrate_g36.py` | Grid + SciPy on setpoints; writes `g36_controls.json` |
+| `run_all.py` | G14 steps then G36 step |
 
 ## Guideline 14 (monthly)
 

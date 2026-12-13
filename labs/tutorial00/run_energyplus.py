@@ -51,6 +51,12 @@ def energyplus_version():
     return ".".join(major_minor[:2])
 
 
+# Comfort band for the Guideline 36 control step (occupied-ish, C).
+COMFORT_LOW_C = 20.0
+COMFORT_HIGH_C = 26.0
+THERM_TO_KWH = J_PER_THERM / J_PER_KWH
+
+
 def monthly_from_hourly(csv_path):
     frame = pd.read_csv(csv_path)
     electric_col = next(col for col in frame.columns if "Electricity:Facility" in col)
@@ -66,7 +72,36 @@ def monthly_from_hourly(csv_path):
     })
 
 
-def simulate(tag, ach, lights_w_m2):
+def comfort_hours_from_csv(csv_path, low_c=COMFORT_LOW_C, high_c=COMFORT_HIGH_C):
+    """Count hourly samples with zone mean air temp outside [low_c, high_c]."""
+    frame = pd.read_csv(csv_path)
+    temp_col = next(
+        (col for col in frame.columns if "Zone Mean Air Temperature" in col),
+        None,
+    )
+    if temp_col is None:
+        return 0.0
+    temps = pd.to_numeric(frame[temp_col], errors="coerce").dropna()
+    outside = (temps < float(low_c)) | (temps > float(high_c))
+    return float(outside.sum())
+
+
+def site_energy_kwh_eq(electricity_kwh, gas_therms):
+    """Rough site energy in kWh-equivalent (elec + gas therms converted)."""
+    return float(electricity_kwh) + float(gas_therms) * THERM_TO_KWH
+
+
+def simulate(
+    tag,
+    ach,
+    lights_w_m2,
+    *,
+    heat_setpoint_c=None,
+    cool_setpoint_c=None,
+    heat_sat_c=None,
+    cool_sat_c=None,
+    return_comfort=False,
+):
     """Run one case. tag is a folder name under energyplus/."""
     eplus, exe = find_install()
     weather = find_weather(eplus)
@@ -83,13 +118,18 @@ def simulate(tag, ach, lights_w_m2):
         lon,
         tz,
         elev,
+        heat_setpoint_c=heat_setpoint_c,
+        cool_setpoint_c=cool_setpoint_c,
+        heat_sat_c=heat_sat_c,
+        cool_sat_c=cool_sat_c,
     )
     command = [str(exe), "-w", str(weather), "-d", str(output), "-r", str(idf)]
     print("Running:", " ".join(command), flush=True)
     completed = subprocess.run(command)
     if completed.returncode != 0:
         raise RuntimeError(f"EnergyPlus failed for {tag}. See {output / 'eplusout.err'}")
-    monthly = monthly_from_hourly(output / "eplusout.csv")
+    csv_path = output / "eplusout.csv"
+    monthly = monthly_from_hourly(csv_path)
     monthly.insert(0, "tag", tag)
     monthly.insert(1, "ach", ach)
     monthly.insert(2, "lights_w_m2", lights_w_m2)
@@ -98,6 +138,10 @@ def simulate(tag, ach, lights_w_m2):
         f"gas {monthly['gas_therms'].sum():.1f} therms"
     )
     print(f"Weather file: {weather}")
+    if return_comfort:
+        hours = comfort_hours_from_csv(csv_path)
+        print(f"{tag}: comfort hours outside [{COMFORT_LOW_C:g}, {COMFORT_HIGH_C:g}] C: {hours:.0f}")
+        return monthly, hours
     return monthly
 
 

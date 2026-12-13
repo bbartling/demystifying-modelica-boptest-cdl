@@ -26,11 +26,41 @@ BASELINE_ACH = 1.20
 BASELINE_LIGHTS_W_M2 = 14.0
 
 
-def write_idf(path, ach, lights_w_m2, version, latitude, longitude, timezone, elevation):
-    """Write one annual IDF. ach is infiltration air changes per hour."""
+# IdealLoads supply-air temperature limits (C). Not a real AHU SAT reset;
+# they are the closest knobs this IdealLoads box has for "how hard HVAC hits."
+DEFAULT_HEAT_SAT_C = 50.0
+DEFAULT_COOL_SAT_C = 13.0
+
+
+def write_idf(
+    path,
+    ach,
+    lights_w_m2,
+    version,
+    latitude,
+    longitude,
+    timezone,
+    elevation,
+    heat_setpoint_c=None,
+    cool_setpoint_c=None,
+    heat_sat_c=None,
+    cool_sat_c=None,
+):
+    """Write one annual IDF. ach is infiltration air changes per hour.
+
+    Optional Guideline 36–style control knobs (defaults from house.json / IdealLoads):
+    heat_setpoint_c / cool_setpoint_c — zone dual setpoints
+    heat_sat_c / cool_sat_c — IdealLoads heating max / cooling min supply-air temps
+    """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     length, width, height = LENGTH_M, WIDTH_M, HEIGHT_M
+    heat_sp = HEAT_SETPOINT_C if heat_setpoint_c is None else float(heat_setpoint_c)
+    cool_sp = COOL_SETPOINT_C if cool_setpoint_c is None else float(cool_setpoint_c)
+    heat_sat = DEFAULT_HEAT_SAT_C if heat_sat_c is None else float(heat_sat_c)
+    cool_sat = DEFAULT_COOL_SAT_C if cool_sat_c is None else float(cool_sat_c)
+    if heat_sp >= cool_sp:
+        raise ValueError(f"heating setpoint {heat_sp} must be below cooling {cool_sp}")
     text = f"""Version,{version};
 
 SimulationControl,
@@ -76,8 +106,8 @@ ScheduleTypeLimits, Temperature, -60, 200, Continuous, Temperature;
 ScheduleTypeLimits, ControlType, 0, 4, Discrete, Control;
 
 Schedule:Constant, AlwaysOn, Fraction, 1.0;
-Schedule:Constant, HeatSetpoint, Temperature, {HEAT_SETPOINT_C};
-Schedule:Constant, CoolSetpoint, Temperature, {COOL_SETPOINT_C};
+Schedule:Constant, HeatSetpoint, Temperature, {heat_sp};
+Schedule:Constant, CoolSetpoint, Temperature, {cool_sp};
 Schedule:Constant, ControlSched, ControlType, 4;
 
 Material:NoMass, WallInsulation, Rough, {WALL_RSI}, 0.9, 0.7, 0.7;
@@ -132,7 +162,7 @@ NodeList, ZoneInletNodes, ZoneSupplyNode;
 
 ZoneHVAC:IdealLoadsAirSystem,
   IdealLoads, AlwaysOn, ZoneSupplyNode, , ,
-  50, 13, 0.0156, 0.0077,
+  {heat_sat}, {cool_sat}, 0.0156, 0.0077,
   NoLimit, , ,
   NoLimit, , ,
   , ,
@@ -143,6 +173,7 @@ ZoneHVAC:IdealLoadsAirSystem,
 
 Output:Meter, Electricity:Facility, Hourly;
 Output:Meter, NaturalGas:Facility, Hourly;
+Output:Variable,*,Zone Mean Air Temperature,Hourly;
 """
     path.write_text(text, encoding="utf-8", newline="\n")
     return path

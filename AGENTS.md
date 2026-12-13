@@ -8,7 +8,7 @@ HVAC controls course: EnergyPlus does all heat balance; CDL (ASHRAE 231P) for co
 
 | Folder | Lesson | Runner |
 | --- | --- | --- |
-| [labs/tutorial00](labs/tutorial00/README.md) | EnergyPlus heat balance; grid + SciPy Nelder-Mead on ACH/lights | `run_all.py` |
+| [labs/tutorial00](labs/tutorial00/README.md) | EnergyPlus: G14 ACH/lights, then G36-style setpoint tuning | `run_all.py` |
 | [labs/tutorial01](labs/tutorial01/README.md) | OpenStudio house; high-level heat balance | `run_all.py` |
 | [labs/tutorial02](labs/tutorial02/README.md) | CDL sequence; E+ plant co-sim each timestep | `run_all.py` |
 | [labs/tutorial03](labs/tutorial03/README.md) | CDL → JSON → graph JSONL (fixture if modelica-json missing) | `run_all.py` |
@@ -43,7 +43,8 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11, OpenModelica 1.26.3 + 
 | 2026-12-08 … 2026-12-12 | (see git) | Earlier course history: EP calibration, OpenStudio, 1R1C/Modelica physics, CDL, Unity viewer. |
 | 2026-12-13 | a9ae095 (#25) | Drone audio (now Lesson 5 / `tutorial05`): runtime AudioListener, VCA21 waveforms, WebGL unlock. |
 | 2026-12-13 | d2ff52e (#26) | Radical simplify: drop Modelica physics; outline 0 EP+SciPy, 1 OpenStudio, 2 CDL, 3 deploy, 4 viewer, 5 BOPTEST, 6 Alfalfa. |
-| 2026-12-13 | this change | Second pass: insert Lesson 3 CDL→JSON (graph JSONL); Lesson 4 deploy from that JSONL; renumber viewer/BOPTEST/Alfalfa to 5/6/7; L1 heat-balance blurb; L2 co-sim wording; Alfalfa comparison + digital-twin note; `--smoke` = 0–5. |
+| 2026-12-13 | this change | Second pass (PR #27): insert Lesson 3 CDL→JSON (graph JSONL); Lesson 4 deploy from that JSONL; renumber viewer/BOPTEST/Alfalfa to 5/6/7; L1 heat-balance blurb; L2 co-sim wording; Alfalfa comparison + digital-twin note; `--smoke` = 0–5. |
+| 2026-12-13 | follow-up | Lesson 4: repo-relative paths in `normal_hook.js` / `.bog` (byte-stable); Lesson 0 G36 control step after G14. |
 
 ## Planned
 

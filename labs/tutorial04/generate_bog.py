@@ -14,11 +14,16 @@ import zipfile
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from deploy_paths import GRAPH_REL, repo_relative
+
 ROOT = Path(__file__).resolve().parent
 LABS = ROOT.parent
 DEFAULT_GRAPH = LABS / "tutorial03" / "results" / "HeatingThermostat.graph.jsonl"
 OUT = ROOT / "results"
 BOG_NAME = "HeatingThermostat.bog"
+
+# Fixed ZIP timestamps so regenerating the .bog is byte-stable across machines.
+_ZIP_DATE = (2026, 1, 1, 0, 0, 0)
 
 CDL_TO_KIT = {
     "CDL.Reals.Subtract": "kitControl:NumericSubtract",
@@ -42,14 +47,14 @@ def load_graph(path: Path) -> tuple[list[dict], list[dict]]:
     return nodes, edges
 
 
-def bog_xml(nodes: list[dict], edges: list[dict]) -> str:
+def bog_xml(nodes: list[dict], edges: list[dict], graph_rel: str = GRAPH_REL) -> str:
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         "<!-- GENERATED STARTER from graph JSONL — verify by hand in Niagara Workbench -->",
         '<bajaObjectGraph version="4.0">',
         '  <p name="HeatingThermostat" t="control:Folder">',
         '    <p name="displayName" v="HeatingThermostat"/>',
-        '    <p name="graphSource" v="labs/tutorial03/results/HeatingThermostat.graph.jsonl"/>',
+        f'    <p name="graphSource" v="{escape(graph_rel)}"/>',
     ]
     for node in nodes:
         bid = node["id"]
@@ -73,14 +78,22 @@ def bog_xml(nodes: list[dict], edges: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def _zip_write(zf: zipfile.ZipFile, name: str, data: str) -> None:
+    info = zipfile.ZipInfo(name)
+    info.date_time = _ZIP_DATE
+    info.compress_type = zipfile.ZIP_DEFLATED
+    zf.writestr(info, data.encode("utf-8"))
+
+
 def write_outputs(graph_path: Path, out_dir: Path | None = None) -> dict:
     out_dir = out_dir or OUT
     out_dir.mkdir(parents=True, exist_ok=True)
     nodes, edges = load_graph(graph_path)
-    xml = bog_xml(nodes, edges)
+    graph_rel = repo_relative(graph_path, fallback=GRAPH_REL)
+    xml = bog_xml(nodes, edges, graph_rel=graph_rel)
     wire = {
         "name": "HeatingThermostat",
-        "graph": str(graph_path.as_posix()),
+        "graph": graph_rel,
         "note": "Starter kitControl mapping from graph JSONL. Check by hand in Workbench.",
         "nodes": nodes,
         "edges": edges,
@@ -91,9 +104,10 @@ def write_outputs(graph_path: Path, out_dir: Path | None = None) -> dict:
     xml_path = out_dir / "HeatingThermostat.bog.xml"
     xml_path.write_text(xml, encoding="utf-8", newline="\n")
     bog_path = out_dir / BOG_NAME
-    with zipfile.ZipFile(bog_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("file.xml", xml)
-        zf.writestr(
+    with zipfile.ZipFile(bog_path, "w") as zf:
+        _zip_write(zf, "file.xml", xml)
+        _zip_write(
+            zf,
             "README.txt",
             "Starter HeatingThermostat from labs/tutorial03 graph JSONL.\n"
             "Verify every component and link by hand in Niagara Workbench.\n",

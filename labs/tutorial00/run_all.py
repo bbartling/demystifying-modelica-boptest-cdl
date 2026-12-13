@@ -1,9 +1,12 @@
 """Run Lesson 00 from any working directory.
 
-Steps: synthetic bills from a hidden EnergyPlus model, a two-parameter
-grid search scored with ASHRAE Guideline 14 monthly NMBE and CV(RMSE), then
-a SciPy minimize calibration compared with the grid search. The winner is
-written to results/best_model.json for Lesson 01 and later lessons.
+Step 1 (Guideline 14): synthetic bills, grid search + SciPy on ACH/lights,
+winner in results/best_model.json for Lesson 01.
+
+Step 2 (Guideline 36–style): on that calibrated envelope, grid + SciPy on zone
+heating/cooling setpoints vs energy + comfort-hour penalty
+(results/g36_controls.json).
+
 Set ENERGYPLUS_DIR if EnergyPlus is not found on PATH.
 """
 import json
@@ -17,7 +20,13 @@ ROOT = Path(__file__).resolve().parent
 RESULTS = ROOT / "results"
 env = dict(os.environ, MPLBACKEND=os.environ.get("MPLBACKEND", "Agg"))
 
-steps = ("make_bills.py", "calibrate.py", "calibrate_scipy.py")
+# Steps 1-3 = G14 model calibration. Step 4 = G36 control tuning.
+steps = (
+    "make_bills.py",
+    "calibrate.py",
+    "calibrate_scipy.py",
+    "calibrate_g36.py",
+)
 started = time.perf_counter()
 for step, filename in enumerate(steps, 1):
     print(f"\nLESSON 0 STEP {step}/{len(steps)}: {filename}", flush=True)
@@ -35,9 +44,22 @@ if not best_file.exists():
 best = json.loads(best_file.read_text(encoding="utf-8"))
 if not best.get("gl14_pass"):
     raise SystemExit("FAIL: the winning model in best_model.json does not meet Guideline 14 monthly limits")
-print(f"\nWinning model for Lesson 01 and later: {best['method']} ({best['n_runs']} runs), "
-      f"{best['infiltration_ach']:.3f} ACH, {best['lighting_w_per_m2']:.2f} W/m2")
-print(f"PASS: Lesson 0 complete in {time.perf_counter() - started:.1f} s. "
-      "Scorecard: labs/tutorial00/results/scorecard.csv, "
-      "comparison: labs/tutorial00/results/grid_vs_scipy.csv, "
-      "hand-off: labs/tutorial00/results/best_model.json")
+
+g36_file = RESULTS / "g36_controls.json"
+if not g36_file.exists():
+    raise SystemExit("FAIL: calibrate_g36.py did not write results/g36_controls.json")
+g36 = json.loads(g36_file.read_text(encoding="utf-8"))
+
+print(
+    f"\nWinning G14 model for Lesson 01: {best['method']} ({best['n_runs']} runs), "
+    f"{best['infiltration_ach']:.3f} ACH, {best['lighting_w_per_m2']:.2f} W/m2"
+)
+print(
+    f"G36-style controls on that model: heat={g36['heating_setpoint_c']:.2f} C, "
+    f"cool={g36['cooling_setpoint_c']:.2f} C ({g36['method']})"
+)
+print(
+    f"PASS: Lesson 0 complete in {time.perf_counter() - started:.1f} s. "
+    "G14 hand-off: labs/tutorial00/results/best_model.json, "
+    "G36 controls: labs/tutorial00/results/g36_controls.json"
+)

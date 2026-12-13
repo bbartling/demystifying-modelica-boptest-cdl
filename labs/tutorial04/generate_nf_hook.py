@@ -5,6 +5,7 @@ import argparse
 from pathlib import Path
 
 from generate_bog import DEFAULT_GRAPH, load_graph
+from deploy_paths import GRAPH_REL, repo_relative
 from reference import default_setpoint_C
 
 ROOT = Path(__file__).resolve().parent
@@ -84,7 +85,7 @@ def band_from_graph(nodes: list[dict]) -> float:
 def write_hook(graph_path: Path, out_path: Path) -> Path:
     nodes, _edges = load_graph(graph_path)
     text = HOOK_TEMPLATE.format(
-        graph=graph_path.as_posix(),
+        graph=repo_relative(graph_path, fallback=GRAPH_REL),
         tset=f"{default_setpoint_C():.1f}",
         band=band_from_graph(nodes),
     )
@@ -100,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.graph.is_file():
         raise SystemExit(f"FAIL: missing {args.graph}. Run labs/tutorial03/run_all.py first.")
     path = write_hook(args.graph, args.out)
-    print(f"PASS: wrote {path} from {args.graph}")
+    print(f"PASS: wrote {path} from {repo_relative(args.graph)}")
     return 0
 
 

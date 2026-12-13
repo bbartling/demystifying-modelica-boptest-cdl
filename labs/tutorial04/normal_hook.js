@@ -1,6 +1,6 @@
 /**
  * Normal Framework hook generated from Lesson 3 graph JSONL.
- * Graph: /agent/repos/demystifying-modelica-boptest-cdl/labs/tutorial03/results/HeatingThermostat.graph.jsonl
+ * Graph: labs/tutorial03/results/HeatingThermostat.graph.jsonl
  *
  * Same heating hysteresis as Lesson 2 CDL. No heat-balance math.
  *
