@@ -30,7 +30,7 @@ $env:BOPTEST_URL = "http://127.0.0.1:80"
 
 1. Reads `BOPTEST_URL`
 2. Advances the simulation
-3. GETs measurements, runs `HeatingThermostat` (Lesson 4 `reference.py`)
+3. GETs measurements, runs `HeatingThermostat` heat+cool Booleans (Lesson 4 `reference.py`) and maps them to heating/cooling override points (see `client.py` KEYS)
 4. PUTs heating setpoint inputs
 
 Edit `KEYS` in [client.py](client.py) to match your test-case point names.

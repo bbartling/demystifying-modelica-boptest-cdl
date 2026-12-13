@@ -28,7 +28,7 @@ $env:ALFALFA_SIM_ID = "demo"
 .\.venv\Scripts\python.exe labs\tutorial07\client.py
 ~~~
 
-Edit `ENDPOINTS` and `KEYS` in [client.py](client.py) for your Alfalfa API version.
+Edit `ENDPOINTS` and `KEYS` in [client.py](client.py) for your Alfalfa API version. The stub maps CDL heat/cool Booleans to `heating_availability` / `cooling_availability` (plus setpoint holds).
 
 ## Controller reuse
 

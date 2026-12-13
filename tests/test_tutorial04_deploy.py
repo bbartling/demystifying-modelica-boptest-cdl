@@ -42,6 +42,19 @@ class ReferenceStaircaseTests(unittest.TestCase):
         self.assertEqual(len(rows), 9)
         for row in rows:
             self.assertEqual(row["heating"], row["expected"], msg=row)
+            self.assertFalse(row["cooling"], msg=row)
+
+    def test_cooling_staircase_matches_lesson2_expected(self):
+        rows = reference.cool_staircase_cases(t_set_cool_C=24.0)
+        self.assertEqual(len(rows), 9)
+        for row in rows:
+            self.assertEqual(row["cooling"], row["expected"], msg=row)
+            self.assertFalse(row["heating"], msg=row)
+
+    def test_documented_setpoints_are_house_json_only(self):
+        heat, cool = reference.documented_setpoints()
+        self.assertEqual(heat, 21.0)
+        self.assertEqual(cool, 24.0)
 
 
 class BogGeneratorTests(unittest.TestCase):
@@ -68,16 +81,8 @@ class BogGeneratorTests(unittest.TestCase):
 
 
 class NormalHookTests(unittest.TestCase):
-    def test_node_hook_matches_python_reference(self):
-        ensure_graph()
-        # Regenerate hook so CI does not depend on a stale committed file
-        subprocess.run(
-            [sys.executable, str(T04 / "generate_nf_hook.py")],
-            cwd=T04,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
+    def test_tracked_hook_matches_python_reference_without_rewriting(self):
+        # Do not regenerate tracked normal_hook.js from live G36 setpoints.
         hook = T04 / "normal_hook.js"
         completed = subprocess.run(
             ["node", str(hook)],
@@ -87,12 +92,20 @@ class NormalHookTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(completed.returncode, 0, msg=completed.stdout + completed.stderr)
-        rows = reference.staircase_cases(t_set_C=21.0)
-        heats = []
+        heat_rows = reference.staircase_cases(t_set_C=21.0)
+        cool_rows = reference.cool_staircase_cases(t_set_cool_C=24.0)
+        heats, cools = [], []
         for line in completed.stdout.splitlines():
-            if "heating=" in line:
-                heats.append(line.strip().endswith("heating=true"))
-        self.assertEqual(heats, [r["heating"] for r in rows])
+            if "heating=" not in line:
+                continue
+            heat_m = re.search(r"heating=(true|false)", line)
+            cool_m = re.search(r"cooling=(true|false)", line)
+            if "heat TRoom=" in line and heat_m:
+                heats.append(heat_m.group(1) == "true")
+            if "cool TRoom=" in line and cool_m:
+                cools.append(cool_m.group(1) == "true")
+        self.assertEqual(heats, [r["heating"] for r in heat_rows])
+        self.assertEqual(cools, [r["cooling"] for r in cool_rows])
 
 
 _ABS_PATH = re.compile(
@@ -107,11 +120,13 @@ class AbsolutePathAndStabilityTests(unittest.TestCase):
             out = Path(tmp)
             hook_a = out / "a.js"
             hook_b = out / "b.js"
-            generate_nf_hook.write_hook(graph_path, hook_a)
-            generate_nf_hook.write_hook(graph_path, hook_b)
+            generate_nf_hook.write_hook(graph_path, hook_a, documented_defaults=True)
+            generate_nf_hook.write_hook(graph_path, hook_b, documented_defaults=True)
             self.assertEqual(hook_a.read_bytes(), hook_b.read_bytes())
             hook_text = hook_a.read_text(encoding="utf-8")
             self.assertIn(GRAPH_REL, hook_text)
+            self.assertIn("DEFAULT_TSET_HEAT_C = 21.0", hook_text)
+            self.assertIn("DEFAULT_TSET_COOL_C = 24.0", hook_text)
             self.assertIsNone(_ABS_PATH.search(hook_text), msg=hook_text[:200])
 
             a = generate_bog.write_outputs(graph_path, out / "bog_a")
@@ -124,8 +139,12 @@ class AbsolutePathAndStabilityTests(unittest.TestCase):
                 self.assertIsNone(_ABS_PATH.search(body), msg=f"{label}: {body[:300]}")
                 self.assertIn(GRAPH_REL, body)
 
+            # Regenerating the tracked hook with documented defaults must match
+            # the committed file (Lesson 0 G36 must not change it).
             tracked = T04 / "normal_hook.js"
-            generate_nf_hook.write_hook(graph_path, tracked)
+            regenerated = out / "tracked.js"
+            generate_nf_hook.write_hook(graph_path, regenerated, documented_defaults=True)
+            self.assertEqual(tracked.read_bytes(), regenerated.read_bytes())
             tracked_text = tracked.read_text(encoding="utf-8")
             self.assertIn(GRAPH_REL, tracked_text)
             self.assertIsNone(_ABS_PATH.search(tracked_text))

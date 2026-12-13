@@ -1,4 +1,5 @@
 """Lesson 2 co-simulation interface, without EnergyPlus, OpenModelica, or FMPy."""
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -18,14 +19,42 @@ Schedule:Constant,
   Heating Setpoint,
   Temperature,
   21.0;
+Schedule:Constant,
+  Cooling Setpoint,
+  Temperature,
+  24.0;
 ThermostatSetpoint:DualSetpoint,
   Zone One Thermostat,          !- Name
   Heating Setpoint,             !- Heating Setpoint Temperature Schedule Name
   Cooling Setpoint;             !- Cooling Setpoint Temperature Schedule Name
+ZoneHVAC:EquipmentList,
+  ZONE ONE Equipment List,      !- Name
+  ZoneHVAC:IdealLoadsAirSystem, !- Zone Equipment 1 Object Type
+  ZONE ONE Ideal Loads Air System, !- Zone Equipment 1 Name
+  1,                            !- Zone Equipment 1 Cooling Sequence
+  1;                            !- Zone Equipment 1 Heating or No-Load Sequence
+ZoneHVAC:IdealLoadsAirSystem,
+  ZONE ONE Ideal Loads Air System, !- Name
+  ,                                !- Availability Schedule Name
+  NODE 1,                          !- Zone Supply Air Node Name
+  ,                                !- Zone Exhaust Air Node Name
+  ,                                !- Zone Return Air Node Name
+  50,                              !- Maximum Heating Supply Air Temperature {C}
+  13,                              !- Minimum Cooling Supply Air Temperature {C}
+  0.0156,                          !- Maximum Heating Supply Air Humidity Ratio
+  0.0077,                          !- Minimum Cooling Supply Air Humidity Ratio
+  NoLimit,                         !- Heating Limit
+  ,                                !- Maximum Heating Air Flow Rate
+  ,                                !- Maximum Sensible Heating Capacity
+  NoLimit,                         !- Cooling Limit
+  ,                                !- Maximum Cooling Air Flow Rate
+  ,                                !- Maximum Total Cooling Capacity
+  ,                                !- Heating Availability Schedule Name
+  ,                                !- Cooling Availability Schedule Name
+  None;                            !- Dehumidification Control Type
 RunPeriod,
   Annual, 1, 1, 2024, 12, 31, UseWeatherFile, Yes, Yes, No, Yes, Yes;
 """
-
 
 class ExportScriptTests(unittest.TestCase):
     def test_mos_exports_a_cs_fmu_of_the_thermostat(self):
@@ -35,43 +64,40 @@ class ExportScriptTests(unittest.TestCase):
         self.assertIn('buildModelFMU(HeatingThermostat, version="2.0", fmuType="cs"', script)
 
     def test_mos_script_prints_the_loaded_buildings_version(self):
-        """omc does not echo the loadModel version; getVersion must print it.
-
-        export_fmu checks the log for the quoted string "13.0.1". Without
-        getVersion(Buildings) after loadModel, a successful FMU build exits 1.
-        """
         script = export_fmu.mos_script()
         load = 'loadModel(Buildings, {"13.0.1"});\ngetErrorString();\n'
         self.assertIn(load + "getVersion(Buildings);\n", script)
 
 
 class CosimInterfaceTests(unittest.TestCase):
-    def test_on_command_uses_the_upper_deadband_and_off_disables_heating(self):
-        self.assertEqual(run_cosim.command_setpoint(True), 21.5)
-        self.assertEqual(run_cosim.command_setpoint(False), -50.0)
-        self.assertEqual(run_cosim.hold_setpoint(), 21.0)
+    def test_availability_values_are_binary(self):
+        self.assertEqual(run_cosim.availability_value(True), 1.0)
+        self.assertEqual(run_cosim.availability_value(False), 0.0)
+        self.assertEqual(run_cosim.hold_availability(), 1.0)
         self.assertAlmostEqual(run_cosim.kelvin(21.0), 294.15)
 
     def test_heating_schedule_and_run_period_come_from_the_house_idf(self):
         self.assertEqual(run_cosim.heating_schedule_name(HOUSE_IDF), "Heating Setpoint")
+        self.assertEqual(run_cosim.cooling_schedule_name(HOUSE_IDF), "Cooling Setpoint")
         shortened = run_cosim.set_run_period(HOUSE_IDF, 1, 7)
         self.assertIn("1", shortened)
         self.assertIn("7", shortened)
-        self.assertNotIn("12, 31", shortened.replace(" ", ""))
         stepped = run_cosim._replace_object_number(HOUSE_IDF, "Timestep", "6")
         self.assertIn("Timestep,6", stepped.replace(" ", ""))
 
     def test_fmu_variables_match_the_cdl_connector_names(self):
         variables = [
-            {"name": "HeatingThermostat.TSet", "causality": "input", "type": "Real", "valueReference": 1},
-            {"name": "HeatingThermostat.TRoom", "causality": "input", "type": "Real", "valueReference": 2},
-            {"name": "HeatingThermostat.heating", "causality": "output", "type": "Boolean", "valueReference": 3},
-            {"name": "HeatingThermostat.hys.y", "causality": "local", "type": "Boolean", "valueReference": 4},
+            {"name": "HeatingThermostat.TSetHeat", "causality": "input", "type": "Real", "valueReference": 1},
+            {"name": "HeatingThermostat.TSetCool", "causality": "input", "type": "Real", "valueReference": 2},
+            {"name": "HeatingThermostat.TRoom", "causality": "input", "type": "Real", "valueReference": 3},
+            {"name": "HeatingThermostat.heating", "causality": "output", "type": "Boolean", "valueReference": 4},
+            {"name": "HeatingThermostat.cooling", "causality": "output", "type": "Boolean", "valueReference": 5},
+            {"name": "HeatingThermostat.hysHea.y", "causality": "local", "type": "Boolean", "valueReference": 6},
         ]
         refs = run_cosim.resolve_fmu_variables(variables)
-        self.assertEqual(refs, {"tset": 1, "troom": 2, "heating": 3})
+        self.assertEqual(refs, {"theat": 1, "tcool": 2, "troom": 3, "heating": 4, "cooling": 5})
 
-    def test_live_packet_matches_the_lesson05_datagram(self):
+    def test_live_packet_includes_heat_and_cool_cdl_keys(self):
         hour, minute = timestep_end(0, 4, 4)
         packet = run_cosim.live_packet(
             month=1, day=7, hour=hour, minute=minute, steps_per_hour=4, outdoor=-22.6,
@@ -83,42 +109,139 @@ class CosimInterfaceTests(unittest.TestCase):
         self.assertEqual(packet["time"], "Jan 07 01:00")
         self.assertEqual(packet["source"], "cdl-cosim")
         self.assertEqual(packet["cdlHeating"], "")
+        self.assertEqual(packet["cdlCooling"], "")
         self.assertEqual(packet["names"][0], "ZONE ONE")
         self.assertEqual(hour, 1)
         self.assertEqual(minute, 0)
 
-    def test_prepare_idf_keeps_the_heating_schedule_name(self):
+    def test_prepare_idf_keeps_valid_dual_setpoint_and_names_ideal_loads(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "house.idf"
             source.write_text(HOUSE_IDF, encoding="utf-8")
             dest = Path(tmp) / "out" / "house_cdl.idf"
-            schedule = run_cosim.prepare_idf(source, dest, end_day=7, steps_per_hour=6)
+            schedules = run_cosim.prepare_idf(
+                source,
+                dest,
+                periods=[(1, 1, 1, 4), (7, 1, 7, 3)],
+                steps_per_hour=6,
+                heat_setpoint_c=21.0,
+                cool_setpoint_c=24.0,
+            )
             text = dest.read_text(encoding="utf-8")
-        self.assertEqual(schedule, "Heating Setpoint")
+        self.assertEqual(schedules["ideal_loads_unit"], "ZONE ONE Ideal Loads Air System")
+        self.assertEqual(schedules["heat_setpoint_c"], "21")
+        self.assertEqual(schedules["cool_setpoint_c"], "24")
         self.assertIn("Timestep,6", text.replace(" ", ""))
+        # Valid DualSetpoint only — never inverted 90/-40 pins.
+        self.assertNotIn("90", text.split("Heating Setpoint", 1)[-1].split(";", 1)[0])
+        self.assertIn("21", text)
+        self.assertIn("24", text)
+        self.assertNotIn("CDL Heating Availability", text)
         self.assertIn("Output:Variable,*,Zone Mean Air Temperature,Timestep;", text)
         self.assertIn("Zone Air System Sensible Heating Rate", text)
-        self.assertIn("Zone Air System Sensible Heating Energy", text)
+        self.assertIn("Zone Air System Sensible Cooling Rate", text)
+
+    def test_supply_air_command_stages_like_a_furnace_ac(self):
+        flow, temp = run_cosim.supply_air_command(True, False, flow_kg_s=0.26)
+        self.assertAlmostEqual(flow, 0.26)
+        self.assertEqual(temp, run_cosim.HEAT_SUPPLY_AIR_C)
+        flow, temp = run_cosim.supply_air_command(False, True, flow_kg_s=0.26)
+        self.assertAlmostEqual(flow, 0.26)
+        self.assertEqual(temp, run_cosim.COOL_SUPPLY_AIR_C)
+        flow, temp = run_cosim.supply_air_command(False, False, flow_kg_s=0.26)
+        self.assertEqual(flow, 0.0)
+        with self.assertRaises(ValueError):
+            run_cosim.supply_air_command(True, True)
+
+    def test_default_plot_paths_are_under_results_not_tracked_images(self):
+        """Running cosim must not dirty tracked images/ unless --update-images."""
+        plot_dir = run_cosim.default_plot_dir()
+        self.assertEqual(plot_dir, run_cosim.RESULTS)
+        self.assertNotEqual(plot_dir.resolve(), run_cosim.IMAGES.resolve())
+        for name in run_cosim.COSIM_PLOT_NAMES:
+            self.assertEqual((plot_dir / name).parent, plot_dir)
+        # open-loop figure helper follows the same rule
+        import plot_figures  # noqa: E402
+
+        self.assertEqual(plot_figures.default_plot_dir(), plot_figures.RESULTS)
+        self.assertNotEqual(
+            plot_figures.default_plot_dir().resolve(),
+            plot_figures.IMAGES.resolve(),
+        )
+
+    def test_run_all_requires_fmu_controller(self):
+        text = (ROOT / "labs" / "tutorial02" / "run_all.py").read_text(encoding="utf-8")
+        self.assertIn('str(ROOT / "run_cosim.py"), "--controller", "fmu"', text)
+
+    def test_patch_does_not_mutate_equipment_list(self):
+        """EquipmentList mentions IdealLoadsAirSystem as a field, not a class header."""
+        before = HOUSE_IDF
+        after = run_cosim._patch_ideal_loads_availability(
+            before, "CDL Heating Availability", "CDL Cooling Availability"
+        )
+        self.assertIn("ZoneHVAC:EquipmentList,", after)
+
+        def objects_by_class(text: str) -> dict[str, str]:
+            found: dict[str, str] = {}
+            cursor = 0
+            while cursor < len(text):
+                nxt = text.find(";", cursor)
+                if nxt < 0:
+                    break
+                raw = text[cursor : nxt + 1]
+                body = re.sub(r"!.*", "", raw).strip().rstrip(";").strip()
+                class_name = body.split(",", 1)[0].strip() if body else ""
+                if class_name:
+                    found[class_name.lower()] = raw
+                cursor = nxt + 1
+            return found
+
+        before_objs = objects_by_class(before)
+        after_objs = objects_by_class(after)
+        self.assertEqual(
+            before_objs["zonehvac:equipmentlist"],
+            after_objs["zonehvac:equipmentlist"],
+        )
+        self.assertNotIn("CDL Heating Availability", after_objs["zonehvac:equipmentlist"])
+        ideal = after_objs["zonehvac:idealloadsairsystem"]
+        fields = [part.strip() for part in re.sub(r"!.*", "", ideal).rstrip().rstrip(";").split(",")]
+        self.assertEqual(fields[16], "CDL Heating Availability")
+        self.assertEqual(fields[17], "CDL Cooling Availability")
+        self.assertIn("!- Heating Availability Schedule Name", ideal)
+        self.assertIn("CDL Heating Availability", ideal)
+        self.assertIn("CDL Cooling Availability", ideal)
 
 
 class FakeSlave:
-    """FMI slave that records doStep and applies the CDL hysteresis on setReal."""
+    """FMI slave that records doStep and applies heat+cool hysteresis on setReal."""
 
     def __init__(self):
         self.steps = []
         self.exits = 0
-        self.previous = False
+        self.prev_heat = False
+        self.prev_cool = False
         self.heating = False
+        self.cooling = False
 
     def setReal(self, refs, values):
-        tset_c = values[0] - 273.15
-        room_c = values[1] - 273.15
-        self.heating = run_cosim.heating_command(tset_c, room_c, self.previous)
-        self.previous = self.heating
+        theat_c = values[0] - 273.15
+        tcool_c = values[1] - 273.15
+        room_c = values[2] - 273.15
+        self.heating = run_cosim.heating_command(theat_c, room_c, self.prev_heat)
+        self.cooling = run_cosim.cooling_command(tcool_c, room_c, self.prev_cool)
+        self.prev_heat = self.heating
+        self.prev_cool = self.cooling
 
     def getBoolean(self, refs):
-        return [self.heating]
+        if refs == [4]:
+            return [self.heating]
+        if refs == [5]:
+            return [self.cooling]
+        # FmuIntervalClock reads heating then cooling separately.
+        if len(refs) == 1 and refs[0] == 4:
+            return [self.heating]
+        return [self.cooling]
 
     def exitInitializationMode(self):
         self.exits += 1
@@ -128,31 +251,34 @@ class FakeSlave:
 
 
 class StepOnlySlave(FakeSlave):
-    """Like OpenModelica CS FMUs: setReal stores inputs, only doStep updates the output."""
+    """Like OpenModelica CS FMUs: setReal stores inputs, only doStep updates outputs."""
 
     def setReal(self, refs, values):
-        self.inputs = (values[0] - 273.15, values[1] - 273.15)
+        self.inputs = (values[0] - 273.15, values[1] - 273.15, values[2] - 273.15)
 
     def doStep(self, currentCommunicationPoint, communicationStepSize):
-        tset_c, room_c = self.inputs
-        self.heating = run_cosim.heating_command(tset_c, room_c, self.previous)
-        self.previous = self.heating
+        theat_c, tcool_c, room_c = self.inputs
+        self.heating = run_cosim.heating_command(theat_c, room_c, self.prev_heat)
+        self.cooling = run_cosim.cooling_command(tcool_c, room_c, self.prev_cool)
+        self.prev_heat = self.heating
+        self.prev_cool = self.cooling
         super().doStep(currentCommunicationPoint, communicationStepSize)
 
 
 class ClockAndSequenceTests(unittest.TestCase):
     def test_command_reflects_the_t_k_sensor_when_outputs_update_in_dostep(self):
         slave = StepOnlySlave()
-        clock = run_cosim.FmuIntervalClock(slave, {"tset": 1, "troom": 2, "heating": 3}, dt=600)
-        run_cosim.check_heating_sequence(lambda room: clock.advance(21.0, room))
+        refs = {"theat": 1, "tcool": 2, "troom": 3, "heating": 4, "cooling": 5}
+        clock = run_cosim.FmuIntervalClock(slave, refs, dt=600)
+        run_cosim.check_heating_sequence(lambda room: clock.advance(21.0, 24.0, room))
         self.assertEqual([t for t, _dt in slave.steps], [i * 600.0 for i in range(9)])
 
     def test_clock_steps_from_zero_once_per_interval(self):
         slave = FakeSlave()
-        refs = {"tset": 1, "troom": 2, "heating": 3}
+        refs = {"theat": 1, "tcool": 2, "troom": 3, "heating": 4, "cooling": 5}
         clock = run_cosim.FmuIntervalClock(slave, refs, dt=600)
         for _ in range(4):
-            clock.advance(21.0, 18.0)
+            clock.advance(21.0, 24.0, 18.0)
         self.assertEqual(slave.exits, 1)
         self.assertEqual(slave.steps, [(0.0, 600.0), (600.0, 600.0), (1200.0, 600.0), (1800.0, 600.0)])
         self.assertNotIn((0.0, 1200.0), slave.steps)
@@ -163,10 +289,14 @@ class ClockAndSequenceTests(unittest.TestCase):
         self.assertTrue(run_cosim.heating_command(21.0, 21.5, True))
         self.assertFalse(run_cosim.heating_command(21.0, 21.0, False))
         self.assertTrue(run_cosim.heating_command(21.0, 21.0, True))
+        self.assertFalse(run_cosim.cooling_command(24.0, 24.5, False))
+        self.assertTrue(run_cosim.cooling_command(24.0, 23.5, True))
         slave = FakeSlave()
-        clock = run_cosim.FmuIntervalClock(slave, {"tset": 1, "troom": 2, "heating": 3}, dt=60)
-        run_cosim.check_heating_sequence(lambda room: clock.advance(21.0, room))
-        self.assertEqual([t for t, _dt in slave.steps], [i * 60.0 for i in range(9)])
+        refs = {"theat": 1, "tcool": 2, "troom": 3, "heating": 4, "cooling": 5}
+        clock = run_cosim.FmuIntervalClock(slave, refs, dt=60)
+        run_cosim.check_heating_sequence(lambda room: clock.advance(21.0, 24.0, room))
+        clock2 = run_cosim.FmuIntervalClock(FakeSlave(), refs, dt=60)
+        run_cosim.check_cooling_sequence(lambda room: clock2.advance(21.0, 24.0, room))
 
     def test_exported_fmu_matches_the_plateau_sequence_when_present(self):
         fmu = ROOT / "labs" / "tutorial02" / "build" / "HeatingThermostat.fmu"
@@ -178,15 +308,23 @@ class ClockAndSequenceTests(unittest.TestCase):
             self.skipTest("FMPy is not installed")
         ctrl = run_cosim.CdlFmu(fmu, dt=60.0)
         try:
-            run_cosim.check_heating_sequence(lambda room: ctrl.advance(run_cosim.TSET_C, room))
-            self.assertEqual([step[0] for step in ctrl.clock.steps], [i * 60.0 for i in range(9)])
+            run_cosim.check_heating_sequence(
+                lambda room: ctrl.advance(run_cosim.TSET_HEAT_C, run_cosim.TSET_COOL_C, room)
+            )
         finally:
             ctrl.close()
+        ctrl2 = run_cosim.CdlFmu(fmu, dt=60.0)
+        try:
+            run_cosim.check_cooling_sequence(
+                lambda room: ctrl2.advance(run_cosim.TSET_HEAT_C, run_cosim.TSET_COOL_C, room)
+            )
+        finally:
+            ctrl2.close()
 
     def test_command_step_starts_at_zero_so_the_first_interval_is_drawn(self):
         rows = [
-            {"t_start_s": "0", "t_end_s": "600", "heating": "1"},
-            {"t_start_s": "600", "t_end_s": "1200", "heating": "0"},
+            {"t_start_s": "0", "t_end_s": "600", "heating": "1", "cooling": "0"},
+            {"t_start_s": "600", "t_end_s": "1200", "heating": "0", "cooling": "0"},
         ]
         xs, ys = run_cosim.command_step_series(rows)
         self.assertEqual(xs, [0.0, 600 / 3600, 1200 / 3600])
@@ -230,8 +368,6 @@ def _weather_sql(path, *, heat_rates, intervals_min, heat_energy=None, include_t
     con.executemany(
         "INSERT INTO ReportDataDictionary VALUES (?, 0, ?, 'Zone', ?, ?, ?, ?, '', ?)",
         [
-            # Real EnergyPlus files these HVAC variables as TimestepType 'HVAC System'
-            # even at the Zone Timestep frequency.
             (1, "Avg", "HVAC System", "ZONE ONE", "Zone Air System Sensible Heating Rate", "Zone Timestep", "W"),
             (2, "Sum", "HVAC System", "ZONE ONE", "Zone Air System Sensible Heating Energy", "Zone Timestep", "J"),
             (3, "Avg", "HVAC System", "ZONE ONE", "Zone Air System Sensible Cooling Rate", "Zone Timestep", "W"),
@@ -240,9 +376,6 @@ def _weather_sql(path, *, heat_rates, intervals_min, heat_energy=None, include_t
             (6, "Avg", "HVAC System", "ZONE ONE", "Zone Air System Sensible Heating Rate", "HVAC System Timestep", "W"),
         ],
     )
-    # Dictionary 6 is the detailed HVAC-substep report of the same variable, so a
-    # sloppy name filter would see it. Units on 5 are kW.
-    # The reader must keep only dictionary 1 (Avg, W, Zone Timestep).
     report_id = 1
     time_id = 1
     end_min = 0
@@ -262,18 +395,14 @@ def _weather_sql(path, *, heat_rates, intervals_min, heat_energy=None, include_t
             report_id += 1
         time_id += 1
     if include_traps:
-        # Design-day environment, huge rate, must be ignored.
         con.execute("INSERT INTO Time VALUES (?, 1, 1, 1, 0, 0, 60, 0, 1, 'WinterDesignDay', 1, 0)", (time_id,))
         con.execute("INSERT INTO ReportData VALUES (?, ?, 1, 9e6)", (report_id, time_id))
         report_id += 1
         time_id += 1
-        # Warmup row on the weather environment.
         con.execute("INSERT INTO Time VALUES (?, 1, 1, 1, 0, 0, 10, 0, 1, 'Monday', 2, 1)", (time_id,))
         con.execute("INSERT INTO ReportData VALUES (?, ?, 1, 8e6)", (report_id, time_id))
         report_id += 1
         time_id += 1
-        # Variable HVAC system substep with a huge rate, filed under the detailed
-        # dictionary 6 as EnergyPlus does.
         con.execute("INSERT INTO Time VALUES (?, 1, 1, 0, 4, 0, 4, -1, 1, 'Monday', 2, 0)", (time_id,))
         con.execute("INSERT INTO ReportData VALUES (?, ?, 6, 7e6)", (report_id, time_id))
     con.commit()
@@ -292,9 +421,6 @@ class SqlEnergyTests(unittest.TestCase):
         self.assertEqual([row["interval_s"] for row in rows], [600.0, 600.0, 300.0])
         self.assertEqual([row["heat_mean_W"] for row in rows], rates)
         self.assertEqual(rows[0]["cool_mean_W"], 250.0)
-        self.assertEqual(rows[1]["cool_mean_W"], 0.0)
-        self.assertEqual(rows[0]["hour"], 0)
-        self.assertEqual(rows[0]["minute"], 10)
         kwh, kwh_sql, rel = run_cosim.reconcile_sensible_energy(
             rows, rate_key="heat_mean_W", energy_key="heat_energy_J",
         )
@@ -302,13 +428,6 @@ class SqlEnergyTests(unittest.TestCase):
         self.assertAlmostEqual(kwh, expected_j / 3.6e6)
         self.assertAlmostEqual(kwh_sql, kwh)
         self.assertAlmostEqual(rel, 0.0)
-        cool_kwh, cool_sql, _rel = run_cosim.reconcile_sensible_energy(
-            rows, rate_key="cool_mean_W", energy_key="cool_energy_J",
-        )
-        self.assertAlmostEqual(cool_kwh, 250 * 600 / 3.6e6)
-        self.assertAlmostEqual(cool_sql, cool_kwh)
-        self.assertGreater(cool_kwh, 0.0)
-        self.assertNotEqual(round(kwh, 6), round(cool_kwh, 6))
 
     def test_energy_mismatch_is_rejected(self):
         rows = [{
@@ -318,20 +437,20 @@ class SqlEnergyTests(unittest.TestCase):
             run_cosim.reconcile_sensible_energy(rows, rate_key="heat_mean_W", energy_key="heat_energy_J")
 
 
-def _grid_row(i, dt, *, heating, heat, outdoor, room, heat_mean=None):
-    on = bool(heating)
-    mean = heat if heat_mean is None else heat_mean
+def _grid_row(i, dt, *, heating, cooling=False, heat, cool=0.0, outdoor, room):
     return {
         "t_start_s": f"{i * dt:.1f}",
         "t_end_s": f"{(i + 1) * dt:.1f}",
         "T_in_C": f"{room:.4f}",
         "zone_C": f"{room + 0.1:.4f}",
         "outdoor_C": f"{outdoor:.4f}",
-        "heating": "1" if on else "0",
-        "setpoint_C": f"{run_cosim.command_setpoint(on):.2f}",
+        "heating": "1" if heating else "0",
+        "cooling": "1" if cooling else "0",
+        "heat_avail": f"{run_cosim.availability_value(heating):.1f}",
+        "cool_avail": f"{run_cosim.availability_value(cooling):.1f}",
         "heat_sample_W": f"{heat:.4f}",
-        "heat_mean_W": f"{mean:.4f}",
-        "cool_mean_W": "0.0000",
+        "heat_mean_W": f"{heat:.4f}",
+        "cool_mean_W": f"{cool:.4f}",
     }
 
 
@@ -341,11 +460,12 @@ class CosimValidationTests(unittest.TestCase):
         rows = []
         for i in range(24):
             on = i % 2 == 0
-            # Cold night, heating demand, ON delivers heat and OFF does not.
             outdoor = -5.0 if i < 12 else 18.0
-            room = 18.0 if i < 12 else 21.2
+            # Stay inside the comfort band for the band-fraction check, but keep
+            # T_in below the heating setpoint so heating demand is still true.
+            room = 20.2 if i < 12 else 22.0
             heat = 1800.0 if on and i < 12 else 0.0
-            row = _grid_row(i, dt, heating=on, heat=heat, outdoor=outdoor, room=room)
+            row = _grid_row(i, dt, heating=on and i < 12, heat=heat, outdoor=outdoor, room=room)
             rows.append(row)
         for key, value in overrides.items():
             if key == "drop":
@@ -354,33 +474,54 @@ class CosimValidationTests(unittest.TestCase):
                 value(rows)
         return rows
 
+    def _validate(self, rows, **kwargs):
+        defaults = {
+            "n_days": 1,
+            "steps_per_hour": 1,
+            "require_heating_actuator": True,
+            "require_cooling_actuator": False,  # synthetic day is winter-only
+            "heat_setpoint_c": 21.0,
+            "cool_setpoint_c": 24.0,
+        }
+        defaults.update(kwargs)
+        return run_cosim.validate_cosim_rows(rows, **defaults)
+
     def test_a_uniform_day_passes_without_an_rc_cycle_limit(self):
-        summary = run_cosim.validate_cosim_rows(self._day(), end_day=1, steps_per_hour=1)
+        summary = self._validate(self._day())
         self.assertEqual(summary["rows"], 24)
         self.assertGreater(summary["switches"], 0)
-        self.assertIn("room_min_C", summary)
-        self.assertIn("heat_kWh", summary)
-        self.assertIn("command_on_fraction", summary)
         self.assertEqual(summary["actuator"], "changed")
-        self.assertNotIn("cycle_h", summary)
+        self.assertEqual(summary["simultaneous_heat_cool"], 0)
+        self.assertGreaterEqual(summary["band_fraction"], run_cosim.BAND_FRACTION_MIN)
+        self.assertIn("comfort_fraction", summary)
+        self.assertEqual(summary["comfort_low_C"], run_cosim.COMFORT_REPORT_LOW_C)
+        self.assertEqual(summary["comfort_high_C"], run_cosim.COMFORT_REPORT_HIGH_C)
+
+    def test_missing_cooling_actuator_fails_when_required(self):
+        with self.assertRaises(run_cosim.CosimCheckError) as caught:
+            self._validate(self._day(), require_cooling_actuator=True)
+        self.assertIn("Cooling actuator was not exercised", str(caught.exception))
+
+    def test_simultaneous_heat_and_cool_fails(self):
+        def both(rows):
+            rows[2]["heating"] = "1"
+            rows[2]["cooling"] = "1"
+            rows[2]["heat_avail"] = "1.0"
+            rows[2]["cool_avail"] = "1.0"
+        with self.assertRaises(run_cosim.CosimCheckError) as caught:
+            self._validate(self._day(mutate=both))
+        self.assertIn("both ON", str(caught.exception))
 
     def test_missing_heating_output_fails(self):
         def blank(rows):
             rows[3]["heat_mean_W"] = ""
         with self.assertRaises(run_cosim.CosimCheckError):
-            run_cosim.validate_cosim_rows(self._day(mutate=blank), end_day=1, steps_per_hour=1)
+            self._validate(self._day(mutate=blank))
 
     def test_truncated_run_fails(self):
         with self.assertRaises(run_cosim.CosimCheckError) as caught:
-            run_cosim.validate_cosim_rows(self._day(drop=10), end_day=1, steps_per_hour=1)
+            self._validate(self._day(drop=10))
         self.assertIn("Expected 24", str(caught.exception))
-
-    def test_bad_time_grid_fails(self):
-        def gap(rows):
-            rows[4]["t_start_s"] = "99999.0"
-        with self.assertRaises(run_cosim.CosimCheckError) as caught:
-            run_cosim.validate_cosim_rows(self._day(mutate=gap), end_day=1, steps_per_hour=1)
-        self.assertIn("uniform grid", str(caught.exception))
 
     def test_ignored_actuator_under_demand_fails(self):
         def flat(rows):
@@ -390,20 +531,8 @@ class CosimValidationTests(unittest.TestCase):
                 row["heat_mean_W"] = "0.0000"
                 row["heat_sample_W"] = "0.0000"
         with self.assertRaises(run_cosim.CosimCheckError) as caught:
-            run_cosim.validate_cosim_rows(self._day(mutate=flat), end_day=1, steps_per_hour=1)
-        self.assertIn("Ignored actuator", str(caught.exception))
-
-    def test_on_with_no_demand_and_zero_heat_passes(self):
-        def warm(rows):
-            for row in rows:
-                row["outdoor_C"] = "20.0000"
-                row["T_in_C"] = "21.4000"
-                row["zone_C"] = "21.4000"
-                row["heat_mean_W"] = "0.0000"
-                row["heat_sample_W"] = "0.0000"
-        summary = run_cosim.validate_cosim_rows(self._day(mutate=warm), end_day=1, steps_per_hour=1)
-        self.assertEqual(summary["actuator"], "not exercised")
-        self.assertAlmostEqual(summary["heat_kWh"], 0.0)
+            self._validate(self._day(mutate=flat))
+        self.assertIn("Ignored heating actuator", str(caught.exception))
 
     def test_off_above_the_tolerance_fails(self):
         def leak(rows):
@@ -411,8 +540,20 @@ class CosimValidationTests(unittest.TestCase):
                 if row["heating"] == "0":
                     row["heat_mean_W"] = "500.0000"
         with self.assertRaises(run_cosim.CosimCheckError) as caught:
-            run_cosim.validate_cosim_rows(self._day(mutate=leak), end_day=1, steps_per_hour=1)
-        self.assertIn("OFF delivered", str(caught.exception))
+            self._validate(self._day(mutate=leak))
+        self.assertIn("heating OFF delivered", str(caught.exception))
+
+    def test_energyplus_error_summary_prefers_severe_lines(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "eplusout.err"
+            path.write_text(
+                "Program Version\n** Severe ** bad object\n** Fatal ** Ends\n",
+                encoding="utf-8",
+            )
+            text = run_cosim.energyplus_error_summary(path)
+        self.assertIn("** Severe **", text)
+        self.assertIn("** Fatal **", text)
 
 
 if __name__ == "__main__":

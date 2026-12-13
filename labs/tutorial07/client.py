@@ -1,10 +1,16 @@
 """Minimal Alfalfa REST client stub (EnergyPlus-backed black box).
 
-Same heating hysteresis as Lessons 2–4. When ALFALFA_URL is unset,
+Same heat+cool hysteresis as Lessons 2–4. When ALFALFA_URL is unset,
 callers skip without failing (see run_all.py).
 
 Alfalfa's HTTP routes differ by version; adjust ENDPOINTS and KEYS for your
 deploy. Goal: same controller as BOPTEST, different plant backend.
+
+Override mapping (documented placeholders):
+
+  CDL heating Boolean  -> heating_availability (0/1)
+  CDL cooling Boolean  -> cooling_availability (0/1)
+  Setpoints            -> heating_setpoint / cooling_setpoint (C)
 """
 from __future__ import annotations
 
@@ -22,14 +28,16 @@ from reference import HeatingThermostat  # noqa: E402
 
 ENV_URL = "ALFALFA_URL"
 
-# Placeholder routes / point ids — replace for your Alfalfa version.
 ENDPOINTS = {
     "advance": "/api/v2/simulations/{sim_id}/advance",
     "points": "/api/v2/simulations/{sim_id}/points",
 }
 KEYS = {
     "zone_temp": "zone_air_temperature",
+    "heating_call": "heating_availability",
+    "cooling_call": "cooling_availability",
     "heating_setpoint": "heating_setpoint",
+    "cooling_setpoint": "cooling_setpoint",
 }
 DEFAULT_SIM_ID = os.environ.get("ALFALFA_SIM_ID", "demo").strip() or "demo"
 
@@ -77,11 +85,14 @@ def control_step(ctl: HeatingThermostat, points: dict) -> dict:
             f"Keys: {sorted(points)[:20]}"
         )
     t_room = float(raw)
-    heating = ctl.step(t_room)
-    t_cmd = ctl.t_set_C if heating else ctl.t_set_C - 10.0
+    heating, cooling = ctl.step(t_room)
     return {
-        KEYS["heating_setpoint"]: t_cmd,
+        KEYS["heating_call"]: 1 if heating else 0,
+        KEYS["cooling_call"]: 1 if cooling else 0,
+        KEYS["heating_setpoint"]: ctl.t_set_heat_C,
+        KEYS["cooling_setpoint"]: ctl.t_set_cool_C,
         "_heating_boolean": heating,
+        "_cooling_boolean": cooling,
         "_t_room_C": t_room,
     }
 
@@ -94,11 +105,18 @@ def run_loop(base: str, steps: int = 6, timestep_s: float = 300.0, sim_id: str =
         points = read_points(base, sim_id)
         writes = control_step(ctl, points)
         heating = writes.pop("_heating_boolean")
+        cooling = writes.pop("_cooling_boolean")
         t_room = writes.pop("_t_room_C")
         write_points(base, sim_id, writes)
-        row = {"step": i, "t_room_C": t_room, "heating": heating, "writes": writes}
+        row = {
+            "step": i,
+            "t_room_C": t_room,
+            "heating": heating,
+            "cooling": cooling,
+            "writes": writes,
+        }
         history.append(row)
-        print(f"step {i}: TRoom={t_room:.2f} C heating={heating}")
+        print(f"step {i}: TRoom={t_room:.2f} C heating={heating} cooling={cooling}")
     return history
 
 

@@ -2,9 +2,14 @@
 
 OpenModelica is not required. The schedule matches ThermostatTest.mo.
 No Modelica plant / heat-balance curves.
+
+Default write path is gitignored results/. Pass --update-images to refresh
+the tracked copy under images/.
 """
 from __future__ import annotations
 
+import argparse
+import shutil
 from pathlib import Path
 
 import matplotlib
@@ -12,11 +17,14 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from house_setpoint import load_setpoint_C
+from house_setpoint import load_house_setpoints
 
 ROOT = Path(__file__).resolve().parent
+RESULTS = ROOT / "results"
 IMAGES = ROOT / "images"
-T_SET = load_setpoint_C()
+PLOT_NAME = "thermostat_open_loop.png"
+# Always house.json — unit tests must not depend on generated G36 results.
+T_SET = float(load_house_setpoints()["heating_setpoint_c"])
 
 
 def heating_command(offset, heating):
@@ -45,9 +53,14 @@ def open_loop_schedule(stop=540, dt=1.0):
     return times, temps, commands
 
 
-def plot_open_loop():
+def default_plot_dir() -> Path:
+    return RESULTS
+
+
+def plot_open_loop(*, update_tracked: bool = False) -> Path:
     times, temps, commands = open_loop_schedule()
-    IMAGES.mkdir(exist_ok=True)
+    out_dir = default_plot_dir()
+    out_dir.mkdir(parents=True, exist_ok=True)
     fig, (ax_t, ax_c) = plt.subplots(2, 1, figsize=(9, 6), sharex=True)
     ax_t.plot(times, temps, "b-")
     ax_t.axhline(T_SET, color="0.4", ls="--", label="setpoint")
@@ -61,14 +74,25 @@ def plot_open_loop():
     ax_c.set_xlabel("Time (s)")
     ax_c.set_ylim(-0.05, 1.05)
     fig.tight_layout()
-    out = IMAGES / "thermostat_open_loop.png"
+    out = out_dir / PLOT_NAME
     fig.savefig(out, dpi=150)
     plt.close(fig)
     print(f"Wrote {out}")
+    if update_tracked:
+        IMAGES.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(out, IMAGES / PLOT_NAME)
+        print(f"PASS: refreshed tracked {IMAGES / PLOT_NAME}")
     return out
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--update-images",
+        action="store_true",
+        help="Also copy the figure into tracked images/ (default: results/ only)",
+    )
+    args = parser.parse_args(argv)
     times, temps, commands = open_loop_schedule()
     changes = []
     previous = commands[0]
@@ -78,7 +102,7 @@ def main():
             previous = command
     if changes != [60.0, 180.0, 360.0, 480.0]:
         raise SystemExit(f"Unexpected open-loop switches: {changes}")
-    plot_open_loop()
+    plot_open_loop(update_tracked=args.update_images)
     print("PASS: Lesson 2 open-loop figure")
 
 

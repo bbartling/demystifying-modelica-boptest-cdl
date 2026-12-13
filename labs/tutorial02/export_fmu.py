@@ -31,8 +31,9 @@ def find_omc():
 def mos_script() -> str:
     """OpenModelica script that loads Buildings and exports the CDL block.
 
-    Inputs TSet and TRoom (K) and the Boolean output heating become FMU variables.
-    fmuType cs is co-simulation: the runner calls doStep once per EnergyPlus zone timestep.
+    Inputs TSetHeat, TSetCool, TRoom (K) and Boolean outputs heating, cooling
+    become FMU variables. fmuType cs is co-simulation: the runner calls doStep
+    once per EnergyPlus zone timestep.
     """
     model = MODEL.resolve().as_posix()
     return (

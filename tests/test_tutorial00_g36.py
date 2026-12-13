@@ -97,6 +97,12 @@ class G36ScoringWithoutEnergyPlusTests(unittest.TestCase):
         self.assertFalse(row["feasible"])
         self.assertEqual(row["objective"], 1e9)
 
+    def test_comfort_is_a_hardish_constraint(self):
+        self.assertGreaterEqual(calibrate_g36.COMFORT_PENALTY_KWH, 100.0)
+        self.assertLessEqual(calibrate_g36.MAX_COMFORT_HOURS, 48.0)
+        source = (T00 / "calibrate_g36.py").read_text(encoding="utf-8")
+        self.assertIn("comfort_hours=", source)
+
     def test_run_all_lists_g36_step(self):
         text = (T00 / "run_all.py").read_text(encoding="utf-8")
         self.assertIn("calibrate_g36.py", text)

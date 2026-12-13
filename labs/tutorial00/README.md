@@ -19,7 +19,7 @@ Two different questions, two steps:
 | --- | --- | --- |
 | Question | Does the **model** match the meter/bills? | What **control parameters** run the building best? |
 | Knobs | ACH, lighting W/m² | Zone heat / cool setpoints (IdealLoads box) |
-| Score | Monthly NMBE / CV(RMSE) vs bills | Site energy (kWh-eq) + comfort-hour penalty |
+| Score | Monthly NMBE / CV(RMSE) vs bills | Site energy (kWh-eq) + heavy comfort-hour penalty; candidates with too many uncomfortable hours are rejected |
 | Output | `best_model.json` | `g36_controls.json` (also annotated on `best_model.json`) |
 
 This IdealLoads box has no real AHU, so there is no full G36 SAT reset or trim-and-respond here — only the zone dual setpoints the house model supports. Real G36 sequences show up later with CDL.
