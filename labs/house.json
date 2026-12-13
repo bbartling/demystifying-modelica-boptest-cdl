@@ -1,5 +1,5 @@
 {
-  "about": "The one building used throughout the course. Lesson 00 models the box; Lesson 01 adds the gable roof over an attic, the south window and the north door. Lessons 02-04 reduce the same house to an RC model and control it.",
+  "about": "The one building used throughout the course. Lesson 0 models the box; Lesson 1 adds the gable roof over an attic, the south window and the north door. Later lessons control and view the same house. EnergyPlus does the heat balance.",
   "length_m": 10,
   "width_m": 8,
   "height_m": 3,

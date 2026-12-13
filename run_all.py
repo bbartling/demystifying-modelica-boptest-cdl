@@ -5,8 +5,9 @@ Each lesson is started with this interpreter (sys.executable) and with the
 lesson directory as the working directory, so the same command works in
 PowerShell, Command Prompt, and a Unix shell.
 
-Lesson 05's run_all.py is included. Unity, WebGL, the C# probe, and the
-Lesson 03 free fit are reported by --list and are not started.
+--smoke runs Lessons 0-3 only (no viewer, no BOPTEST/Alfalfa server).
+Lessons 5-6 skip cleanly inside their runners when BOPTEST_URL / ALFALFA_URL
+are unset. Lesson 4 Unity/WebGL extras are listed by --list and not started.
 """
 from __future__ import annotations
 
@@ -23,10 +24,13 @@ LABS = ROOT / "labs"
 
 LESSON_DIR = re.compile(r"^tutorial(\d+)$")
 SELECTOR = re.compile(r"(?:tutorial|lesson)?0*(\d+)")
+SMOKE_LESSONS = (0, 1, 2, 3)
 EXTRA_CANDIDATES = (
-    "scripts/free_fit.py",
-    "run_rc_check.py",
     "plot_figures.py",
+    "export_sequence.py",
+    "generate_bog.py",
+    "normal_hook.js",
+    "client.py",
     "build_viewer.py",
     "build_webgl.py",
     "flask_app.py",
@@ -262,23 +266,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "examples:\n"
+            "  python run_all.py --smoke\n"
             "  python run_all.py\n"
-            "  python run_all.py --skip 2 3\n"
-            "  python run_all.py --skip 02 03\n"
-            "  python run_all.py --skip tutorial02 tutorial03\n"
-            "  python run_all.py --skip tutorial2\n"
-            "  python run_all.py --skip lesson2\n"
-            "  python run_all.py --skip 2,3\n"
-            "  python run_all.py --skip 2 --skip 3\n"
-            "  python run_all.py --only 0\n"
+            "  python run_all.py --skip 4\n"
+            "  python run_all.py --only 0 1\n"
             "  python run_all.py --list\n"
             "  python run_all.py --dry-run\n"
             "  python run_all.py --continue-on-error\n"
             "\n"
             "Selectors accept a lesson number (2 or 02), tutorial02, tutorial2, or lesson2.\n"
-            "The default is to stop at the first lesson that exits non-zero.\n"
-            "Lesson 05 is included. Its Unity, WebGL, and C# steps are not started;\n"
-            "--list shows those paths along with Lesson 03's free_fit.py.\n"
+            "--smoke runs Lessons 0-3 only (EnergyPlus/OpenStudio/CDL/deploy smoke).\n"
+            "Lessons 5-6 skip inside their runners when BOPTEST_URL / ALFALFA_URL are unset.\n"
+            "Lesson 4 Unity/WebGL extras are listed by --list and are not started here.\n"
         ),
     )
     parser.add_argument(
@@ -296,6 +295,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         metavar="SELECTOR",
         help="Run only these lessons, still in course order.",
+    )
+    parser.add_argument(
+        "--smoke",
+        action="store_true",
+        help="Run Lessons 0-3 only (same as --only 0 1 2 3). For a local Windows end-to-end check.",
     )
     parser.add_argument(
         "--list",
@@ -327,11 +331,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.list:
         print(format_list(lessons), end="")
         return 0
+    only = args.only
+    skip = args.skip
+    if args.smoke:
+        if skip or only:
+            print("error: pass --smoke alone, not with --skip or --only", file=sys.stderr)
+            return 2
+        only = [[str(n) for n in SMOKE_LESSONS]]
     try:
         results = execute(
             lessons,
-            skip=args.skip,
-            only=args.only,
+            skip=skip,
+            only=only,
             dry_run=args.dry_run,
             continue_on_error=args.continue_on_error,
         )
