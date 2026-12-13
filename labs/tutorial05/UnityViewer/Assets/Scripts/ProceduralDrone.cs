@@ -4,8 +4,10 @@ namespace EPViewer
 {
     /// <summary>A procedural quadcopter: fuselage, canopy, battery, camera gimbal, diagonal arms,
     /// motor bells, shrouds, three-blade props, rotor-blur discs, nav LEDs and skids.
-    /// The motor hum, crash power-down and soft bonk are the same procedural clips as before.
-    /// The body has no collider, so surface clicks still hit the house.</summary>
+    /// The hum, dying crash and bonk are the vibe code app 21 DroneController clips
+    /// (DroneHumLoud, DroneCrashSilly, DroneBonk): AudioClip.Create with stream false plus SetData.
+    /// Pitch follows throttle the way that controller maps load, and MachineAudioHub.PlayVol
+    /// pauses the hum below a gain of 0.02. The body has no collider, so surface clicks still hit the house.</summary>
     public class ProceduralDrone : MonoBehaviour
     {
         public enum Phase { Flying, Crashing, Crashed, Recovering }
@@ -22,7 +24,8 @@ namespace EPViewer
         float _homeYaw;
         float _spin;
         float _throttle;
-        bool _impactPlayed;
+        bool _flightAudio;
+        bool _audioTried;
         bool _audioOk;
         float _bonkCooldown;
         AudioSource _motor, _bonk, _crash;
@@ -157,21 +160,29 @@ namespace EPViewer
             return go;
         }
 
-        /// <summary>Procedural clips via AudioClip.Create + SetData. WebGL supports that pair;
-        /// the PCM-callback overload of Create is not used, because WebGL does not run it.</summary>
+        /// <summary>Prefilled clips via AudioClip.Create with stream false and SetData.
+        /// WebGL has no streaming reader callback, so that overload is not used.</summary>
         void EnsureAudio()
         {
-            if (_audioOk) return;
+            if (_audioOk || _audioTried) return;
+            _audioTried = true;
             try
             {
+                ViewerAudio.EnsureListener();
                 _motor = gameObject.AddComponent<AudioSource>();
-                _motor.clip = MakeHumClip();
+                _motor.clip = MakeClip("DroneHumLoud", DroneAudioSynth.FillHum(Mathf.PerlinNoise));
                 _motor.loop = true;
                 _motor.playOnAwake = false;
                 _motor.spatialBlend = 0f;
-                _bonk = ChildSource("Bonk", MakeBonkClip(), false);
-                _crash = ChildSource("Crash", MakeCrashClip(), false);
-                _audioOk = _motor.clip != null;
+                _motor.mute = false;
+                _motor.bypassListenerEffects = true;
+                _motor.ignoreListenerPause = true;
+                _motor.priority = 64;
+                _bonk = ChildSource("Bonk", MakeClip("DroneBonk", DroneAudioSynth.FillBonk(() => Random.value * 2f - 1f)), false);
+                _crash = ChildSource("Crash", MakeClip("DroneCrashSilly", DroneAudioSynth.FillCrash(() => Random.value * 2f - 1f)), false);
+                _audioOk = _motor.clip != null && _bonk != null && _bonk.clip != null && _crash != null && _crash.clip != null;
+                if (!_audioOk)
+                    Debug.LogWarning("[EPViewer] drone audio clips were not created");
             }
             catch (System.Exception err)
             {
@@ -189,16 +200,38 @@ namespace EPViewer
             source.loop = loop;
             source.playOnAwake = false;
             source.spatialBlend = 0f;
+            source.mute = false;
             return source;
+        }
+
+        static AudioClip MakeClip(string name, float[] data)
+        {
+            var clip = AudioClip.Create(name, data.Length, 1, DroneAudioSynth.SampleRate, false);
+            if (clip == null || !clip.SetData(data, 0)) return null;
+            return clip;
+        }
+
+        /// <summary>MachineAudioHub.PlayVol: pause under 0.02, otherwise play and set pitch.</summary>
+        void ApplyMotor(float vol, float pitch)
+        {
+            EnsureAudio();
+            if (_motor == null || _motor.clip == null || !_flightAudio || !ViewerAudio.CanOutput) return;
+            if (vol < 0.02f)
+            {
+                if (_motor.isPlaying) _motor.Pause();
+                return;
+            }
+            if (!_motor.isPlaying) _motor.Play();
+            _motor.volume = vol;
+            _motor.pitch = pitch;
         }
 
         public void StartFlightAudio()
         {
-            EnsureAudio();
-            if (_motor == null || _motor.clip == null) return;
-            _motor.pitch = 0.9f;
-            _motor.volume = 0.28f;
-            if (!_motor.isPlaying) _motor.Play();
+            ViewerAudio.NotifyGesture();
+            ViewerAudio.EnsureListener();
+            _flightAudio = true;
+            ApplyMotor(DroneAudioSynth.MotorGain(_throttle), DroneAudioSynth.MotorPitch(_throttle));
         }
 
         public void SetThrottle(float throttle) => _throttle = Mathf.Clamp01(throttle);
@@ -209,17 +242,18 @@ namespace EPViewer
             _home = transform.position;
             _homeYaw = transform.eulerAngles.y;
             _spin = Random.Range(220f, 420f) * (Random.value > 0.5f ? 1f : -1f);
-            _impactPlayed = false;
             phase = Phase.Crashing;
+            PlayCrash();
         }
 
         public void BeginRecover()
         {
             if (phase != Phase.Crashed && phase != Phase.Crashing) return;
             phase = Phase.Recovering;
-            _impactPlayed = false;
             if (visual) visual.localRotation = Quaternion.identity;
-            StartFlightAudio();
+            _flightAudio = true;
+            ViewerAudio.NotifyGesture();
+            ApplyMotor(DroneAudioSynth.MotorVolume, DroneAudioSynth.RecoverPitch);
         }
 
         /// <summary>Face the flight heading, lean into the motion, bob, spin the props, and hum with the throttle.</summary>
@@ -240,11 +274,7 @@ namespace EPViewer
             Spin(_propLoad, dt);
             SetLamp(new Color(0.85f, 0.95f, 1f), 3.2f + 0.6f * _throttle);
             if (_bonkCooldown > 0f) _bonkCooldown -= dt;
-            if (_motor != null && _motor.isPlaying)
-            {
-                _motor.pitch = 0.82f + 0.7f * _throttle;
-                _motor.volume = 0.22f + 0.38f * _throttle;
-            }
+            ApplyMotor(DroneAudioSynth.MotorGain(_throttle), DroneAudioSynth.MotorPitch(_throttle));
         }
 
         /// <summary>Fall, tumble, and lie still. Returns true while the caller should skip flight controls.</summary>
@@ -266,10 +296,20 @@ namespace EPViewer
             _propLoad = Mathf.MoveTowards(_propLoad, 0.05f, dt * 1.4f);
             Spin(_propLoad, dt);
             SetLamp(new Color(1f, 0.55f, 0.08f), 2.4f);
-            if (_motor != null)
+            if (_motor != null && _flightAudio && ViewerAudio.CanOutput)
             {
-                _motor.pitch = Mathf.MoveTowards(_motor.pitch, 0.45f, dt);
-                _motor.volume = Mathf.MoveTowards(_motor.volume, 0.12f, dt * 0.4f);
+                float pitch = DroneAudioSynth.WindDownPitch(_motor.pitch);
+                float gain = DroneAudioSynth.WindDownGain(_motor.volume);
+                if (gain < 0.02f)
+                {
+                    if (_motor.isPlaying) _motor.Pause();
+                }
+                else
+                {
+                    if (!_motor.isPlaying) _motor.Play();
+                    _motor.pitch = pitch;
+                    _motor.volume = gain;
+                }
             }
             if (transform.position.y <= floor)
             {
@@ -278,11 +318,6 @@ namespace EPViewer
                 transform.position = p;
                 transform.rotation = Quaternion.Euler(78f, _homeYaw, 28f);
                 if (visual) { visual.localRotation = Quaternion.identity; visual.localPosition = Vector3.zero; }
-                if (!_impactPlayed)
-                {
-                    _impactPlayed = true;
-                    PlayCrash();
-                }
                 if (_motor != null && _motor.isPlaying) _motor.Pause();
                 phase = Phase.Crashed;
             }
@@ -314,28 +349,33 @@ namespace EPViewer
             _propLoad = Mathf.MoveTowards(_propLoad, 1.3f, dt * 2f);
             Spin(_propLoad, dt);
             SetLamp(new Color(0.85f, 0.95f, 1f), 3f);
-            if (_motor != null)
-            {
-                if (!_motor.isPlaying) _motor.Play();
-                _motor.pitch = 1.15f;
-                _motor.volume = 0.4f;
-            }
+            ApplyMotor(DroneAudioSynth.MotorVolume, DroneAudioSynth.RecoverPitch);
         }
 
-        /// <summary>Soft bonk when a flying drone settles onto the floor. The crash gag uses PlayCrash instead.</summary>
+        /// <summary>Soft bonk when a flying drone settles onto the floor. K uses PlayCrash for the dying clip.</summary>
         public void NotifyGentleLanding()
         {
-            if (phase != Phase.Flying || _bonk == null || _bonk.clip == null || _bonkCooldown > 0f) return;
+            if (phase != Phase.Flying || _bonkCooldown > 0f) return;
+            PlayBonk(0.55f);
+        }
+
+        void PlayBonk(float strength)
+        {
+            ViewerAudio.NotifyGesture();
+            EnsureAudio();
+            if (_bonk == null || _bonk.clip == null || !ViewerAudio.CanOutput) return;
             _bonkCooldown = 0.6f;
-            _bonk.pitch = 0.8f + Random.Range(0f, 0.3f);
-            _bonk.volume = 0.45f;
+            _bonk.pitch = 0.75f + Random.Range(0f, 0.5f);
+            _bonk.volume = 0.35f + 0.55f * Mathf.Clamp01(strength);
             _bonk.Play();
         }
 
         void PlayCrash()
         {
-            if (_crash == null || _crash.clip == null) return;
-            _crash.pitch = 0.85f + Random.Range(0f, 0.25f);
+            ViewerAudio.NotifyGesture();
+            EnsureAudio();
+            if (_crash == null || _crash.clip == null || !ViewerAudio.CanOutput) return;
+            _crash.pitch = 0.85f + Random.Range(0f, 0.3f);
             _crash.volume = 0.9f;
             _crash.Play();
         }
@@ -378,67 +418,5 @@ namespace EPViewer
             }
         }
 
-        static AudioClip MakeClip(string name, float[] data, int sampleRate)
-        {
-            var clip = AudioClip.Create(name, data.Length, 1, sampleRate, false);
-            if (clip == null || !clip.SetData(data, 0)) return null;
-            return clip;
-        }
-
-        static AudioClip MakeHumClip()
-        {
-            const int sampleRate = 22050;
-            var data = new float[sampleRate];
-            for (int i = 0; i < sampleRate; i++)
-            {
-                float t = i / (float)sampleRate;
-                float s =
-                    0.55f * Mathf.Sin(2f * Mathf.PI * 110f * t) +
-                    0.35f * Mathf.Sin(2f * Mathf.PI * 220f * t) +
-                    0.20f * Mathf.Sin(2f * Mathf.PI * 330f * t) +
-                    0.08f * Mathf.Sin(2f * Mathf.PI * 55f * t);
-                s += (Mathf.PerlinNoise(t * 40f, 0.3f) - 0.5f) * 0.15f;
-                data[i] = Mathf.Clamp(s * 0.55f, -1f, 1f);
-            }
-            return MakeClip("DroneHum", data, sampleRate);
-        }
-
-        static AudioClip MakeBonkClip()
-        {
-            const int sampleRate = 22050;
-            int n = sampleRate / 4;
-            var data = new float[n];
-            for (int i = 0; i < n; i++)
-            {
-                float t = i / (float)sampleRate;
-                float env = Mathf.Exp(-t * 18f);
-                float s =
-                    0.7f * Mathf.Sin(2f * Mathf.PI * 90f * t) * env +
-                    0.5f * Mathf.Sin(2f * Mathf.PI * 180f * t) * env +
-                    (Mathf.PerlinNoise(t * 30f, 1.2f) - 0.5f) * 0.35f * env;
-                data[i] = Mathf.Clamp(s, -1f, 1f);
-            }
-            return MakeClip("DroneBonk", data, sampleRate);
-        }
-
-        static AudioClip MakeCrashClip()
-        {
-            const int sampleRate = 22050;
-            int n = sampleRate;
-            var data = new float[n];
-            for (int i = 0; i < n; i++)
-            {
-                float t = i / (float)sampleRate;
-                float env = Mathf.Exp(-t * 4.5f);
-                float s =
-                    0.9f * Mathf.Sin(2f * Mathf.PI * 55f * t) * env +
-                    0.7f * Mathf.Sin(2f * Mathf.PI * 90f * t) * env +
-                    0.5f * Mathf.Sin(2f * Mathf.PI * 140f * t) * env +
-                    (Mathf.PerlinNoise(t * 80f, 0.4f) - 0.5f) * 0.9f * env +
-                    0.35f * Mathf.Sin(2f * Mathf.PI * (30f + t * 80f) * t) * env;
-                data[i] = Mathf.Clamp(s, -1f, 1f);
-            }
-            return MakeClip("DroneCrash", data, sampleRate);
-        }
     }
 }

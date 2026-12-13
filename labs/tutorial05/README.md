@@ -45,7 +45,8 @@ tutorial05/
   csharp_probe/        optional: OpenStudio SDK from C# (loads house.osm, lists zones, translates to IDF)
   images/              two screenshots used in this README
   UnityViewer/         Unity 6 project (URP): Assets, Packages and ProjectSettings only
-    Assets/Scripts/          BuildingLoader, Triangulator, ResultsPlayer, CameraRig, LiveClient, SimDotsHud, ProceduralDrone, AnalyticsPopup, ScreenshotDirector, ...
+    Assets/Scripts/          BuildingLoader, Triangulator, ResultsPlayer, CameraRig, LiveClient, SimDotsHud, ProceduralDrone, DroneAudioSynth, ViewerAudio, AnalyticsPopup, ScreenshotDirector, ...
+    Assets/Plugins/WebGL/    EPViewerAudioUnlock.jslib (browser audio resumes on the first click or key)
     Assets/Scripts/Editor/   ViewerSceneBuilder (Tools > EnergyPlus > Build Viewer Scene), WebGLBuilder (Tools > EnergyPlus > Build WebGL)
     Assets/Scenes/Viewer.unity
 ~~~
@@ -161,15 +162,19 @@ The card at the top right is a dark dashboard. A mode pill reads **SAVED ANNUAL 
 - **Delivered sensible heat** is the zone heating rate in watts. Cooling, when it is the active stream, is a separate note on the time line. The attic has no loads and shows `--`.
 - **Dots.** Replaying the year, there are 24 dots, one per hour of the simulated day, and the teal one is the hour on screen. In live mode there is one dot per EnergyPlus zone timestep of the day (96 for 15-minute steps): teal is the newest timestep that actually arrived, and amber is the next one while the stream is still running. The dots show progress only. Nothing is interpolated between timesteps, and missing values show as dashes instead of a plausible number.
 
-### 4.2 Web build: headless Unity WebGL and a Flask server
+### 4.2 Run the web build
 
-The same scene runs in a browser. `build_webgl.py` drives Unity from the command line with no editor window, then checks the output:
+The same scene runs in a browser. `build_webgl.py` drives Unity from the command line with no editor window, then checks the output. From the repository root:
 
-~~~powershell
-.\.venv\Scripts\python.exe -m pip install -r labs\tutorial05\requirements.txt    # Flask
-.\.venv\Scripts\python.exe labs\tutorial05\build_webgl.py      # or: run_all.py --webgl
-.\.venv\Scripts\python.exe labs\tutorial05\flask_app.py        # open http://127.0.0.1:5005/
+~~~text
+pip install -r labs\tutorial05\requirements.txt
+python labs\tutorial05\build_webgl.py
+python labs\tutorial05\flask_app.py
 ~~~
+
+Open http://127.0.0.1:5005/. The first click enables sound. Browsers block WebGL audio until that click or a key press, so the motor hum, the **K** dying sound and the touchdown bonk stay quiet until then. Press **G** to fly; if that **G** is the first key, it is enough.
+
+On the reference Windows machine the same three steps use the course virtualenv: `.\.venv\Scripts\python.exe -m pip install -r labs\tutorial05\requirements.txt`, then `.\.venv\Scripts\python.exe labs\tutorial05\build_webgl.py` and `.\.venv\Scripts\python.exe labs\tutorial05\flask_app.py` (or `run_all.py --webgl` for the build alone).
 
 The Unity command it runs (the editor must have the **Web Build Support** module; `lesson05_paths.find_unity_webgl()` picks one that does, preferring the version in `ProjectVersion.txt`):
 
@@ -201,9 +206,11 @@ On the reference machine (Unity 6000.4.6f1 with Web Build Support) the first Web
 
 Press **G**, or **Drone G** on the bottom bar, to swap the orbit camera for a procedural quadcopter that the camera chases: **WASD** to fly, **E/Q** (or Page Up/Down) to climb and descend, **Shift** for speed, drag to look around, wheel for the chase distance. The craft banks into the motion. **G** or **F** returns to the orbit camera.
 
-The mesh is built in `ProceduralDrone.cs` from primitives: a canopy and battery pack, a nose camera, carbon-style diagonal arms, motor bells, shrouds, three-blade props with a translucent blur disc, navigation LEDs, and landing skids. Prop speed, blade pitch and the blur disc follow the throttle. **K** (or **Crash K**) tumbles it to the ground, spins the props down, turns the nose lamp amber and then red, and plays the procedural crash. **R** (or **Recover R**) lifts it back to where it fell. A gentle touchdown while you are still flying plays a short bonk. The motor hum loops and its pitch follows how hard you are pushing the sticks. Those clips are still `AudioClip.Create` plus `SetData`, with no audio files. **Space is not used for the drone.** Space still plays and pauses the year replay. The bottom bar also holds Play/Pause and the replay speeds.
+The mesh is built in `ProceduralDrone.cs` from primitives: a canopy and battery pack, a nose camera, carbon-style diagonal arms, motor bells, shrouds, three-blade props with a translucent blur disc, navigation LEDs, and landing skids. Prop speed, blade pitch and the blur disc follow the throttle. **K** (or **Crash K**) tumbles it to the ground, spins the props down, turns the nose lamp amber and then red, and plays the dying sound for that tumble. **R** (or **Recover R**) lifts it back to where it fell and brings the hum back. A gentle touchdown while you are still flying plays a short bonk. The motor hum loops. Its pitch and loudness follow the sticks the way the original maps throttle onto motor load: idle when you are hovering, higher when you push. **Space is not used for the drone.** Space still plays and pauses the year replay. The bottom bar also holds Play/Pause and the replay speeds.
 
-The sounds are adapted from the flyable twin in the `py-bacnet-stacks-playground` vibe code app 21. The body has no collider, so clicking still selects surfaces. To try it: open the viewer, press Play, press **G**, fly with WASD, press **K**, then **R**.
+**Hearing it in the editor.** Open `Viewer.unity`, press Play, then **G** (or **Drone G**). The hum starts with the drone. Fly with WASD, press **K**, then **R**. The saved scene camera has no AudioListener, so play mode was silent. `ViewerAudio` adds one on that camera at play. The drone chase moves the same camera, so the chase view has the listener too. Sources are 2D (`spatialBlend` 0), unmuted, and `playOnAwake` is off; playback starts when the drone does.
+
+The clips are the vibe code app 21 flyable-twin sounds (`DroneController`: DroneHumLoud, DroneCrashSilly, DroneBonk), generated with `AudioClip.Create` and `SetData`. There are no audio files. `DroneAudioSynth` holds the waveforms, envelopes and the pitch rule. The body has no collider, so clicking still selects surfaces.
 
 Lesson 4's co-simulation can drive this same view. Start Play, enable **Live UDP 8765**, then in another terminal run `python labs/tutorial04/run_cosim.py --udp 127.0.0.1:8765` after the FMU exists. The year-replay slider still works when live mode is off.
 
@@ -223,7 +230,7 @@ To regenerate the four screenshots above, build the committed scene as a Windows
 & "$env:TEMP\epviewer_win\EPViewer.exe" -screen-width 1920 -screen-height 1080 -screen-fullscreen 0 -epShots labs\tutorial05\images
 ~~~
 
-`ScreenshotDirector.cs` waits for the house and results, picks the coldest January hour, writes `unity_dashboard.png`, `unity_drone.png`, `unity_trend.png` and `unity_boxplot.png` with audio muted, and quits. Without `-epShots` it does nothing.
+`ScreenshotDirector.cs` waits for the house and results, picks the coldest January hour, writes `unity_dashboard.png`, `unity_drone.png`, `unity_trend.png` and `unity_boxplot.png` with audio muted, and quits. It sets `AudioListener.volume` to 0 only when the player was started with `-epShots`, and restores the previous volume when it is destroyed, so a later Play in the editor is not left silent. Without `-epShots` it does nothing.
 
 ## 5. How the pieces work
 
