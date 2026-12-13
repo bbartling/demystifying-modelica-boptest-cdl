@@ -17,7 +17,7 @@ In this lesson you:
 1. Build a heat+cool thermostat from Buildings Library CDL blocks (two subtract + hysteresis pairs)
 2. Test it on **scripted** room-temperature staircases (no plant model)
 3. Export a readable sequence snapshot (`results/sequence.json`, `results/sequence.py`)
-4. Co-simulate: each EnergyPlus zone timestep, **E+ sensor → CDL FMU → IdealLoads availability actuators**
+4. Co-simulate: each EnergyPlus zone timestep, **E+ sensor → CDL FMU → IdealLoads supply-air actuators**
 
 Guideline 36 zone terminal control uses heating and cooling setpoints with a deadband so equipment does not chatter. This lab is that idea as two CDL Boolean calls. Full G36 is the direction of travel for [Lesson 6 / BOPTEST](../tutorial06/README.md).
 
@@ -28,7 +28,7 @@ Guideline 36 zone terminal control uses heating and cooling setpoints with a dea
 | Plant | EnergyPlus (Lesson 1 house) | Zone air temperature and delivered heat/cool |
 | Controller | CDL FMU (`HeatingThermostat`) | Boolean heating call and Boolean cooling call |
 
-Loop: read zone temperature → step the CDL FMU → write heating and cooling **availability** schedules (1 = ON, 0 = OFF) → advance EnergyPlus. IdealLoads still has a DualSetpoint thermostat object because EnergyPlus requires one; its setpoints are pinned wide so it only delivers capacity, and the CDL availability actuators are what turn heat and cool on and off.
+**CDL call = BAS binary output; EnergyPlus IdealLoads supply air = the equipment.** Loop: read zone temperature → step the CDL FMU → set Ideal Loads Air System actuators `Air Mass Flow Rate` and `Air Temperature` (heat call → design flow at ~40 °C, cool call → same flow at ~13 °C, neither → flow 0). DualSetpoint stays at the house heating/cooling setpoints (heat < cool) only so EnergyPlus input processing is valid; it does not stage the unit. Actuator names come from `api.exchange.list_available_api_data_csv` (component `Ideal Loads Air System`).
 
 ## What this lesson is not
 
@@ -70,7 +70,7 @@ The Modelica source is [models/HeatingThermostat.mo](models/HeatingThermostat.mo
 | `models/ThermostatTest.mo` | Scripted open-loop test |
 | `export_sequence.py` | CDL → JSON + Python |
 | `export_fmu.py` | FMI 2.0 co-simulation FMU |
-| `run_cosim.py` | EnergyPlus + FMPy; availability actuators |
+| `run_cosim.py` | EnergyPlus + FMPy; IdealLoads supply-air actuators |
 | `house_setpoint.py` | Reads heat/cool setpoints from `house.json` / G36 |
 | `run_all.py` | Checkpoints → export → cosim |
 

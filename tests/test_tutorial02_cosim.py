@@ -114,32 +114,45 @@ class CosimInterfaceTests(unittest.TestCase):
         self.assertEqual(hour, 1)
         self.assertEqual(minute, 0)
 
-    def test_prepare_idf_wires_availability_schedules_and_pins_setpoints(self):
+    def test_prepare_idf_keeps_valid_dual_setpoint_and_names_ideal_loads(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "house.idf"
             source.write_text(HOUSE_IDF, encoding="utf-8")
             dest = Path(tmp) / "out" / "house_cdl.idf"
             schedules = run_cosim.prepare_idf(
-                source, dest, periods=[(1, 1, 1, 4), (7, 1, 7, 3)], steps_per_hour=6
+                source,
+                dest,
+                periods=[(1, 1, 1, 4), (7, 1, 7, 3)],
+                steps_per_hour=6,
+                heat_setpoint_c=21.0,
+                cool_setpoint_c=24.0,
             )
             text = dest.read_text(encoding="utf-8")
-        self.assertEqual(schedules["heating_availability"], "CDL Heating Availability")
-        self.assertEqual(schedules["cooling_availability"], "CDL Cooling Availability")
-        self.assertIn("CDL Heating Availability", text)
-        self.assertIn("CDL Cooling Availability", text)
+        self.assertEqual(schedules["ideal_loads_unit"], "ZONE ONE Ideal Loads Air System")
+        self.assertEqual(schedules["heat_setpoint_c"], "21")
+        self.assertEqual(schedules["cool_setpoint_c"], "24")
         self.assertIn("Timestep,6", text.replace(" ", ""))
-        self.assertIn(f"{run_cosim.PINNED_HEAT_SETPOINT_C:g}", text)
-        self.assertIn(f"{run_cosim.PINNED_COOL_SETPOINT_C:g}", text)
+        # Valid DualSetpoint only — never inverted 90/-40 pins.
+        self.assertNotIn("90", text.split("Heating Setpoint", 1)[-1].split(";", 1)[0])
+        self.assertIn("21", text)
+        self.assertIn("24", text)
+        self.assertNotIn("CDL Heating Availability", text)
         self.assertIn("Output:Variable,*,Zone Mean Air Temperature,Timestep;", text)
         self.assertIn("Zone Air System Sensible Heating Rate", text)
         self.assertIn("Zone Air System Sensible Cooling Rate", text)
-        # IdealLoads availability fields point at the CDL schedules.
-        self.assertRegex(
-            text,
-            r"(?m)^\s*ZoneHVAC:IdealLoadsAirSystem\s*,[\s\S]*?"
-            r"CDL Heating Availability[\s\S]*?CDL Cooling Availability",
-        )
+
+    def test_supply_air_command_stages_like_a_furnace_ac(self):
+        flow, temp = run_cosim.supply_air_command(True, False, flow_kg_s=0.26)
+        self.assertAlmostEqual(flow, 0.26)
+        self.assertEqual(temp, run_cosim.HEAT_SUPPLY_AIR_C)
+        flow, temp = run_cosim.supply_air_command(False, True, flow_kg_s=0.26)
+        self.assertAlmostEqual(flow, 0.26)
+        self.assertEqual(temp, run_cosim.COOL_SUPPLY_AIR_C)
+        flow, temp = run_cosim.supply_air_command(False, False, flow_kg_s=0.26)
+        self.assertEqual(flow, 0.0)
+        with self.assertRaises(ValueError):
+            run_cosim.supply_air_command(True, True)
 
     def test_patch_does_not_mutate_equipment_list(self):
         """EquipmentList mentions IdealLoadsAirSystem as a field, not a class header."""

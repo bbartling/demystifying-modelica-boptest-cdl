@@ -5,7 +5,7 @@
 3. Export an FMI 2.0 co-simulation FMU and run it on the Lesson 01 house
 
 EnergyPlus is the plant. The CDL block is the only thing that decides when
-heating and cooling run (IdealLoads availability actuators). No Modelica
+heating and cooling run (IdealLoads supply-air actuators). No Modelica
 heat-balance / room / tau models.
 Needs omc, Buildings 13.0.1, FMPy, and the OpenStudio-bundled EnergyPlus.
 """

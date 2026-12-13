@@ -8,14 +8,15 @@ sizing, this runner:
   2. sets that temperature (and the heat/cool setpoints) on the FMU and calls
      doStep(t_k, dt) once, with dt = 3600 / steps_per_hour
   3. reads the Boolean heating and cooling calls the CDL block produced
-  4. writes those calls to IdealLoads availability schedules (1 = ON, 0 = OFF)
-     — the same binary-output style a real BAS uses
+  4. drives IdealLoads supply air like a fixed-capacity single-stage furnace/AC:
+     heat call → design mass flow at ~40 C; cool call → same flow at ~13 C;
+     neither → mass flow 0. DualSetpoint stays at valid house setpoints only so
+     EnergyPlus input processing is happy; it does not stage the equipment.
+
+  CDL call = BAS binary output; EnergyPlus IdealLoads supply air = the equipment.
+
   5. at t_{k+1}, records end-of-interval temperatures and HVAC samples, then
      attaches SQL zone-timestep means
-
-The DualSetpoint thermostat object stays in the IDF because IdealLoads needs
-one, but its setpoints are pinned wide (always-call) so it never decides
-on/off. The CDL availability actuators are what turn heat and cool on and off.
 
 Default run: a short January week and a short July week (about the same total
 timesteps as the old single January week) so both heat and cool are exercised.
@@ -24,8 +25,10 @@ timesteps as the old single January week) so both heat and cool are exercised.
     python labs/tutorial02/run_cosim.py
     python labs/tutorial02/run_cosim.py --udp 127.0.0.1:8765
 
-Requires the OpenStudio-bundled EnergyPlus (pyenergyplus), FMPy, and the FMU
-from export_fmu.py. CI never runs this module's main().
+Requires EnergyPlus with pyenergyplus (LESSON05_ENERGYPLUS_DIR / ENERGYPLUS_DIR
+or OpenStudio-bundled), FMPy + FMU from export_fmu.py — or ``--controller python``
+for a test-only hysteresis shim that proves the EnergyPlus side without OpenModelica.
+CI never runs this module's main().
 """
 from __future__ import annotations
 
@@ -33,6 +36,7 @@ import argparse
 import csv
 import json
 import math
+import os
 import re
 import socket
 import sqlite3
@@ -60,12 +64,15 @@ BUILD = ROOT / "build"
 FMU_PATH = BUILD / "HeatingThermostat.fmu"
 IMAGES = ROOT / "images"
 
-HEAT_AVAIL_SCHEDULE = "CDL Heating Availability"
-COOL_AVAIL_SCHEDULE = "CDL Cooling Availability"
-# IdealLoads still needs a DualSetpoint object; pin it wide so it only delivers
-# capacity when the CDL availability actuators are ON.
-PINNED_HEAT_SETPOINT_C = 90.0
-PINNED_COOL_SETPOINT_C = -40.0
+# IdealLoads Python-API actuators (verified via api.exchange.list_available_api_data_csv).
+IDEAL_LOADS_COMPONENT = "Ideal Loads Air System"
+ACTUATOR_FLOW = "Air Mass Flow Rate"  # kg/s
+ACTUATOR_TEMP = "Air Temperature"  # C
+# Fixed-capacity single-stage supply: heat ~40 C, cool ~13 C, sized ~5 kW heating.
+HEAT_SUPPLY_AIR_C = 40.0
+COOL_SUPPLY_AIR_C = 13.0
+DESIGN_HEAT_W = 5000.0
+CP_AIR_J_PER_KG_K = 1006.0
 
 LIVE_KEYS = (
     "time", "outdoor", "names", "temps", "surfNames", "surfTemps",
@@ -105,13 +112,58 @@ def kelvin(celsius: float) -> float:
 
 
 def availability_value(on: bool) -> float:
-    """Schedule Value written to a Schedule:Constant availability actuator."""
+    """0/1 flag stored in cosim.csv for the CDL heat/cool call (BAS-style)."""
     return 1.0 if on else 0.0
 
 
 def hold_availability() -> float:
-    """During sizing/warmup leave equipment available so the model can settle."""
+    """Legacy alias kept for unit tests; weather-run calls use supply_air_command."""
     return 1.0
+
+
+def design_supply_flow_kg_s(*, heat_setpoint_c: float | None = None) -> float:
+    """Mass flow for DESIGN_HEAT_W at HEAT_SUPPLY_AIR_C vs the heating setpoint."""
+    t_heat = TSET_HEAT_C if heat_setpoint_c is None else float(heat_setpoint_c)
+    dT = HEAT_SUPPLY_AIR_C - t_heat
+    if dT < 5.0:
+        raise ValueError(f"Heat supply {HEAT_SUPPLY_AIR_C} C must be well above setpoint {t_heat} C")
+    return DESIGN_HEAT_W / (CP_AIR_J_PER_KG_K * dT)
+
+
+def supply_air_command(
+    heating_on: bool,
+    cooling_on: bool,
+    *,
+    flow_kg_s: float | None = None,
+) -> tuple[float, float]:
+    """Map CDL Booleans to IdealLoads (mass flow kg/s, supply air C)."""
+    if heating_on and cooling_on:
+        raise ValueError("heating and cooling cannot both be ON")
+    flow = design_supply_flow_kg_s() if flow_kg_s is None else float(flow_kg_s)
+    if heating_on:
+        return flow, HEAT_SUPPLY_AIR_C
+    if cooling_on:
+        return flow, COOL_SUPPLY_AIR_C
+    return 0.0, HEAT_SUPPLY_AIR_C
+
+
+def ideal_loads_unit_name(idf_text: str) -> str:
+    """Name of the first ZoneHVAC:IdealLoadsAirSystem object in the IDF."""
+    cursor = 0
+    while cursor < len(idf_text):
+        nxt = idf_text.find(";", cursor)
+        if nxt < 0:
+            break
+        raw = idf_text[cursor : nxt + 1]
+        body = re.sub(r"!.*", "", raw).strip().rstrip(";").strip()
+        if body:
+            fields = [part.strip() for part in body.split(",")]
+            if fields and fields[0].lower() == "zonehvac:idealloadsairsystem":
+                if len(fields) < 2 or not fields[1]:
+                    raise RuntimeError("IdealLoads object has no Name field")
+                return fields[1]
+        cursor = nxt + 1
+    raise RuntimeError("No ZoneHVAC:IdealLoadsAirSystem object in the IDF")
 
 
 def heating_schedule_name(idf_text: str) -> str:
@@ -259,22 +311,27 @@ def prepare_idf(
     *,
     periods: list[tuple[int, int, int, int]],
     steps_per_hour: int,
+    heat_setpoint_c: float | None = None,
+    cool_setpoint_c: float | None = None,
 ) -> dict[str, str]:
-    """Copy the Lesson 01 house, pin thermostat setpoints, add CDL availability schedules."""
+    """Copy the Lesson 01 house; keep a valid DualSetpoint (heat < cool).
+
+    IdealLoads availability schedules are left alone. CDL stages the unit by
+    actuating IdealLoads Air Mass Flow Rate + Air Temperature at runtime.
+    """
+    heat_c = TSET_HEAT_C if heat_setpoint_c is None else float(heat_setpoint_c)
+    cool_c = TSET_COOL_C if cool_setpoint_c is None else float(cool_setpoint_c)
+    if cool_c - heat_c < 1.0:
+        raise ValueError(f"cooling setpoint {cool_c} C must be at least 1 K above heating {heat_c} C")
     text = source.read_text(encoding="utf-8", errors="replace")
     heat_sp = heating_schedule_name(text)
     cool_sp = cooling_schedule_name(text)
+    unit = ideal_loads_unit_name(text)
     text = set_run_periods(text, periods)
     text = _replace_object_number(text, "Timestep", str(steps_per_hour))
-    text = _set_schedule_constant_value(text, heat_sp, PINNED_HEAT_SETPOINT_C)
-    text = _set_schedule_constant_value(text, cool_sp, PINNED_COOL_SETPOINT_C)
-    if HEAT_AVAIL_SCHEDULE not in text:
-        text = text.rstrip() + (
-            "\n\n! Lesson 2 CDL equipment availability (BAS-style binary outputs)\n"
-            f"Schedule:Constant,{HEAT_AVAIL_SCHEDULE},,{0};\n"
-            f"Schedule:Constant,{COOL_AVAIL_SCHEDULE},,{0};\n"
-        )
-    text = _patch_ideal_loads_availability(text, HEAT_AVAIL_SCHEDULE, COOL_AVAIL_SCHEDULE)
+    # Valid DualSetpoint only — EnergyPlus rejects inverted heat/cool setpoints.
+    text = _set_schedule_constant_value(text, heat_sp, heat_c)
+    text = _set_schedule_constant_value(text, cool_sp, cool_c)
     outputs = [
         "Zone Mean Air Temperature",
         "Surface Inside Face Temperature",
@@ -294,8 +351,10 @@ def prepare_idf(
     return {
         "heating_setpoint": heat_sp,
         "cooling_setpoint": cool_sp,
-        "heating_availability": HEAT_AVAIL_SCHEDULE,
-        "cooling_availability": COOL_AVAIL_SCHEDULE,
+        "ideal_loads_unit": unit,
+        "heat_setpoint_c": f"{heat_c:g}",
+        "cool_setpoint_c": f"{cool_c:g}",
+        "design_flow_kg_s": f"{design_supply_flow_kg_s(heat_setpoint_c=heat_c):.6g}",
     }
 
 
@@ -437,7 +496,7 @@ def write_plots(rows, images: Path = IMAGES):
     axes[0].axhline(TSET_COOL_C - DEADBAND_K, color="teal", linestyle=":", linewidth=0.8)
     axes[0].axhline(TSET_COOL_C + DEADBAND_K, color="teal", linestyle=":", linewidth=0.8)
     axes[0].set_ylabel("Temperature (C)")
-    axes[0].set_title("Lesson 01 house, CDL FMU, IdealLoads availability actuators")
+    axes[0].set_title("Lesson 01 house, CDL calls → IdealLoads supply-air actuators")
     axes[0].grid(alpha=0.3)
     axes[0].legend(loc="best")
     axes[1].step(heat_x, heat_y, where="post", color="darkorange", label="CDL heating call")
@@ -625,6 +684,60 @@ class CdlFmu:
             self.fmu.terminate()
         finally:
             self.fmu.freeInstance()
+
+
+class PythonHysteresisController:
+    """Test-only stand-in matching CDL hysteresis when OpenModelica/FMU is unavailable.
+
+    Not the lesson path — use export_fmu.py + CdlFmu on a lab machine with OpenModelica.
+    Same Boolean rules as HeatingThermostat.mo / reference.HeatingThermostat.
+    """
+
+    def __init__(self, half_band: float = DEADBAND_K):
+        self.half_band = float(half_band)
+        self.heating = False
+        self.cooling = False
+
+    def advance(self, theat_c: float, tcool_c: float, room_c: float) -> tuple[bool, bool]:
+        self.heating = heating_command(theat_c, room_c, self.heating, self.half_band)
+        self.cooling = cooling_command(tcool_c, room_c, self.cooling, self.half_band)
+        return self.heating, self.cooling
+
+    def close(self):
+        return None
+
+
+def make_controller(fmu_path: Path, dt: float, *, mode: str = "auto"):
+    """Return (controller, label). mode is fmu | python | auto."""
+    mode = (mode or "auto").strip().lower()
+    if mode not in {"fmu", "python", "auto"}:
+        raise SystemExit("--controller must be fmu, python, or auto")
+    if mode == "python":
+        print(
+            "NOTE: using PythonHysteresisController (test-only shim; not the Lesson 2 FMU path)",
+            flush=True,
+        )
+        return PythonHysteresisController(), "python-shim"
+    if fmu_path.is_file():
+        try:
+            import fmpy  # noqa: F401
+            return CdlFmu(fmu_path, dt), "fmu"
+        except ImportError as exc:
+            if mode == "fmu":
+                raise SystemExit("FMPy is not installed. pip install FMPy") from exc
+            print(f"NOTE: FMPy missing ({exc}); falling back to Python hysteresis shim", flush=True)
+        except Exception as exc:  # FMU load/instantiate can fail without OpenModelica runtime bits
+            if mode == "fmu":
+                raise
+            print(f"NOTE: FMU load failed ({exc}); falling back to Python hysteresis shim", flush=True)
+    elif mode == "fmu":
+        raise SystemExit(f"Missing {fmu_path}. Run: python labs/tutorial02/export_fmu.py")
+    print(
+        "NOTE: using PythonHysteresisController shim "
+        "(proves EnergyPlus IdealLoads supply-air actuation; rebuild the FMU with OpenModelica for the lesson path)",
+        flush=True,
+    )
+    return PythonHysteresisController(), "python-shim"
 
 
 def _dictionary_id(con, name, zone, units, type_name):
@@ -999,6 +1112,12 @@ def ensure_house_idf() -> Path:
 
 
 def energyplus_dir() -> Path:
+    for key in ("LESSON05_ENERGYPLUS_DIR", "ENERGYPLUS_DIR"):
+        env = os.environ.get(key)
+        if env:
+            path = Path(env)
+            if (path / "pyenergyplus").is_dir():
+                return path
     sys.path.insert(0, str(LESSON05))
     from viewer_paths import bundled_energyplus_dir  # noqa: E402
 
@@ -1019,6 +1138,7 @@ def run_cosim(
     end_day: int | None = None,
     steps_per_hour: int = 6,
     udp: str | None = None,
+    controller_mode: str = "auto",
 ) -> Path:
     global TSET_HEAT_C, TSET_COOL_C, TSET_C
     # Prefer Lesson 0 G36 results when present; module defaults stay house.json for tests.
@@ -1026,9 +1146,15 @@ def run_cosim(
     TSET_HEAT_C = float(runtime_setpoints["heating_setpoint_c"])
     TSET_COOL_C = float(runtime_setpoints["cooling_setpoint_c"])
     TSET_C = TSET_HEAT_C
+    design_flow = design_supply_flow_kg_s()
     print(
         f"Setpoints heat={TSET_HEAT_C:.2f} C / cool={TSET_COOL_C:.2f} C "
         f"({runtime_setpoints['source']})",
+        flush=True,
+    )
+    print(
+        f"IdealLoads supply: heat {HEAT_SUPPLY_AIR_C:.0f} C / cool {COOL_SUPPLY_AIR_C:.0f} C "
+        f"at {design_flow:.4f} kg/s (~{DESIGN_HEAT_W:.0f} W heating stage)",
         flush=True,
     )
     if steps_per_hour not in ALLOWED_STEPS_PER_HOUR:
@@ -1038,12 +1164,6 @@ def run_cosim(
     if periods is None:
         periods = default_periods()
     n_days = period_day_count(periods)
-    if not fmu_path.is_file():
-        raise SystemExit(f"Missing {fmu_path}. Run: python labs/tutorial02/export_fmu.py")
-    try:
-        import fmpy  # noqa: F401
-    except ImportError as exc:
-        raise SystemExit("FMPy is not installed. pip install FMPy") from exc
 
     sys.path.insert(0, str(LESSON05))
     from viewer_paths import epw_path  # noqa: E402
@@ -1054,7 +1174,15 @@ def run_cosim(
     source = ensure_house_idf()
     work = ROOT / "energyplus" / "cosim"
     idf = work / "house_cdl.idf"
-    schedules = prepare_idf(source, idf, periods=periods, steps_per_hour=steps_per_hour)
+    schedules = prepare_idf(
+        source,
+        idf,
+        periods=periods,
+        steps_per_hour=steps_per_hour,
+        heat_setpoint_c=TSET_HEAT_C,
+        cool_setpoint_c=TSET_COOL_C,
+    )
+    ideal_unit = schedules["ideal_loads_unit"]
     zones, surfaces = names_from_idf(idf)
     if not any(name.upper() == ZONE_NAME for name in zones):
         raise SystemExit(f"{idf} has no {ZONE_NAME} zone")
@@ -1082,11 +1210,11 @@ def run_cosim(
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
     dt = 3600.0 / steps_per_hour
-    controller = CdlFmu(fmu_path, dt)
+    controller, controller_label = make_controller(fmu_path, dt, mode=controller_mode)
     rows = []
     handles = {}
-    heat_act = [-1]
-    cool_act = [-1]
+    flow_act = [-1]
+    temp_act = [-1]
     errors = []
     clock = {"index": 0, "key": None}
     pending = {}
@@ -1120,25 +1248,45 @@ def run_cosim(
             return False
         return True
 
+    def ensure_actuators(st):
+        if flow_act[0] >= 0 and temp_act[0] >= 0:
+            return True
+        flow_act[0] = api.exchange.get_actuator_handle(
+            st, IDEAL_LOADS_COMPONENT, ACTUATOR_FLOW, ideal_unit
+        )
+        temp_act[0] = api.exchange.get_actuator_handle(
+            st, IDEAL_LOADS_COMPONENT, ACTUATOR_TEMP, ideal_unit
+        )
+        if flow_act[0] < 0 or temp_act[0] < 0:
+            # Dump IdealLoads rows from the API catalog to help debug name mismatches.
+            try:
+                catalog = api.exchange.list_available_api_data_csv(st)
+                text = catalog.decode("utf-8", errors="replace") if isinstance(catalog, (bytes, bytearray)) else str(catalog)
+                ideal_lines = [line for line in text.splitlines() if "Ideal Loads" in line]
+                hint = "\n".join(ideal_lines[:12]) or "(no Ideal Loads rows in API catalog)"
+            except Exception as exc:  # noqa: BLE001
+                hint = f"(could not list API data: {exc})"
+            fail(
+                f"No IdealLoads actuators for {ideal_unit!r} "
+                f"({IDEAL_LOADS_COMPONENT!r} / {ACTUATOR_FLOW!r} + {ACTUATOR_TEMP!r}). "
+                f"API catalog Ideal Loads rows:\n{hint}"
+            )
+            return False
+        return True
+
+    def apply_supply(st, flow_kg_s: float, temp_c: float):
+        api.exchange.set_actuator_value(st, flow_act[0], float(flow_kg_s))
+        api.exchange.set_actuator_value(st, temp_act[0], float(temp_c))
+
     def on_begin(st):
         if not api.exchange.api_data_fully_ready(st):
             return
-        if heat_act[0] < 0:
-            heat_act[0] = api.exchange.get_actuator_handle(
-                st, "Schedule:Constant", "Schedule Value", schedules["heating_availability"]
-            )
-            cool_act[0] = api.exchange.get_actuator_handle(
-                st, "Schedule:Constant", "Schedule Value", schedules["cooling_availability"]
-            )
-            if heat_act[0] < 0 or cool_act[0] < 0:
-                fail(
-                    f"No Schedule:Constant actuators for "
-                    f"{schedules['heating_availability']!r} / {schedules['cooling_availability']!r}"
-                )
-                return
+        if not ensure_actuators(st):
+            return
+        # Sizing / warmup: leave IdealLoads under DualSetpoint (do not override).
         if api.exchange.kind_of_sim(st) != 3 or api.exchange.warmup_flag(st):
-            api.exchange.set_actuator_value(st, heat_act[0], hold_availability())
-            api.exchange.set_actuator_value(st, cool_act[0], hold_availability())
+            api.exchange.reset_actuator(st, flow_act[0])
+            api.exchange.reset_actuator(st, temp_act[0])
             return
         if not ensure_handles(st):
             return
@@ -1150,13 +1298,16 @@ def run_cosim(
             else 0,
         )
         if stamp == clock["key"]:
-            api.exchange.set_actuator_value(st, heat_act[0], pending.get("heat_avail", hold_availability()))
-            api.exchange.set_actuator_value(st, cool_act[0], pending.get("cool_avail", hold_availability()))
+            apply_supply(
+                st,
+                pending.get("flow_kg_s", 0.0),
+                pending.get("supply_C", HEAT_SUPPLY_AIR_C),
+            )
             return
         clock["key"] = stamp
         n = api.exchange.num_time_steps_in_hour(st)
         if n != steps_per_hour:
-            fail(f"EnergyPlus is using {n} steps/hour; the FMU cadence is {steps_per_hour}")
+            fail(f"EnergyPlus is using {n} steps/hour; the controller cadence is {steps_per_hour}")
             return
         t_k = clock["index"] * dt
         room_key = next(zone for zone in zones if zone.upper() == ZONE_NAME)
@@ -1167,16 +1318,18 @@ def run_cosim(
         try:
             heating_on, cooling_on = controller.advance(TSET_HEAT_C, TSET_COOL_C, room_c)
         except Exception as exc:
-            fail(f"FMU step failed at t_k={t_k:.0f} s: {exc}")
+            fail(f"Controller step failed at t_k={t_k:.0f} s: {exc}")
             return
-        heat_avail = availability_value(heating_on)
-        cool_avail = availability_value(cooling_on)
-        api.exchange.set_actuator_value(st, heat_act[0], heat_avail)
-        api.exchange.set_actuator_value(st, cool_act[0], cool_avail)
+        flow_kg_s, supply_c = supply_air_command(
+            heating_on, cooling_on, flow_kg_s=design_flow
+        )
+        apply_supply(st, flow_kg_s, supply_c)
         pending["heating"] = heating_on
         pending["cooling"] = cooling_on
-        pending["heat_avail"] = heat_avail
-        pending["cool_avail"] = cool_avail
+        pending["heat_avail"] = availability_value(heating_on)
+        pending["cool_avail"] = availability_value(cooling_on)
+        pending["flow_kg_s"] = flow_kg_s
+        pending["supply_C"] = supply_c
         pending["t_start_s"] = t_k
         pending["T_in_C"] = room_c
         clock["index"] += 1
@@ -1319,8 +1472,9 @@ def run_cosim(
     print(f"PASS: {summary['rows']} timesteps on a uniform {dt:.0f} s grid ({n_days} days)")
     print("PASS: sensor temperatures and room HVAC values are finite")
     print(
-        f"PASS: CDL heat/cool calls map to IdealLoads availability "
-        f"({HEAT_AVAIL_SCHEDULE!r} / {COOL_AVAIL_SCHEDULE!r}; 1=ON, 0=OFF)"
+        f"PASS: CDL heat/cool calls drive IdealLoads supply air "
+        f"({IDEAL_LOADS_COMPONENT!r} {ACTUATOR_FLOW!r}+{ACTUATOR_TEMP!r} on {ideal_unit!r}; "
+        f"controller={controller_label})"
     )
     print(
         f"PASS: heating OFF <= {OFF_HEAT_TOLERANCE_W:.0f} W; "
@@ -1373,11 +1527,24 @@ def main(argv=None):
              "FMU communication interval (6 = 10 min, 12 = 5 min).",
     )
     parser.add_argument("--udp", default="", help="host:port for Lesson 5 live datagrams, e.g. 127.0.0.1:8765")
+    parser.add_argument(
+        "--controller",
+        choices=("auto", "fmu", "python"),
+        default="auto",
+        help="fmu = require HeatingThermostat.fmu; python = test-only hysteresis shim; "
+             "auto = FMU when present else shim",
+    )
     args = parser.parse_args(argv)
     if args.days is not None:
         if args.days < 1 or args.days > 31:
             raise SystemExit("--days must be from 1 to 31")
-        run_cosim(args.fmu, end_day=args.days, steps_per_hour=args.steps_per_hour, udp=args.udp or None)
+        run_cosim(
+            args.fmu,
+            end_day=args.days,
+            steps_per_hour=args.steps_per_hour,
+            udp=args.udp or None,
+            controller_mode=args.controller,
+        )
     else:
         if args.winter_days < 1 or args.summer_days < 1:
             raise SystemExit("--winter-days and --summer-days must be at least 1")
@@ -1386,6 +1553,7 @@ def main(argv=None):
             periods=default_periods(winter_days=args.winter_days, summer_days=args.summer_days),
             steps_per_hour=args.steps_per_hour,
             udp=args.udp or None,
+            controller_mode=args.controller,
         )
 
 
