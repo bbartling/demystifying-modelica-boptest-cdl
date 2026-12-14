@@ -527,48 +527,52 @@ def cooling_command(setpoint_c, room_c, previous, half_band=DEADBAND_K):
     return bool(previous)
 
 
-def expected_heating_plateaus(setpoint_c=TSET_HEAT_C):
+def expected_heating_plateaus(setpoint_c=TSET_HEAT_C, half_band: float | None = None):
+    d = float(DEADBAND_K if half_band is None else half_band)
+    past = d + 0.25
     rooms = (
         setpoint_c,
-        setpoint_c - 1.0,
+        setpoint_c - past,
         setpoint_c,
-        setpoint_c + 1.0,
+        setpoint_c + past,
         setpoint_c,
-        setpoint_c - 0.5,
-        setpoint_c - 1.0,
-        setpoint_c + 0.5,
-        setpoint_c + 1.0,
+        setpoint_c - d / 2,
+        setpoint_c - past,
+        setpoint_c + d / 2,
+        setpoint_c + past,
     )
     previous = False
     plateaus = []
     for room in rooms:
-        previous = heating_command(setpoint_c, room, previous)
+        previous = heating_command(setpoint_c, room, previous, half_band=d)
         plateaus.append((room, previous))
     return plateaus
 
 
-def expected_cooling_plateaus(setpoint_c=TSET_COOL_C):
+def expected_cooling_plateaus(setpoint_c=TSET_COOL_C, half_band: float | None = None):
+    d = float(DEADBAND_K if half_band is None else half_band)
+    past = d + 0.25
     rooms = (
         setpoint_c,
-        setpoint_c + 1.0,
+        setpoint_c + past,
         setpoint_c,
-        setpoint_c - 1.0,
+        setpoint_c - past,
         setpoint_c,
-        setpoint_c + 0.5,
-        setpoint_c + 1.0,
-        setpoint_c - 0.5,
-        setpoint_c - 1.0,
+        setpoint_c + d / 2,
+        setpoint_c + past,
+        setpoint_c - d / 2,
+        setpoint_c - past,
     )
     previous = False
     plateaus = []
     for room in rooms:
-        previous = cooling_command(setpoint_c, room, previous)
+        previous = cooling_command(setpoint_c, room, previous, half_band=d)
         plateaus.append((room, previous))
     return plateaus
 
 
-def check_heating_sequence(read_command, setpoint_c=TSET_HEAT_C):
-    for room, want in expected_heating_plateaus(setpoint_c):
+def check_heating_sequence(read_command, setpoint_c=TSET_HEAT_C, half_band: float | None = None):
+    for room, want in expected_heating_plateaus(setpoint_c, half_band):
         got = read_command(room)
         if isinstance(got, tuple):
             got = got[0]
@@ -576,8 +580,8 @@ def check_heating_sequence(read_command, setpoint_c=TSET_HEAT_C):
             raise AssertionError(f"room {room} C: heating {got}, expected {want}")
 
 
-def check_cooling_sequence(read_command, setpoint_c=TSET_COOL_C):
-    for room, want in expected_cooling_plateaus(setpoint_c):
+def check_cooling_sequence(read_command, setpoint_c=TSET_COOL_C, half_band: float | None = None):
+    for room, want in expected_cooling_plateaus(setpoint_c, half_band):
         got = read_command(room)
         if isinstance(got, tuple):
             got = got[1]

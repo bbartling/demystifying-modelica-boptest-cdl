@@ -56,14 +56,14 @@ See [FMU.md](FMU.md) for export details, port list, and `try_fmu.py` scenarios. 
 ## Modify your own CDL (exercise)
 
 1. Edit `hysHea` and `hysCoo` to `uLow=-1, uHigh=1` (±1 K band in error space).
-2. `python labs/tutorial02/export_fmu.py` and `python labs/tutorial02/export_sequence.py` (band in `results/sequence.json` updates from the `.mo`).
+2. Re-export so the band is baked in: `python labs/tutorial02/export_fmu.py` **and** `python labs/tutorial02/export_sequence.py`. If you skip `export_fmu.py`, the old ±0.5 K parameters stay inside `build/HeatingThermostat.fmu` and `try_fmu.py` will disagree with the `.mo`.
 3. Bench **single points** (full `try_fmu.py` without `--point` still runs; expectations follow the `.mo`):
 
 | Band | Command | Expected heating |
 | --- | --- | --- |
 | ±0.5 K (default) | `python labs/tutorial02/try_fmu.py --point 23 24 22` | ON (error +1 K > 0.5) |
-| ±1 K (after edit) | same command | OFF (error +1 K is not > 1) |
-| ±1 K (after edit) | `python labs/tutorial02/try_fmu.py --point 24 24 22` | ON (error +2 K) |
+| ±1 K (after edit + re-export) | same command | OFF (error +1 K is not > 1) |
+| ±1 K (after edit + re-export) | `python labs/tutorial02/try_fmu.py --point 24 26 22` | ON (error +2 K > 1; cool SP must stay ≥1 K above heat SP) |
 
 A wider band turns heat **on later** (you need a larger drop below setpoint) and **off later** (room can stay warmer while still on).
 

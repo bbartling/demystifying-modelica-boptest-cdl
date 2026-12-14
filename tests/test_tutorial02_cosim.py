@@ -296,17 +296,26 @@ class ClockAndSequenceTests(unittest.TestCase):
             import fmpy  # noqa: F401
         except ImportError:
             self.skipTest("FMPy is not installed")
+        import sys
+
+        mo = ROOT / "labs" / "tutorial02" / "models" / "HeatingThermostat.mo"
+        sys.path.insert(0, str(ROOT / "labs" / "tutorial02"))
+        from cdl_mo import hysteresis_band_k  # noqa: WPS433
+
+        half_band = hysteresis_band_k(mo)
         ctrl = run_cosim.CdlFmu(fmu, dt=60.0)
         try:
             run_cosim.check_heating_sequence(
-                lambda room: ctrl.advance(run_cosim.TSET_HEAT_C, run_cosim.TSET_COOL_C, room)
+                lambda room: ctrl.advance(run_cosim.TSET_HEAT_C, run_cosim.TSET_COOL_C, room),
+                half_band=half_band,
             )
         finally:
             ctrl.close()
         ctrl2 = run_cosim.CdlFmu(fmu, dt=60.0)
         try:
             run_cosim.check_cooling_sequence(
-                lambda room: ctrl2.advance(run_cosim.TSET_HEAT_C, run_cosim.TSET_COOL_C, room)
+                lambda room: ctrl2.advance(run_cosim.TSET_HEAT_C, run_cosim.TSET_COOL_C, room),
+                half_band=half_band,
             )
         finally:
             ctrl2.close()

@@ -58,6 +58,7 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 | 2026-12-13 | CXF lab | Lesson 4 optional CXF lab runs modelica-json and pybog separately from the default fixture. Check unit metadata, graph agreement and offline archive diagnostics. |
 | 2026-12-13 | Telemetry | Lesson 5 traces an FMU heating call through EnergyPlus into UDP and CSV. Distinguish control wiring, live samples and interval means. |
 | 2026-12-14 | PR #30 follow-up | CDL-centric READMEs; pybog-primary Lesson 4; Lessons 8–9 placeholders; link checker test. |
+| 2026-12-14 | PR #30 round 4 | `export_sequence` self-check from `.mo` uLow/uHigh; FMU plateau tests read band from `.mo`; L2 exercise README + re-export note. |
 
 ## Planned
 
