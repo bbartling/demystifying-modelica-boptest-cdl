@@ -26,7 +26,8 @@ TSET_COOL = float(_SETPOINTS["cooling_setpoint_c"])
 BAND_K = float(_SETPOINTS["deadband_K"])
 
 SEQUENCE = {
-    "standard": "ASHRAE CDL (ANSI/ASHRAE Standard 231P)",
+    "provenance": "Hand-written explanation and Python example. No Modelica translation.",
+    "standard": "ASHRAE CDL (ANSI/ASHRAE Standard 231)",
     "name": "HeatingThermostat",
     "source_modelica": "models/HeatingThermostat.mo",
     "guideline_36_note": (
@@ -34,7 +35,7 @@ SEQUENCE = {
         "with a deadband so equipment does not chatter. This lab's sequence is "
         "that idea as two CDL hysteresis blocks (heat call and cool call). "
         "Full G36 has more modes (occupied, setback, OA lockouts, AHU staging); "
-        "those come later on BOPTEST."
+        "those are outside this course."
     ),
     "inputs": [
         {
@@ -89,19 +90,19 @@ SEQUENCE = {
         },
     ],
     "rules": [
-        f"Heating setpoint is {TSET_HEAT:.1f} C; cooling setpoint is {TSET_COOL:.1f} C "
+        f"Heating setpoint is {TSET_HEAT:g} C; cooling setpoint is {TSET_COOL:g} C "
         f"(from {_SETPOINTS['source']}).",
         "heat_error = TSetHeat - TRoom (kelvin inside CDL).",
         f"If heating is OFF and heat_error > {BAND_K} K "
-        f"(room below {TSET_HEAT - BAND_K:.1f} C), turn heating ON.",
+        f"(room below {TSET_HEAT - BAND_K:g} C), turn heating ON.",
         f"If heating is ON and heat_error < -{BAND_K} K "
-        f"(room above {TSET_HEAT + BAND_K:.1f} C), turn heating OFF.",
+        f"(room above {TSET_HEAT + BAND_K:g} C), turn heating OFF.",
         "cool_error = TRoom - TSetCool (kelvin inside CDL).",
         f"If cooling is OFF and cool_error > {BAND_K} K "
-        f"(room above {TSET_COOL + BAND_K:.1f} C), turn cooling ON.",
+        f"(room above {TSET_COOL + BAND_K:g} C), turn cooling ON.",
         f"If cooling is ON and cool_error < -{BAND_K} K "
-        f"(room below {TSET_COOL - BAND_K:.1f} C), turn cooling OFF.",
-        "Between the thresholds, keep the previous command (no chatter).",
+        f"(room below {TSET_COOL - BAND_K:g} C), turn cooling OFF.",
+        "Between the thresholds, keep the previous command.",
         "With these setpoints the heat and cool bands do not overlap, so both "
         "calls should never be ON in the same timestep.",
     ],
@@ -116,12 +117,12 @@ from __future__ import annotations
 
 
 class HeatingThermostat:
-    """Guideline 36-style heat+cool with a {2 * BAND_K:.1f} K total deadband each."""
+    """Two thermostat calls with a {2 * BAND_K:g} K hysteresis width each."""
 
     def __init__(
         self,
-        t_set_heat_C: float = {TSET_HEAT:.1f},
-        t_set_cool_C: float = {TSET_COOL:.1f},
+        t_set_heat_C: float = {TSET_HEAT!r},
+        t_set_cool_C: float = {TSET_COOL!r},
         band_K: float = {BAND_K},
     ):
         self.t_set_heat_C = t_set_heat_C
@@ -176,23 +177,12 @@ def main() -> None:
     ns: dict = {}
     exec(py_path.read_text(encoding="utf-8"), ns)
     ctl = ns["HeatingThermostat"]()
-    heat, cool = ctl.step(TSET_HEAT)
-    assert heat is False and cool is False
-    heat, cool = ctl.step(TSET_HEAT - 1.0)
-    assert heat is True and cool is False
-    heat, cool = ctl.step(TSET_HEAT)
-    assert heat is True and cool is False
-    heat, cool = ctl.step(TSET_HEAT + 1.0)
-    assert heat is False and cool is False
-    ctl2 = ns["HeatingThermostat"]()
-    heat, cool = ctl2.step(TSET_COOL)
-    assert heat is False and cool is False
-    heat, cool = ctl2.step(TSET_COOL + 1.0)
-    assert heat is False and cool is True
-    heat, cool = ctl2.step(TSET_COOL)
-    assert heat is False and cool is True
-    heat, cool = ctl2.step(TSET_COOL - 1.0)
-    assert heat is False and cool is False
+    for direction, setpoint in ((-1, TSET_HEAT), (1, TSET_COOL)):
+        for offset, on in ((0, False), (0.5, False), (1, True), (0, True), (-0.5, True), (-1, False)):
+            got = ctl.step(setpoint + direction * offset)
+            expected = (on, False) if direction < 0 else (False, on)
+            if got != expected:
+                raise AssertionError(f"Python example at {setpoint + direction * offset}: {got} != {expected}")
     print("PASS: generated Python matches the heat and cool hysteresis rules")
 
 

@@ -48,6 +48,22 @@ labs/tutorial02/energyplus/
 labs/tutorial02/results/
 labs/tutorial02/*.png
 
+# Generated files from the retired RC-model lessons, left by older checkouts
+labs/tutorial02/HouseData.mo
+labs/tutorial02/WeatherData.mo
+labs/tutorial02/house_rc.json
+labs/tutorial02/comparison.csv
+labs/tutorial03/build/
+labs/tutorial03/energyplus/
+labs/tutorial03/data/HouseData.mo
+labs/tutorial03/data/WeatherData.mo
+labs/tutorial03/data/calibration.json
+labs/tutorial03/data/house_rc.json
+labs/tutorial03/data/python_predictions.csv
+labs/tutorial03/data/weather.csv
+labs/tutorial04/build/
+labs/tutorial04/energyplus/
+
 # Lesson 3 CDL→JSON generated outputs (fixtures stay tracked)
 labs/tutorial03/results/
 

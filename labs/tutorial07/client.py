@@ -85,6 +85,8 @@ def control_step(ctl: HeatingThermostat, points: dict) -> dict:
             f"Keys: {sorted(points)[:20]}"
         )
     t_room = float(raw)
+    if not -50 <= t_room <= 80:
+        raise ValueError("Expected a finite zone temperature in Celsius. Check the Alfalfa point map.")
     heating, cooling = ctl.step(t_room)
     return {
         KEYS["heating_call"]: 1 if heating else 0,
@@ -128,9 +130,9 @@ def main() -> int:
     try:
         run_loop(base)
     except urllib.error.URLError as exc:
-        print(f"FAIL: could not reach Alfalfa at {base}: {exc}")
+        print(f"FAIL: could not reach Alfalfa server: {exc}")
         return 1
-    print("PASS: Alfalfa client loop finished")
+    print("STUB: Alfalfa request loop returned; this does not validate the simulation or control response")
     return 0
 
 

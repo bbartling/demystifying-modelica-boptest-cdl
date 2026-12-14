@@ -18,6 +18,7 @@ from run_energyplus import (  # noqa: E402
     COMFORT_LOW_C,
     comfort_hours_from_csv,
     site_energy_kwh_eq,
+    monthly_from_hourly,
 )
 import calibrate_g36  # noqa: E402
 
@@ -65,6 +66,20 @@ class WriteIdfControlKnobsTests(unittest.TestCase):
 
 
 class ComfortAndEnergyHelpersTests(unittest.TestCase):
+    def test_twelve_months_with_missing_or_duplicate_hours_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "meters.csv"
+            stamps = [f"{day:%m/%d}  {h:02d}:00:00"
+                      for day in pd.date_range("2001-01-01", periods=365) for h in range(1, 25)]
+            frame = pd.DataFrame({"Date/Time": stamps, "Electricity:Facility": 3.6e6,
+                                  "NaturalGas:Facility": 0.0})
+            frame.to_csv(path, index=False)
+            self.assertEqual(monthly_from_hourly(path)["electricity_kwh"].sum(), 8760)
+            frame.loc[1, "Date/Time"] = stamps[0]
+            frame.to_csv(path, index=False)
+            with self.assertRaisesRegex(RuntimeError, "8760"):
+                monthly_from_hourly(path)
+
     def test_site_energy_adds_gas_as_kwh_equivalent(self):
         # 1 therm = 105505585.262 J / 3.6e6 ≈ 29.307 kWh
         value = site_energy_kwh_eq(100.0, 1.0)
@@ -89,6 +104,13 @@ class ComfortAndEnergyHelpersTests(unittest.TestCase):
             frame.to_csv(csv_path, index=False)
             hours = comfort_hours_from_csv(csv_path)
         self.assertEqual(hours, 2.0)
+
+    def test_missing_temperature_data_is_not_reported_as_zero_discomfort(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = Path(tmp) / "eplusout.csv"
+            pd.DataFrame({"Date/Time": ["01/01  01:00:00"]}).to_csv(csv_path, index=False)
+            with self.assertRaisesRegex(RuntimeError, "missing Zone Mean Air Temperature"):
+                comfort_hours_from_csv(csv_path)
 
 
 class G36ScoringWithoutEnergyPlusTests(unittest.TestCase):

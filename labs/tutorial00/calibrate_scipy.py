@@ -66,6 +66,7 @@ bills = None
 history = []
 cache = {}
 monthly_by_key = {}  # monthly fuel totals for each simulated trial
+optimizer_status = {}
 
 
 def to_unit(p):
@@ -387,6 +388,7 @@ def write_best_model(table, winner):
         "elapsed_s": None if pd.isna(win["runtime_s"]) else float(win["runtime_s"]),
         "selection_rule": SELECTION_RULE,
         "scipy_method": METHOD,
+        "optimizer": optimizer_status,
         "candidates": candidates,
     }
     path = RESULTS / "best_model.json"
@@ -395,7 +397,7 @@ def write_best_model(table, winner):
 
 
 def main():
-    global bills
+    global bills, optimizer_status
     for needed in ("utility_bills.csv", "grid.csv"):
         if not (RESULTS / needed).exists():
             raise SystemExit(f"Missing {needed}. Run make_bills.py and calibrate.py first.")
@@ -419,6 +421,15 @@ def main():
         },
     )
     scipy_time = time.perf_counter() - start
+    optimizer_status = {
+        "success": bool(result.success),
+        "message": str(result.message),
+        "n_evaluations": int(result.nfev),
+        "budget": MAXFEV,
+        "termination": ("converged" if result.success else
+                        "evaluation_budget" if "Maximum number of function evaluations" in str(result.message)
+                        else "stopped_without_convergence"),
+    }
 
     hist = pd.DataFrame(history)
     hist.drop(columns=["reused"]).round(4).to_csv(RESULTS / "scipy_history.csv", index=False)

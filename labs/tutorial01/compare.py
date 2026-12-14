@@ -42,7 +42,12 @@ def monthly(variant):
     sql = ROOT / "openstudio" / variant / "run" / "eplusout.sql"
     with sqlite3.connect(sql) as con:
         rows = pd.read_sql_query(QUERY, con)
-    wide = rows.pivot(index="month", columns="meter", values="joules").fillna(0.0)
+    wide = rows.pivot(index="month", columns="meter", values="joules")
+    required = ("Electricity:Facility", "NaturalGas:Facility", "Cooling:Electricity",
+                "InteriorLights:Electricity", "InteriorEquipment:Electricity")
+    missing = [meter for meter in required if meter not in wide.columns or wide[meter].isna().any()]
+    if missing or list(wide.index) != list(range(1, 13)):
+        raise RuntimeError(f"Incomplete monthly meters in {sql}: missing={missing}, months={list(wide.index)}")
     out = pd.DataFrame({"month": wide.index})
     out["electricity_kwh"] = wide["Electricity:Facility"].to_numpy() / J_PER_KWH
     out["gas_therms"] = wide["NaturalGas:Facility"].to_numpy() / J_PER_THERM
@@ -53,6 +58,8 @@ def monthly(variant):
 
 def gl14(bills, model):
     n, p = len(bills), 1
+    if n != 12 or len(model) != 12 or not bills.notna().all() or not model.notna().all():
+        raise ValueError("Guideline 14 monthly comparison requires 12 complete bill and model values")
     resid = bills - model
     nmbe = 100 * resid.sum() / ((n - p) * bills.mean())
     cv = 100 * (((resid ** 2).sum() / (n - p)) ** 0.5) / bills.mean()

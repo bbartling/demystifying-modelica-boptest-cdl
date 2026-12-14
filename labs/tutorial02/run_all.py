@@ -2,7 +2,9 @@
 
 1. Open-loop CDL thermostat on scripted room-temperature staircases
 2. Export the sequence as readable JSON and Python
-3. Export an FMI 2.0 co-simulation FMU and run it on the Lesson 01 house
+3. Export an FMI 2.0 co-simulation FMU
+4. Read its ports and test setpoint changes without EnergyPlus
+5. Connect it to the Lesson 1 house
 
 EnergyPlus is the plant. The CDL block is the only thing that decides when
 heating and cooling run (IdealLoads supply-air actuators). No Modelica
@@ -29,12 +31,12 @@ omc = os.environ.get("OMC_EXE") or shutil.which("omc")
 if not omc:
     raise SystemExit("Set OMC_EXE or add omc to PATH")
 
-print("LESSON 2 STEP 1/4: house setpoints, then the open-loop CDL test", flush=True)
+print("LESSON 2 STEP 1/5: house setpoints, then the open-loop CDL test", flush=True)
 SETPOINTS = write_house_data(BUILD)
 TSET_HEAT = float(SETPOINTS["heating_setpoint_c"])
 TSET_COOL = float(SETPOINTS["cooling_setpoint_c"])
 print(
-    f"Heat {TSET_HEAT:.1f} C / cool {TSET_COOL:.1f} C from {SETPOINTS['source']}"
+    f"Heat {TSET_HEAT:g} C / cool {TSET_COOL:g} C from {SETPOINTS['source']}"
 )
 
 
@@ -121,7 +123,7 @@ for i, want in enumerate(heat_expected):
     cool = is_flag(row, "cooling")
     if got != want or cool:
         raise AssertionError((t, got, want, cool))
-    print(f"PASS t={t}s: TRoom={TSET_HEAT + heat_offsets[i]:.1f} C heating={got} cooling={cool}")
+    print(f"PASS t={t}s: TRoom={TSET_HEAT + heat_offsets[i]:g} C heating={got} cooling={cool}")
 print("PASS: all nine heating checkpoints")
 
 cool_offsets = [0, 1, 0, -1, 0, 0.5, 1, -0.5, -1]
@@ -133,15 +135,20 @@ for i, want in enumerate(cool_expected):
         float(row["TRoom"]), TSET_COOL + cool_offsets[i], abs_tol=1e-9
     ):
         raise AssertionError(f"Missing cooling temperature checkpoint at {t} s")
+    if not (
+        math.isclose(float(row["ctl.TSetCool"]), TSET_COOL + 273.15, abs_tol=1e-8)
+        and math.isclose(float(row["ctl.TRoom"]), TSET_COOL + cool_offsets[i] + 273.15, abs_tol=1e-8)
+    ):
+        raise AssertionError(f"Expected kelvins on cooling controller inputs at {t} s")
     got = is_flag(row, "cooling")
     heat = is_flag(row, "heating")
     if got != want or heat:
         raise AssertionError((t, got, want, heat))
-    print(f"PASS t={t}s: TRoom={TSET_COOL + cool_offsets[i]:.1f} C heating={heat} cooling={got}")
+    print(f"PASS t={t}s: TRoom={TSET_COOL + cool_offsets[i]:g} C heating={heat} cooling={got}")
 print("PASS: all nine cooling checkpoints")
 
-heat_changes = [t for t, _ in transitions(rows, "heating") if t < 540]
-cool_changes = [t for t, _ in transitions(rows, "cooling") if t >= 540]
+heat_changes = [t for t, _ in transitions(rows, "heating")]
+cool_changes = [t for t, _ in transitions(rows, "cooling")]
 expected_heat_changes = [60, 180, 360, 480]
 expected_cool_changes = [600, 720, 900, 1020]
 if len(heat_changes) != len(expected_heat_changes) or any(
@@ -160,13 +167,16 @@ print(
     + " s"
 )
 
-print("\nLESSON 2 STEP 2/4: export the sequence as JSON and Python", flush=True)
+print("\nLESSON 2 STEP 2/5: export the sequence as JSON and Python", flush=True)
 subprocess.run([sys.executable, str(ROOT / "export_sequence.py")], cwd=ROOT, check=True)
 
-print("\nLESSON 2 STEP 3/4: export HeatingThermostat as an FMI 2.0 co-simulation FMU", flush=True)
+print("\nLESSON 2 STEP 3/5: export HeatingThermostat as an FMI 2.0 co-simulation FMU", flush=True)
 subprocess.run([sys.executable, str(ROOT / "export_fmu.py")], cwd=ROOT, check=True)
 
-print("\nLESSON 2 STEP 4/4: EnergyPlus + CDL FMU (winter + summer windows)", flush=True)
+print("\nLESSON 2 STEP 4/5: inspect the FMU and change setpoints at a fixed room temperature", flush=True)
+subprocess.run([sys.executable, str(ROOT / "try_fmu.py")], cwd=ROOT, check=True)
+
+print("\nLESSON 2 STEP 5/5: EnergyPlus + CDL FMU (winter + summer windows)", flush=True)
 # Require the real FMU — no quiet Python-shim fallback on the lesson path.
 subprocess.run(
     [sys.executable, str(ROOT / "run_cosim.py"), "--controller", "fmu"],

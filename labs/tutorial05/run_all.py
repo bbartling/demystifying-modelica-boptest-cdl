@@ -1,4 +1,4 @@
-"""Run Lesson 3 from any working directory.
+"""Run Lesson 5 from any working directory.
 
 Steps: make sure the Lesson 01 house exists, add the viewer outputs to a copy of its
 IDF, run a full year with the EnergyPlus that ships with OpenStudio, export the
@@ -73,9 +73,11 @@ cool = (STREAMING / "results_cool.bin").read_bytes()
 expected_load_bytes = 4 * len(zone_names) * meta["hours"]
 if len(heat) != expected_load_bytes or len(cool) != expected_load_bytes:
     raise SystemExit(f"FAIL: HVAC arrays must each contain {expected_load_bytes} bytes")
-heat_values = struct.unpack(f"<{len(heat) // 4}f", heat)
-if not any(math.isfinite(value) and value > 0 for value in heat_values):
-    raise SystemExit("FAIL: results_heat.bin has no finite positive heating rate in this conditioned house")
+offset = zone_names.index("ZONE ONE") * meta["hours"] * 4
+for label, binary in (("heating", heat), ("cooling", cool)):
+    values = struct.unpack_from(f"<{meta['hours']}f", binary, offset)
+    if not all(math.isfinite(v) and v >= 0 for v in values) or max(values) == 0:
+        raise SystemExit(f"FAIL: incomplete, invalid or inactive ZONE ONE {label} results")
 print(f"PASS: {len(zones)} zones and {len(surfaces)} surfaces each have {meta['hours']} hourly values, with HVAC loads")
 
 step(5, total, "live stream self-test (EnergyPlus Python API, Jan 1-7, UDP to localhost)")

@@ -5,6 +5,7 @@ they need a lesson that does not exist in the course. They never start
 EnergyPlus, OpenStudio, or OpenModelica.
 """
 import io
+from unittest.mock import patch
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,17 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import run_all  # noqa: E402
+
+
+class StubStatusTests(unittest.TestCase):
+    def test_stubs_cannot_earn_pass_by_exiting_zero(self):
+        lessons = [x for x in run_all.discover_lessons(run_all.LABS) if x.number in (6, 7)]
+        for url, code, expected in [("", 0, "SKIP"), ("http://test", 0, "STUB"), ("http://test", 1, "FAIL")]:
+            with patch.dict("os.environ", BOPTEST_URL=url, ALFALFA_URL=url), redirect_stdout(io.StringIO()):
+                results = run_all.execute(lessons, skip=None, only=None, dry_run=False,
+                                          runner=lambda _: code, continue_on_error=True)
+            self.assertEqual([r.status for r in results], [expected, expected])
+            self.assertIn("2 " + expected, run_all.format_summary(results))
 
 
 class TokenTests(unittest.TestCase):

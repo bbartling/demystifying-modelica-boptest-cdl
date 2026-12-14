@@ -59,10 +59,26 @@ THERM_TO_KWH = J_PER_THERM / J_PER_KWH
 
 def monthly_from_hourly(csv_path):
     frame = pd.read_csv(csv_path)
-    electric_col = next(col for col in frame.columns if "Electricity:Facility" in col)
-    gas_col = next(col for col in frame.columns if "NaturalGas:Facility" in col)
-    month = frame["Date/Time"].astype(str).str.extract(r"(\d+)\s*/")[0].astype(int)
-    grouped = frame.groupby(month)[[electric_col, gas_col]].sum()
+    electric_col = next((col for col in frame.columns if "Electricity:Facility" in col), None)
+    gas_col = next((col for col in frame.columns if "NaturalGas:Facility" in col), None)
+    if electric_col is None or gas_col is None:
+        raise RuntimeError(f"EnergyPlus CSV is missing required facility meters: {csv_path}")
+    values = frame[[electric_col, gas_col]].apply(pd.to_numeric, errors="coerce")
+    if values.empty or values.isna().any().any() or values.isin([float("inf"), float("-inf")]).any().any():
+        raise RuntimeError(f"EnergyPlus CSV has missing or invalid facility meter values: {csv_path}")
+    parsed_month = frame["Date/Time"].astype(str).str.extract(r"(\d+)\s*/")[0]
+    if parsed_month.isna().any():
+        raise RuntimeError(f"EnergyPlus CSV has invalid timestamps: {csv_path}")
+    month = parsed_month.astype(int)
+    if not month.between(1, 12).all():
+        raise RuntimeError(f"EnergyPlus CSV has invalid months: {csv_path}")
+    # This model uses a non-leap calendar with hourly interval ends 01:00 through 24:00.
+    stamps = frame["Date/Time"].str.strip().str.replace(r"\s+", " ", regex=True)
+    expected = [f"{day:%m/%d} {hour:02d}:00:00"
+                for day in pd.date_range("2001-01-01", periods=365) for hour in range(1, 25)]
+    if stamps.tolist() != expected:
+        raise RuntimeError(f"Expected 8760 consecutive hourly meter timestamps: {csv_path}")
+    grouped = values.groupby(month).sum()
     if list(grouped.index) != list(range(1, 13)):
         raise RuntimeError(f"Expected 12 months, got {list(grouped.index)}")
     return pd.DataFrame({
@@ -80,8 +96,10 @@ def comfort_hours_from_csv(csv_path, low_c=COMFORT_LOW_C, high_c=COMFORT_HIGH_C)
         None,
     )
     if temp_col is None:
-        return 0.0
+        raise RuntimeError(f"EnergyPlus CSV is missing Zone Mean Air Temperature: {csv_path}")
     temps = pd.to_numeric(frame[temp_col], errors="coerce").dropna()
+    if len(temps) != len(frame) or temps.empty or temps.isin([float("inf"), float("-inf")]).any():
+        raise RuntimeError(f"EnergyPlus CSV has missing or invalid zone temperatures: {csv_path}")
     outside = (temps < float(low_c)) | (temps > float(high_c))
     return float(outside.sum())
 
@@ -125,6 +143,7 @@ def simulate(
     )
     command = [str(exe), "-w", str(weather), "-d", str(output), "-r", str(idf)]
     print("Running:", " ".join(command), flush=True)
+    (output / "eplusout.csv").unlink(missing_ok=True)
     completed = subprocess.run(command)
     if completed.returncode != 0:
         raise RuntimeError(f"EnergyPlus failed for {tag}. See {output / 'eplusout.err'}")

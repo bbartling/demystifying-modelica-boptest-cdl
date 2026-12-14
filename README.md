@@ -2,22 +2,34 @@
 
 Video series on YouTube: [Talk Shop With Ben](https://www.youtube.com/@TalkShopWithBen).
 
-Hands-on course for HVAC controls techs: **EnergyPlus** does the heat balance, you dial in common model parameters, write **ASHRAE CDL / Guideline 36-style** sequences (sensor/setpoint in, commands out — no heat-balance inputs), turn CDL into **JSON / graph JSONL**, deploy to Niagara and Normal Framework, view the house in Unity, then drive the **same controller** against **BOPTEST** and **Alfalfa**. One house: [labs/house.json](labs/house.json).
+**EnergyPlus models the building. You write the thermostat.** Start with a simple box from [house.json](labs/house.json), add an attic, window and door, then watch the air temperature respond to calls from a Modelica controller.
 
-## Lesson outline
+## Where mechanical engineering meets software and controls
 
-| Lesson | Folder | What you do |
-| --- | --- | --- |
-| **0** | [labs/tutorial00](labs/tutorial00/README.md) | EnergyPlus heat balance. Step 1: grid + SciPy tune ACH/lights to Guideline 14. Step 2: on that model, tune G36-style zone setpoints (energy + comfort). |
-| **1** | [labs/tutorial01](labs/tutorial01/README.md) | OpenStudio house + high-level heat-balance idea (EnergyPlus solves it every timestep). |
-| **2** | [labs/tutorial02](labs/tutorial02/README.md) | External CDL thermostat: EnergyPlus is the building; CDL decides heat/cool; Python flips IdealLoads availability each timestep (same loop as a BAS / digital twin). |
-| **3** | [labs/tutorial03](labs/tutorial03/README.md) | CDL → JSON → graph JSONL (nodes/edges for pybog / Normal Framework). Fixture if modelica-json missing. |
-| **4** | [labs/tutorial04](labs/tutorial04/README.md) | Deploy from that graph JSONL: Niagara starter `.bog` + Normal Framework JS hook. |
-| **5** | [labs/tutorial05](labs/tutorial05/README.md) | Unity / WebGL viewer (`UnityViewer/` folder name kept; lesson number only). |
-| **6** | [labs/tutorial06](labs/tutorial06/README.md) | BOPTEST REST stub (same controller). Skips if `BOPTEST_URL` unset. |
-| **7** | [labs/tutorial07](labs/tutorial07/README.md) | Alfalfa REST stub (same controller). Skips if `ALFALFA_URL` unset. Comparison table + digital-twin note. |
+Follow one question through the course. **If the thermostat calls for heat, how do you know the room received it?**
 
-EnergyPlus owns zone heat balance every timestep. Modelica appears as **CDL** control blocks—not room models, tau, or ODEs.
+* **Mechanical engineering** — EnergyPlus solves the heat balances. Compare the air supplied to the room with the heat delivered and the next room temperature.
+* **Operational technology (OT)** — The CDL thermostat remembers its last call. Python reads a simulated sensor and sends commands to EnergyPlus actuators.
+* **Computer science** — Trace the controller wiring in a [graph](labs/tutorial03/CXF.md). Check that the signal still reaches the right port after translation.
+* **IoT and digital twins** — [Follow one live reading into Unity](labs/tutorial05/README.md#follow-one-heating-call). The data come from a simulation. Connecting a real house would also require matching sensors to rooms and checking measurements against predictions over time.
+
+**[What is an FMU, and how does it control an EnergyPlus house?](labs/tutorial02/FMU.md)** A Functional Mock-up Unit packages the thermostat so another program can run it. Build one, change its setpoints, and try two rooms with independent memory. Then [compare its decisions with the JavaScript hook](labs/tutorial04/README.md#compare-the-two-paths).
+
+## Lessons and what a pass means
+
+| Lesson | What runs |
+| --- | --- |
+| [0 · Model and setpoints](labs/tutorial00/README.md) | Match synthetic monthly bills, then search constant setpoints using real EnergyPlus runs. |
+| [1 · OpenStudio](labs/tutorial01/README.md) | Compare annual electricity and gas for two versions of the box. Build a more detailed house. |
+| [2 · Thermostat](labs/tutorial02/README.md) | [Build and test the FMU](labs/tutorial02/FMU.md#2a-build), then drive EnergyPlus IdealLoads and verify the response. |
+| [3 · Graph](labs/tutorial03/README.md) | Follow one thermostat wire into JSONL. [Compare a real CXF JSON-LD export with the course graph](labs/tutorial03/CXF.md) using optional tools. |
+| [4 · Integration examples](labs/tutorial04/README.md) | Inspect a Niagara starter archive and run a JavaScript template in Node. Workbench and Normal Framework remain unverified. |
+| [5 · Viewer](labs/tutorial05/README.md) | Check annual data and a local live stream. Unity and WebGL builds are optional. |
+| [6 · BOPTEST](labs/tutorial06/README.md) and [7 · Alfalfa](labs/tutorial07/README.md) | Optional client stubs with placeholder points and a Python example controller. |
+
+[ASHRAE Standard 231](https://data.ashrae.org/standard231/) describes control logic. The thermostat needs two setpoints and one temperature. EnergyPlus handles the heat balances. The course does not implement full Guideline 36 or establish field savings.
+
+**For a larger building**, start with one air handler and a few VAV boxes. Model the equipment in EnergyPlus, check the actual [available actuators](https://bigladdersoftware.com/epx/docs/25-2/ems-application-guide/ems-application-guide.html), and assign one controller per command. Verify airflow, loads, timing and overrides before adding more zones and plant equipment. The house has no VAV, fan, boiler or chiller dynamics to validate those loops.
 
 ![Lesson 5 Unity viewer](labs/tutorial05/images/unity_dashboard.png)
 
@@ -27,13 +39,13 @@ EnergyPlus owns zone heat balance every timestep. Modelica appears as **CDL** co
 | --- | --- |
 | Windows, PowerShell, Git | All |
 | Python 3.10+ (`.venv` from `requirements.txt`) | All |
-| EnergyPlus 26.1 (`ENERGYPLUS_DIR`) | 0, 1, 2, 5 |
-| OpenStudio SDK 3.11 (`OPENSTUDIO_DIR`) | 1, 2, 5 |
+| EnergyPlus 26.1 (`ENERGYPLUS_DIR`) | 0 and 1 for the box, 0/1/2/5 for Chicago weather |
+| OpenStudio SDK 3.11 (`OPENSTUDIO_DIR`) | 1, 2, 5 including bundled EnergyPlus 25.2 for OpenStudio models |
 | OpenModelica 1.26 + Buildings 13.0.1 | 2 (CDL / FMU) |
 | FMPy (`pip install FMPy`) | 2 cosim |
-| Node.js (`node` on PATH) | 4 (JS smoke); optional modelica-json via `MODELICA_JSON_CMD` for 3 |
+| Node.js (`node` on PATH) | 4 for JS tests, also the [optional 3C lab](labs/tutorial03/CXF.md#3c-run-the-real-export) with modelica-json and pybog |
 | Unity 6 | 5 optional viewer build |
-| BOPTEST / Alfalfa server | 6 / 7 live runs only |
+| BOPTEST / Alfalfa server | 6 / 7 optional stub requests only |
 
 ## Quick start (PowerShell)
 
@@ -41,7 +53,7 @@ EnergyPlus owns zone heat balance every timestep. Modelica appears as **CDL** co
 git clone https://github.com/bbartling/demystifying-modelica-boptest-cdl.git
 cd demystifying-modelica-boptest-cdl
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt FMPy
 
 $env:ENERGYPLUS_DIR = "C:\EnergyPlusV26-1-0"
 $env:OPENSTUDIO_DIR = "C:\openstudio-3.11.0"
@@ -53,15 +65,6 @@ omc .\labs\tutorial02\install.mos   # once: Buildings Library for Lesson 2
 # Smoke: Lessons 0-5 (no BOPTEST/Alfalfa server required)
 .\.venv\Scripts\python.exe run_all.py --smoke
 
-# Or one lesson at a time
-.\.venv\Scripts\python.exe labs\tutorial00\run_all.py
-.\.venv\Scripts\python.exe labs\tutorial01\run_all.py
-.\.venv\Scripts\python.exe labs\tutorial02\run_all.py
-.\.venv\Scripts\python.exe labs\tutorial03\run_all.py
-.\.venv\Scripts\python.exe labs\tutorial04\run_all.py
-.\.venv\Scripts\python.exe labs\tutorial05\run_all.py
-.\.venv\Scripts\python.exe labs\tutorial06\run_all.py   # SKIP without BOPTEST_URL
-.\.venv\Scripts\python.exe labs\tutorial07\run_all.py   # SKIP without ALFALFA_URL
 ~~~
 
 ## Course runner
@@ -77,7 +80,7 @@ omc .\labs\tutorial02\install.mos   # once: Buildings Library for Lesson 2
 .\.venv\Scripts\python.exe run_all.py --dry-run
 ~~~
 
-Lessons 6 and 7 exit 0 with `SKIP` when their server URL env vars are unset. Lesson 5's Unity/WebGL extras are listed by `--list` and are not started unless you pass flags to that lesson.
+Lessons 6 and 7 report `SKIP` when their server URL env vars are unset. A successful request loop is marked `STUB`. A request failure fails the run. Lesson 5's Unity/WebGL extras are listed by `--list` and are not started unless you pass flags to that lesson.
 
 Fast checks (no EnergyPlus):
 

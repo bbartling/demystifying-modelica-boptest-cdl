@@ -28,9 +28,8 @@ if not base:
     print(f"SKIP: no {ENV_URL} set — client stub not run against a live server")
     raise SystemExit(0)
 
-print("PASS: Lesson 6 README present (BOPTEST black-box REST)")
-print(f"BOPTEST_URL={base}")
+print("BOPTEST URL configured; starting the unvalidated client stub")
 completed = subprocess.run([sys.executable, str(ROOT / "client.py")], cwd=ROOT)
 if completed.returncode != 0:
     raise SystemExit(completed.returncode)
-print("PASS: Lesson 6 complete")
+print("STUB: Lesson 6 request loop returned; server behavior remains unvalidated")

@@ -22,7 +22,7 @@ HOOK_TEMPLATE = '''/**
  * Graph: {graph}
  *
  * Same heat+cool hysteresis as Lesson 2 CDL. No heat-balance math.
- * Documented defaults are labs/house.json ({tset_heat}/{tset_cool} C).
+ * {setpoint_note} ({tset_heat}/{tset_cool} C).
  *
  *   const {{ stepHvac, resetHvac }} = require("./normal_hook.js");
  *   resetHvac();
@@ -126,10 +126,22 @@ if (require.main === module) {{
 
 
 def band_from_graph(nodes: list[dict]) -> float:
-    for node in nodes:
-        if node.get("cdl") == "CDL.Reals.Hysteresis" and "uHigh" in node:
-            return float(node["uHigh"])
-    return 0.5
+    hysteresis = [
+        node for node in nodes if node.get("cdl") == "CDL.Reals.Hysteresis"
+    ]
+    required = {"uHigh", "uLow", "pre_y_start"}
+    if len(hysteresis) != 2 or any(not required.issubset(node) for node in hysteresis):
+        raise ValueError("NF hook requires two fully specified Hysteresis nodes")
+    params = {(float(n["uHigh"]), float(n["uLow"]), n["pre_y_start"]) for n in hysteresis}
+    if len(params) != 1:
+        raise ValueError("NF hook requires matching Hysteresis parameters on every node")
+    high, low, initial = next(iter(params))
+    if not 0 < high < float("inf") or low != -high or initial is not False:
+        raise ValueError(
+            "NF hook currently supports symmetric hysteresis thresholds and "
+            "pre_y_start=false only"
+        )
+    return high
 
 
 def write_hook(
@@ -144,13 +156,32 @@ def write_hook(
     file stays byte-stable. Pass False to embed live Lesson 0 G36 setpoints in a
     gitignored results/ copy.
     """
-    nodes, _edges = load_graph(graph_path)
+    nodes, edges = load_graph(graph_path)
+    # This template implements exactly these two signed error paths.
+    expected = [
+        ("TSetHeat", "errHea.u1"), ("TRoom", "errHea.u2"),
+        ("errHea.y", "hysHea.u"), ("hysHea.y", "heating"),
+        ("TRoom", "errCoo.u1"), ("TSetCool", "errCoo.u2"),
+        ("errCoo.y", "hysCoo.u"), ("hysCoo.y", "cooling"),
+    ]
+    blocks = {"errHea": "CDL.Reals.Subtract", "errCoo": "CDL.Reals.Subtract",
+              "hysHea": "CDL.Reals.Hysteresis", "hysCoo": "CDL.Reals.Hysteresis",
+              "TSetHeat": "RealInput", "TSetCool": "RealInput", "TRoom": "RealInput",
+              "heating": "BooleanOutput", "cooling": "BooleanOutput"}
+    if (len(nodes) != len(blocks) or {n["id"]: n["cdl"] for n in nodes} != blocks
+            or sorted((e["from"], e["to"]) for e in edges) != sorted(expected)):
+        raise ValueError("NF template cannot represent this wiring or block layout")
     heat, cool = documented_setpoints() if documented_defaults else live_setpoints()
     text = HOOK_TEMPLATE.format(
         graph=repo_relative(graph_path, fallback=GRAPH_REL),
-        tset_heat=f"{heat:.1f}",
-        tset_cool=f"{cool:.1f}",
+        tset_heat=repr(float(heat)),
+        tset_cool=repr(float(cool)),
         band=band_from_graph(nodes),
+        setpoint_note=(
+            "Documented defaults are labs/house.json"
+            if documented_defaults
+            else "Embedded fallback setpoints from Lesson 0 tuning or house.json defaults"
+        ),
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(text, encoding="utf-8", newline="\n")

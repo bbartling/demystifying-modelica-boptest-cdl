@@ -1,38 +1,34 @@
-# Lesson 4 — Deploy: Niagara .bog and Normal Framework hook
+# Lesson 4 — Niagara and Normal Framework examples
 
 [Course home](../../README.md) | [Previous: Lesson 3](../tutorial03/README.md) | [Next: Lesson 5](../tutorial05/README.md)
 
-One CDL sequence → one graph JSONL (Lesson 3) → **both** a Niagara Workbench starter and a Normal Framework JS hook.
-
-## What you get
-
-1. `results/HeatingThermostat.bog` — starter zip (kitControl-style mapping). **Open it in Workbench and check the wire sheet by hand.**
-2. `normal_hook.js` — tracked hook with `labs/house.json` defaults (21/24 C). Live G36-aware copies go under gitignored `results/normal_hook.js`.
-3. `results/wire_sheet.json` — readable dump of nodes and edges from the graph.
-
-No heat-balance inputs. Same sensor/setpoint in, Boolean heating and cooling out.
-
-## Run on Windows (PowerShell)
+This is an **integration exercise**. The lesson refreshes the graph from Lesson 3 and runs local checks with Node.js.
 
 ~~~powershell
-# Lesson 3 first if you have not already
-.\.venv\Scripts\python.exe labs\tutorial03\run_all.py
 .\.venv\Scripts\python.exe labs\tutorial04\run_all.py
 ~~~
 
-`run_all.py` will call Lesson 3 if `HeatingThermostat.graph.jsonl` is missing. Needs `node` on PATH for the JS smoke check.
+- **Niagara** — Compare `results/wire_sheet.json` with `results/HeatingThermostat.bog`. The latter is a starter ZIP with illustrative XML. The runner checks the XML links. Workbench import, component types, slots and behavior remain unverified. Open it in Workbench and check each block and connection before relying on it.
+- **Normal Framework** — `generate_nf_hook.py` fills a hand-written JavaScript template. It does not compile CDL. `results/normal_hook.js` uses the graph's hysteresis settings and Lesson 0 setpoints if available. The tracked example keeps 21/24°C. Both run scripted temperatures in Node. No Normal Framework host is involved.
 
-Expected: `PASS: mapped … nodes and … edges from graph JSONL`, staircase `PASS` lines from `normal_hook.js`, then `PASS: Lesson 4 complete`.
+`stepHvac` takes current heating setpoint, cooling setpoint and room temperature in °C. The example stores one zone's previous calls. Each additional zone needs independent memory. Lessons 6 and 7 reuse a Python example of these rules.
 
-## Files
+## Compare the two paths
 
-| File | Role |
-| --- | --- |
-| `generate_bog.py` | Graph JSONL → `.bog` + `wire_sheet.json` |
-| `generate_nf_hook.py` | Graph JSONL → `normal_hook.js` |
-| `reference.py` | Shared Python thermostat (Lessons 6–7 reuse it) |
-| `run_all.py` | Generate both artifacts and smoke-check the hook |
+Build the [Lesson 2 FMU](../tutorial02/FMU.md#2a-build) and install FMPy first. Then run this optional check from the repository root.
 
-## Next
+~~~powershell
+.\.venv\Scripts\python.exe labs\tutorial04\run_all.py --compare-fmu
+~~~
 
-[Lesson 5](../tutorial05/README.md) is the Unity viewer (unchanged assets). Then BOPTEST and Alfalfa run the same controller over REST.
+The [comparison](compare_fmu.py) sends the same 15 samples to the FMU and the freshly generated JavaScript. It compares both calls at each step, including equality at the switching thresholds. Python converts °C to kelvin for the FMU. JavaScript takes °C directly. Both start with their previous calls off.
+
+**What does a match prove?** The implementations agree for these inputs in this order. The FMU serves as a reference. No FMU code is converted into JavaScript or Niagara components.
+
+## Where pybog fits
+
+[Lesson 3C](../tutorial03/CXF.md#3c-run-the-real-export) runs [pybog](https://github.com/bbartling/pybog) on actual CXF. Compare `tutorial03/results/exchange/HeatingThermostat.pybog.bog` with this lesson's illustrative `tutorial04/results/HeatingThermostat.bog`. Only the first comes from pybog. The example in Lesson 4 uses its own ZIP/XML writer and simplified component labels.
+
+For a Workbench exercise, start from a supported source description, review the block mappings and check the links in an isolated test station. Replay the same temperatures in the same order. Compare the outputs at each step and check startup state, units and scan timing. A block with a similar name may switch differently at equality.
+
+Before repeating the sequence across a building, try [two controllers with different histories](../tutorial02/FMU.md#2d-scale). The current JavaScript module has one shared pair of calls. It needs separate state per zone to serve multiple rooms.

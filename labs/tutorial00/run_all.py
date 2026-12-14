@@ -27,6 +27,9 @@ steps = (
     "calibrate_scipy.py",
     "calibrate_g36.py",
 )
+# A failed fresh run must not leave last run's winner available to later lessons.
+for name in ("best_model.json", "g36_controls.json"):
+    (RESULTS / name).unlink(missing_ok=True)
 started = time.perf_counter()
 for step, filename in enumerate(steps, 1):
     print(f"\nLESSON 0 STEP {step}/{len(steps)}: {filename}", flush=True)
@@ -55,8 +58,8 @@ print(
     f"{best['infiltration_ach']:.3f} ACH, {best['lighting_w_per_m2']:.2f} W/m2"
 )
 print(
-    f"G36-style controls on that model: heat={g36['heating_setpoint_c']:.2f} C, "
-    f"cool={g36['cooling_setpoint_c']:.2f} C ({g36['method']})"
+    f"G36-style controls on that model: heat={g36['heating_setpoint_c']:g} C, "
+    f"cool={g36['cooling_setpoint_c']:g} C ({g36['method']})"
 )
 print(
     f"PASS: Lesson 0 complete in {time.perf_counter() - started:.1f} s. "

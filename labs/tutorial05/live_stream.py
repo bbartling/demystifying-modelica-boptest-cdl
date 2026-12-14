@@ -187,6 +187,8 @@ def main():
                      and len(m.get("temps", [])) == len(zones) and len(m.get("surfTemps", [])) == len(surfaces)
                      and len(m.get("hvacNames", [])) == len(m.get("heatW", [])) == len(m.get("coolW", []))
                      and set(m.get("hvacNames", [])).issubset(zones)
+                     and "ZONE ONE" in (name.upper() for name in m["hvacNames"])
+                     and all(math.isfinite(float(v)) and v >= 0 for v in (*m["heatW"], *m["coolW"]))
                      and all(math.isfinite(float(v)) for v in (*m["temps"], *m["surfTemps"], m["outdoor"]))
                      for m in received)
         if len(received) == 672:

@@ -4,7 +4,7 @@
 
 ![OpenStudio Application view of the house](images/openstudio_app_house.png)
 
-*Same house as everywhere else in the course, from [labs/house.json](../house.json).*
+*The house adds an attic, window and door to the box in [house.json](../house.json).*
 
 ## What you learn
 
@@ -16,15 +16,9 @@ This lesson:
 2. Builds the flat-roof box and the full house (gable roof, attic, south window, north door)
 3. Checks that the OpenStudio box matches a plain EnergyPlus IDF at the same inputs
 
-No Modelica. No calibration math beyond what Lesson 0 already did.
+The check compares **annual totals for the box** within 2% for electricity and 5% for gas. Both models use the original 21/24°C schedules. The detailed house inherits the fitted infiltration and lighting when available. It has different heat losses and gains, so its results can differ even with the same settings.
 
-
-## What is the heat balance? (high level)
-
-A zone's **heat balance** is the bookkeeping of energy into and out of the air (and surfaces): conduction through walls, solar through windows, internal gains, infiltration, and HVAC. **EnergyPlus solves that balance every timestep** so zone temperatures and loads stay consistent with the weather and the controls.
-
-You do not write the heat-balance equations in this course. OpenStudio builds the model; EnergyPlus does the solving. Later lessons treat EnergyPlus as the **plant**: it returns temperatures (sensors); your CDL sequence returns commands (actuators).
-
+EnergyPlus accounts for heat through surfaces, sunlight, air exchange, internal gains and HVAC. [Lesson 2](../tutorial02/README.md) keeps that calculation in EnergyPlus and changes who calls for heating and cooling.
 
 ## Run it
 

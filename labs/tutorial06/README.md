@@ -1,45 +1,18 @@
-# Lesson 6 — BOPTEST (black-box REST, optional)
+# Lesson 6 — BOPTEST REST stub (optional)
 
 [Course home](../../README.md) | [Previous: Lesson 5](../tutorial05/README.md) | [Next: Lesson 7](../tutorial07/README.md)
 
-Drive a **BOPTEST** server as a black box over its **REST API**, using the same CDL / Guideline 36-style heating controller from [Lesson 2](../tutorial02/README.md) through [Lesson 4](../tutorial04/README.md).
-
-You do **not** need Modelica physics, heat-balance equations, or solver talk. The server owns the building. You read sensors, compute the next heating command, write actuators, and advance time.
-
-Compare with [Lesson 7 (Alfalfa)](../tutorial07/README.md): same controller pattern, EnergyPlus-backed Alfalfa instead of a BOPTEST test case.
-
-## Status
-
-Placeholder + Python client stub. CI and default local runs **skip cleanly** when `BOPTEST_URL` is not set (exit 0).
-
-## Run on Windows (PowerShell)
-
-From the repository root, with the course venv:
+This is an **unvalidated client stub**, not a working BOPTEST integration. With no server URL it prints `SKIP` and exits successfully. Setting `BOPTEST_URL` sends example advance, measurement, and input requests; point names and payloads need adapting to a real test case. A returned request loop does not prove that the server applied the controls.
 
 ~~~powershell
-# Without a server (smoke / CI): skips the live client
+# Skip when no server is available
 .\.venv\Scripts\python.exe labs\tutorial06\run_all.py
 
-# With a local or remote BOPTEST server
+# Try the stub against a server you have configured
 $env:BOPTEST_URL = "http://127.0.0.1:80"
 .\.venv\Scripts\python.exe labs\tutorial06\run_all.py
-.\.venv\Scripts\python.exe labs\tutorial06\client.py
 ~~~
 
-## What the stub does
+Edit `KEYS` and the request mapping in [client.py](client.py) for the selected test case. The example assumes kelvin for temperature points and setpoints, with °C inside the Python controller. Verify the units for your server. The client uses the Python example from [Lesson 4](../tutorial04/README.md).
 
-1. Reads `BOPTEST_URL`
-2. Advances the simulation
-3. GETs measurements, runs `HeatingThermostat` heat+cool Booleans (Lesson 4 `reference.py`) and maps them to heating/cooling override points (see `client.py` KEYS)
-4. PUTs heating setpoint inputs
-
-Edit `KEYS` in [client.py](client.py) to match your test-case point names.
-
-## References
-
-- [BOPTEST](https://ibpsa.github.io/project1-boptest/)
-- Controller logic: [Lesson 2 CDL](../tutorial02/README.md), [Lesson 3 JSON](../tutorial03/README.md), [Lesson 4 deploy](../tutorial04/README.md)
-
-## Next
-
-[Lesson 7](../tutorial07/README.md) repeats the same controller against an Alfalfa EnergyPlus server so you can compare the two stacks.
+[BOPTEST project](https://ibpsa.github.io/project1-boptest/) | [Lesson 7: Alfalfa REST stub](../tutorial07/README.md)

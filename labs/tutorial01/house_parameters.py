@@ -19,6 +19,11 @@ def load_house_parameters():
         return house, {"source": "house.json defaults", "gl14_pass": None, "n_runs": None}
 
     best = json.loads(BEST_MODEL_JSON.read_text(encoding="utf-8"))
+    if best.get("gl14_pass") is not True:
+        raise ValueError(
+            "Lesson 00 best_model.json does not record a passing Guideline 14 result; "
+            "rerun Lesson 00 successfully before using calibrated inputs."
+        )
     house["infiltration_ach"] = float(best["infiltration_ach"])
     house["lights_w_m2"] = float(best["lighting_w_per_m2"])
     source = f"Tutorial 00 best_model.json: {best.get('method', 'unknown')}"

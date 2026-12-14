@@ -4,22 +4,22 @@ Guide for AI agents and contributors. Read before changing lessons; add an enhan
 
 ## Purpose
 
-HVAC controls course: EnergyPlus does all heat balance; CDL (ASHRAE 231P) for control sequences (no heat-balance inputs); CDL→JSON→graph JSONL; deploy to Niagara / Normal Framework; Unity viewer; optional BOPTEST and Alfalfa REST black boxes. One house in [labs/house.json](labs/house.json).
+EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Standard 231 CDL thermostat and its test. The shared [house inputs](labs/house.json) define a box and a more detailed house. Keep synthetic calibration, setpoint tuning and closed-loop simulation distinct.
 
 | Folder | Lesson | Runner |
 | --- | --- | --- |
-| [labs/tutorial00](labs/tutorial00/README.md) | EnergyPlus: G14 ACH/lights, then G36-style setpoint tuning | `run_all.py` |
-| [labs/tutorial01](labs/tutorial01/README.md) | OpenStudio house; high-level heat balance | `run_all.py` |
+| [labs/tutorial00](labs/tutorial00/README.md) | Synthetic monthly bill fit, then limited setpoint search | `run_all.py` |
+| [labs/tutorial01](labs/tutorial01/README.md) | OpenStudio box comparison and house | `run_all.py` |
 | [labs/tutorial02](labs/tutorial02/README.md) | External CDL heat+cool thermostat; E+ plant via IdealLoads supply-air actuators | `run_all.py` |
-| [labs/tutorial03](labs/tutorial03/README.md) | CDL → JSON → graph JSONL (fixture if modelica-json missing) | `run_all.py` |
-| [labs/tutorial04](labs/tutorial04/README.md) | Niagara `.bog` + NF hook from graph JSONL | `run_all.py` |
-| [labs/tutorial05](labs/tutorial05/README.md) | Unity / WebGL viewer (`UnityViewer/` name kept) | `run_all.py` |
+| [labs/tutorial03](labs/tutorial03/README.md) | Checked fixture to graph JSONL. Optional real CXF export, graph comparison and offline pybog archive | `run_all.py` / `verify_cxf.py` |
+| [labs/tutorial04](labs/tutorial04/README.md) | Niagara starter archive and NF JavaScript template, no deployment | `run_all.py` |
+| [labs/tutorial05](labs/tutorial05/README.md) | Annual export and UDP self-test, optional Unity / WebGL | `run_all.py` |
 | [labs/tutorial06](labs/tutorial06/README.md) | BOPTEST REST stub (skip without `BOPTEST_URL`) | `run_all.py` |
 | [labs/tutorial07](labs/tutorial07/README.md) | Alfalfa REST stub (skip without `ALFALFA_URL`) | `run_all.py` |
 
 ## Toolchain (Windows)
 
-Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11, OpenModelica 1.26.3 + Buildings 13.0.1 (Lesson 2), FMPy, Node.js (Lesson 4), Unity 6 (Lesson 5 optional).
+Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, OpenModelica 1.26.3 + Buildings 13.0.1 (Lesson 2), FMPy, Node.js (Lesson 4), Unity 6 (Lesson 5 optional).
 
 ~~~powershell
 .\.venv\Scripts\python.exe run_all.py --smoke   # Lessons 0-5
@@ -32,6 +32,7 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11, OpenModelica 1.26.3 + 
 - Plain operator language. No Modelica room / tau / ODE lessons.
 - CDL: sensor/setpoint in, commands out — never heat-balance inputs.
 - Numbers from actual runs. One house file: `labs/house.json`.
+- Standalone Lesson 2 requires the FMU. Keep any Python shim explicit and separate from CDL evidence.
 - Fail loudly. Generated outputs gitignored. Public repo: no secrets.
 - Unity (Lesson 5): do not edit `Viewer.unity` or `Assets/Materials/*.mat` unless required. Folder rename is lesson number only (`tutorial05`); project stays `UnityViewer/`.
 - Branches/PRs against `main`; owner merges. Do not merge cloud-agent PRs unless asked.
@@ -48,10 +49,15 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11, OpenModelica 1.26.3 + 
 | 2026-12-13 | this change | Lesson 2 external thermostat: CDL heat+cool Booleans drive IdealLoads availability (not DualSetpoint decisions); winter+summer windows; UDP `cdlCooling`; Lesson 0 G36 comfort hard-ish constraint. |
 | 2026-12-13 | follow-up | Fix IdealLoads IDF patcher (do not rewrite EquipmentList); E+ Severe/Fatal before FMU close; tests ignore G36 JSON; tracked `normal_hook.js` stays on house.json defaults; require heat/cool actuation; Lesson 3 .mo/fixture check; Lessons 6/7 SKIP-only + heat/cool overrides. |
 | 2026-12-13 | follow-up | Lesson 2: CDL stages IdealLoads via supply-air actuators (Air Mass Flow Rate + Air Temperature); DualSetpoint stays valid house setpoints. |
+| 2026-12-13 | audit | Lesson 0: missing comfort temperature data now fails; G36 records optimizer stop status and docs avoid promising savings. Lesson 1: reject failed G14 handoffs and require complete monthly meters. |
 | 2026-12-13 | follow-up | Cosim plots → gitignored `results/` ( `--update-images` for tracked); `run_all` requires `--controller fmu`; honest 20–26 C comfort print; cool supply ~12 C + humidity ratio actuator. |
+| 2026-12-13 | engineering review | Check meters, solver status, actual supply node and interval energy. Validate fixture parameters, distinguish deployment examples and report stub status separately. |
+| 2026-12-13 | FMU lab | Lesson 2A–2D covers FMU export, scripted inputs, house feedback and separate controller memory. Lesson 4 can compare the generated JS with the real FMU in Node. |
+| 2026-12-13 | CXF lab | Lesson 3C runs modelica-json and pybog separately from the default fixture. Check unit metadata, graph agreement and offline archive diagnostics. |
+| 2026-12-13 | Telemetry | Lesson 5 traces an FMU heating call through EnergyPlus into UDP and CSV. Distinguish control wiring, live samples and interval means. |
 
 ## Planned
 
-- Flesh out BOPTEST/Alfalfa clients against real local servers on BensDesktop.
+- Flesh out BOPTEST/Alfalfa clients against real test servers.
 - Expand CDL toward fuller Guideline 36 sequences.
-- Optional live modelica-json / CXF JSON-LD path when `MODELICA_JSON_CMD` is set.
+- Verify the Lesson 3C archive's startup behavior and wiring in Niagara Workbench.

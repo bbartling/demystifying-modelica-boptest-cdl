@@ -1,9 +1,12 @@
-"""Lesson 4: deploy from Lesson 3 graph JSONL -> Niagara .bog + NF JS hook."""
+"""Build the Lesson 4 examples. Optionally compare the generated JS with the FMU."""
 from __future__ import annotations
 
+import argparse
 import json
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -13,13 +16,13 @@ PY = sys.executable
 
 
 def main() -> int:
-    if not GRAPH.is_file():
-        print("Lesson 3 graph missing — running tutorial03/run_all.py first", flush=True)
-        subprocess.run(
-            [PY, str(ROOT.parent / "tutorial03" / "run_all.py")],
-            cwd=ROOT.parent / "tutorial03",
-            check=True,
-        )
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compare-fmu", action="store_true",
+                        help="Replay the same inputs on the generated JS and the real Lesson 2 FMU.")
+    args = parser.parse_args()
+    # Refresh the graph so a stale file cannot bypass the source checks.
+    subprocess.run([PY, str(ROOT.parent / "tutorial03" / "run_all.py")],
+                   cwd=ROOT.parent / "tutorial03", check=True)
 
     print("LESSON 4 STEP 1/3: generate Niagara starter .bog from graph JSONL", flush=True)
     subprocess.run([PY, str(ROOT / "generate_bog.py"), "--graph", str(GRAPH)], cwd=ROOT, check=True)
@@ -31,7 +34,12 @@ def main() -> int:
     cdl_types = {n.get("cdl") for n in graph.get("nodes", [])}
     if "CDL.Reals.Subtract" not in cdl_types or "CDL.Reals.Hysteresis" not in cdl_types:
         raise SystemExit("FAIL: wire sheet missing CDL Subtract/Hysteresis")
-    print("PASS: wire sheet includes Subtract and Hysteresis from graph JSONL")
+    with zipfile.ZipFile(bog) as archive:
+        xml = ET.fromstring(archive.read("file.xml"))
+    wires = sorted((link.get("from"), link.get("to")) for link in xml.findall(".//p[@t='control:Link']"))
+    if not wires or wires != sorted((edge["from"], edge["to"]) for edge in graph["edges"]):
+        raise SystemExit("FAIL: starter XML links differ from the wire sheet")
+    print(f"PASS: wire sheet block types and {len(wires)} starter XML links checked")
 
     print("\nLESSON 4 STEP 2/3: generate Normal Framework JS hook from the same graph", flush=True)
     # Live (possibly G36) hook goes under gitignored results/. Tracked normal_hook.js
@@ -68,6 +76,10 @@ def main() -> int:
         print(live_check.stderr, file=sys.stderr)
         raise SystemExit("FAIL: results/normal_hook.js staircase did not pass")
     print("PASS: results/normal_hook.js smoke check")
+
+    if args.compare_fmu:
+        from compare_fmu import compare_hook
+        compare_hook(live_hook)
 
     print(
         "\nNOTE: Open labs/tutorial04/results/HeatingThermostat.bog in Niagara "

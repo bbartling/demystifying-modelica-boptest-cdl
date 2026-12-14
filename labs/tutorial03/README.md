@@ -1,46 +1,33 @@
-# Lesson 3 — CDL to JSON
+# Lesson 3 — From a CDL wire to a graph
 
 [Course home](../../README.md) | [Previous: Lesson 2](../tutorial02/README.md) | [Next: Lesson 4](../tutorial04/README.md)
 
-How a CDL Modelica model becomes JSON, then a **graph** that deploy tools can read.
+**Why go back to the source?** The [FMU in Lesson 2](../tutorial02/FMU.md#one-design-two-paths) lets us ask what the thermostat does. To draw a wire sheet, we also need to know how the designer connected the blocks. You can run this lesson without an FMU.
 
-## Plain story
+### 3A · Follow a signal
 
-1. **Modelica CDL** — Lesson 2's [HeatingThermostat.mo](../tutorial02/models/HeatingThermostat.mo): blocks and connections only (no heat balance).
-2. **JSON** — LBNL [modelica-json](https://github.com/lbl-srg/modelica-json) can emit raw JSON and CDL/CXF JSON-LD from `.mo`. This lesson ships a small checked-in stand-in at [fixtures/HeatingThermostat.cdl.json](fixtures/HeatingThermostat.cdl.json) so Windows labs without Node still pass.
-3. **Graph JSONL** — [json_to_graph.py](json_to_graph.py) turns that JSON into one line per node/edge (`op: node` / `op: edge`). That graph shape is what **pybog** and **Normal Framework** OBC/CDL tooling consume. Lesson 4 reads the same file.
-
-Nodes = blocks (Subtract, Hysteresis, inputs, outputs). Edges = connections.
-
-## Run on Windows (PowerShell)
+Open [HeatingThermostat.mo](../tutorial02/models/HeatingThermostat.mo) beside the [hand-written JSON fixture](fixtures/HeatingThermostat.cdl.json). Follow the heating error from `errHea.y` to `hysHea.u`. Each block or port becomes a node. Each connection becomes an edge.
 
 ~~~powershell
 .\.venv\Scripts\python.exe labs\tutorial03\run_all.py
 ~~~
 
-Optional: if you have modelica-json on PATH (or set `MODELICA_JSON_CMD`), Step 1 tries it and may write `results/HeatingThermostat.modelica-json.json`. Otherwise you see `SKIP` and the fixture is used — that is expected.
+Open `results/side_by_side.md`. Find `connect(errHea.y, hysHea.u)` in the Modelica source, then find this line in `results/HeatingThermostat.graph.jsonl`.
 
-Expected: `PASS: graph JSONL has … nodes and … edges`, then `PASS: Lesson 3 complete`.
+~~~json
+{"op":"edge","id":"e2","from":"errHea.y","to":"hysHea.u"}
+~~~
 
-## Side by side
+Read it as “send the heating error to the hysteresis input.” The wire carries a temperature **difference**. The next wire carries a Boolean heating call. The threshold belongs to the `hysHea` block. The setpoint comes from the caller.
 
-After the run, open `results/side_by_side.md` for the `.mo`, the JSON, and the graph JSONL together. Short sketch:
+**Try this.** Find the two wires leaving `TRoom`. Why does one go to `u2` and the other to `u1`? Heating uses setpoint minus room temperature. Cooling uses room temperature minus setpoint. Reversing one subtraction would keep the wire count unchanged and reverse the error.
 
-| Layer | What you see |
-| --- | --- |
-| `.mo` | `errHea`/`errCoo` (Subtract), `hysHea`/`hysCoo` (Hysteresis), ports `TSetHeat` / `TSetCool` / `TRoom` / `heating` / `cooling` |
-| JSON fixture | `instances` + `connections` |
-| Graph JSONL | `{"op":"node","id":"hys","cdl":"CDL.Reals.Hysteresis",…}` and `{"op":"edge","from":"err.y","to":"hys.u"}` |
+### 3B · Understand the file formats
 
-## Files
+The default exercise checks a hand-written JSON example against the source and creates a **course graph** with nine nodes and eight directed wires. `JSONL` means one JSON value per line. `JSON-LD` means JSON for linked data. [CXF](CXF.md) is the ASHRAE exchange format used in the next exercise.
 
-| File | Role |
-| --- | --- |
-| `fixtures/HeatingThermostat.cdl.json` | Checked-in CDL/CXF-style JSON |
-| `json_to_graph.py` | JSON → `results/HeatingThermostat.graph.jsonl` |
-| `try_modelica_json.py` | Optional live translation; SKIP if missing |
-| `run_all.py` | Fixture (or live) → graph JSONL + handoff copy |
+### 3C · Verify a real export (optional)
 
-## Next
+[Run modelica-json and pybog on this thermostat](CXF.md#3c-run-the-real-export). Compare the graph recovered from CXF with the classroom graph, then inspect the actual pybog block mapping. The default run above requires neither tool.
 
-[Lesson 4](../tutorial04/README.md) builds a Niagara starter `.bog` and a Normal Framework JS hook **from that same graph JSONL**.
+Advanced users can supply a wrapper through `MODELICA_JSON_CMD`. That older hook expects JSON on stdout using the lesson's `instances` and `connections` schema. Other JSON produces an announced fallback to the fixture. Use 3C for the file-based CXF workflow.

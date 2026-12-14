@@ -8,10 +8,10 @@ sizing, this runner:
   2. sets that temperature (and the heat/cool setpoints) on the FMU and calls
      doStep(t_k, dt) once, with dt = 3600 / steps_per_hour
   3. reads the Boolean heating and cooling calls the CDL block produced
-  4. drives IdealLoads supply air like a fixed-capacity single-stage furnace/AC:
-     heat call → design mass flow at ~40 C; cool call → same flow at ~13 C;
-     neither → mass flow 0. DualSetpoint stays at valid house setpoints only so
-     EnergyPlus input processing is happy; it does not stage the equipment.
+  4. drives IdealLoads supply air like a single-stage air supply:
+     heat call → design mass flow at ~40 C; cool call → same flow at ~12 C;
+     neither → mass flow 0. DualSetpoint stays at valid house setpoints for
+     sizing and warmup.
 
   CDL call = BAS binary output; EnergyPlus IdealLoads supply air = the equipment.
 
@@ -25,7 +25,7 @@ timesteps as the old single January week) so both heat and cool are exercised.
     python labs/tutorial02/run_cosim.py
     python labs/tutorial02/run_cosim.py --udp 127.0.0.1:8765
 
-Requires EnergyPlus with pyenergyplus (LESSON05_ENERGYPLUS_DIR / ENERGYPLUS_DIR
+Requires EnergyPlus with pyenergyplus (LESSON05_ENERGYPLUS_DIR
 or OpenStudio-bundled), FMPy + FMU from export_fmu.py — or ``--controller python``
 for a test-only hysteresis shim that proves the EnergyPlus side without OpenModelica.
 CI never runs this module's main().
@@ -36,7 +36,6 @@ import argparse
 import csv
 import json
 import math
-import os
 import re
 import shutil
 import socket
@@ -72,7 +71,7 @@ IDEAL_LOADS_COMPONENT = "Ideal Loads Air System"
 ACTUATOR_FLOW = "Air Mass Flow Rate"  # kg/s
 ACTUATOR_TEMP = "Air Temperature"  # C
 ACTUATOR_HUMIDITY = "Air Humidity Ratio"  # kgWater/kgDryAir
-# Fixed-capacity single-stage supply: heat ~40 C, cool ~12 C, sized ~5 kW heating.
+# Fixed-flow single-stage supply: heat ~40 C, cool ~12 C, sized ~5 kW heating.
 HEAT_SUPPLY_AIR_C = 40.0
 COOL_SUPPLY_AIR_C = 12.0
 DESIGN_HEAT_W = 5000.0
@@ -96,19 +95,24 @@ OFF_COOL_TOLERANCE_W = 50.0
 DEMAND_OUTDOOR_BELOW_C = 15.0
 DEMAND_OUTDOOR_ABOVE_C = 22.0
 MIN_ACTUATOR_EFFECT_W = 100.0
-# Validator band: setpoints ± BAND_TOLERANCE_K (can reach ~19.5–25.5 C at 21/24).
+# Validator band: setpoints ± BAND_TOLERANCE_K.
 BAND_TOLERANCE_K = 1.5
 BAND_FRACTION_MIN = 0.85
-# Honest "occupied comfort" window reported alongside the validator band (not a fail gate).
+# All-hours temperature window reported alongside the validator band (not a fail gate).
 COMFORT_REPORT_LOW_C = 20.0
 COMFORT_REPORT_HIGH_C = 26.0
 JOULES_PER_KWH = 3.6e6
+SUPPLY_REPORTS = {
+    "supply_flow_kg_s": ("System Node Mass Flow Rate", "kg/s"),
+    "supply_temp_C": ("System Node Temperature", "C"),
+    "supply_humidity_kg_kg": ("System Node Humidity Ratio", "kgWater/kgDryAir"),
+}
 CSV_FIELDS = (
+    "controller", *SUPPLY_REPORTS,
     "t_start_s", "t_end_s", "time_s", "time",
     "month", "day", "hour", "minute",
     "T_in_C", "outdoor_C", "zone_C",
     "heating", "cooling",
-    "heat_avail", "cool_avail",
     "heat_sample_W", "cool_sample_W",
     "heat_mean_W", "cool_mean_W",
     "heat_energy_J", "cool_energy_J",
@@ -118,16 +122,6 @@ CSV_FIELDS = (
 
 def kelvin(celsius: float) -> float:
     return celsius + 273.15
-
-
-def availability_value(on: bool) -> float:
-    """0/1 flag stored in cosim.csv for the CDL heat/cool call (BAS-style)."""
-    return 1.0 if on else 0.0
-
-
-def hold_availability() -> float:
-    """Legacy alias kept for unit tests; weather-run calls use supply_air_command."""
-    return 1.0
 
 
 def design_supply_flow_kg_s(*, heat_setpoint_c: float | None = None) -> float:
@@ -156,23 +150,20 @@ def supply_air_command(
     return 0.0, HEAT_SUPPLY_AIR_C
 
 
+def ideal_loads_fields(idf_text: str) -> list[str]:
+    """The lesson controls one IdealLoads unit and reads its supply node back."""
+    objects = []
+    for raw in re.sub(r"!.*", "", idf_text).split(";"):
+        fields = [part.strip() for part in raw.split(",")]
+        if fields[0].lower() == "zonehvac:idealloadsairsystem":
+            objects.append(fields)
+    if len(objects) != 1 or len(objects[0]) < 4 or not objects[0][1] or not objects[0][3]:
+        raise RuntimeError("Expected exactly one named IdealLoads unit with a supply node")
+    return objects[0]
+
+
 def ideal_loads_unit_name(idf_text: str) -> str:
-    """Name of the first ZoneHVAC:IdealLoadsAirSystem object in the IDF."""
-    cursor = 0
-    while cursor < len(idf_text):
-        nxt = idf_text.find(";", cursor)
-        if nxt < 0:
-            break
-        raw = idf_text[cursor : nxt + 1]
-        body = re.sub(r"!.*", "", raw).strip().rstrip(";").strip()
-        if body:
-            fields = [part.strip() for part in body.split(",")]
-            if fields and fields[0].lower() == "zonehvac:idealloadsairsystem":
-                if len(fields) < 2 or not fields[1]:
-                    raise RuntimeError("IdealLoads object has no Name field")
-                return fields[1]
-        cursor = nxt + 1
-    raise RuntimeError("No ZoneHVAC:IdealLoadsAirSystem object in the IDF")
+    return ideal_loads_fields(idf_text)[1]
 
 
 def heating_schedule_name(idf_text: str) -> str:
@@ -247,73 +238,6 @@ def _set_schedule_constant_value(text: str, name: str, value: float) -> str:
     return pattern.sub(rf"\g<1>{value:g}", text, count=1)
 
 
-def _patch_field_by_comment(raw: str, comment: str, value: str) -> str | None:
-    """Replace the value on the line whose !- comment contains ``comment``.
-
-    Returns the rewritten object text, or None if the comment is missing.
-    """
-    pattern = re.compile(
-        rf"^(\s*)([^,!]*)(,\s*!-.*{re.escape(comment)}.*)$",
-        re.IGNORECASE | re.MULTILINE,
-    )
-    if not pattern.search(raw):
-        return None
-    return pattern.sub(rf"\g<1>{value}\g<3>", raw, count=1)
-
-
-def _rewrite_ideal_loads_object(raw: str, heat_sched: str, cool_sched: str) -> str:
-    """Rewrite one IdealLoads object (including its trailing ';')."""
-    by_heat = _patch_field_by_comment(raw, "Heating Availability Schedule Name", heat_sched)
-    by_cool = (
-        _patch_field_by_comment(by_heat, "Cooling Availability Schedule Name", cool_sched)
-        if by_heat is not None
-        else None
-    )
-    if by_heat is not None and by_cool is not None:
-        return by_cool
-    body = re.sub(r"!.*", "", raw).rstrip().rstrip(";")
-    fields = [part.strip() for part in body.split(",")]
-    while len(fields) < 18:
-        fields.append("")
-    fields[16] = heat_sched
-    fields[17] = cool_sched
-    return fields[0] + ",\n  " + ",\n  ".join(fields[1:]) + ";"
-
-
-def _patch_ideal_loads_availability(text: str, heat_sched: str, cool_sched: str) -> str:
-    """Set Heating/Cooling Availability Schedule Name on each IdealLoads object.
-
-    Splits the IDF on ';' and patches only objects whose *class name* is
-    ZoneHVAC:IdealLoadsAirSystem. EquipmentList rows that list IdealLoads as a
-    field type (often on its own line) stay byte-identical. Prefers !- comment
-    field names when present; otherwise sets fields 16/17 (Heating/Cooling
-    Availability after Maximum Total Cooling Capacity).
-    """
-    out: list[str] = []
-    patched = 0
-    # Walk the original text so whitespace/comments outside objects are preserved.
-    cursor = 0
-    length = len(text)
-    while cursor < length:
-        # Skip leading whitespace/comments between objects; copy them through.
-        next_semi = text.find(";", cursor)
-        if next_semi < 0:
-            out.append(text[cursor:])
-            break
-        raw = text[cursor : next_semi + 1]
-        body_no_comments = re.sub(r"!.*", "", raw).strip().rstrip(";").strip()
-        class_name = body_no_comments.split(",", 1)[0].strip() if body_no_comments else ""
-        if class_name.lower() == "zonehvac:idealloadsairsystem":
-            out.append(_rewrite_ideal_loads_object(raw, heat_sched, cool_sched))
-            patched += 1
-        else:
-            out.append(raw)
-        cursor = next_semi + 1
-    if patched < 1:
-        raise RuntimeError("No ZoneHVAC:IdealLoadsAirSystem objects to patch")
-    return "".join(out)
-
-
 def prepare_idf(
     source: Path,
     dest: Path,
@@ -335,7 +259,7 @@ def prepare_idf(
     text = source.read_text(encoding="utf-8", errors="replace")
     heat_sp = heating_schedule_name(text)
     cool_sp = cooling_schedule_name(text)
-    unit = ideal_loads_unit_name(text)
+    _, unit, _, supply_node, *_ = ideal_loads_fields(text)
     text = set_run_periods(text, periods)
     text = _replace_object_number(text, "Timestep", str(steps_per_hour))
     # Valid DualSetpoint only — EnergyPlus rejects inverted heat/cool setpoints.
@@ -351,6 +275,8 @@ def prepare_idf(
         "Site Outdoor Air Drybulb Temperature",
     ]
     extra = [f"Output:Variable,*,{name},Timestep;" for name in outputs if name not in text]
+    for variable, _ in SUPPLY_REPORTS.values():
+        extra.append(f"Output:Variable,{supply_node},{variable},Timestep;")
     if "Output:SQLite" not in text:
         extra.append("Output:SQLite,SimpleAndTabular;")
     if extra:
@@ -361,6 +287,7 @@ def prepare_idf(
         "heating_setpoint": heat_sp,
         "cooling_setpoint": cool_sp,
         "ideal_loads_unit": unit,
+        "supply_node": supply_node,
         "heat_setpoint_c": f"{heat_c:g}",
         "cool_setpoint_c": f"{cool_c:g}",
         "design_flow_kg_s": f"{design_supply_flow_kg_s(heat_setpoint_c=heat_c):.6g}",
@@ -517,10 +444,17 @@ def write_plots(
     heat_x, heat_y = command_step_series(rows, "heating")
     cool_x, cool_y = command_step_series(rows, "cooling")
 
+    breaks = [i for i in range(1, len(rows)) if rows[i].get("month") != rows[i-1].get("month")]
+
+    def mark_windows(ax):
+        for i in breaks:
+            ax.axvline(heat_x[i], color="black", linestyle="--", linewidth=1)
+            ax.text(heat_x[i], 1.01, "  New weather period", transform=ax.get_xaxis_transform(), fontsize=8)
+
     fig, axes = plt.subplots(2, 1, figsize=(12, 7), sharex=True)
     axes[0].plot(hours, [_fnum(row, "outdoor_C") for row in rows], color="gray", linestyle="--", label="Outdoor at t_end")
     axes[0].plot(hours, [_fnum(row, "zone_C") for row in rows], color="royalblue", linewidth=1.4, label="ZONE ONE at t_end")
-    axes[0].axhline(TSET_HEAT_C - DEADBAND_K, color="black", linestyle="--", linewidth=0.8, label=f"{TSET_HEAT_C:.0f}/{TSET_COOL_C:.0f} C setpoints ±{DEADBAND_K} K")
+    axes[0].axhline(TSET_HEAT_C - DEADBAND_K, color="black", linestyle="--", linewidth=0.8, label=f"{TSET_HEAT_C:g}/{TSET_COOL_C:g} C setpoints ±{DEADBAND_K} K")
     axes[0].axhline(TSET_HEAT_C + DEADBAND_K, color="black", linestyle="--", linewidth=0.8)
     axes[0].axhline(TSET_COOL_C - DEADBAND_K, color="teal", linestyle=":", linewidth=0.8)
     axes[0].axhline(TSET_COOL_C + DEADBAND_K, color="teal", linestyle=":", linewidth=0.8)
@@ -530,6 +464,7 @@ def write_plots(
     axes[0].legend(loc="best")
     axes[1].step(heat_x, heat_y, where="post", color="darkorange", label="CDL heating call")
     axes[1].step(cool_x, [y + 0.05 for y in cool_y], where="post", color="steelblue", label="CDL cooling call")
+    mark_windows(axes[1])
     axes[1].set_yticks([0, 1], ["OFF", "ON"])
     axes[1].set_ylabel("CDL command")
     axes[1].set_xlabel("Hours from co-sim start (interval start, step held to the next start)")
@@ -544,7 +479,8 @@ def write_plots(
     fig, ax = plt.subplots(figsize=(12, 4.4))
     ax.step(heat_x, heat_y, where="post", color="darkorange", label="CDL heating (Boolean)")
     ax.step(cool_x, cool_y, where="post", color="steelblue", label="CDL cooling (Boolean)")
-    ax.set_xlabel("Hours from co-sim start")
+    mark_windows(ax)
+    ax.set_xlabel("Simulated hours across separate weather periods")
     ax.set_ylabel("CDL command")
     ax.set_yticks([0, 1], ["OFF", "ON"])
     ax2 = ax.twinx()
@@ -553,6 +489,8 @@ def write_plots(
         cool_rate_x, cool_rate_y = interval_heat_series(rows, "cool_mean_W")
         ax2.step(cool_rate_x, cool_rate_y, where="post", color="cadetblue", alpha=0.7, label="SQL interval-mean cooling (kW)")
     ax2.set_ylabel("Sensible rate (kW)")
+    ax.legend(loc="upper left")
+    ax2.legend(loc="upper right")
     ax.set_title("CDL calls vs SQL interval-mean heat/cool")
     ax.grid(alpha=0.3)
     fig.tight_layout()
@@ -698,8 +636,9 @@ class CdlFmu:
 
         self.path = Path(path)
         description = read_model_description(str(self.path))
-        if description.coSimulation is None:
-            raise RuntimeError(f"{self.path} is not an FMI co-simulation FMU")
+        if description.fmiVersion != "2.0" or description.coSimulation is None:
+            raise RuntimeError(f"{self.path} is not an FMI 2.0 co-simulation FMU")
+        self.description = description
         self.refs = resolve_fmu_variables(description.modelVariables)
         self.unzip = extract(str(self.path))
         self.fmu = FMU2Slave(
@@ -721,6 +660,7 @@ class CdlFmu:
             self.fmu.terminate()
         finally:
             self.fmu.freeInstance()
+            shutil.rmtree(self.unzip)
 
 
 class PythonHysteresisController:
@@ -756,40 +696,19 @@ def _announce_python_shim(reason: str) -> None:
     print(banner, flush=True)
 
 
-def make_controller(fmu_path: Path, dt: float, *, mode: str = "auto"):
-    """Return (controller, label). mode is fmu | python | auto.
-
-    Lesson 2 run_all.py always passes --controller fmu so a missing FMU fails.
-    Use --controller python only for cloud CI / machines without OpenModelica.
-    """
-    mode = (mode or "auto").strip().lower()
-    if mode not in {"fmu", "python", "auto"}:
-        raise SystemExit("--controller must be fmu, python, or auto")
+def make_controller(fmu_path: Path, dt: float, *, mode: str = "fmu"):
+    """A missing or invalid FMU must never change the controller under test."""
     if mode == "python":
         _announce_python_shim("requested via --controller python")
         return PythonHysteresisController(), "python-shim"
-    if fmu_path.is_file():
-        try:
-            import fmpy  # noqa: F401
-            return CdlFmu(fmu_path, dt), "fmu"
-        except ImportError as exc:
-            if mode == "fmu":
-                raise SystemExit(
-                    f"FAIL: FMPy is not installed (need FMU path). pip install FMPy. ({exc})"
-                ) from exc
-            _announce_python_shim(f"FMPy missing ({exc}); auto fallback")
-        except Exception as exc:  # FMU load/instantiate can fail without OpenModelica runtime bits
-            if mode == "fmu":
-                raise SystemExit(f"FAIL: could not load CDL FMU {fmu_path}: {exc}") from exc
-            _announce_python_shim(f"FMU load failed ({exc}); auto fallback")
-    elif mode == "fmu":
-        raise SystemExit(
-            f"FAIL: missing CDL FMU {fmu_path}. "
-            "Run: python labs/tutorial02/export_fmu.py (needs OpenModelica + Buildings)."
-        )
-    else:
-        _announce_python_shim(f"FMU {fmu_path} missing; auto fallback")
-    return PythonHysteresisController(), "python-shim"
+    if mode != "fmu":
+        raise SystemExit("--controller must be fmu or python")
+    if not fmu_path.is_file():
+        raise SystemExit(f"FAIL: missing CDL FMU {fmu_path}. Run labs/tutorial02/export_fmu.py.")
+    try:
+        return CdlFmu(fmu_path, dt), "fmu"
+    except Exception as exc:
+        raise SystemExit(f"FAIL: could not load CDL FMU {fmu_path} with FMPy: {exc}") from exc
 
 
 def _dictionary_id(con, name, zone, units, type_name):
@@ -817,18 +736,7 @@ def _dictionary_id(con, name, zone, units, type_name):
     return hits[0][0]
 
 
-def _optional_dictionary_id(con, name, zone, units, type_name):
-    try:
-        return _dictionary_id(con, name, zone, units, type_name)
-    except CosimCheckError as exc:
-        if "found 0" in str(exc):
-            return None
-        raise
-
-
 def _series(con, dictionary_id):
-    if dictionary_id is None:
-        return {}
     query = """
         SELECT t.TimeIndex, t.Month, t.Day, t.Hour, t.Minute, t.Interval, r.Value
         FROM ReportData r
@@ -847,6 +755,8 @@ def _series(con, dictionary_id):
             raise CosimCheckError(f"TimeIndex {time_index} has no positive Interval (minutes)")
         if not math.isfinite(float(value)):
             raise CosimCheckError(f"{time_index} value is not finite")
+        if time_index in out:
+            raise CosimCheckError(f"Duplicate SQL data at TimeIndex {time_index}")
         out[time_index] = {
             "month": int(month), "day": int(day), "hour": int(hour), "minute": int(minute),
             "interval_s": int(interval) * 60.0,
@@ -855,21 +765,28 @@ def _series(con, dictionary_id):
     return out
 
 
-def read_zone_timestep_hvac(sql_path, zone=ZONE_NAME):
+def read_zone_timestep_hvac(sql_path, zone=ZONE_NAME, *, supply_node=None):
     with closing(sqlite3.connect(sql_path)) as con:
         heat_id = _dictionary_id(con, HEAT_RATE, zone, "W", "Avg")
         heat_e = _dictionary_id(con, HEAT_ENERGY, zone, "J", "Sum")
-        cool_id = _optional_dictionary_id(con, COOL_RATE, zone, "W", "Avg")
-        cool_e = _optional_dictionary_id(con, COOL_ENERGY, zone, "J", "Sum")
+        cool_id = _dictionary_id(con, COOL_RATE, zone, "W", "Avg")
+        cool_e = _dictionary_id(con, COOL_ENERGY, zone, "J", "Sum")
         heat = _series(con, heat_id)
         heat_j = _series(con, heat_e)
         cool = _series(con, cool_id)
         cool_j = _series(con, cool_e)
+        supply = {}
+        if supply_node:
+            for key, (variable, units) in SUPPLY_REPORTS.items():
+                index = _dictionary_id(con, variable, supply_node, units, "Avg")
+                supply[key] = _series(con, index)
+                if set(supply[key]) != set(heat):
+                    raise CosimCheckError(f"Incomplete supply node series for {variable}")
     if set(heat) != set(heat_j):
         raise CosimCheckError("Heating rate and heating energy do not share TimeIndex values")
-    if cool and set(cool) != set(heat):
+    if set(cool) != set(heat):
         raise CosimCheckError("Cooling rate TimeIndex values do not match heating")
-    if cool_j and set(cool_j) != set(heat):
+    if set(cool_j) != set(heat):
         raise CosimCheckError("Cooling energy TimeIndex values do not match heating")
     rows = []
     for time_index in sorted(heat):
@@ -877,10 +794,11 @@ def read_zone_timestep_hvac(sql_path, zone=ZONE_NAME):
         rows.append({
             "month": rate["month"], "day": rate["day"], "hour": rate["hour"], "minute": rate["minute"],
             "interval_s": rate["interval_s"],
+            **{key: data[time_index]["value"] for key, data in supply.items()},
             "heat_mean_W": rate["value"],
             "heat_energy_J": heat_j[time_index]["value"],
-            "cool_mean_W": None if not cool else cool[time_index]["value"],
-            "cool_energy_J": None if not cool_j else cool_j[time_index]["value"],
+            "cool_mean_W": cool[time_index]["value"],
+            "cool_energy_J": cool_j[time_index]["value"],
         })
     if not rows:
         raise CosimCheckError(f"No weather-run zone-timestep heating rows for {zone}")
@@ -890,17 +808,17 @@ def read_zone_timestep_hvac(sql_path, zone=ZONE_NAME):
 def reconcile_sensible_energy(intervals, *, rate_key, energy_key, tolerance=1e-4):
     rate_j = 0.0
     energy_j = 0.0
-    have_energy = False
-    for row in intervals:
-        seconds = float(row["interval_s"])
-        rate_j += float(row[rate_key]) * seconds
-        raw = row.get(energy_key)
-        if raw is not None:
-            have_energy = True
-            energy_j += float(raw)
+    for i, row in enumerate(intervals):
+        seconds = _fnum(row, "interval_s")
+        calculated = _fnum(row, rate_key) * seconds
+        reported = _fnum(row, energy_key)
+        if seconds <= 0 or min(calculated, reported) < 0 or not math.isclose(
+            calculated, reported, rel_tol=tolerance, abs_tol=1.0
+        ):
+            raise CosimCheckError(f"Interval {i}: {rate_key} gives {calculated} J vs {reported} J")
+        rate_j += calculated
+        energy_j += reported
     kwh_rate = rate_j / JOULES_PER_KWH
-    if not have_energy:
-        return kwh_rate, None, None
     kwh_energy = energy_j / JOULES_PER_KWH
     scale = max(abs(energy_j), 1.0)
     relative = abs(rate_j - energy_j) / scale
@@ -918,18 +836,44 @@ def merge_sql_hvac(rows, intervals):
         raise CosimCheckError("SQL heating rows repeat a month/day/hour/minute stamp")
     for row in rows:
         stamp = (int(row["month"]), int(row["day"]), int(row["hour"]), int(row["minute"]))
-        sql = by_stamp.get(stamp)
+        sql = by_stamp.pop(stamp, None)
         if sql is None:
             raise CosimCheckError(f"No SQL zone-timestep row at {stamp}")
         if abs(sql["interval_s"] - (_fnum(row, "t_end_s") - _fnum(row, "t_start_s"))) > 1.0:
             raise CosimCheckError(
                 f"SQL interval {sql['interval_s']} s does not match the co-sim step at {stamp}"
             )
+        for key in SUPPLY_REPORTS:
+            row[key] = sql[key]
         row["heat_mean_W"] = f"{sql['heat_mean_W']:.4f}"
         row["heat_energy_J"] = f"{sql['heat_energy_J']:.4f}"
         row["cool_mean_W"] = "" if sql["cool_mean_W"] is None else f"{sql['cool_mean_W']:.4f}"
         row["cool_energy_J"] = "" if sql["cool_energy_J"] is None else f"{sql['cool_energy_J']:.4f}"
+    if by_stamp:
+        raise CosimCheckError("SQL contains unmatched zone timesteps")
     return rows
+
+
+def verify_feedback(rows):
+    """Each new measurement must be the prior result, except after a new warmup."""
+    for prior, current in zip(rows, rows[1:]):
+        if prior["month"] == current["month"]:
+            # These columns are both recorded to four decimal places.
+            if abs(_fnum(prior, "zone_C") - _fnum(current, "T_in_C")) > 0.0001:
+                raise CosimCheckError(f"{current['time']}: controller input differs from prior room result")
+
+
+def verify_supply(row, design_flow):
+    """Check measured node conditions. Temperature and humidity are undefined at zero flow."""
+    flow, temp = supply_air_command(_flag(row, "heating"), _flag(row, "cooling"), flow_kg_s=design_flow)
+    targets = {"supply_flow_kg_s": (flow, 1e-5)}
+    if flow:
+        targets["supply_temp_C"] = (temp, 0.01)
+        targets["supply_humidity_kg_kg"] = (SUPPLY_HUMIDITY_RATIO, 1e-6)
+    for key, (expected, tolerance) in targets.items():
+        actual = _fnum(row, key)
+        if abs(actual - expected) > tolerance:
+            raise CosimCheckError(f"{row['time']}: {key} measured {actual}, commanded {expected}")
 
 
 def _flag(row, key):
@@ -939,10 +883,6 @@ def _flag(row, key):
     if raw in ("0", "0.0", "False", "false"):
         return False
     raise CosimCheckError(f"{key} command is not 0 or 1: {raw!r}")
-
-
-def _on(row):
-    return _flag(row, "heating")
 
 
 def period_day_count(periods: list[tuple[int, int, int, int]]) -> int:
@@ -959,7 +899,6 @@ def validate_cosim_rows(
     *,
     n_days,
     steps_per_hour,
-    forced_off_mean_W=None,
     off_tolerance_W=OFF_HEAT_TOLERANCE_W,
     off_cool_tolerance_W=OFF_COOL_TOLERANCE_W,
     require_heating_actuator: bool = True,
@@ -983,7 +922,6 @@ def validate_cosim_rows(
     if len(rows) != expected:
         raise CosimCheckError(f"Expected {expected} rows, found {len(rows)} (truncated or extra)")
     dt = 3600.0 / steps_per_hour
-    simultaneous = 0
     for i, row in enumerate(rows):
         t0 = _fnum(row, "t_start_s")
         t1 = _fnum(row, "t_end_s")
@@ -991,101 +929,35 @@ def validate_cosim_rows(
             raise CosimCheckError(f"Row {i} is not the uniform grid point {i * dt:g} plus {dt:g} s")
         _fnum(row, "T_in_C")
         _fnum(row, "zone_C")
-        _fnum(row, "heat_mean_W")
+        _fnum(row, "outdoor_C")
         _fnum(row, "heat_sample_W")
-        if str(row.get("cool_mean_W", "")).strip():
-            _fnum(row, "cool_mean_W")
         heat_on = _flag(row, "heating")
         cool_on = _flag(row, "cooling")
         if heat_on and cool_on:
-            simultaneous += 1
             raise CosimCheckError(f"Row {i}: heating and cooling both ON")
-        if abs(_fnum(row, "heat_avail") - availability_value(heat_on)) > 1e-6:
-            raise CosimCheckError(f"Row {i}: heat_avail does not match heating call")
-        if abs(_fnum(row, "cool_avail") - availability_value(cool_on)) > 1e-6:
-            raise CosimCheckError(f"Row {i}: cool_avail does not match cooling call")
-        if not heat_on and _fnum(row, "heat_mean_W") > off_tolerance_W:
-            raise CosimCheckError(
-                f"Row {i}: heating OFF delivered {_fnum(row, 'heat_mean_W'):.1f} W, "
-                f"above the {off_tolerance_W:.0f} W tolerance"
-            )
-        if not cool_on and str(row.get("cool_mean_W", "")).strip():
-            if _fnum(row, "cool_mean_W") > off_cool_tolerance_W:
-                raise CosimCheckError(
-                    f"Row {i}: cooling OFF delivered {_fnum(row, 'cool_mean_W'):.1f} W, "
-                    f"above the {off_cool_tolerance_W:.0f} W tolerance"
-                )
-
-    def heat_demand(row):
-        return _fnum(row, "outdoor_C") < DEMAND_OUTDOOR_BELOW_C and _fnum(row, "T_in_C") < heat_sp
-
-    def cool_demand(row):
-        return _fnum(row, "outdoor_C") > DEMAND_OUTDOOR_ABOVE_C and _fnum(row, "T_in_C") > cool_sp
-
-    on_heat = [row for row in rows if _flag(row, "heating") and heat_demand(row)]
-    off_heat = [row for row in rows if (not _flag(row, "heating")) and heat_demand(row)]
-    actuator = "not exercised"
-    if on_heat and off_heat:
-        on_mean = sum(_fnum(row, "heat_mean_W") for row in on_heat) / len(on_heat)
-        off_mean = sum(_fnum(row, "heat_mean_W") for row in off_heat) / len(off_heat)
-        if on_mean < off_mean + MIN_ACTUATOR_EFFECT_W:
-            raise CosimCheckError(
-                f"Ignored heating actuator: under demand ON mean {on_mean:.1f} W, "
-                f"OFF mean {off_mean:.1f} W"
-            )
-        actuator = "changed"
-    elif forced_off_mean_W is not None and on_heat:
-        on_mean = sum(_fnum(row, "heat_mean_W") for row in on_heat) / len(on_heat)
-        if on_mean < float(forced_off_mean_W) + MIN_ACTUATOR_EFFECT_W:
-            raise CosimCheckError(
-                f"Ignored heating actuator: ON under demand averages {on_mean:.1f} W"
-            )
-        actuator = "changed"
-    elif on_heat and max(_fnum(row, "heat_mean_W") for row in on_heat) >= MIN_ACTUATOR_EFFECT_W:
-        # ON delivers heat under demand even if the OFF-under-demand set is empty.
-        actuator = "changed"
-
-    on_cool = [row for row in rows if _flag(row, "cooling") and cool_demand(row)]
-    off_cool = [row for row in rows if (not _flag(row, "cooling")) and cool_demand(row)]
-    cool_actuator = "not exercised"
-    cool_present = any(str(row.get("cool_mean_W", "")).strip() for row in rows)
-    if on_cool and off_cool and cool_present:
-        on_mean = sum(_fnum(row, "cool_mean_W") for row in on_cool) / len(on_cool)
-        off_mean = sum(_fnum(row, "cool_mean_W") for row in off_cool) / len(off_cool)
-        if on_mean < off_mean + MIN_ACTUATOR_EFFECT_W:
-            raise CosimCheckError(
-                f"Ignored cooling actuator: under demand ON mean {on_mean:.1f} W, "
-                f"OFF mean {off_mean:.1f} W"
-            )
-        cool_actuator = "changed"
-    elif on_cool and cool_present:
-        if max(_fnum(row, "cool_mean_W") for row in on_cool) >= MIN_ACTUATOR_EFFECT_W:
-            cool_actuator = "changed"
+        for mode, on, tolerance in (("heat", heat_on, off_tolerance_W),
+                                    ("cool", cool_on, off_cool_tolerance_W)):
+            delivered = _fnum(row, f"{mode}_mean_W")
+            if delivered < 0 or (on and delivered < MIN_ACTUATOR_EFFECT_W):
+                raise CosimCheckError(f"Ignored {mode}ing actuator or invalid delivery at row {i}: {delivered} W")
+            if not on and delivered > tolerance:
+                raise CosimCheckError(f"Row {i}: {mode}ing OFF delivered {delivered:.1f} W, above {tolerance:g} W")
 
     heat_on_rows = [row for row in rows if _flag(row, "heating")]
-    heat_off_rows = [row for row in rows if not _flag(row, "heating")]
     cool_on_rows = [row for row in rows if _flag(row, "cooling")]
-    cool_off_rows = [row for row in rows if not _flag(row, "cooling")]
-    if heat_on_rows and max(_fnum(row, "heat_mean_W") for row in heat_on_rows) < MIN_ACTUATOR_EFFECT_W:
-        if any(heat_demand(row) for row in heat_on_rows):
-            raise CosimCheckError("Heating call ON under demand but delivered heat stayed near zero")
-    if cool_on_rows and cool_present:
-        if max(_fnum(row, "cool_mean_W") for row in cool_on_rows) < MIN_ACTUATOR_EFFECT_W:
-            if any(cool_demand(row) for row in cool_on_rows):
-                raise CosimCheckError("Cooling call ON under demand but delivered cool stayed near zero")
-
-    if require_heating_actuator and actuator != "changed":
-        raise CosimCheckError(
-            "Heating actuator was not exercised (need CDL heat ON with delivered heat "
-            "and OFF near zero under winter demand)"
-        )
-    if require_cooling_actuator and cool_actuator != "changed":
-        raise CosimCheckError(
-            "Cooling actuator was not exercised (need CDL cool ON with delivered cool "
-            "and OFF near zero under summer demand)"
-        )
-    if simultaneous != 0:
-        raise CosimCheckError(f"Found {simultaneous} simultaneous heat+cool timesteps")
+    # Every ON and OFF interval has already passed the delivery check above.
+    heated = len(heat_on_rows) < len(rows) and any(
+        _fnum(r, "outdoor_C") < DEMAND_OUTDOOR_BELOW_C and _fnum(r, "T_in_C") < heat_sp
+        for r in heat_on_rows
+    )
+    cooled = len(cool_on_rows) < len(rows) and any(
+        _fnum(r, "outdoor_C") > DEMAND_OUTDOOR_ABOVE_C and _fnum(r, "T_in_C") > cool_sp
+        for r in cool_on_rows
+    )
+    if require_heating_actuator and not heated:
+        raise CosimCheckError("Heating actuator was not exercised (need ON in cold weather and OFF)")
+    if require_cooling_actuator and not cooled:
+        raise CosimCheckError("Cooling actuator was not exercised (need ON in warm weather and OFF)")
 
     low = heat_sp - BAND_TOLERANCE_K
     high = cool_sp + BAND_TOLERANCE_K
@@ -1105,19 +977,17 @@ def validate_cosim_rows(
 
     switches = 0
     previous = (_flag(rows[0], "heating"), _flag(rows[0], "cooling"))
-    for row in rows[1:]:
+    for prior, row in zip(rows, rows[1:]):
         state = (_flag(row, "heating"), _flag(row, "cooling"))
-        if state != previous:
+        if state != previous and prior.get("month") == row.get("month"):
             switches += 1
-            previous = state
+        previous = state
     zone = [_fnum(row, "zone_C") for row in rows]
     heat_on_seconds = sum((_fnum(row, "t_end_s") - _fnum(row, "t_start_s")) for row in heat_on_rows)
     cool_on_seconds = sum((_fnum(row, "t_end_s") - _fnum(row, "t_start_s")) for row in cool_on_rows)
     total_seconds = _fnum(rows[-1], "t_end_s") - _fnum(rows[0], "t_start_s")
     heat_j = sum(_fnum(row, "heat_mean_W") * (_fnum(row, "t_end_s") - _fnum(row, "t_start_s")) for row in rows)
-    cool_j = 0.0
-    if cool_present:
-        cool_j = sum(_fnum(row, "cool_mean_W") * (_fnum(row, "t_end_s") - _fnum(row, "t_start_s")) for row in rows)
+    cool_j = sum(_fnum(row, "cool_mean_W") * (_fnum(row, "t_end_s") - _fnum(row, "t_start_s")) for row in rows)
     return {
         "rows": len(rows),
         "switches": switches,
@@ -1130,14 +1000,14 @@ def validate_cosim_rows(
         "comfort_high_C": COMFORT_REPORT_HIGH_C,
         "comfort_fraction": comfort_fraction,
         "heat_kWh": heat_j / JOULES_PER_KWH,
-        "cool_kWh": (cool_j / JOULES_PER_KWH) if cool_present else None,
+        "cool_kWh": cool_j / JOULES_PER_KWH,
         "command_on_fraction": heat_on_seconds / total_seconds if total_seconds else 0.0,
         "cooling_on_fraction": cool_on_seconds / total_seconds if total_seconds else 0.0,
-        "actuator": actuator,
-        "cool_actuator": cool_actuator,
-        "simultaneous_heat_cool": simultaneous,
-        "heat_off_rows": len(heat_off_rows),
-        "cool_off_rows": len(cool_off_rows),
+        "actuator": "changed" if heated else "not exercised",
+        "cool_actuator": "changed" if cooled else "not exercised",
+        "simultaneous_heat_cool": sum(_flag(r, "cooling") for r in heat_on_rows),
+        "heat_off_rows": len(rows) - len(heat_on_rows),
+        "cool_off_rows": len(rows) - len(cool_on_rows),
     }
 
 
@@ -1156,14 +1026,13 @@ def energyplus_error_summary(err_path: Path, *, max_lines: int = 40) -> str:
 
 
 def ensure_house_idf() -> Path:
-    house = LESSON01 / "openstudio" / "house" / "house.idf"
-    if house.is_file():
-        return house
+    """Rebuild from the current Lesson 1 inputs, even after an earlier standalone run."""
     sys.path.insert(0, str(LESSON01))
     from paths import epw_path, find_openstudio  # noqa: E402
 
     out = ROOT / "energyplus" / "house"
     out.mkdir(parents=True, exist_ok=True)
+    (out / "house.idf").unlink(missing_ok=True)
     subprocess.run(
         [str(find_openstudio()), "execute_python_script", "build_model.py", "house", str(epw_path()), str(out)],
         cwd=LESSON01, check=True,
@@ -1175,12 +1044,7 @@ def ensure_house_idf() -> Path:
 
 
 def energyplus_dir() -> Path:
-    for key in ("LESSON05_ENERGYPLUS_DIR", "ENERGYPLUS_DIR"):
-        env = os.environ.get(key)
-        if env:
-            path = Path(env)
-            if (path / "pyenergyplus").is_dir():
-                return path
+    # Use the engine that matches OpenStudio’s IDF, independently of Lesson 0.
     sys.path.insert(0, str(LESSON05))
     from viewer_paths import bundled_energyplus_dir  # noqa: E402
 
@@ -1201,10 +1065,12 @@ def run_cosim(
     end_day: int | None = None,
     steps_per_hour: int = 6,
     udp: str | None = None,
-    controller_mode: str = "auto",
+    controller_mode: str = "fmu",
     update_images: bool = False,
 ) -> Path:
     global TSET_HEAT_C, TSET_COOL_C, TSET_C
+    if controller_mode == "python" and (udp or update_images):
+        raise SystemExit("The test shim cannot publish CDL live data or update lesson images")
     # Prefer Lesson 0 G36 results when present; module defaults stay house.json for tests.
     runtime_setpoints = load_setpoints()
     TSET_HEAT_C = float(runtime_setpoints["heating_setpoint_c"])
@@ -1212,7 +1078,7 @@ def run_cosim(
     TSET_C = TSET_HEAT_C
     design_flow = design_supply_flow_kg_s()
     print(
-        f"Setpoints heat={TSET_HEAT_C:.2f} C / cool={TSET_COOL_C:.2f} C "
+        f"Setpoints heat={TSET_HEAT_C:g} C / cool={TSET_COOL_C:g} C "
         f"({runtime_setpoints['source']})",
         flush=True,
     )
@@ -1275,6 +1141,8 @@ def run_cosim(
 
     dt = 3600.0 / steps_per_hour
     controller, controller_label = make_controller(fmu_path, dt, mode=controller_mode)
+    last_environment = None
+    previous_calls = (False, False)
     rows = []
     handles = {}
     flow_act = [-1]
@@ -1314,7 +1182,7 @@ def run_cosim(
         return True
 
     def ensure_actuators(st):
-        if flow_act[0] >= 0 and temp_act[0] >= 0:
+        if min(flow_act[0], temp_act[0], humid_act[0]) >= 0:
             return True
         flow_act[0] = api.exchange.get_actuator_handle(
             st, IDEAL_LOADS_COMPONENT, ACTUATOR_FLOW, ideal_unit
@@ -1325,7 +1193,7 @@ def run_cosim(
         humid_act[0] = api.exchange.get_actuator_handle(
             st, IDEAL_LOADS_COMPONENT, ACTUATOR_HUMIDITY, ideal_unit
         )
-        if flow_act[0] < 0 or temp_act[0] < 0:
+        if min(flow_act[0], temp_act[0], humid_act[0]) < 0:
             # Dump IdealLoads rows from the API catalog to help debug name mismatches.
             try:
                 catalog = api.exchange.list_available_api_data_csv(st)
@@ -1336,28 +1204,22 @@ def run_cosim(
                 hint = f"(could not list API data: {exc})"
             fail(
                 f"No IdealLoads actuators for {ideal_unit!r} "
-                f"({IDEAL_LOADS_COMPONENT!r} / {ACTUATOR_FLOW!r} + {ACTUATOR_TEMP!r}). "
+                f"({IDEAL_LOADS_COMPONENT!r} / {ACTUATOR_FLOW!r} + {ACTUATOR_TEMP!r} + {ACTUATOR_HUMIDITY!r}). "
                 f"API catalog Ideal Loads rows:\n{hint}"
             )
             return False
-        if humid_act[0] < 0:
-            print(
-                f"WARNING: no {ACTUATOR_HUMIDITY!r} actuator for {ideal_unit!r}; "
-                "IdealLoads may warn about supply humidity vs saturation",
-                flush=True,
-            )
         return True
 
     def apply_supply(st, flow_kg_s: float, temp_c: float):
         api.exchange.set_actuator_value(st, flow_act[0], float(flow_kg_s))
         api.exchange.set_actuator_value(st, temp_act[0], float(temp_c))
-        if humid_act[0] >= 0:
-            if float(flow_kg_s) > 0.0:
-                api.exchange.set_actuator_value(st, humid_act[0], SUPPLY_HUMIDITY_RATIO)
-            else:
-                api.exchange.reset_actuator(st, humid_act[0])
+        if flow_kg_s > 0:
+            api.exchange.set_actuator_value(st, humid_act[0], SUPPLY_HUMIDITY_RATIO)
+        else:
+            api.exchange.reset_actuator(st, humid_act[0])
 
     def on_begin(st):
+        nonlocal controller, last_environment, previous_calls
         if not api.exchange.api_data_fully_ready(st):
             return
         if not ensure_actuators(st):
@@ -1366,17 +1228,14 @@ def run_cosim(
         if api.exchange.kind_of_sim(st) != 3 or api.exchange.warmup_flag(st):
             api.exchange.reset_actuator(st, flow_act[0])
             api.exchange.reset_actuator(st, temp_act[0])
-            if humid_act[0] >= 0:
-                api.exchange.reset_actuator(st, humid_act[0])
+            api.exchange.reset_actuator(st, humid_act[0])
             return
         if not ensure_handles(st):
             return
         stamp = (
             api.exchange.month(st), api.exchange.day_of_month(st),
             api.exchange.hour(st), api.exchange.zone_time_step_number(st),
-            api.exchange.current_environment_num(st)
-            if hasattr(api.exchange, "current_environment_num")
-            else 0,
+            api.exchange.current_environment_num(st),
         )
         if stamp == clock["key"]:
             apply_supply(
@@ -1397,18 +1256,27 @@ def run_cosim(
             fail(f"Non-finite zone temperature at t_k={t_k:.0f} s")
             return
         try:
+            # July follows a separate warmup. No thermostat memory crosses that gap.
+            environment = stamp[-1]
+            if last_environment is not None and last_environment != environment:
+                controller.close()
+                controller, _ = make_controller(fmu_path, dt, mode=controller_mode)
+                previous_calls = (False, False)
+            last_environment = environment
             heating_on, cooling_on = controller.advance(TSET_HEAT_C, TSET_COOL_C, room_c)
-        except Exception as exc:
+            # Independent check on the actual input before CSV rounding. Only the FMU drives the plant.
+            expected = (heating_command(TSET_HEAT_C, room_c, previous_calls[0]),
+                        cooling_command(TSET_COOL_C, room_c, previous_calls[1]))
+            if (heating_on, cooling_on) != expected:
+                raise CosimCheckError(f"Calls {(heating_on, cooling_on)} at {room_c} C, expected {expected}")
+            previous_calls = heating_on, cooling_on
+            flow_kg_s, supply_c = supply_air_command(heating_on, cooling_on, flow_kg_s=design_flow)
+        except (Exception, SystemExit) as exc:
             fail(f"Controller step failed at t_k={t_k:.0f} s: {exc}")
             return
-        flow_kg_s, supply_c = supply_air_command(
-            heating_on, cooling_on, flow_kg_s=design_flow
-        )
         apply_supply(st, flow_kg_s, supply_c)
         pending["heating"] = heating_on
         pending["cooling"] = cooling_on
-        pending["heat_avail"] = availability_value(heating_on)
-        pending["cool_avail"] = availability_value(cooling_on)
         pending["flow_kg_s"] = flow_kg_s
         pending["supply_C"] = supply_c
         pending["t_start_s"] = t_k
@@ -1462,6 +1330,7 @@ def run_cosim(
             "t_end_s": f"{t_end:.1f}",
             "time_s": f"{t_end:.1f}",
             "time": packet["time"],
+            "controller": controller_label,
             "month": str(packet["month"]),
             "day": str(packet["day"]),
             "hour": str(packet["hour"]),
@@ -1471,8 +1340,6 @@ def run_cosim(
             "zone_C": f"{float(zone_temps[room_index]):.4f}",
             "heating": "1" if pending["heating"] else "0",
             "cooling": "1" if pending["cooling"] else "0",
-            "heat_avail": f"{pending['heat_avail']:.1f}",
-            "cool_avail": f"{pending['cool_avail']:.1f}",
             "heat_sample_W": f"{heat_sample:.4f}",
             "cool_sample_W": f"{cool_sample:.4f}",
             "heat_mean_W": "",
@@ -1488,23 +1355,29 @@ def run_cosim(
     out = work / "output"
     period_note = ", ".join(f"{sm}/{sd}-{em}/{ed}" for sm, sd, em, ed in periods)
     print(
-        f"EnergyPlus {eplus} + {fmu_path.name}; periods {period_note}; "
-        f"{steps_per_hour} steps/hour; heat={TSET_HEAT_C:.1f} C cool={TSET_COOL_C:.1f} C",
+        f"EnergyPlus {eplus} + {controller_label}, periods {period_note}, "
+        f"{steps_per_hour} steps/hour; heat={TSET_HEAT_C:g} C cool={TSET_COOL_C:g} C",
         flush=True,
     )
     if target:
         print(f"UDP {target[0]}:{target[1]} (Lesson 5 LiveClient)", flush=True)
     err_path = out / "eplusout.err"
+    sql_path = out / "eplusout.sql"
+    sql_path.unlink(missing_ok=True)
+    err_path.unlink(missing_ok=True)
     code = api.runtime.run_energyplus(state, ["-d", str(out), "-w", str(epw_path()), str(idf)])
     if sock is not None:
         sock.close()
+    api.state_manager.delete_state(state)
     if errors or code != 0:
         # Surface EnergyPlus Severe/Fatal lines before FMU teardown can mask them.
         print("EnergyPlus error summary:", flush=True)
         print(energyplus_error_summary(err_path), flush=True)
     try:
         controller.close()
-    except Exception as exc:  # FMPy can raise status 3 after a failed EP run
+    except Exception as exc:
+        if not errors and code == 0:
+            raise SystemExit(f"Controller teardown failed: {exc}") from exc
         print(f"WARNING: FMU close failed: {exc}", flush=True)
     if errors:
         raise SystemExit(errors[0])
@@ -1513,24 +1386,31 @@ def run_cosim(
             f"EnergyPlus failed (exit {code}); see {err_path}\n"
             f"{energyplus_error_summary(err_path)}"
         )
+    if not err_path.exists():
+        raise SystemExit("Missing EnergyPlus end-of-run diagnostics")
+    diagnostics = err_path.read_text(errors="replace")
+    if "Completed Successfully" not in diagnostics or re.search(r"\*\*\s*(Severe|Fatal)\s*\*\*", diagnostics):
+        raise SystemExit(f"EnergyPlus run incomplete or severe errors reported. Inspect {err_path}")
+    print(diagnostics.strip().splitlines()[-1])
     if not rows:
         raise SystemExit("Co-simulation produced no timesteps")
-    sql_path = out / "eplusout.sql"
     if not sql_path.is_file():
         raise SystemExit(f"EnergyPlus did not write {sql_path}")
     try:
-        intervals = read_zone_timestep_hvac(sql_path)
+        intervals = read_zone_timestep_hvac(sql_path, supply_node=schedules["supply_node"])
         merge_sql_hvac(rows, intervals)
+        verify_feedback(rows)
+        for row in rows:
+            verify_supply(row, design_flow)
         heat_kwh, heat_sql_kwh, heat_rel = reconcile_sensible_energy(
             intervals, rate_key="heat_mean_W", energy_key="heat_energy_J",
         )
-        cool_kwh, cool_sql_kwh, cool_rel = (None, None, None)
-        if intervals[0]["cool_mean_W"] is not None and intervals[0]["cool_energy_J"] is not None:
-            cool_kwh, cool_sql_kwh, cool_rel = reconcile_sensible_energy(
-                intervals, rate_key="cool_mean_W", energy_key="cool_energy_J",
-            )
-        # Default winter+summer windows must exercise both actuators.
-        months = {int(row["month"]) for row in rows}
+        cool_kwh, cool_sql_kwh, cool_rel = reconcile_sensible_energy(
+            intervals, rate_key="cool_mean_W", energy_key="cool_energy_J",
+        )
+        months = {period[0] for period in periods}
+        if {int(row["month"]) for row in rows} != months:
+            raise CosimCheckError("Weather windows do not match requested months")
         summary = validate_cosim_rows(
             rows,
             n_days=n_days,
@@ -1544,16 +1424,18 @@ def run_cosim(
         raise SystemExit(f"Co-simulation check failed: {exc}") from exc
     if abs(summary["heat_kWh"] - heat_kwh) > 1e-6:
         raise SystemExit("Row heating total does not match the SQL rate integral")
-    csv_path = work / "cosim.csv"
+    if abs(summary["cool_kWh"] - cool_kwh) > 1e-6:
+        raise SystemExit("Row cooling total does not match the SQL rate integral")
+    csv_path = work / ("cosim.csv" if controller_mode == "fmu" else "cosim_python_shim.csv")
     with csv_path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(CSV_FIELDS))
         writer.writeheader()
         writer.writerows(rows)
-    figures = write_plots(rows, update_tracked=update_images)
+    figures = write_plots(rows, update_tracked=update_images) if controller_mode == "fmu" else None
     print(f"PASS: {summary['rows']} timesteps on a uniform {dt:.0f} s grid ({n_days} days)")
-    print("PASS: sensor temperatures and room HVAC values are finite")
+    print("PASS: finite room and HVAC data, each window feeds room results into the next controller step")
     print(
-        f"PASS: CDL heat/cool calls drive IdealLoads supply air "
+        f"PASS: {controller_label} calls match hysteresis and measured IdealLoads supply air "
         f"({IDEAL_LOADS_COMPONENT!r} {ACTUATOR_FLOW!r}+{ACTUATOR_TEMP!r} on {ideal_unit!r}; "
         f"controller={controller_label})"
     )
@@ -1566,31 +1448,31 @@ def run_cosim(
         "(must be 0)"
     )
     print(
-        f"PASS: heating actuator effect {summary['actuator']}; "
+        f"Observed heating actuator effect {summary['actuator']}; "
         f"cooling actuator effect {summary['cool_actuator']}"
     )
-    print(f"PASS: switches {summary['switches']}")
+    print(f"Observed switches {summary['switches']}")
     print(
         f"PASS: room {summary['room_min_C']:.2f} to {summary['room_max_C']:.2f} C; "
         f"validator band [{summary['band_low_C']:.1f}, {summary['band_high_C']:.1f}] C "
         f"(setpoints ±{BAND_TOLERANCE_K} K) {summary['band_fraction']:.1%}; "
-        f"comfort [{summary['comfort_low_C']:.0f}, {summary['comfort_high_C']:.0f}] C "
+        f"all-hours screen [{summary['comfort_low_C']:.0f}, {summary['comfort_high_C']:.0f}] C "
         f"{summary['comfort_fraction']:.1%}"
     )
-    rel = "n/a" if heat_rel is None else f"{heat_rel:.3e}"
-    sql_note = "energy variable absent" if heat_sql_kwh is None else f"SQL energy {heat_sql_kwh:.4f} kWh, relative {rel}"
-    print(f"PASS: sensible heating {summary['heat_kWh']:.4f} kWh (interval-mean rate; {sql_note})")
-    if summary["cool_kWh"] is None:
-        print("PASS: sensible cooling not reported")
-    else:
-        cool_note = "energy variable absent" if cool_sql_kwh is None else f"SQL energy {cool_sql_kwh:.4f} kWh"
-        print(f"PASS: sensible cooling {summary['cool_kWh']:.4f} kWh ({cool_note})")
+    for month in sorted(months):
+        temps = [_fnum(row, "zone_C") for row in rows if int(row["month"]) == month]
+        outside = sum(not COMFORT_REPORT_LOW_C <= temp <= COMFORT_REPORT_HIGH_C for temp in temps)
+        print(f"Month {month}: {outside}/{len(temps)} ({outside/len(temps):.1%}) outside "
+              f"20–26 C, min {min(temps):.2f} C, max {max(temps):.2f} C")
+    print(f"PASS: sensible heating {heat_kwh:.4f} kWh (SQL energy {heat_sql_kwh:.4f} kWh)")
+    print(f"PASS: sensible cooling {cool_kwh:.4f} kWh (SQL energy {cool_sql_kwh:.4f} kWh)")
     print(
-        f"PASS: heating ON fraction {summary['command_on_fraction']:.4f}; "
+        f"Observed heating ON fraction {summary['command_on_fraction']:.4f}; "
         f"cooling ON fraction {summary['cooling_on_fraction']:.4f}"
     )
     print(f"PASS: wrote {csv_path}")
-    print(f"PASS: plots under {figures[0].parent}: {figures[0].name}, {figures[1].name}")
+    if figures:
+        print(f"PASS: plots under {figures[0].parent}: {figures[0].name}, {figures[1].name}")
     return csv_path
 
 
@@ -1613,11 +1495,9 @@ def main(argv=None):
     parser.add_argument("--udp", default="", help="host:port for Lesson 5 live datagrams, e.g. 127.0.0.1:8765")
     parser.add_argument(
         "--controller",
-        choices=("auto", "fmu", "python"),
-        default="auto",
-        help="fmu = require HeatingThermostat.fmu (Lesson 2 run_all uses this); "
-             "python = test-only hysteresis shim (NOT the CDL FMU; for CI without OpenModelica); "
-             "auto = FMU when present else loud shim fallback",
+        choices=("fmu", "python"),
+        default="fmu",
+        help="fmu requires HeatingThermostat.fmu (default). python is an explicit test-only CI shim.",
     )
     parser.add_argument(
         "--update-images",
