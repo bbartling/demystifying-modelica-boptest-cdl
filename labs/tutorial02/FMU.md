@@ -34,7 +34,7 @@ HeatingThermostat.mo  (the control sequence you edit)
 
 ## 2A Build
 
-Run these PowerShell commands from the repository root after the [course setup](../../README.md#quick-start-powershell). You can do 2A and 2B without EnergyPlus or OpenStudio.
+Run these PowerShell commands from the repository root after the [course setup](../../README.md#quick-start-windows). You can do 2A and 2B without EnergyPlus or OpenStudio.
 
 ### What comes with CDL?
 
@@ -119,7 +119,7 @@ Heating stays on at exactly 21.5°C and turns off at 21.6°C. The second command
 
 ## 2C Connect
 
-Now use the [EnergyPlus and OpenStudio setup](../../README.md#prerequisites-windows-lab-pc). The IDF is the EnergyPlus input file describing the building and its systems. The Python runner hosts the FMU and calls the EnergyPlus API. You do not add the FMU to this IDF.
+Now use the [EnergyPlus and OpenStudio setup](../../README.md#prerequisites). The IDF is the EnergyPlus input file describing the building and its systems. The Python runner hosts the FMU and calls the EnergyPlus API. You do not add the FMU to this IDF.
 
 ~~~text
        EnergyPlus room temperature ───────┐

@@ -53,9 +53,7 @@ Heating was on for the first row; the room warmed; the next row’s `T_in_C` is 
 
 ## Algebraic loops
 
-An algebraic loop is when outputs must be solved simultaneously with inputs (controller needs room temp that already depends on the current HVAC command). This course **breaks the loop** by sampling temperature, holding commands until the next step, and letting EnergyPlus finish the step — a standard explicit exchange.
-
-**CSV check:** when `heating` flips, `heat_mean_W` and `supply_flow_kg_s` respond on the **same** row; there is no same-timestep feedback column that disagrees with the prior command.
+An algebraic loop would require the HVAC command and the room temperature at the **same** instant to be solved together. This harness avoids that: at step start you read `T_in_C`, the FMU returns a call that does **not** depend on the supply air you are about to command, and EnergyPlus integrates to `zone_C`. There is no row where `heating` was computed from the `zone_C` on that same line — compare `T_in_C` vs `zone_C` on one row, then see the next row’s `T_in_C` equal the previous `zone_C`.
 
 ## Why Python callbacks, not FMI ExternalInterface
 
@@ -78,4 +76,4 @@ The IDF `Timestep` patch updates to 12. Expect more switching rows and finer `co
 
 ## Next
 
-Lesson 4 — CDL to Niagara and Normal Framework (`labs/tutorial04/README.md`).
+[Lesson 4 — CDL to Niagara and Normal Framework](../tutorial04/README.md)

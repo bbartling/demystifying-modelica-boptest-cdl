@@ -1,4 +1,4 @@
-"""Check relative markdown links in course README files."""
+"""Check relative markdown links and in-repo anchors in course README files."""
 from __future__ import annotations
 
 import re
@@ -7,14 +7,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
-SKIP_SCHEMES = ("http://", "https://", "mailto:", "#")
+SKIP_SCHEME_PREFIXES = ("http://", "https://", "mailto:")
 
 
 def markdown_files() -> list[Path]:
     paths = [ROOT / "README.md", ROOT / "AGENTS.md"]
-    paths.extend(sorted((ROOT / "labs").rglob("README.md")))
     paths.extend(sorted((ROOT / "labs").rglob("*.md")))
-  # dedupe
     seen: set[Path] = set()
     out: list[Path] = []
     for path in paths:
@@ -24,21 +22,44 @@ def markdown_files() -> list[Path]:
     return out
 
 
+def slug_heading(title: str) -> str:
+    text = title.strip().lower()
+    text = re.sub(r"[()]", "", text)
+    text = re.sub(r"[^\w\s-]", "", text)
+    return re.sub(r"\s+", "-", text).strip("-")
+
+
+def heading_anchors(md_text: str) -> set[str]:
+    anchors: set[str] = set()
+    for line in md_text.splitlines():
+        if line.startswith("#"):
+            title = line.lstrip("#").strip()
+            if title:
+                anchors.add(slug_heading(title))
+    return anchors
+
+
 class ReadmeLinkTests(unittest.TestCase):
-    def test_relative_links_resolve(self):
+    def test_relative_links_and_anchors_resolve(self):
         broken: list[str] = []
         for md in markdown_files():
             text = md.read_text(encoding="utf-8")
             for match in LINK.finditer(text):
                 target = match.group(1).strip()
-                if not target or target.startswith(SKIP_SCHEMES):
+                if not target or any(target.startswith(p) for p in SKIP_SCHEME_PREFIXES):
                     continue
-                path_part = target.split("#", 1)[0]
-                if not path_part:
-                    continue
-                resolved = (md.parent / path_part).resolve()
-                if not resolved.exists():
-                    broken.append(f"{md.relative_to(ROOT)}: {target}")
+                path_part, _, anchor = target.partition("#")
+                if path_part:
+                    resolved = (md.parent / path_part).resolve()
+                    if not resolved.exists():
+                        broken.append(f"{md.relative_to(ROOT)}: {target}")
+                        continue
+                    if anchor:
+                        if anchor not in heading_anchors(resolved.read_text(encoding="utf-8")):
+                            broken.append(f"{md.relative_to(ROOT)}: missing anchor #{anchor} in {path_part}")
+                elif anchor:
+                    if anchor not in heading_anchors(text):
+                        broken.append(f"{md.relative_to(ROOT)}: missing anchor #{anchor}")
         self.assertEqual(broken, [], "Broken links:\n" + "\n".join(broken))
 
 

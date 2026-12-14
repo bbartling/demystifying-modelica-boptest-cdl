@@ -30,19 +30,35 @@ python labs/tutorial06/run_all.py
   connect(errHea.y, hysHea.u);
 ```
 
-**Graph JSONL** (`results/HeatingThermostat.graph.jsonl`):
+**Graph JSONL** (`results/HeatingThermostat.graph.jsonl`) — one line:
 
 ```json
-{"op": "edge", "from": "errHea.y", "to": "hysHea.u"}
+{"op":"edge","id":"e2","from":"errHea.y","to":"hysHea.u"}
 ```
 
-**Wire sheet** (`results/wire_sheet.json`): same `from`/`to` pair inside the `edges` array for Workbench cross-check.
+**Wire sheet** (`results/wire_sheet.json`): same `from`/`to` in the `edges` array.
+
+## `.bog` XML link shapes
+
+**pybog primary** (`results/bog_source.txt` says `pybog`):
+
+```xml
+<p n="link" t="b:Link" from="…" to="…"/>
+```
+
+(Exact `from`/`to` strings are pybog kit paths — many links per CDL hysteresis.)
+
+**Fallback** (`bog_source.txt` says `fallback`):
+
+```xml
+<p n="link" t="control:Link" from="errHea.y" to="hysHea.u"/>
+```
 
 ## CDL port → NF hook
 
 **CDL input port:** `TRoom` (kelvin at the FMU; °C at the BAS boundary).
 
-**Hook** (`labs/tutorial04/normal_hook.js`): `stepHvac(tSetHeatC, tSetCoolC, tRoomC, bandK)` — the third argument is the room sensor in °C. Heating logic mirrors `errHea`/`hysHea`:
+**Hook** (`labs/tutorial04/normal_hook.js`): `stepHvac(tSetHeatC, tSetCoolC, tRoomC, bandK)` — heating branch:
 
 ```javascript
   const heatErrorK = Number(tSetHeatC) - Number(tRoomC);
@@ -53,16 +69,6 @@ python labs/tutorial06/run_all.py
   }
 ```
 
-`bandK` comes from graph `Hysteresis` parameters (`uLow`/`uHigh` magnitude).
-
-## CDL output → Niagara / BAS
-
-**CDL:** `BooleanOutput heating`.
-
-**Wire sheet node:** `kind: "output"` with `cdl` metadata pointing at the call.
-
-**`.bog`:** open `results/HeatingThermostat.bog` → `file.xml` and search `control:Link` entries ending at the heating writable. pybog builds richer component trees than the fallback mapper; always verify in Workbench.
-
 ## Next
 
-Lesson 7 — scale-out (`labs/tutorial07/README.md`).
+[Lesson 7 — scale-out](../tutorial07/README.md)

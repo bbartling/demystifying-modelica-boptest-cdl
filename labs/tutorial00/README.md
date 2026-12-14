@@ -37,8 +37,8 @@ Same synthetic bills, same monthly Guideline 14 limits. The grid tries six fixed
 
 | Method | Runs | Wall time | Best ACH | Best W/m² | Elec CV(RMSE) + gas CV(RMSE) | GL14 pass | Winner |
 | --- | ---: | --- | ---: | ---: | ---: | --- | --- |
-| Grid search (best of 6) | 6 | ~2 min | 0.40 | 8.00 | 6.66 | yes | **\*** |
-| SciPy Nelder-Mead (best trial) | 30 | ~8 min | 0.397 | 7.76 | 6.82 | yes | |
+| Grid search (best of 6) | 6 | ~24 s | 0.40 | 8.00 | 6.66 | yes | **\*** |
+| SciPy Nelder-Mead (best trial) | 30 | ~87 s | 0.397 | 7.76 | 6.82 | yes | |
 
 Selection rule: monthly Guideline 14 pass on **both** fuels first, then lowest combined CV(RMSE). On this reference machine the grid winner is written to `results/best_model.json`.
 
@@ -70,4 +70,4 @@ Each timestep it updates weather and schedules, balances heat for zones and surf
 
 ## Next
 
-Lesson 1 — OpenStudio (`labs/tutorial01/README.md`).
+[Lesson 1 — OpenStudio](../tutorial01/README.md)

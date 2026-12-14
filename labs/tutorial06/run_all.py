@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import json
+import sys
 import zipfile
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 LABS = ROOT.parent
 T04 = LABS / "tutorial04"
 RESULTS = T04 / "results"
+sys.path.insert(0, str(T04))
+from bog_tools import count_bog_links  # noqa: E402
 
 checks = [
     ("Niagara starter archive", RESULTS / "HeatingThermostat.bog"),
@@ -34,8 +36,8 @@ for edge in edges:
     print(f"  {edge['from']} -> {edge['to']}")
 
 with zipfile.ZipFile(RESULTS / "HeatingThermostat.bog") as archive:
-    xml = ET.fromstring(archive.read("file.xml"))
-links = xml.findall(".//p[@t='control:Link']")
-print(f"\nNiagara .bog contains {len(links)} control links (open in Workbench to verify labels).")
+    raw_xml = archive.read("file.xml")
+n_links, kind = count_bog_links(raw_xml)
+print(f"\nNiagara .bog contains {n_links} link elements ({kind}; open in Workbench to verify).")
 print(f"Normal Framework hook at {T04 / 'normal_hook.js'} (tracked) and {RESULTS / 'normal_hook.js'} (may use Lesson 0 setpoints).")
 print("\nPASS: Lesson 6 complete.")

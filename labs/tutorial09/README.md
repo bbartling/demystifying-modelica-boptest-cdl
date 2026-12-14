@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Outline a **future** course direction: authoring your own ASHRAE CDL sequences for **automated functional performance testing** of HVAC (startup, interlocks, economizer prove-out, VAV minimum flow, and similar tests) and for **digital twins** where EnergyPlus (or another plant model) holds all physics and CDL holds all control logic.
+Outline a **future** course direction: authoring your own ASHRAE CDL sequences for **automated functional performance testing** of HVAC (startup, interlocks, economizer prove-out, VAV minimum flow, and similar tests) and for **digital twins** where **EnergyPlus holds all physics** and CDL holds all control logic.
 
 This lesson is documentation only. There is no exporter, simulator hook, or test harness in the repository yet.
 
@@ -19,6 +19,10 @@ This lesson is documentation only. There is no exporter, simulator hook, or test
 
 ~~~powershell
 .\.venv\Scripts\python.exe labs\tutorial09\run_all.py
+~~~
+
+~~~bash
+python labs/tutorial09/run_all.py
 ~~~
 
 The course root runner reports **SKIP** for this lesson.

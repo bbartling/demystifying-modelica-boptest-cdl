@@ -32,7 +32,7 @@ Name tags so role is obvious: `zone_temperature`, `heating_setpoint`, `cooling_s
 
 ## Measured runtime (reference)
 
-On a typical lab PC, one Lesson 3 January+July co-simulation at **6 steps/hour** is on the order of **tens of seconds to a few minutes** for **one zone** (EnergyPlus + FMPy per step). Scaling is roughly **linear in zone count × steps per hour** if you run independent co-sim loops. A 50-zone year at the same cadence is nominally ~50× that wall time before parallelization or reduced reporting.
+On a reference Windows lab PC, the default Lesson 3 run (short January and July windows, **6 steps/hour**, one zone) completes in about **7 s** end-to-end. Scaling is roughly **linear in zone count × steps per hour** if you run independent co-sim loops (50 zones → order-of 50× that wall time before parallelization or reduced reporting).
 
 ## NF hook shared state warning
 
@@ -40,4 +40,4 @@ On a typical lab PC, one Lesson 3 January+July co-simulation at **6 steps/hour**
 
 ## Next
 
-Lesson 8 — BOPTEST placeholder (`labs/tutorial08/README.md`).
+[Lesson 8 — BOPTEST placeholder](../tutorial08/README.md)

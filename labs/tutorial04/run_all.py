@@ -5,8 +5,6 @@ import argparse
 import json
 import subprocess
 import sys
-import xml.etree.ElementTree as ET
-import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -27,22 +25,11 @@ def main() -> int:
     print("LESSON 4 STEP 1/3: Niagara .bog (pybog primary, generate_bog.py fallback)", flush=True)
     from build_bog import fallback_bog, try_pybog
 
-    if not try_pybog(None, None):
+    ok, detail = try_pybog()
+    if not ok:
+        print(f"NOTE: pybog path skipped ({detail}).", flush=True)
         fallback_bog(GRAPH)
-    bog = RESULTS / "HeatingThermostat.bog"
-    wire = RESULTS / "wire_sheet.json"
-    if not bog.is_file() or not wire.is_file():
-        raise SystemExit("FAIL: generate_bog.py did not write results/")
-    graph = json.loads(wire.read_text(encoding="utf-8"))
-    cdl_types = {n.get("cdl") for n in graph.get("nodes", [])}
-    if "CDL.Reals.Subtract" not in cdl_types or "CDL.Reals.Hysteresis" not in cdl_types:
-        raise SystemExit("FAIL: wire sheet missing CDL Subtract/Hysteresis")
-    with zipfile.ZipFile(bog) as archive:
-        xml = ET.fromstring(archive.read("file.xml"))
-    wires = sorted((link.get("from"), link.get("to")) for link in xml.findall(".//p[@t='control:Link']"))
-    if not wires or wires != sorted((edge["from"], edge["to"]) for edge in graph["edges"]):
-        raise SystemExit("FAIL: starter XML links differ from the wire sheet")
-    print(f"PASS: wire sheet block types and {len(wires)} starter XML links checked")
+    subprocess.run([PY, str(ROOT / "validate_bog.py")], cwd=ROOT, check=True)
 
     print("\nLESSON 4 STEP 2/3: generate Normal Framework JS hook from the same graph", flush=True)
     # Live (possibly G36) hook goes under gitignored results/. Tracked normal_hook.js

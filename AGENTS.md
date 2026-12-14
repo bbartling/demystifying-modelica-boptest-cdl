@@ -55,7 +55,7 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 | 2026-12-13 | follow-up | Cosim plots → gitignored `results/` ( `--update-images` for tracked); `run_all` requires `--controller fmu`; honest 20–26 C comfort print; cool supply ~12 C + humidity ratio actuator. |
 | 2026-12-13 | engineering review | Check meters, solver status, actual supply node and interval energy. Validate fixture parameters, distinguish deployment examples and report stub status separately. |
 | 2026-12-13 | FMU lab | Lesson 2A–2D covers FMU export, scripted inputs, house feedback and separate controller memory. Lesson 4 can compare the generated JS with the real FMU in Node. |
-| 2026-12-13 | CXF lab | Lesson 3C runs modelica-json and pybog separately from the default fixture. Check unit metadata, graph agreement and offline archive diagnostics. |
+| 2026-12-13 | CXF lab | Lesson 4 optional CXF lab runs modelica-json and pybog separately from the default fixture. Check unit metadata, graph agreement and offline archive diagnostics. |
 | 2026-12-13 | Telemetry | Lesson 5 traces an FMU heating call through EnergyPlus into UDP and CSV. Distinguish control wiring, live samples and interval means. |
 | 2026-12-14 | PR #30 follow-up | CDL-centric READMEs; pybog-primary Lesson 4; Lessons 8–9 placeholders; link checker test. |
 

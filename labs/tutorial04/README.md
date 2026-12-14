@@ -27,7 +27,28 @@ Optional FMU vs JS check: `python labs/tutorial04/run_all.py --compare-fmu` (nee
 
 **Expected:** `PASS: Lesson 4 complete`. If pybog is not installed, the log includes an explicit **fallback** `NOTE` from `generate_bog.py`.
 
-Optional deep export: [graph_pipeline/CXF.md](graph_pipeline/CXF.md) (`verify_cxf.py`).
+## Primary tool setup (Windows lab)
+
+The runner tries **pybog first** when it finds:
+
+| Variable | Example |
+| --- | --- |
+| `MODELICA_JSON_APP` | `C:\Users\you\cdl-lab-tools\modelica-json\app.js` |
+| `BUILDINGS_LIBRARY_ROOT` | Parent of `Buildings\package.mo` (junction per [CXF.md](graph_pipeline/CXF.md)) |
+| `PYBOG_PYTHON` (optional) | Separate venv with pybog if not in the course `.venv` |
+
+Default search also checks `~/cdl-lab-tools/modelica-json/app.js` and `~/cdl-lab-tools/libraries`.
+
+Install steps (PowerShell) are in [graph_pipeline/CXF.md — Run the real export](graph_pipeline/CXF.md#3c-run-the-real-export). Typical flow:
+
+~~~powershell
+$env:MODELICA_JSON_APP = "$HOME\cdl-lab-tools\modelica-json\app.js"
+$env:BUILDINGS_LIBRARY_ROOT = "$HOME\cdl-lab-tools\libraries"
+.\.venv\Scripts\python.exe -m pip install "git+https://github.com/bbartling/pybog.git@bbcf5efa3145aa2d79a28846d642129466628c35"
+.\.venv\Scripts\python.exe labs\tutorial04\run_all.py
+~~~
+
+If pybog is missing or `verify_cxf.py` fails, you get a **NOTE** and the `generate_bog.py` fallback — no traceback.
 
 ## Pipeline (plain words)
 
@@ -59,11 +80,11 @@ flowchart LR
 
 **Modelica:** `connect(errHea.y, hysHea.u);`
 
-**Graph JSONL edge:** `{"op":"edge","from":"errHea.y","to":"hysHea.u"}`
+**Graph JSONL edge:** `{"op":"edge","id":"e2","from":"errHea.y","to":"hysHea.u"}` (ids assigned in export order).
 
-**CXF:** a `S231:Connection` entry between `@id` nodes in `@graph` (see `results/exchange/` after `verify_cxf.py`).
+**CXF:** `S231:isConnectedTo` links between `@id` nodes in `@graph` (see `results/exchange/` after `verify_cxf.py`).
 
-**Niagara:** a `control:Link` in `file.xml` inside the `.bog` (from pybog or fallback mapper).
+**Niagara:** pybog writes `b:Link` elements in `file.xml`; the fallback mapper writes `control:Link` kitControl links.
 
 ## Primary vs fallback `.bog`
 
@@ -82,4 +103,4 @@ The runner calls `graph_pipeline/run_all.py` to validate the fixture against `.m
 
 ## Next
 
-Lesson 5 — optional Unity viewer (`labs/tutorial05/README.md`).
+[Lesson 5 — optional Unity viewer](../tutorial05/README.md)

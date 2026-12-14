@@ -55,11 +55,21 @@ See [FMU.md](FMU.md) for export details, port list, and `try_fmu.py` scenarios. 
 
 ## Modify your own CDL (exercise)
 
-1. Edit `hysHea` and `hysCoo` to `uLow=-1, uHigh=1` (±1 K band).
-2. Re-run: `python labs/tutorial02/export_fmu.py` then `python labs/tutorial02/try_fmu.py`.
-3. **Expected:** at the same scripted room temperatures, heat and cool calls stay on longer near the setpoint (wider deadband → fewer edge toggles; thresholds move outward by 0.5 K in error space).
+1. Edit `hysHea` and `hysCoo` to `uLow=-1, uHigh=1` (±1 K band in error space).
+2. `python labs/tutorial02/export_fmu.py` and `python labs/tutorial02/export_sequence.py` (band in `results/sequence.json` updates from the `.mo`).
+3. Bench **single points** (full `try_fmu.py` without `--point` still runs; expectations follow the `.mo`):
 
-Revert the parameters when you finish so Lessons 3–4 match the course graphs.
+| Band | Command | Expected heating |
+| --- | --- | --- |
+| ±0.5 K (default) | `python labs/tutorial02/try_fmu.py --point 23 24 22` | ON (error +1 K > 0.5) |
+| ±1 K (after edit) | same command | OFF (error +1 K is not > 1) |
+| ±1 K (after edit) | `python labs/tutorial02/try_fmu.py --point 24 24 22` | ON (error +2 K) |
+
+A wider band turns heat **on later** (you need a larger drop below setpoint) and **off later** (room can stay warmer while still on).
+
+`run_all.py` open-loop checks also read `uLow`/`uHigh` from the `.mo`; transition-time tables apply only at the default ±0.5 K.
+
+Revert the parameters when you finish so Lesson 4 graph fixtures match.
 
 ## What to look at
 
@@ -69,4 +79,4 @@ Revert the parameters when you finish so Lessons 3–4 match the course graphs.
 
 ## Next
 
-Lesson 3 — CDL FMU drives EnergyPlus (`labs/tutorial03/README.md`).
+[Lesson 3 — CDL FMU drives EnergyPlus](../tutorial03/README.md)

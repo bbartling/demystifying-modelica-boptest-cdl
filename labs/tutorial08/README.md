@@ -18,8 +18,12 @@ The same CDL sequence you exported as an FMU (Lesson 2), validated in EnergyPlus
 .\.venv\Scripts\python.exe labs\tutorial08\run_all.py
 ~~~
 
+~~~bash
+python labs/tutorial08/run_all.py
+~~~
+
 **Expected:** `SKIP: Lesson 8 (BOPTEST) is a placeholder…`
 
 ## Next
 
-Lesson 9 — custom CDL for functional testing (`labs/tutorial09/README.md`).
+[Lesson 9 — custom CDL for functional testing](../tutorial09/README.md)
