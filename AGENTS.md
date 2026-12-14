@@ -60,6 +60,7 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 | 2026-12-14 | PR #30 follow-up | CDL-centric READMEs; pybog-primary Lesson 4; Lessons 8–9 placeholders; link checker test. |
 | 2026-12-14 | PR #30 round 4 | `export_sequence` self-check from `.mo` uLow/uHigh; FMU plateau tests read band from `.mo`; L2 exercise README + re-export note. |
 | 2026-12-14 | Controls review | Keep supply settings fixed when setpoints change. Test both CDL bands and the FMU interface, document measured switching and temperature excursions, stop on configured CXF export errors and exercise two independent FMU instances in Lesson 7. |
+| 2026-12-14 | Windows logging | Exercise the configured CXF path with redirected Windows output so status messages cannot hide a translator error. |
 
 ## Planned
 

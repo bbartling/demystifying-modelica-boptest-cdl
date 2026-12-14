@@ -1,6 +1,7 @@
 """Lesson 4 deploy outputs come from the checked course graph JSONL."""
 from __future__ import annotations
 
+import io
 import json
 import re
 import subprocess
@@ -87,7 +88,9 @@ class BogGeneratorTests(unittest.TestCase):
 
     def test_configured_cxf_failure_stops_instead_of_falling_back(self):
         tools = ToolPaths(Path("app.js"), Path("library"), sys.executable, "test config")
-        with patch.object(build_bog, "PYBOG_BOG"), patch.object(build_bog, "discover_tools", return_value=tools), \
+        # Windows can default to cp1252 when console output goes to a file.
+        with io.TextIOWrapper(io.BytesIO(), encoding="cp1252") as log, patch.object(sys, "stdout", log), \
+             patch.object(build_bog, "PYBOG_BOG"), patch.object(build_bog, "discover_tools", return_value=tools), \
              patch.object(build_bog, "pybog_available", return_value=True), \
              patch.object(build_bog.subprocess, "run", return_value=subprocess.CompletedProcess([], 2)):
             with self.assertRaisesRegex(SystemExit, "configured verify_cxf.py exited 2"):
