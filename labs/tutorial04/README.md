@@ -27,7 +27,7 @@ The [comparison](compare_fmu.py) sends the same 15 samples to the FMU and the fr
 
 ## Where pybog fits
 
-[pybog](https://github.com/bbartling/pybog) is a separate route from supported CXF or CDL-JSON to Niagara `kitControl` wire sheets. This lesson uses its own small ZIP/XML writer. It does not invoke pybog or demonstrate that pybog accepts our teaching fixture.
+[Lesson 3C](../tutorial03/CXF.md#3c-run-the-real-export) runs [pybog](https://github.com/bbartling/pybog) on actual CXF. Compare `tutorial03/results/exchange/HeatingThermostat.pybog.bog` with this lesson's illustrative `tutorial04/results/HeatingThermostat.bog`. Only the first comes from pybog. The example in Lesson 4 uses its own ZIP/XML writer and simplified component labels.
 
 For a Workbench exercise, start from a supported source description, review the block mappings and check the links in an isolated test station. Replay the same temperatures in the same order. Compare the outputs at each step and check startup state, units and scan timing. A block with a similar name may switch differently at equality.
 

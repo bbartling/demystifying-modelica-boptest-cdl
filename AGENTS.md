@@ -11,7 +11,7 @@ EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Sta
 | [labs/tutorial00](labs/tutorial00/README.md) | Synthetic monthly bill fit, then limited setpoint search | `run_all.py` |
 | [labs/tutorial01](labs/tutorial01/README.md) | OpenStudio box comparison and house | `run_all.py` |
 | [labs/tutorial02](labs/tutorial02/README.md) | External CDL heat+cool thermostat; E+ plant via IdealLoads supply-air actuators | `run_all.py` |
-| [labs/tutorial03](labs/tutorial03/README.md) | Source-checked hand-written fixture to graph JSONL, optional translator | `run_all.py` |
+| [labs/tutorial03](labs/tutorial03/README.md) | Checked fixture to graph JSONL. Optional real CXF export, graph comparison and offline pybog archive | `run_all.py` / `verify_cxf.py` |
 | [labs/tutorial04](labs/tutorial04/README.md) | Niagara starter archive and NF JavaScript template, no deployment | `run_all.py` |
 | [labs/tutorial05](labs/tutorial05/README.md) | Annual export and UDP self-test, optional Unity / WebGL | `run_all.py` |
 | [labs/tutorial06](labs/tutorial06/README.md) | BOPTEST REST stub (skip without `BOPTEST_URL`) | `run_all.py` |
@@ -53,9 +53,11 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 | 2026-12-13 | follow-up | Cosim plots → gitignored `results/` ( `--update-images` for tracked); `run_all` requires `--controller fmu`; honest 20–26 C comfort print; cool supply ~12 C + humidity ratio actuator. |
 | 2026-12-13 | engineering review | Check meters, solver status, actual supply node and interval energy. Validate fixture parameters, distinguish deployment examples and report stub status separately. |
 | 2026-12-13 | FMU lab | Lesson 2A–2D covers FMU export, scripted inputs, house feedback and separate controller memory. Lesson 4 can compare the generated JS with the real FMU in Node. |
+| 2026-12-13 | CXF lab | Lesson 3C runs modelica-json and pybog separately from the default fixture. Check unit metadata, graph agreement and offline archive diagnostics. |
+| 2026-12-13 | Telemetry | Lesson 5 traces an FMU heating call through EnergyPlus into UDP and CSV. Distinguish control wiring, live samples and interval means. |
 
 ## Planned
 
 - Flesh out BOPTEST/Alfalfa clients against real test servers.
 - Expand CDL toward fuller Guideline 36 sequences.
-- Optional live modelica-json / CXF JSON-LD path when `MODELICA_JSON_CMD` is set.
+- Verify the Lesson 3C archive's startup behavior and wiring in Niagara Workbench.

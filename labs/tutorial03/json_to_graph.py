@@ -1,4 +1,4 @@
-"""Turn CDL/CXF-style JSON into a graph JSONL for the Lesson 4 examples.
+"""Turn the course's instances/connections JSON into graph JSONL for Lesson 4.
 
 Each line is one JSON object:
   {"op":"node", ...}  — a block or connector
@@ -31,8 +31,13 @@ def short_type(full: str) -> str:
 
 
 def cdl_json_to_graph_records(doc: dict) -> list[dict]:
+    if not isinstance(doc, dict) or not all(
+        isinstance(doc.get(field), list) and doc[field] for field in ("instances", "connections")
+    ):
+        raise ValueError("Expected the course's nonempty instances and connections lists. "
+                         "CXF JSON-LD needs an importer first.")
     records: list[dict] = []
-    for inst in doc.get("instances", []):
+    for inst in doc["instances"]:
         name = inst["name"]
         cdl = short_type(inst.get("type", ""))
         node = {
@@ -42,14 +47,18 @@ def cdl_json_to_graph_records(doc: dict) -> list[dict]:
             "kind": inst.get("kind", "block"),
             "modelica_type": inst.get("type"),
         }
-        params = inst.get("parameters") or {}
-        if "uHigh" in params:
-            node["uHigh"] = params["uHigh"]
-            node["uLow"] = params["uLow"]
-            node["pre_y_start"] = params.get("pre_y_start", False)
+        for field in ("unit", "quantity"):
+            if field in inst:
+                node[field] = inst[field]
+        if cdl == "CDL.Reals.Hysteresis":
+            params = inst.get("parameters") or {}
+            for field in ("uHigh", "uLow", "pre_y_start"):
+                if field not in params:
+                    raise ValueError(f"{name} is missing {field}")
+                node[field] = params[field]
         records.append(node)
 
-    for i, conn in enumerate(doc.get("connections", [])):
+    for i, conn in enumerate(doc["connections"]):
         records.append(
             {
                 "op": "edge",
@@ -84,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
         "--json",
         type=Path,
         default=DEFAULT_JSON,
-        help="CDL/CXF-style JSON (default: fixtures/HeatingThermostat.cdl.json)",
+        help="Course JSON (default: fixtures/HeatingThermostat.cdl.json)",
     )
     parser.add_argument(
         "--out",
@@ -95,8 +104,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.json.is_file():
         raise SystemExit(f"FAIL: missing JSON input {args.json}")
-    doc = json.loads(args.json.read_text(encoding="utf-8"))
-    path = write_graph_jsonl(doc, args.out)
+    try:
+        doc = json.loads(args.json.read_text(encoding="utf-8"))
+        path = write_graph_jsonl(doc, args.out)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise SystemExit(f"FAIL: cannot map {args.json}: {exc}") from exc
     nodes = sum(1 for r in load_graph_jsonl(path) if r.get("op") == "node")
     edges = sum(1 for r in load_graph_jsonl(path) if r.get("op") == "edge")
     print(f"PASS: wrote {path} ({nodes} nodes, {edges} edges)")

@@ -30,8 +30,26 @@ For WebGL, install dependencies and serve the build:
 
 Open http://127.0.0.1:5005/. The first click enables sound. In Unity, press **G** for drone flight (WASD, E/Q, Shift); **K** crashes and **R** recovers. **Space** plays or pauses the annual replay. Audio is synthesized at runtime; the scene has no saved AudioListener. Do not edit `Viewer.unity` or `Assets/Materials/*.mat` for this lesson.
 
-To stream the Lesson 2 co-simulation in Unity, run:
+## Follow one heating call
+
+This digital twin exercise uses simulated sensors. The [Lesson 3 graph](../tutorial03/CXF.md) tells you **what is wired to what**. A live message tells you **what happened at a particular simulation time**. Unity receives a copy. Closing the viewer leaves the EnergyPlus and FMU control loop running.
+
+Build the [Lesson 2 FMU](../tutorial02/FMU.md#2a-build) first. In the Unity Editor or desktop player, turn on **Live UDP 8765** before running the command. You can also do the CSV exercise without Unity.
 
 ~~~powershell
 .\.venv\Scripts\python.exe labs\tutorial02\run_cosim.py --udp 127.0.0.1:8765
+Import-Csv labs\tutorial02\energyplus\cosim\cosim.csv |
+    Where-Object heating -eq '1' |
+    Select-Object -First 1 time,T_in_C,heating,heat_sample_W,heat_mean_W,zone_C
 ~~~
+
+**Why might the display show heating ON at 22.89°C?** In our January example, the controller saw 20.00°C at the start of the ten-minute step. It called for heat. At 00:20 the room had reached 22.89°C. The message reports the call held during that step alongside the temperature at its end. The controller uses that new temperature for its next decision.
+
+| [JSON message](../tutorial02/run_cosim.py) | What to check |
+| --- | --- |
+| `source` and `time` | Look for `cdl-cosim` and the simulation timestamp. A replay can show the same time. |
+| `cdlHeating` | `ON` is a request. Check the delivered heat separately. |
+| `hvacNames` and `heatW` | Find `ZONE ONE` in `hvacNames` and use that position in `heatW`. The end sample was 4,091.5 W. The interval mean in the CSV was 4,555.5 W. Use the mean for energy. |
+| `names` and `temps` | Look up `ZONE ONE` again in `names`. The first temperature in our run belonged to the attic. |
+
+**Try scaling it.** If two buildings both have a `ZONE ONE`, how would you keep their readings separate? Include building and zone identifiers, units, source and simulation time. Flag stale or missing samples. This local stream has no path for Unity to write setpoints or schedules.

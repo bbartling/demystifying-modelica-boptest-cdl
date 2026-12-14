@@ -17,14 +17,20 @@ HeatingThermostat.mo  (the control sequence you edit)
   |     OpenModelica compiles the .mo into HeatingThermostat.fmu
   |     Python runs the FMU and exchanges values with EnergyPlus
   |
-  +-- Integration examples, Lessons 3 and 4
+  +-- Classroom examples, Lessons 3 and 4
         Check a hand-written JSON description against the .mo
         Build a graph of blocks and wires
           +-- Fill a JavaScript template for a Normal Framework example
           +-- Write a starter Niagara archive for Workbench inspection
+
+  +-- Optional exchange exercise, Lesson 3C
+        modelica-json exports CXF JSON-LD from the .mo
+        pybog reads CXF and builds a separate Niagara archive
 ~~~
 
 **The FMU is the executable reference for this simulation.** The integration examples use the source description. They never unpack an FMU to recover the original CDL wiring. The point list alone cannot tell you which blocks a programmer connected internally.
+
+[Follow a single wire through CDL, CXF, flat JSON and JSONL](../tutorial03/CXF.md#one-wire-in-four-representations). The graph comparison checks how blocks are connected. The FMU comparison checks how the thermostat responds over time.
 
 ## 2A Build
 

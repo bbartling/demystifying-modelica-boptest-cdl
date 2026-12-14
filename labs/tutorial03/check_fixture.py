@@ -168,9 +168,7 @@ def main() -> int:
         f"PASS: fixture matches {MO.as_posix().split('labs/')[-1]} "
         f"({len(fixture_instances(doc))} instances, {len(fixture_connections(doc))} connections)"
     )
-    print(
-        "NOTE: fixture is a stand-in for modelica-json; set MODELICA_JSON_CMD for the real translator"
-    )
+    print("NOTE: hand-written fixture. See CXF.md for the optional modelica-json and pybog run.")
     return 0
 
 

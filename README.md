@@ -4,6 +4,15 @@ Video series on YouTube: [Talk Shop With Ben](https://www.youtube.com/@TalkShopW
 
 **EnergyPlus models the building. You write the thermostat.** Start with a simple box from [house.json](labs/house.json), add an attic, window and door, then watch the air temperature respond to calls from a Modelica controller.
 
+## Where mechanical engineering meets software and controls
+
+Follow one question through the course. **If the thermostat calls for heat, how do you know the room received it?**
+
+* **Mechanical engineering** — EnergyPlus solves the heat balances. Compare the air supplied to the room with the heat delivered and the next room temperature.
+* **Operational technology (OT)** — The CDL thermostat remembers its last call. Python reads a simulated sensor and sends commands to EnergyPlus actuators.
+* **Computer science** — Trace the controller wiring in a [graph](labs/tutorial03/CXF.md). Check that the signal still reaches the right port after translation.
+* **IoT and digital twins** — [Follow one live reading into Unity](labs/tutorial05/README.md#follow-one-heating-call). The data come from a simulation. Connecting a real house would also require matching sensors to rooms and checking measurements against predictions over time.
+
 **[What is an FMU, and how does it control an EnergyPlus house?](labs/tutorial02/FMU.md)** A Functional Mock-up Unit packages the thermostat so another program can run it. Build one, change its setpoints, and try two rooms with independent memory. Then [compare its decisions with the JavaScript hook](labs/tutorial04/README.md#compare-the-two-paths).
 
 ## Lessons and what a pass means
@@ -13,7 +22,7 @@ Video series on YouTube: [Talk Shop With Ben](https://www.youtube.com/@TalkShopW
 | [0 · Model and setpoints](labs/tutorial00/README.md) | Match synthetic monthly bills, then search constant setpoints using real EnergyPlus runs. |
 | [1 · OpenStudio](labs/tutorial01/README.md) | Compare annual electricity and gas for two versions of the box. Build a more detailed house. |
 | [2 · Thermostat](labs/tutorial02/README.md) | [Build and test the FMU](labs/tutorial02/FMU.md#2a-build), then drive EnergyPlus IdealLoads and verify the response. |
-| [3 · Graph](labs/tutorial03/README.md) | Check a hand-written JSON example against the Modelica source and produce graph JSONL. |
+| [3 · Graph](labs/tutorial03/README.md) | Follow one thermostat wire into JSONL. [Compare a real CXF JSON-LD export with the course graph](labs/tutorial03/CXF.md) using optional tools. |
 | [4 · Integration examples](labs/tutorial04/README.md) | Inspect a Niagara starter archive and run a JavaScript template in Node. Workbench and Normal Framework remain unverified. |
 | [5 · Viewer](labs/tutorial05/README.md) | Check annual data and a local live stream. Unity and WebGL builds are optional. |
 | [6 · BOPTEST](labs/tutorial06/README.md) and [7 · Alfalfa](labs/tutorial07/README.md) | Optional client stubs with placeholder points and a Python example controller. |
@@ -34,7 +43,7 @@ Video series on YouTube: [Talk Shop With Ben](https://www.youtube.com/@TalkShopW
 | OpenStudio SDK 3.11 (`OPENSTUDIO_DIR`) | 1, 2, 5 including bundled EnergyPlus 25.2 for OpenStudio models |
 | OpenModelica 1.26 + Buildings 13.0.1 | 2 (CDL / FMU) |
 | FMPy (`pip install FMPy`) | 2 cosim |
-| Node.js (`node` on PATH) | 4 (JS smoke); optional modelica-json via `MODELICA_JSON_CMD` for 3 |
+| Node.js (`node` on PATH) | 4 for JS tests, also the [optional 3C lab](labs/tutorial03/CXF.md#3c-run-the-real-export) with modelica-json and pybog |
 | Unity 6 | 5 optional viewer build |
 | BOPTEST / Alfalfa server | 6 / 7 optional stub requests only |
 
