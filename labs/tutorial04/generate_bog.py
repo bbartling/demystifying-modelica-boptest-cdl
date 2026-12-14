@@ -1,4 +1,4 @@
-"""Generate a starter Niagara .bog from Lesson 3 graph JSONL.
+"""Generate a starter Niagara .bog from Lesson 4 graph JSONL.
 
 Reads labs/tutorial04/results/HeatingThermostat.graph.jsonl (or --graph).
 Maps CDL node types onto kitControl-style components.

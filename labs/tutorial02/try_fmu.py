@@ -17,18 +17,21 @@ from run_cosim import FMU_PATH, make_controller  # noqa: E402
 
 U_LOW, U_HIGH = hysteresis_params(_T02 / "models" / "HeatingThermostat.mo")
 
-# Scripted sensor and setpoint values in Celsius. The last two columns are
-# predictions for checking the result. They are never sent to the controller.
-EXPERIMENT = (
-    # heat  cool  room   expected heating, cooling
-    (21,    24,   22,    False, False),
-    (23,    24,   22,    True,  False),
-    (22,    24,   22,    True,  False),
-    (21,    24,   22,    False, False),
-    (20,    21,   22,    False, True),
-    (20,    22,   22,    False, True),
-    (21,    24,   22,    False, False),
-)
+def bench_cases(half_width):
+    """Cross both thresholds even when the learner widens the band."""
+    room = 22
+    low, high = room - 2 * half_width, room + 2 * half_width
+    cold_limit, warm_limit = min(20, low - 1), max(24, high + 1)
+    # Heating setpoint, cooling setpoint, room (C), expected heat and cool calls
+    return (
+        (low, warm_limit, room, False, False),
+        (high, warm_limit, room, True, False),
+        (room, warm_limit, room, True, False),
+        (low, warm_limit, room, False, False),
+        (cold_limit, low, room, False, True),
+        (cold_limit, room, room, False, True),
+        (low, warm_limit, room, False, False),
+    )
 
 
 def show_interface(description):
@@ -41,31 +44,12 @@ def show_interface(description):
             print(f"  {v.variability} parameter {v.name} = {v.start}")
 
 
-def _expected_step(index):
-    """Heating/cooling Booleans for EXPERIMENT row from .mo hysteresis."""
-    h_state = c_state = False
-    for i in range(index + 1):
-        heat, cool, room = EXPERIMENT[i][:3]
-        he = heat - room
-        if not h_state and he > U_HIGH:
-            h_state = True
-        elif h_state and he < U_LOW:
-            h_state = False
-        ce = room - cool
-        if not c_state and ce > U_HIGH:
-            c_state = True
-        elif c_state and ce < U_LOW:
-            c_state = False
-        if i == index:
-            return h_state, c_state
-    return False, False
-
-
 def exercise(controller, points=None):
     """Keep one instance alive so the previous call survives each step."""
     demo = points is None
     if demo:
-        points = [row[:3] for row in EXPERIMENT]
+        cases = bench_cases(U_HIGH)
+        points = [row[:3] for row in cases]
     responses = []
     print("\nStep   Heat SP   Cool SP   Room (C)   Heating   Cooling")
     for step, (heat, cool, room) in enumerate(points, start=1):
@@ -76,7 +60,7 @@ def exercise(controller, points=None):
         if heating and cooling:
             raise RuntimeError(f"Step {step}: simultaneous heat and cool calls")
         if demo:
-            want = _expected_step(step - 1)
+            want = cases[step - 1][3:]
             if (heating, cooling) != want:
                 raise RuntimeError(f"Step {step}: expected heat/cool {want}")
     if demo:
@@ -87,10 +71,11 @@ def exercise(controller, points=None):
 def two_rooms(first, second):
     """Interleave two controller instances with different sensor histories."""
     print("Two independent controllers, heating at 21 C and cooling at 24 C.")
+    low, high = 21 - 2 * U_HIGH, 21 + 2 * U_HIGH
     for room_a, room_b, expected in (
-        (20, 22, (True, False)),
+        (low, high, (True, False)),
         (21, 21, (True, False)),
-        (22, 20, (False, True)),
+        (high, low, (False, True)),
         (21, 21, (False, True)),
     ):
         a = first.advance(21, 24, room_a)

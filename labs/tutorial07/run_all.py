@@ -1,13 +1,15 @@
-"""Lesson 7: scalability concepts — lightweight checklist (no heavy simulation)."""
-from __future__ import annotations
-
-import json
+"""Lesson 7: test whether two FMU instances retain independent thermostat state."""
+import subprocess
+import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
-house = json.loads((ROOT.parent / "house.json").read_text(encoding="utf-8"))
-zones = house.get("zones") or [house.get("zone_name", "ZONE ONE")]
-print(f"Course house: {len(zones)} zone(s) in labs/house.json — scale by copying one CDL instance per zone/VAV.")
-print("Point mapping: one BACnet/IoT tag per sensor, setpoint, and command (see README for Brick / 223P).")
-print("Runtime: co-simulation cost grows with zone count × timesteps; batch offline tests before live dispatch.")
-print("\nPASS: Lesson 7 complete. Next: Lesson 8 (labs/tutorial08, BOPTEST placeholder).")
+
+def main():
+    bench = Path(__file__).resolve().parents[1] / "tutorial02" / "try_fmu.py"
+    subprocess.run([sys.executable, str(bench), "--two-rooms"], check=True)
+    print("PASS: Lesson 7 complete. Two independent FMU instances with scripted sensors.")
+    print("No multi-zone EnergyPlus model or runtime benchmark was run.")
+
+
+if __name__ == "__main__":
+    main()

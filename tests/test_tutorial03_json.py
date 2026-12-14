@@ -1,4 +1,4 @@
-"""Lesson 3: CDL JSON fixture -> graph JSONL."""
+"""Lesson 4: CDL JSON fixture -> graph JSONL."""
 from __future__ import annotations
 
 import json
@@ -25,6 +25,10 @@ MO = ROOT / "labs" / "tutorial02" / "models" / "HeatingThermostat.mo"
 
 
 class FixtureTests(unittest.TestCase):
+    def test_wrapper_writes_to_the_course_graph_results_directory(self):
+        import try_modelica_json as translator
+        self.assertEqual(translator.OUT.parent, GRAPH_PIPELINE.parent / "results")
+
     def test_skipped_translator_does_not_reuse_a_previous_run(self):
         import try_modelica_json as translator
         from unittest.mock import patch

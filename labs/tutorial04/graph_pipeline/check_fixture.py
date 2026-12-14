@@ -2,7 +2,7 @@
 
 Parses instance declarations and connect() statements from the Modelica CDL
 block and compares them to the hand-written fixture. This is a stand-in for
-real modelica-json output; set MODELICA_JSON_CMD for the real translator.
+real modelica-json output; see verify_cxf.py for the real translator.
 """
 from __future__ import annotations
 
@@ -161,7 +161,7 @@ def main() -> int:
             print(f"  - {problem}")
         print(
             "Update fixtures/HeatingThermostat.cdl.json or the .mo so they agree. "
-            "This fixture is a stand-in; set MODELICA_JSON_CMD for real modelica-json."
+            "This fixture is a stand-in; see verify_cxf.py for real modelica-json."
         )
         return 1
     print(

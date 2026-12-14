@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 LABS = Path(__file__).resolve().parents[1] / "labs"
@@ -14,10 +15,28 @@ sys.path.insert(0, str(LABS / "tutorial02"))
 sys.path.insert(0, str(LABS / "tutorial04"))
 import compare_fmu  # noqa: E402
 import try_fmu  # noqa: E402
-from run_cosim import PythonHysteresisController  # noqa: E402
+from run_cosim import PythonHysteresisController, check_fmu_hysteresis  # noqa: E402
 
 
 class FmuLabTests(unittest.TestCase):
+    def test_wider_band_still_exercises_both_calls_and_memory(self):
+        with patch.object(try_fmu, "U_HIGH", 1.0), redirect_stdout(io.StringIO()):
+            calls = try_fmu.exercise(PythonHysteresisController(half_band=1.0))
+            self.assertEqual(calls[1:3], [(True, False)] * 2)
+            self.assertEqual(calls[4:6], [(False, True)] * 2)
+            try_fmu.two_rooms(PythonHysteresisController(1), PythonHysteresisController(1))
+
+    def test_reject_stale_fmu_parameters_before_running(self):
+        params = [SimpleNamespace(causality="parameter", name=f"{block}.{key}", start=value)
+                  for block in ("hysHea", "hysCoo")
+                  for key, value in (("uLow", "-1"), ("uHigh", "1"), ("pre_y_start", "false"))]
+        check_fmu_hysteresis(params, 1)
+        for index, value in ((0, "-0.5"), (4, "0.5"), (5, "true")):
+            with patch.object(params[index], "start", value), self.assertRaisesRegex(RuntimeError, "Rebuild"):
+                check_fmu_hysteresis(params, 1)
+        with self.assertRaisesRegex(RuntimeError, "hysCoo.pre_y_start"):
+            check_fmu_hysteresis(params[:-1], 1)
+
     def test_custom_points_keep_previous_call_at_equality(self):
         with redirect_stdout(io.StringIO()):
             calls = try_fmu.exercise(PythonHysteresisController(),

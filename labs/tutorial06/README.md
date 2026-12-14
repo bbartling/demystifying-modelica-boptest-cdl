@@ -22,6 +22,8 @@ python labs/tutorial06/run_all.py
 
 **Expected:** edge listing, link count, `PASS: Lesson 6 complete`.
 
+This walkthrough reads the artifacts Lesson 4 actually produced. The graph JSONL may come from the checked-in fixture or a compatible stdout wrapper; it is not proof that the optional CXF export ran. The `.bog` link type identifies its source: `b:Link` is pybog, while `control:Link` is the labelled teaching fallback.
+
 ## CDL source → graph edge
 
 **Modelica** (`labs/tutorial02/models/HeatingThermostat.mo`):

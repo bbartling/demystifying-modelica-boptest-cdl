@@ -15,7 +15,7 @@ EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Sta
 | [labs/tutorial04](labs/tutorial04/README.md) | Graph JSONL, pybog/Niagara and NF hook (`graph_pipeline/`) | `run_all.py` / `verify_cxf.py` |
 | [labs/tutorial05](labs/tutorial05/README.md) | Optional Unity viewer and UDP self-test | `run_all.py` |
 | [labs/tutorial06](labs/tutorial06/README.md) | Walk through generated `.bog` and NF hook | `run_all.py` |
-| [labs/tutorial07](labs/tutorial07/README.md) | Scalability notes (zones, tags) | `run_all.py` |
+| [labs/tutorial07](labs/tutorial07/README.md) | Two-instance FMU memory check and scalability notes | `run_all.py` |
 | [labs/tutorial08](labs/tutorial08/README.md) | BOPTEST placeholder (SKIP; README only) | `run_all.py` |
 | [labs/tutorial09](labs/tutorial09/README.md) | Custom CDL / functional testing placeholder (SKIP) | `run_all.py` |
 
@@ -59,6 +59,7 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 | 2026-12-13 | Telemetry | Lesson 5 traces an FMU heating call through EnergyPlus into UDP and CSV. Distinguish control wiring, live samples and interval means. |
 | 2026-12-14 | PR #30 follow-up | CDL-centric READMEs; pybog-primary Lesson 4; Lessons 8–9 placeholders; link checker test. |
 | 2026-12-14 | PR #30 round 4 | `export_sequence` self-check from `.mo` uLow/uHigh; FMU plateau tests read band from `.mo`; L2 exercise README + re-export note. |
+| 2026-12-14 | Controls review | Keep supply settings fixed when setpoints change. Test both CDL bands and the FMU interface, document measured switching and temperature excursions, stop on configured CXF export errors and exercise two independent FMU instances in Lesson 7. |
 
 ## Planned
 

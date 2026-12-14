@@ -90,15 +90,19 @@ class CosimInterfaceTests(unittest.TestCase):
 
     def test_fmu_variables_match_the_cdl_connector_names(self):
         variables = [
-            {"name": "HeatingThermostat.TSetHeat", "causality": "input", "type": "Real", "valueReference": 1},
-            {"name": "HeatingThermostat.TSetCool", "causality": "input", "type": "Real", "valueReference": 2},
-            {"name": "HeatingThermostat.TRoom", "causality": "input", "type": "Real", "valueReference": 3},
+            {"name": "HeatingThermostat.TSetHeat", "causality": "input", "type": "Real", "unit": "K", "valueReference": 1},
+            {"name": "HeatingThermostat.TSetCool", "causality": "input", "type": "Real", "unit": "K", "valueReference": 2},
+            {"name": "HeatingThermostat.TRoom", "causality": "input", "type": "Real", "unit": "K", "valueReference": 3},
             {"name": "HeatingThermostat.heating", "causality": "output", "type": "Boolean", "valueReference": 4},
             {"name": "HeatingThermostat.cooling", "causality": "output", "type": "Boolean", "valueReference": 5},
             {"name": "HeatingThermostat.hysHea.y", "causality": "local", "type": "Boolean", "valueReference": 6},
         ]
         refs = run_cosim.resolve_fmu_variables(variables)
         self.assertEqual(refs, {"theat": 1, "tcool": 2, "troom": 3, "heating": 4, "cooling": 5})
+
+        variables[2]["unit"] = "degC"
+        with self.assertRaisesRegex(RuntimeError, "kelvin"):
+            run_cosim.resolve_fmu_variables(variables)
 
     def test_live_packet_includes_heat_and_cool_cdl_keys(self):
         hour, minute = timestep_end(0, 4, 4)
@@ -146,6 +150,14 @@ class CosimInterfaceTests(unittest.TestCase):
         self.assertIn("Output:Variable,*,Zone Mean Air Temperature,Timestep;", text)
         self.assertIn("Zone Air System Sensible Heating Rate", text)
         self.assertIn("Zone Air System Sensible Cooling Rate", text)
+
+    def test_setpoint_changes_do_not_resize_the_supply(self):
+        from unittest.mock import patch
+
+        for heat in (19, 21.125, 23):
+            with patch.object(run_cosim, "TSET_HEAT_C", heat):
+                self.assertEqual(run_cosim.supply_air_command(True, False), (0.26332, 40))
+                self.assertEqual(run_cosim.supply_air_command(False, True), (0.26332, 12))
 
     def test_supply_air_command_stages_like_a_furnace_ac(self):
         flow, temp = run_cosim.supply_air_command(True, False, flow_kg_s=0.26)

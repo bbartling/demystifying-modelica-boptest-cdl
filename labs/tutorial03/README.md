@@ -2,78 +2,59 @@
 
 [Course home](../../README.md) | [Previous: Lesson 2](../tutorial02/README.md) | [Next: Lesson 4](../tutorial04/README.md)
 
-## Purpose
-
-Run the Lesson 2 CDL FMU as the only controller while EnergyPlus models the house. Learn the exchange each zone timestep, how to read timing and lag in `cosim.csv`, and why this harness uses Python callbacks instead of FMI `ExternalInterface`.
-
-## Prerequisites
-
-- Lesson 2 FMU (`labs/tutorial02/build/HeatingThermostat.fmu`)
-- FMPy, Lesson 1 house IDF
-- EnergyPlus (`ENERGYPLUS_DIR` or OpenStudio-bundled EP for the viewer path)
+**The thermostat calls for heat. What happens next?** EnergyPlus calculates the room temperature. The controller decides when to heat or cool. Python connects the two.
 
 ## Run
+
+Use the [course setup](../../README.md#prerequisites) and complete [Lesson 2](../tutorial02/README.md). This runner rebuilds the house from Lesson 1 using OpenStudio. It uses Chicago weather from the EnergyPlus installation and runs the EnergyPlus engine bundled with OpenStudio. You do not need a saved Lesson 1 IDF.
 
 ~~~powershell
 .\.venv\Scripts\python.exe labs\tutorial03\run_all.py
 ~~~
 
-~~~bash
-python labs/tutorial03/run_all.py
-~~~
+On Linux or macOS use `python labs/tutorial03/run_all.py` in your activated environment. Look for `PASS: Lesson 3 complete`. Open `labs/tutorial03/energyplus/cosim/cosim.csv` and check that `controller` says `fmu`.
 
-**Expected:** `PASS: Lesson 3 complete` and plots under `labs/tutorial03/results/`.
+## Follow one decision
 
-## One zone timestep (plain language)
+The EnergyPlus input file (IDF) describes the building and an ideal air supply. [Python](run_cosim.py) runs the FMU through FMPy. EnergyPlus does not read the CDL source or load the FMU from the IDF.
 
-1. **Read** zone mean air temperature at the start of the step (`T_in_C` in CSV).
-2. **FMU** — Write `TRoom`, `TSetHeat`, `TSetCool` (kelvin), call `doStep` once with `dt = 3600 / steps_per_hour`.
-3. **Read** Boolean `heating` / `cooling` from the CDL block.
-4. **Command** IdealLoads supply air (mass flow and temperature actuators) from those calls.
-5. **EnergyPlus** integrates the plant and room to the end of the step (`zone_C`).
+1. **Sense.** After warmup, an EnergyPlus callback gives Python the current `ZONE ONE` air temperature. Python sends it and both setpoints to the FMU in kelvin.
+2. **Decide.** Python advances the thermostat once per zone step. The FMU returns two Boolean calls. A separate Python check flags a disagreement with the expected rules.
+3. **Act.** Python sets the [Ideal Loads Air System actuators](https://energyplus.readthedocs.io/en/stable/ems-application-guide/ems-application-guide.html#ideal-loads-air-system). These settings are our choice for the demonstration.
+4. **Check.** EnergyPlus reports actual supply conditions, heat delivered and the next room temperature. Within each weather period the next decision uses that temperature.
 
-CDL decides **whether** to condition; EnergyPlus decides **how the room responds**.
+| FMU call | Supply flow | Supply temperature | Humidity ratio |
+| --- | ---: | ---: | ---: |
+| Heat | 0.26332 kg/s | 40°C | 0.007 kg water/kg dry air |
+| Cool | 0.26332 kg/s | 12°C | 0.007 kg water/kg dry air |
+| Neither | 0 kg/s | No air delivered | Override released |
 
-## Timestep alignment
+The native dual setpoints stay valid for sizing and warmup. During the exercise the FMU calls drive the supply. The runner checks measured flow because EnergyPlus can still limit a command. Prescribing humidity also affects moisture. This example has no compressor, fan power model or minimum run timer.
 
-The house IDF from Lesson 1 uses `Timestep,4` (15-minute zone steps). For co-simulation the runner patches the IDF to **`Timestep,6`**, matching the default **`--steps-per-hour 6`** → **10-minute** steps (`dt = 600` s). Do not assume 4 steps/hour in this lesson unless you change both the patched IDF and the flag together.
+## Read two rows
 
-## One-step lag
+The time label marks the **end** of each ten-minute interval. Our January example used Lesson 0 setpoints of 21.125°C and 25.5°C. Without those results the defaults are 21°C and 24°C.
 
-The FMU sees the temperature at **step start** (`T_in_C`). The room you care about for comfort is at **step end** (`zone_C`). On the next row, **`T_in_C` equals the previous row’s `zone_C`** (within the same weather period). That is the explicit one-step sampling lag.
+| Time | Start `T_in_C` | `heating` | Mean heat delivered | End `zone_C` |
+| --- | ---: | ---: | ---: | ---: |
+| Jan 01 00:20 | 20.00°C | ON | 4.56 kW | 22.89°C |
+| Jan 01 00:30 | 22.89°C | OFF | 0 kW | 21.51°C |
 
-**Example (reference January run, first heating day):**
+The call applied during the same interval. The room warmed past the stop threshold before the next decision. Use `heat_mean_W` for interval averages. The sample at the end is an instantaneous reading. Both describe sensible heat delivered to the room, not electric power consumed.
 
-| time | T_in_C | heating | heat_mean_W | zone_C |
-| --- | ---: | --- | ---: | ---: |
-| Jan 01 00:20 | 20.00 | 1 | ~4560 | 22.89 |
-| Jan 01 00:30 | 22.89 | 0 | ~0 | … |
+## What does a pass mean?
 
-Heating was on for the first row; the room warmed; the next row’s `T_in_C` is 22.89 °C.
+The runner checks the calls, supply measurements, interval energy and feedback. It also requires at least 85% of all end readings between 1.5 K below the heating setpoint and 1.5 K above the cooling setpoint. That broad check is separate from the 20–26°C screen below. Neither establishes occupant comfort.
 
-## Algebraic loops
+We ran the same IDF for four January days and three July days with the same setpoints, airflow and ten-minute steps. Each weather period starts with a fresh thermostat.
 
-An algebraic loop would require the HVAC command and the room temperature at the **same** instant to be solved together. This harness avoids that: at step start you read `T_in_C`, the FMU returns a call that does **not** depend on the supply air you are about to command, and EnergyPlus integrates to `zone_C`. There is no row where `heating` was computed from the `zone_C` on that same line — compare `T_in_C` vs `zone_C` on one row, then see the next row’s `T_in_C` equal the previous `zone_C`.
+| Hysteresis per call | Changes of operating state | January outside 20–26°C | July outside 20–26°C |
+| --- | ---: | ---: | ---: |
+| ±0.5 K | 442 | 39/576 | 88/432 |
+| ±1 K | 380 | 103/576 | 162/432 |
 
-## Why Python callbacks, not FMI ExternalInterface
+Widening the band reduced switching but increased the time outside the screen in this run. These counts are simulated command changes. They do not predict equipment life.
 
-EnergyPlus’s `ExternalInterface` co-simulation is powerful but heavy for teaching. The Lesson 3 runner uses the **EnergyPlus Python API** (`pyenergyplus`): register `on_begin_zone_timestep` callbacks, call FMPy on the CDL FMU, and write to **EMS actuators** on IdealLoads. Same information exchange, easier to log to `cosim.csv` and to debug.
+**Try a shorter interval.** Run `python labs/tutorial03/run_cosim.py --steps-per-hour 12`. This changes both the EnergyPlus zone step and FMU timing from ten to five minutes. Compare the new switch count and room extremes. Save the previous CSV before rerunning.
 
-## Steps-per-hour experiment
-
-After a pass, try:
-
-~~~powershell
-.\.venv\Scripts\python.exe labs\tutorial03\run_cosim.py --controller fmu --steps-per-hour 12
-~~~
-
-The IDF `Timestep` patch updates to 12. Expect more switching rows and finer `cosim.csv` resolution; compare total heat energy and overshoot vs the default 6 steps/hour.
-
-## Files to inspect
-
-- `labs/tutorial03/energyplus/cosim/cosim.csv` — all columns in `run_cosim.CSV_FIELDS`
-- `labs/tutorial03/results/cosim_january.png`
-
-## Next
-
-[Lesson 4 — CDL to Niagara and Normal Framework](../tutorial04/README.md)
+[Next · Lesson 4](../tutorial04/README.md)

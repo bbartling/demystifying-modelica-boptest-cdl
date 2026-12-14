@@ -1,4 +1,4 @@
-"""Optional Lesson 3 lab. Export real CXF, compare the wiring and build an offline pybog archive."""
+"""Optional Lesson 4 lab. Export real CXF, compare the wiring and build an offline pybog archive."""
 from __future__ import annotations
 
 import argparse

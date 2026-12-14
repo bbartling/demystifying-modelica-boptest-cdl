@@ -4,12 +4,12 @@
 
 ## Purpose
 
-Translate the **same** CDL thermostat into operator artifacts: a Niagara wire sheet (`.bog`) and a Normal Framework JavaScript hook. You learn how a `.mo` file becomes CXF JSON-LD, a graph, and deployable logic — still no building physics in CDL.
+Follow one wire from the thermostat to a Niagara example and a Normal Framework JavaScript template. The real CXF export is optional. The course graph comes from a checked fixture by default. You can test the JavaScript in Node without a building automation system.
 
 ## Prerequisites
 
 - Lesson 2 `HeatingThermostat.mo`
-- **Primary path:** Node.js, [modelica-json](https://github.com/bbartling/modelica-json), Buildings library root, [pybog](https://github.com/bbartling/pybog) in the Python env
+- **Primary path:** Node.js, [modelica-json](https://github.com/lbl-srg/modelica-json), Buildings library root, [pybog](https://github.com/bbartling/pybog) in the Python env
 - **Fallback:** course runner only — no extra tools (`generate_bog.py` writes an illustrative `.bog`)
 - Node on PATH (NF hook smoke test)
 
@@ -39,7 +39,7 @@ The runner tries **pybog first** when it finds:
 
 Default search also checks `~/cdl-lab-tools/modelica-json/app.js` and `~/cdl-lab-tools/libraries`.
 
-Install steps (PowerShell) are in [graph_pipeline/CXF.md — Run the real export](graph_pipeline/CXF.md#3c-run-the-real-export). Typical flow:
+Install steps (PowerShell) are in [graph_pipeline/CXF.md — Run the real export](graph_pipeline/CXF.md#run-the-real-export). Typical flow:
 
 ~~~powershell
 $env:MODELICA_JSON_APP = "$HOME\cdl-lab-tools\modelica-json\app.js"
@@ -48,7 +48,7 @@ $env:BUILDINGS_LIBRARY_ROOT = "$HOME\cdl-lab-tools\libraries"
 .\.venv\Scripts\python.exe labs\tutorial04\run_all.py
 ~~~
 
-If pybog is missing or `verify_cxf.py` fails, you get a **NOTE** and the `generate_bog.py` fallback — no traceback.
+If the optional modelica-json/Buildings setup or pybog package is absent, the runner prints a **NOTE** and uses the labelled `generate_bog.py` teaching fallback. Once those tools are available, a failed `verify_cxf.py` export stops Lesson 4 with **FAIL**; it cannot be reported as a successful real export or silently replaced by the fallback.
 
 ## Pipeline (plain words)
 
@@ -59,11 +59,12 @@ flowchart LR
   CXF["CXF JSON-LD"]
   PB["pybog"]
   BOG["Niagara .bog"]
-  FIX["Course flat JSON / graph JSONL"]
+  FIX["Checked fixture to course graph JSONL"]
   NF["NF hook .js"]
   MO --> MJ --> CXF
   CXF --> PB --> BOG
-  CXF --> FIX
+  MO -. check against source .-> FIX
+  PB -. compare wiring .-> FIX
   FIX --> NF
 ```
 
@@ -71,10 +72,10 @@ flowchart LR
 | --- | --- |
 | **CDL `.mo`** | Human-readable source; `connect()` is the wiring diagram |
 | **CXF JSON-LD** | Exchange format with `@context`, `@id`, `@graph` — blocks as semantic nodes |
-| **pybog flat JSON** | Tooling-oriented CDL document (instances + connections) |
+| **pybog flat JSON** | Inputs, outputs, blocks and connections recovered from CXF |
 | **Graph JSONL** | One `{"op":"node"}` or `{"op":"edge"}` per line — any target can render it |
 | **`.bog`** | Niagara archive; one CDL `Hysteresis` may expand to several kit components |
-| **`normal_hook.js`** | Normal Framework hook generated from the **same graph** |
+| **`normal_hook.js`** | JavaScript template filled from the course graph and setpoints, tested in Node only |
 
 ## One wire in four representations
 
@@ -100,6 +101,8 @@ flowchart LR
 ## Graph build (Lesson 4 step 0)
 
 The runner calls `graph_pipeline/run_all.py` to validate the fixture against `.mo` and write `results/HeatingThermostat.graph.jsonl`.
+
+Verify Niagara wiring and startup in Workbench, including a first reading inside the hysteresis band. The offline checks do not test a Niagara station or Normal Framework host.
 
 ## Next
 

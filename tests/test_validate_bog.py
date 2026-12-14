@@ -1,37 +1,41 @@
-"""validate_bog.py on fallback .bog."""
+"""Check fallback archive validation without replacing the learner's .bog."""
+import io
 import json
-import subprocess
 import sys
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 T04 = ROOT / "labs" / "tutorial04"
-GRAPH = T04 / "results" / "HeatingThermostat.graph.jsonl"
+sys.path.insert(0, str(T04))
+sys.path.insert(0, str(T04 / "graph_pipeline"))
+
+import generate_bog
+import json_to_graph
+import validate_bog
 
 
 class ValidateBogTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        gp = T04 / "graph_pipeline"
-        if not GRAPH.is_file():
-            subprocess.run([sys.executable, str(gp / "run_all.py")], cwd=gp, check=True)
-        subprocess.run(
-            [sys.executable, str(T04 / "generate_bog.py"), "--graph", str(GRAPH)],
-            cwd=T04,
-            check=True,
-        )
-        (T04 / "results" / "bog_source.txt").write_text("fallback\n", encoding="utf-8")
-
-    def test_fallback_validates(self):
-        completed = subprocess.run(
-            [sys.executable, str(T04 / "validate_bog.py")],
-            cwd=T04,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
-        self.assertIn("control:Link", completed.stdout)
+    def test_fallback_validates_only_with_matching_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            graph = out / "HeatingThermostat.graph.jsonl"
+            fixture = json.loads(json_to_graph.DEFAULT_JSON.read_text(encoding="utf-8"))
+            json_to_graph.write_graph_jsonl(fixture, graph)
+            files = generate_bog.write_outputs(graph, out)
+            stamp = out / "bog_source.txt"
+            with patch.multiple(validate_bog, BOG=files["bog"], WIRE=files["json"], SOURCE=stamp):
+                stamp.write_text("fallback", encoding="utf-8")
+                log = io.StringIO()
+                with redirect_stdout(log):
+                    self.assertEqual(validate_bog.main(), 0)
+                self.assertIn("control:Link", log.getvalue())
+                stamp.write_text("pybog", encoding="utf-8")
+                with self.assertRaisesRegex(SystemExit, "source="):
+                    validate_bog.main()
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -27,9 +27,11 @@ def main() -> int:
 
     ok, detail = try_pybog()
     if not ok:
-        print(f"NOTE: pybog path skipped ({detail}).", flush=True)
+        print(f"NOTE: optional pybog path unavailable ({detail}); using labelled teaching fallback.", flush=True)
         fallback_bog(GRAPH)
-    subprocess.run([PY, str(ROOT / "validate_bog.py")], cwd=ROOT, check=True)
+    # The optional translator environment may be separate from the course venv.
+    validator = (os.environ.get("PYBOG_PYTHON", "").strip() or PY) if ok else PY
+    subprocess.run([validator, str(ROOT / "validate_bog.py")], cwd=ROOT, check=True)
 
     print("\nLESSON 4 STEP 2/3: generate Normal Framework JS hook from the same graph", flush=True)
     # Live (possibly G36) hook goes under gitignored results/. Tracked normal_hook.js

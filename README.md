@@ -2,30 +2,26 @@
 
 Video series on YouTube: [Talk Shop With Ben](https://www.youtube.com/@TalkShopWithBen).
 
-**EnergyPlus models the building. CDL models the control.** You read and write ASHRAE CDL blocks, export them as FMUs, co-simulate with EnergyPlus, and translate the same logic to Niagara and Normal Framework. No Modelica room heat-balance or ODE lessons.
+**EnergyPlus models the house. You write the thermostat.** Start with a question. When the thermostat calls for heat, how do you know the room actually received it?
 
-## Where ME, OT, and software meet
+1. [Read the thermostat](labs/tutorial02/README.md). ASHRAE Control Description Language (CDL) describes how control blocks connect. OpenModelica packages the sequence as a [Functional Mock-up Unit (FMU)](labs/tutorial02/FMU.md).
+2. [Run it against the house](labs/tutorial03/README.md). Python passes EnergyPlus sensor readings to the FMU and applies its calls to a simulated air supply. Check what EnergyPlus delivered.
+3. [Trace the same wires](labs/tutorial04/README.md) into a graph, a JavaScript template and a Niagara example. These are offline checks. [Unity](labs/tutorial05/README.md) can display simulated telemetry.
 
-**If the thermostat calls for heat, how do you know the room received it?**
-
-* **Mechanical engineering** — EnergyPlus heat balances (high level only).
-* **OT / IoT** — CDL Booleans, point mapping, deployment targets.
-* **Software** — Graph JSONL, pybog, hooks, CSV evidence (`cosim.csv`).
-
-**[FMU primer](labs/tutorial02/FMU.md)** — package CDL for bench test (Lesson 2) and co-simulation (Lesson 3).
+For a controls-first introduction, run `python run_all.py --only 2 3` after setup. Without Lesson 0 results the house uses 21°C heating and 24°C cooling.
 
 ## Lessons
 
 | Lesson | Topic |
 | --- | --- |
-| [0](labs/tutorial00/README.md) | Guideline 14 calibration (grid vs SciPy) |
+| [0](labs/tutorial00/README.md) | Fit synthetic bills using Guideline 14 metrics |
 | [1](labs/tutorial01/README.md) | OpenStudio house |
 | [2](labs/tutorial02/README.md) | **CDL basics and FMU** |
 | [3](labs/tutorial03/README.md) | CDL FMU drives EnergyPlus |
 | [4](labs/tutorial04/README.md) | CDL → pybog / NF hook |
 | [5](labs/tutorial05/README.md) | Optional Unity viewer |
 | [6](labs/tutorial06/README.md) | Generated code walkthrough |
-| [7](labs/tutorial07/README.md) | Scale-out |
+| [7](labs/tutorial07/README.md) | Test independent thermostat memory in two FMU instances |
 | [8](labs/tutorial08/README.md) | BOPTEST placeholder (SKIP) |
 | [9](labs/tutorial09/README.md) | Custom CDL / functional testing placeholder (SKIP) |
 
@@ -38,9 +34,9 @@ Video series on YouTube: [Talk Shop With Ben](https://www.youtube.com/@TalkShopW
 | Windows, PowerShell, or Linux/macOS shell, Git | All |
 | Python 3.10+ (`.venv`, `requirements.txt`) | All |
 | EnergyPlus 26.1 (`ENERGYPLUS_DIR`, Chicago EPW in install `WeatherData`) | 0, 1, 3, 5 |
-| OpenStudio SDK 3.11 (`OPENSTUDIO_DIR`) | 1, 5 |
+| OpenStudio SDK 3.11 (`OPENSTUDIO_DIR`) | 1, 3, 5 |
 | OpenModelica + Buildings 13.0.1 | 2 (CDL / FMU) |
-| FMPy | 2–4 optional compare |
+| FMPy | 2, 3 and 7, optional FMU comparison in 4 |
 | Node.js | 4 |
 | modelica-json + pybog (optional) | 4 primary `.bog` path — see Lesson 4 |
 | Unity 6 | 5 optional |
