@@ -27,7 +27,9 @@ def main() -> int:
         xml = archive.read("file.xml")
 
     n_links, link_kind = count_bog_links(xml)
-    print(f"PASS: .bog source={source!r}, {n_links} XML links ({link_kind})")
+    if source not in ("fallback", "pybog") or not n_links or f"({source})" not in link_kind:
+        raise SystemExit(f"FAIL: .bog source={source!r}, found {n_links} links ({link_kind})")
+    print(f".bog source={source!r}, {n_links} XML links ({link_kind})")
 
     if source == "pybog":
         try:

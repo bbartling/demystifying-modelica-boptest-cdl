@@ -31,13 +31,20 @@ if missing:
 wire = json.loads((RESULTS / "wire_sheet.json").read_text(encoding="utf-8"))
 nodes = wire.get("nodes", [])
 edges = wire.get("edges", [])
-print(f"Graph hand-off: {len(nodes)} CDL blocks, {len(edges)} connections")
+records = [json.loads(line) for line in (RESULTS / "HeatingThermostat.graph.jsonl").read_text(
+    encoding="utf-8").splitlines() if line.strip()]
+if (not nodes or not edges or nodes != [r for r in records if r["op"] == "node"]
+        or edges != [r for r in records if r["op"] == "edge"]):
+    raise SystemExit("FAIL: wire sheet differs from the course graph. Rerun Lesson 4.")
+print(f"Graph hand-off: {len(nodes)} blocks and ports, {len(edges)} connections")
 for edge in edges:
     print(f"  {edge['from']} -> {edge['to']}")
 
 with zipfile.ZipFile(RESULTS / "HeatingThermostat.bog") as archive:
     raw_xml = archive.read("file.xml")
 n_links, kind = count_bog_links(raw_xml)
+if not n_links:
+    raise SystemExit("FAIL: no Niagara links found. Rerun Lesson 4.")
 print(f"\nNiagara .bog contains {n_links} link elements ({kind}; open in Workbench to verify).")
 print(f"Normal Framework hook at {T04 / 'normal_hook.js'} (tracked) and {RESULTS / 'normal_hook.js'} (may use Lesson 0 setpoints).")
 print("\nPASS: Lesson 6 complete.")

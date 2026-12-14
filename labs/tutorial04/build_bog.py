@@ -22,7 +22,7 @@ def _write_source(label: str) -> None:
 
 
 def try_pybog() -> tuple[bool, str]:
-    """Return (success, message). Never raises."""
+    """Return false only when optional primary-path tools are unavailable."""
     tools = discover_tools()
     if tools is None:
         return False, "modelica-json app or Buildings library not found"
@@ -40,11 +40,15 @@ def try_pybog() -> tuple[bool, str]:
         "--library-root",
         str(tools.library_root),
     ]
-    completed = subprocess.run(cmd, cwd=GRAPH_PIPELINE, capture_output=False, text=True)
+    PYBOG_BOG.unlink(missing_ok=True)
+    try:
+        completed = subprocess.run(cmd, cwd=GRAPH_PIPELINE, capture_output=False, text=True)
+    except OSError as exc:
+        raise SystemExit(f"FAIL: could not run configured verify_cxf.py: {exc}") from exc
     if completed.returncode != 0:
-        return False, f"verify_cxf.py exited {completed.returncode}"
+        raise SystemExit(f"FAIL: configured verify_cxf.py exited {completed.returncode}")
     if not PYBOG_BOG.is_file():
-        return False, f"missing {PYBOG_BOG}"
+        raise SystemExit(f"FAIL: verify_cxf.py passed but did not create {PYBOG_BOG}")
     PRIMARY_BOG.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(PYBOG_BOG, PRIMARY_BOG)
     _write_source("pybog")
@@ -54,7 +58,7 @@ def try_pybog() -> tuple[bool, str]:
         cwd=ROOT,
     )
     if wire.returncode != 0:
-        return False, "wire_sheet.json step failed after pybog"
+        raise SystemExit("FAIL: wire_sheet.json step failed after pybog export")
     return True, "pybog"
 
 

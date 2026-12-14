@@ -18,6 +18,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 from house_setpoint import load_house_setpoints
+from cdl_mo import hysteresis_band_k
+
+HALF_WIDTH = hysteresis_band_k()
 
 ROOT = Path(__file__).resolve().parent
 RESULTS = ROOT / "results"
@@ -30,16 +33,16 @@ T_SET = float(load_house_setpoints()["heating_setpoint_c"])
 def heating_command(offset, heating):
     """CDL hysteresis: strict inequalities, memory between the thresholds."""
     error = -offset
-    if error > 0.5:
+    if error > HALF_WIDTH:
         return True
-    if error < -0.5:
+    if error < -HALF_WIDTH:
         return False
     return heating
 
 
 def open_loop_schedule(stop=540, dt=1.0):
     """ThermostatTest.mo staircase and the heating command it produces."""
-    bands = (0, -1, 0, 1, 0, -0.5, -1, 0.5, 1)
+    bands = [HALF_WIDTH * n for n in (0, -2, 0, 2, 0, -1, -2, 1, 2)]
     times, temps, commands = [], [], []
     heating = False
     t = 0.0
@@ -64,8 +67,8 @@ def plot_open_loop(*, update_tracked: bool = False) -> Path:
     fig, (ax_t, ax_c) = plt.subplots(2, 1, figsize=(9, 6), sharex=True)
     ax_t.plot(times, temps, "b-")
     ax_t.axhline(T_SET, color="0.4", ls="--", label="setpoint")
-    ax_t.axhline(T_SET - 0.5, color="0.6", ls=":", label="deadband")
-    ax_t.axhline(T_SET + 0.5, color="0.6", ls=":")
+    ax_t.axhline(T_SET - HALF_WIDTH, color="0.6", ls=":", label="switching thresholds")
+    ax_t.axhline(T_SET + HALF_WIDTH, color="0.6", ls=":")
     ax_t.set_ylabel("Room temperature (C)")
     ax_t.legend(loc="upper right", fontsize=8)
     ax_t.set_title("Open-loop CDL test: scripted room temperature")

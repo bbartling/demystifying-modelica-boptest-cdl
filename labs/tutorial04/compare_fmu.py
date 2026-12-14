@@ -8,9 +8,8 @@ from contextlib import closing
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tutorial02"))
-from try_fmu import EXPERIMENT, exercise  # noqa: E402
+from try_fmu import U_HIGH, bench_cases, exercise  # noqa: E402
 from run_cosim import FMU_PATH, make_controller  # noqa: E402
-from export_fmu import MODEL  # noqa: E402
 
 # The same process and module must handle every sample to preserve hysteresis.
 REPLAY = """
@@ -26,11 +25,9 @@ process.stdout.write(JSON.stringify(results));
 
 
 def compare_hook(hook: Path):
-    points = [row[:3] for row in EXPERIMENT]
+    points = [row[:3] for row in bench_cases(U_HIGH)]
     # Touch both edges in both states, then move beyond the release thresholds.
     points.extend((21, 24, t) for t in (20.5, 20, 21.5, 22, 24.5, 25, 23.5, 23))
-    if FMU_PATH.is_file() and FMU_PATH.stat().st_mtime_ns < MODEL.stat().st_mtime_ns:
-        raise SystemExit("The thermostat source is newer than the FMU. Run Lesson 2 again.")
     controller, _ = make_controller(FMU_PATH, dt=600, mode="fmu")
     with closing(controller):
         reference = exercise(controller, points)

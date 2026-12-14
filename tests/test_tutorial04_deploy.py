@@ -1,4 +1,4 @@
-"""Lesson 4 deploy outputs come from Lesson 3 graph JSONL."""
+"""Lesson 4 deploy outputs come from the checked course graph JSONL."""
 from __future__ import annotations
 
 import json
@@ -19,7 +19,9 @@ sys.path.insert(0, str(T04))
 import generate_bog  # noqa: E402
 import generate_nf_hook  # noqa: E402
 import reference  # noqa: E402
+import build_bog  # noqa: E402
 from deploy_paths import GRAPH_REL  # noqa: E402
+from bog_tools import ToolPaths  # noqa: E402
 
 
 def ensure_graph() -> Path:
@@ -79,6 +81,18 @@ class ReferenceStaircaseTests(unittest.TestCase):
 
 
 class BogGeneratorTests(unittest.TestCase):
+    def test_missing_optional_tools_selects_fallback(self):
+        with patch.object(build_bog, "discover_tools", return_value=None):
+            self.assertEqual(build_bog.try_pybog(), (False, "modelica-json app or Buildings library not found"))
+
+    def test_configured_cxf_failure_stops_instead_of_falling_back(self):
+        tools = ToolPaths(Path("app.js"), Path("library"), sys.executable, "test config")
+        with patch.object(build_bog, "PYBOG_BOG"), patch.object(build_bog, "discover_tools", return_value=tools), \
+             patch.object(build_bog, "pybog_available", return_value=True), \
+             patch.object(build_bog.subprocess, "run", return_value=subprocess.CompletedProcess([], 2)):
+            with self.assertRaisesRegex(SystemExit, "configured verify_cxf.py exited 2"):
+                build_bog.try_pybog()
+
     def test_bog_zip_contains_xml_and_mapped_blocks(self):
         graph_path = ensure_graph()
         with tempfile.TemporaryDirectory() as tmp:

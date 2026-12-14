@@ -13,7 +13,7 @@ Think of the XML as a controller's point list. It tells you where the temperatur
 ~~~text
 HeatingThermostat.mo  (the control sequence you edit)
   |
-  +-- Simulation, Lesson 2
+  +-- Simulation, Lessons 2 and 3
   |     OpenModelica compiles the .mo into HeatingThermostat.fmu
   |     Python runs the FMU and exchanges values with EnergyPlus
   |
@@ -21,11 +21,11 @@ HeatingThermostat.mo  (the control sequence you edit)
         Check the course JSON fixture against the .mo
         Build a graph of blocks and wires
           +-- Fill a JavaScript template for a Normal Framework example
-          +-- pybog / fallback Niagara archive for Workbench inspection
+          +-- Illustrative Niagara archive if optional tools are absent
 
   +-- Optional exchange exercise (Lesson 4 CXF lab)
         modelica-json exports CXF JSON-LD from the .mo
-        pybog reads CXF and builds a separate Niagara archive
+        pybog reads CXF and builds the Niagara archive directly
 ~~~
 
 **The FMU is the executable reference for this simulation.** The integration examples use the source description. They never unpack an FMU to recover the original CDL wiring. The point list alone cannot tell you which blocks a programmer connected internally.
@@ -95,7 +95,7 @@ The first lines come from `modelDescription.xml` inside your FMU. Look for three
 | What you want to change | What you do in this lab |
 | --- | --- |
 | Heating or cooling setpoint | Send another input. Changing the separation between setpoints changes the neutral band. |
-| Hysteresis around each setpoint | The exported thresholds are fixed parameters. Our runner uses their compiled values. To change them here, edit the source, rebuild and update the expected behavior in the checks. |
+| Hysteresis around each setpoint | The exported thresholds are fixed parameters. Our runner uses their compiled values. To change them here, edit both blocks and rerun Lesson 2. The scripted tests follow the new width. |
 | Occupied and unoccupied hours | A caller could supply scheduled setpoints through the existing ports. For a controller that chooses its own mode, add the occupancy logic and rebuild. |
 | A wall, window or HVAC system | Change the EnergyPlus model and start a new simulation. Reuse the FMU if its point mapping still fits. |
 
@@ -167,7 +167,7 @@ Imagine two rooms at 21°C with a heating setpoint of 21°C. One just warmed up 
 **Test two rooms on the bench.** Run two copies of the compiled thermostat side by side with scripted sensors.
 
 ~~~powershell
-& $py "$lab\try_fmu.py" --two-rooms
+& $py "labs\tutorial02\try_fmu.py" --two-rooms
 ~~~
 
 On the second row both sensors read 21°C. Room A still calls for heat and B stays off. On the fourth row both read 21°C again, but the calls have swapped. This tests independent memory. The EnergyPlus exercise still has one conditioned room.

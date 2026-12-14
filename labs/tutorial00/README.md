@@ -6,7 +6,9 @@
 
 ## Purpose
 
-**Calibrate the model:** tune a one-zone EnergyPlus box against synthetic monthly bills (ASHRAE Guideline 14), then run a small Guideline 36–style setpoint search on that calibrated envelope. EnergyPlus owns all physics; you only tune ACH, lighting, and zone setpoints.
+Calibrate the model by fitting a one-zone EnergyPlus box to synthetic monthly bills. Try different air leakage and lighting levels, then test pairs of constant heating and cooling setpoints. EnergyPlus calculates the temperatures and meter readings.
+
+The grid includes the values used to create the bills. Passing the monthly Guideline 14 checks here shows how to compare simulated and target data. It does not validate a real building. The setpoint search is a separate exercise with a limited budget. The filename `g36_controls.json` is historical. This exercise does not implement Guideline 36.
 
 ## Prerequisites
 

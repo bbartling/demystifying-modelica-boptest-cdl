@@ -2,13 +2,7 @@
 
 [Course home](../../README.md) | [Previous: Lesson 6](../tutorial06/README.md) | [Next: Lesson 8](../tutorial08/README.md)
 
-## Purpose
-
-Apply one CDL thermostat pattern to offices and schools: one controller instance per zone or VAV, explicit point mapping, and realistic runtime expectations on any BAS or IoT stack.
-
-## Prerequisites
-
-Lessons 2–4 (CDL, co-simulation, deployment graph).
+**If two rooms both read 21°C, can one still need heat?** Give each room its own copy of the thermostat. One room just warmed up and the other cooled down. This bench test uses scripted sensors and the [Lesson 2 FMU](../tutorial02/FMU.md#2d-scale). Complete Lesson 2 first.
 
 ## Run
 
@@ -20,19 +14,19 @@ Lessons 2–4 (CDL, co-simulation, deployment graph).
 python labs/tutorial07/run_all.py
 ~~~
 
-**Expected:** `PASS: Lesson 7 complete`.
+Look for different calls on the same temperature reading. `PASS` means the two FMU instances kept separate histories. It tells us nothing about the runtime of a large building.
 
-## One CDL instance per zone
+## From one room to an air handler
 
-Duplicate the `HeatingThermostat` block per conditioned zone. Each instance gets its own `TRoom`, setpoints, and Boolean outputs. **Do not** share hysteresis state across zones — the Lesson 2 `try_fmu.py --two-rooms` exercise shows why.
+A pair of heat and cool calls is enough for the ideal supply in Lesson 3. A VAV terminal also needs airflow control, minimum ventilation settings and often reheat. Start with one air handler and a few terminals in EnergyPlus. Check which sensors and actuators are available, who writes each command and what the equipment delivers. [Plan the next steps](../tutorial02/FMU.md#from-one-thermostat-to-a-100-zone-office) before adding the central plant.
 
 ## Point mapping (Brick / 223P)
 
 Name tags so role is obvious: `zone_temperature`, `heating_setpoint`, `cooling_setpoint`, `heating_command`, `cooling_command`. Brick classes or 223P relations document which AHU serves which VAV. Units at every boundary (°C vs °F).
 
-## Measured runtime (reference)
+## How long will a larger model take?
 
-On a reference Windows lab PC, the default Lesson 3 run (short January and July windows, **6 steps/hour**, one zone) completes in about **7 s** end-to-end. Scaling is roughly **linear in zone count × steps per hour** if you run independent co-sim loops (50 zones → order-of 50× that wall time before parallelization or reduced reporting).
+Measure several sizes at the same timestep, weather period and reporting settings. A shared air handler couples the zones. Multiplying a one-room runtime by the number of rooms cannot predict the runtime of that system.
 
 ## NF hook shared state warning
 

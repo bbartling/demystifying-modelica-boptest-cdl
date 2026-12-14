@@ -1,6 +1,6 @@
 """Lesson 3: CDL FMU drives the Lesson 1 EnergyPlus house (co-simulation).
 
-Requires Lesson 2 (FMU on disk), FMPy, and EnergyPlus (OpenStudio bundle or ENERGYPLUS_DIR).
+Uses the Lesson 2 FMU, FMPy, OpenStudio and its bundled EnergyPlus engine.
 """
 from __future__ import annotations
 

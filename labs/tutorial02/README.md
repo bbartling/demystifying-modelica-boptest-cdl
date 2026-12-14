@@ -2,15 +2,17 @@
 
 [Course home](../../README.md) | [Previous: Lesson 1](../tutorial01/README.md) | [Next: Lesson 3](../tutorial03/README.md)
 
-## Purpose
+**How can two thermostats see 21°C and make different decisions?** One room just warmed up. The other just cooled down. Our thermostat remembers its last call.
 
-Learn ASHRAE CDL as control-only logic: read a CDL block in Modelica, compose instances, export it as an FMU, and bench-test it **without** EnergyPlus. All heat balance stays in EnergyPlus (Lesson 3 onward).
+[ASHRAE Standard 231](https://data.ashrae.org/standard231/) defines **Control Description Language (CDL)**. It gives controls engineers a common way to describe a sequence using blocks and wires. The Buildings library supplies the blocks in Modelica. We choose the wiring and settings. OpenModelica packages that design as a **Functional Mock-up Unit (FMU)** so another program can run it.
+
+In this lesson you supply pretend sensor readings. In Lesson 3, EnergyPlus supplies the readings and calculates how the room responds.
 
 ## Prerequisites
 
 - OpenModelica + Buildings 13.0.1 (`omc labs/tutorial02/install.mos` once)
 - Python 3.10+, `pip install FMPy`
-- Lesson 0 optional (`g36_controls.json` only changes setpoints in exports)
+- Optional Lesson 0 results set the house targets for the staircase test and readable examples. The FMU accepts setpoints as inputs.
 
 ## Run
 
@@ -28,54 +30,49 @@ python labs/tutorial02/run_all.py
 
 **Expected:** `PASS: Lesson 2 complete`.
 
-## Vocabulary
+## Read the controller like a wire sheet
 
-| Term | Meaning |
+Open [HeatingThermostat.mo](models/HeatingThermostat.mo). The `equation` section contains eight `connect` statements. Each one wires two ports together. The room temperature arrives through a port called `TRoom`.
+
+| Follow the heating signal | What the block does |
 | --- | --- |
-| **Block** | A CDL type (e.g. `Hysteresis`) with parameters |
-| **Port** | Inputs/outputs on the block boundary (`RealInput`, `BooleanOutput`) |
-| **Instance** | One placed block inside your sequence (`hysHea`) |
-| **Parameter** | Fixed tuning on an instance (`uLow`, `uHigh`) |
-| **Composition** | Wiring instances together with `connect()` — no heat-balance equations |
+| `TSetHeat` and `TRoom` → `errHea` | A `Subtract` block finds how far the room is below the heating setpoint. |
+| `errHea.y` → `hysHea.u` | The heating error goes into a `Hysteresis` block. It remembers the previous decision between two thresholds. |
+| `hysHea.y` → `heating` | The output is a Boolean call, either ON or OFF. |
 
-## Walk through `HeatingThermostat.mo`
+`Hysteresis` is a block type. `hysHea` and `hysCoo` are two instances with separate memory. Cooling reverses the subtraction because a warm room needs cooling. All three temperature inputs use kelvin. The examples show °C. A temperature **difference** of 1 K is a change of 1°C.
 
-Open [models/HeatingThermostat.mo](models/HeatingThermostat.mo).
+## Predict the next call
 
-1. **`block HeatingThermostat`** — The sequence name. Anything under `Buildings.Controls.OBC.CDL` is CDL; there is no `der()` or room capacitance here.
-2. **Ports (lines 3–15)** — Three `RealInput` sensors/setpoints in **kelvin** on the wire (displayed as °C). Two `BooleanOutput` calls: `heating` and `cooling`. CDL rule: only control signals cross this boundary.
-3. **Instances (lines 17–27)** — Two `Subtract` blocks (heat error = `TSetHeat - TRoom`, cool error = `TRoom - TSetCool`) and two `Hysteresis` blocks with **`uLow=-0.5`, `uHigh=0.5`, `pre_y_start=false`**. That is a ±0.5 K band around each setpoint in error space (±1 K total width between off and on).
-4. **`equation` / `connect` (lines 28–37)** — Each `connect(A, B)` joins an output port to an input. Trace heating: `TSetHeat` and `TRoom` → `errHea` → `hysHea` → `heating`. Cooling mirrors with `errCoo` / `hysCoo` → `cooling`.
+At a heating setpoint of 21°C the default parameters start heat **below 20.5°C** and stop it **above 21.5°C**. Exactly at either threshold the previous call holds. Each new instance starts with its previous call OFF.
 
-`sequence.json` and `sequence.py` under `results/` are **generated** by `export_sequence.py` from this file (readable mirrors, not separate sources of truth).
+| Room sensor, in order | Heat | Why |
+| --- | --- | --- |
+| 21°C | OFF | Starts inside the band |
+| 20°C | ON | Crossed the lower room threshold |
+| 21°C | ON | Same reading as the first row, different history |
+| 22°C | OFF | Crossed the upper room threshold |
+
+Try those readings on one running FMU.
+
+~~~powershell
+.\.venv\Scripts\python.exe labs\tutorial02\try_fmu.py --point 21 24 21 --point 21 24 20 --point 21 24 21 --point 21 24 22
+~~~
+
+The 21°C and 24°C setpoints are **3 K apart**. Each call has a **1 K hysteresis width** (±0.5 K). Setpoints are inputs you can change at each step. The hysteresis thresholds are parameters fixed at export in this lab.
 
 ## FMU lab
 
 See [FMU.md](FMU.md) for export details, port list, and `try_fmu.py` scenarios. Co-simulation with EnergyPlus is **Lesson 3** only ([FMU.md § 2C](FMU.md#2c-connect) points to `labs/tutorial03`).
 
-## Modify your own CDL (exercise)
+## Change one thing
 
-1. Edit `hysHea` and `hysCoo` to `uLow=-1, uHigh=1` (±1 K band in error space).
-2. Re-export so the band is baked in: `python labs/tutorial02/export_fmu.py` **and** `python labs/tutorial02/export_sequence.py`. If you skip `export_fmu.py`, the old ±0.5 K parameters stay inside `build/HeatingThermostat.fmu` and `try_fmu.py` will disagree with the `.mo`.
-3. Bench **single points** (full `try_fmu.py` without `--point` still runs; expectations follow the `.mo`):
+1. With the default FMU run `python labs/tutorial02/try_fmu.py --point 23 24 22`. Expect heat ON.
+2. In both `hysHea` and `hysCoo` set `uLow=-1, uHigh=1`. Keep `pre_y_start=false`. Run `python labs/tutorial02/run_all.py` again to rebuild and test.
+3. Repeat the same point in a fresh process. Expect OFF. The 1 K error now lands exactly on the threshold. Try `--point 24 26 22` to cross it.
+4. Restore both blocks to `uLow=-0.5, uHigh=0.5` and rerun Lesson 2 before continuing with the reference examples.
 
-| Band | Command | Expected heating |
-| --- | --- | --- |
-| ±0.5 K (default) | `python labs/tutorial02/try_fmu.py --point 23 24 22` | ON (error +1 K > 0.5) |
-| ±1 K (after edit + re-export) | same command | OFF (error +1 K is not > 1) |
-| ±1 K (after edit + re-export) | `python labs/tutorial02/try_fmu.py --point 24 26 22` | ON (error +2 K > 1; cool SP must stay ≥1 K above heat SP) |
-
-A wider band turns heat **on later** (you need a larger drop below setpoint) and **off later** (room can stay warmer while still on).
-
-`run_all.py` open-loop checks also read `uLow`/`uHigh` from the `.mo`; transition-time tables apply only at the default ±0.5 K.
-
-Revert the parameters when you finish so Lesson 4 graph fixtures match.
-
-## What to look at
-
-- Open-loop Modelica checkpoints in the runner log
-- `build/HeatingThermostat.fmu` (gitignored binary)
-- `results/sequence.json`
+The course checks assume matching symmetric bands and an initial OFF state. Those are choices for this exercise. The generated `results/sequence.py` and `sequence.json` are templates using the selected settings. The compiled FMU runs the actual Modelica wiring.
 
 ## Next
 

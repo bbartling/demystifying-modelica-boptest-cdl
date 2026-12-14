@@ -16,11 +16,13 @@ import json
 import math
 from pathlib import Path
 
+from cdl_mo import hysteresis_band_k
+
 ROOT = Path(__file__).resolve().parent
 LABS = ROOT.parent
 HOUSE_JSON = LABS / "house.json"
 G36_JSON = LABS / "tutorial00" / "results" / "g36_controls.json"
-DEADBAND_K = 0.5
+DEADBAND_K = hysteresis_band_k()  # legacy key stores the hysteresis half-width
 
 
 def load_house_setpoints() -> dict[str, float]:

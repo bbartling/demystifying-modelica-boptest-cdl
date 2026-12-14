@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from cdl_mo import hysteresis_band_k, hysteresis_params
+from cdl_mo import hysteresis_params
 from house_setpoint import load_setpoints
 
 ROOT = Path(__file__).resolve().parent
@@ -26,7 +26,7 @@ _SETPOINTS = load_setpoints()
 TSET_HEAT = float(_SETPOINTS["heating_setpoint_c"])
 TSET_COOL = float(_SETPOINTS["cooling_setpoint_c"])
 U_LOW, U_HIGH = hysteresis_params(MO)
-BAND_K = hysteresis_band_k(MO)
+BAND_K = U_HIGH
 
 SEQUENCE = {
     "provenance": (
@@ -37,11 +37,7 @@ SEQUENCE = {
     "name": "HeatingThermostat",
     "source_modelica": "models/HeatingThermostat.mo",
     "guideline_36_note": (
-        "Guideline 36 zone terminal control uses heating and cooling setpoints "
-        "with a deadband so equipment does not chatter. This lab's sequence is "
-        "that idea as two CDL hysteresis blocks (heat call and cool call). "
-        "Full G36 has more modes (occupied, setback, OA lockouts, AHU staging); "
-        "those are outside this course."
+        "This is a two-call thermostat exercise. It does not implement Guideline 36."
     ),
     "inputs": [
         {
@@ -109,8 +105,7 @@ SEQUENCE = {
         f"If cooling is ON and cool_error < -{BAND_K} K "
         f"(room below {TSET_COOL - BAND_K:g} C), turn cooling OFF.",
         "Between the thresholds, keep the previous command.",
-        "With these setpoints the heat and cool bands do not overlap, so both "
-        "calls should never be ON in the same timestep.",
+        "Heating and cooling must never be ON in the same timestep.",
     ],
 }
 
@@ -133,7 +128,7 @@ class HeatingThermostat:
     ):
         self.t_set_heat_C = t_set_heat_C
         self.t_set_cool_C = t_set_cool_C
-        self.t_set_C = t_set_heat_C  # alias used by Lessons 6/7
+        self.t_set_C = t_set_heat_C
         self.band_K = band_K
         self.heating = False
         self.cooling = False
@@ -156,7 +151,7 @@ class HeatingThermostat:
 if __name__ == "__main__":
     ctl = HeatingThermostat()
     print("Heating staircase (offsets from heat setpoint)")
-    for offset in (0, -1, 0, 1, 0, -0.5, -1, 0.5, 1):
+    for offset in (ctl.band_K * n for n in (0, -2, 0, 2, 0, -1, -2, 1, 2)):
         heat, cool = ctl.step(ctl.t_set_heat_C + offset)
         print(
             f"TRoom={{ctl.t_set_heat_C + offset:.1f}} C -> "
@@ -164,7 +159,7 @@ if __name__ == "__main__":
         )
     ctl = HeatingThermostat()
     print("Cooling staircase (offsets from cool setpoint)")
-    for offset in (0, 1, 0, -1, 0, 0.5, 1, -0.5, -1):
+    for offset in (ctl.band_K * n for n in (0, 2, 0, -2, 0, 1, 2, -1, -2)):
         heat, cool = ctl.step(ctl.t_set_cool_C + offset)
         print(
             f"TRoom={{ctl.t_set_cool_C + offset:.1f}} C -> "
@@ -206,7 +201,7 @@ def verify_generated_python(
     t_cool: float = TSET_COOL,
 ) -> None:
     """Plateau sweeps around each setpoint; expectations follow uLow/uHigh from the .mo."""
-    offsets = (0, 0.5, 1, 0, -0.5, -1)
+    offsets = (0, u_high, 2 * u_high, 0, u_low, 2 * u_low)
 
     ctl = thermostat_cls()
     ref_h, ref_c = False, False

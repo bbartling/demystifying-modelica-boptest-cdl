@@ -13,6 +13,7 @@ from pathlib import Path
 
 from json_to_graph import DEFAULT_JSON, load_graph_jsonl, write_graph_jsonl
 from check_fixture import compare
+from try_modelica_json import OUT as WRAPPER_OUTPUT
 
 ROOT = Path(__file__).resolve().parent
 RESULTS = ROOT.parent / "results"
@@ -31,28 +32,18 @@ def main() -> int:
     subprocess.run([PY, str(ROOT / "check_fixture.py")], cwd=ROOT, check=True)
 
     print("\nLESSON 4 STEP 2/3: course JSON -> graph JSONL", flush=True)
-    live = RESULTS / "HeatingThermostat.modelica-json.json"
+    live = WRAPPER_OUTPUT
     source = DEFAULT_JSON
     if live.is_file():
-        try:
-            candidate = json.loads(live.read_text(encoding="utf-8"))
-            if isinstance(candidate, dict) and "instances" in candidate and "connections" in candidate:
-                problems = compare(MO.read_text(encoding="utf-8"), candidate)
-                if problems:
-                    details = "\n".join(f"  - {problem}" for problem in problems)
-                    raise SystemExit(
-                        "FAIL: wrapper output uses the fixture graph shape but "
-                        f"does not match HeatingThermostat.mo:\n{details}"
-                    )
-                source = live
-                print(f"Using wrapper output: {live}")
-            else:
-                print(
-                    "Live wrapper output is not the lesson graph schema; "
-                    "using the checked-in fixture. Raw translator JSON is not parsed here."
-                )
-        except json.JSONDecodeError:
-            print("Live JSON not parseable; using fixture")
+        candidate = json.loads(live.read_text(encoding="utf-8"))
+        if not isinstance(candidate, dict) or not {"instances", "connections"} <= candidate.keys():
+            raise SystemExit("FAIL: configured wrapper must output course JSON. For CXF use verify_cxf.py.")
+        problems = compare(MO.read_text(encoding="utf-8"), candidate)
+        if problems:
+            details = "\n".join(f"  - {problem}" for problem in problems)
+            raise SystemExit(f"FAIL: wrapper output differs from HeatingThermostat.mo:\n{details}")
+        source = live
+        print(f"Using wrapper output: {live}")
     else:
         print(f"Using checked-in fixture: {DEFAULT_JSON}")
 

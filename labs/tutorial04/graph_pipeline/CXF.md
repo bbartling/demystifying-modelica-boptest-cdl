@@ -1,6 +1,6 @@
 # How CDL, CXF, JSON-LD and graph JSONL fit together
 
-[Lesson 4](../README.md) · [Run the real export](#3c-run-the-real-export) · [Course home](../../../README.md)
+[Lesson 4](../README.md) · [Run the real export](#run-the-real-export) · [Course home](../../../README.md)
 
 **Suppose you are handed a thermostat and need to recreate its wire sheet.** You can run the [FMU](../../tutorial02/FMU.md) and observe the calls. To see which signal feeds which block, start with the design. The same design can be described several ways.
 
@@ -67,7 +67,7 @@ connect(errHea.y, hysHea.u);
 
 The default example calls it `e2`. A translator can list wires in another order. Compare the two endpoints and their direction. A wire number is just a label. The graph also keeps the three input units, the block types, the thresholds and the initial state. It omits details such as the Modelica comments and drawing layout.
 
-## 3C Run the real export
+## Run the real export
 
 This optional Windows exercise uses [Berkeley Lab's modelica-json](https://github.com/lbl-srg/modelica-json) and [pybog](https://github.com/bbartling/pybog). Use the repository root, Git, Node.js with npm, Python and the Buildings 13.0.1 library from Lesson 2. These commands put the optional tools outside the course checkout.
 
@@ -111,6 +111,6 @@ If your library already lives under `Buildings\package.mo`, point `--library-roo
 
 The real pybog run mapped each subtraction to `kitControl:Subtract`. Each hysteresis block expanded to **seven components** to implement thresholds and memory. pybog reported that offline replay assumes an initial false state and the archive does not store that assumption. Check startup inside the hysteresis band in Workbench, then cross each threshold and return to the band.
 
-An offline archive check cannot establish station behavior. [Lesson 4](../README.md) also creates a separate illustrative ZIP and a JavaScript example. Keep those outputs distinct.
+An offline archive check cannot establish station behavior. [Lesson 4](../README.md) uses an illustrative ZIP when the optional tools are absent. Its JavaScript example uses the course graph.
 
 **Scaling exercise.** Imagine `VAV01.errHea.y` and `VAV02.errHea.y`. Dropping the zone prefix would give two different signals the same name. Keep the full instance path when combining graphs, check the destinations of every sensor and test controller memory separately. The [two-room FMU lab](../../tutorial02/FMU.md#2d-scale) demonstrates why.

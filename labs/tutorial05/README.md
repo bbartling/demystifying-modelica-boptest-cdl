@@ -53,7 +53,7 @@ Import-Csv labs\tutorial03\energyplus\cosim\cosim.csv |
 | --- | --- |
 | `source` and `time` | Look for `cdl-cosim` and the simulation timestamp. A replay can show the same time. |
 | `cdlHeating` | `ON` is a request. Check the delivered heat separately. |
-| `hvacNames` and `heatW` | Find `ZONE ONE` in `hvacNames` and use that position in `heatW`. The end sample was 4,091.5 W. The interval mean in the CSV was 4,555.5 W. Use the mean for energy. |
+| `hvacNames` and `heatW` | Find `ZONE ONE` in `hvacNames` and use that position in `heatW`. The end sample was 4,091.5 W. The interval mean in the CSV was 4,555.4 W. Use the mean for energy. |
 | `names` and `temps` | Look up `ZONE ONE` again in `names`. The first temperature in our run belonged to the attic. |
 
 **Try scaling it.** If two buildings both have a `ZONE ONE`, how would you keep their readings separate? Include building and zone identifiers, units, source and simulation time. Flag stale or missing samples. This local stream has no path for Unity to write setpoints or schedules.

@@ -1,16 +1,4 @@
-"""Lesson 2: ASHRAE CDL heat+cool sequence — check, export, run on EnergyPlus.
-
-1. Open-loop CDL thermostat on scripted room-temperature staircases
-2. Export the sequence as readable JSON and Python
-3. Export an FMI 2.0 co-simulation FMU
-4. Read its ports and test setpoint changes without EnergyPlus
-EnergyPlus co-simulation is Lesson 3.
-
-EnergyPlus is the plant in Lesson 3. The CDL block is the only thing that decides when
-heating and cooling run (IdealLoads supply-air actuators). No Modelica
-heat-balance / room / tau models.
-Needs omc, Buildings 13.0.1, FMPy, and the OpenStudio-bundled EnergyPlus.
-"""
+"""Lesson 2: test the CDL thermostat and export the FMU without EnergyPlus."""
 from __future__ import annotations
 
 import csv
@@ -108,7 +96,7 @@ def transitions(rows, key="heating"):
 
 print("\nOpen-loop thermostat test around the house setpoints", flush=True)
 rows = simulate("ThermostatTest", 1080, 1080)
-heat_offsets = [0, -1, 0, 1, 0, -0.5, -1, 0.5, 1]
+heat_offsets = [U_HIGH * n for n in (0, -2, 0, 2, 0, -1, -2, 1, 2)]
 
 
 def hysteresis_states(errors, u_low, u_high, initial=False):
@@ -144,7 +132,7 @@ for i, want in enumerate(heat_expected):
     print(f"PASS t={t}s: TRoom={TSET_HEAT + heat_offsets[i]:g} C heating={got} cooling={cool}")
 print("PASS: all nine heating checkpoints")
 
-cool_offsets = [0, 1, 0, -1, 0, 0.5, 1, -0.5, -1]
+cool_offsets = [-offset for offset in heat_offsets]
 cool_expected = hysteresis_states(cool_offsets, U_LOW, U_HIGH)
 for i, want in enumerate(cool_expected):
     t = 540 + i * 60 + 30
@@ -167,22 +155,14 @@ print("PASS: all nine cooling checkpoints")
 
 heat_changes = [t for t, _ in transitions(rows, "heating")]
 cool_changes = [t for t, _ in transitions(rows, "cooling")]
-if U_LOW == -0.5 and U_HIGH == 0.5:
-    expected_heat_changes = [60, 180, 360, 480]
-    expected_cool_changes = [600, 720, 900, 1020]
-    if len(heat_changes) != len(expected_heat_changes) or any(
-        abs(got - want) >= 1e-3 for got, want in zip(heat_changes, expected_heat_changes)
+for label, changes, expected in (
+    ("heating", heat_changes, [60, 180, 360, 480]),
+    ("cooling", cool_changes, [600, 720, 900, 1020]),
+):
+    if len(changes) != len(expected) or any(
+        abs(got - want) >= 1e-3 for got, want in zip(changes, expected)
     ):
-        raise AssertionError(f"Unexpected heating switching times: {heat_changes}")
-    if len(cool_changes) != len(expected_cool_changes) or any(
-        abs(got - want) >= 1e-3 for got, want in zip(cool_changes, expected_cool_changes)
-    ):
-        raise AssertionError(f"Unexpected cooling switching times: {cool_changes}")
-else:
-    print(
-        f"NOTE: non-default hysteresis uLow={U_LOW}, uHigh={U_HIGH}; "
-        f"switching times were {heat_changes} / {cool_changes} (not compared to defaults)."
-    )
+        raise AssertionError(f"Unexpected {label} switching times: {changes}")
 print(
     "PASS: heating transitions at "
     + ", ".join(f"{t:g}" for t in heat_changes)

@@ -18,8 +18,7 @@ sizing, this runner:
   5. at t_{k+1}, records end-of-interval temperatures and HVAC samples, then
      attaches SQL zone-timestep means
 
-Default run: a short January week and a short July week (about the same total
-timesteps as the old single January week) so both heat and cool are exercised.
+Default run: four January days and three July days to exercise both modes.
 
     python labs/tutorial02/export_fmu.py
     python labs/tutorial03/run_cosim.py
@@ -72,12 +71,10 @@ IDEAL_LOADS_COMPONENT = "Ideal Loads Air System"
 ACTUATOR_FLOW = "Air Mass Flow Rate"  # kg/s
 ACTUATOR_TEMP = "Air Temperature"  # C
 ACTUATOR_HUMIDITY = "Air Humidity Ratio"  # kgWater/kgDryAir
-# Fixed-flow single-stage supply: heat ~40 C, cool ~12 C, sized ~5 kW heating.
+# Fixed classroom actuator settings. Tuning the thermostat must not resize the supply.
 HEAT_SUPPLY_AIR_C = 40.0
 COOL_SUPPLY_AIR_C = 12.0
-DESIGN_HEAT_W = 5000.0
-CP_AIR_J_PER_KG_K = 1006.0
-# Keep supply air unsaturated when forcing T + flow (quiets IdealLoads saturation warnings).
+SUPPLY_FLOW_KG_S = 0.26332
 SUPPLY_HUMIDITY_RATIO = 0.007
 
 LIVE_KEYS = (
@@ -125,15 +122,6 @@ def kelvin(celsius: float) -> float:
     return celsius + 273.15
 
 
-def design_supply_flow_kg_s(*, heat_setpoint_c: float | None = None) -> float:
-    """Mass flow for DESIGN_HEAT_W at HEAT_SUPPLY_AIR_C vs the heating setpoint."""
-    t_heat = TSET_HEAT_C if heat_setpoint_c is None else float(heat_setpoint_c)
-    dT = HEAT_SUPPLY_AIR_C - t_heat
-    if dT < 5.0:
-        raise ValueError(f"Heat supply {HEAT_SUPPLY_AIR_C} C must be well above setpoint {t_heat} C")
-    return DESIGN_HEAT_W / (CP_AIR_J_PER_KG_K * dT)
-
-
 def supply_air_command(
     heating_on: bool,
     cooling_on: bool,
@@ -143,7 +131,7 @@ def supply_air_command(
     """Map CDL Booleans to IdealLoads (mass flow kg/s, supply air C)."""
     if heating_on and cooling_on:
         raise ValueError("heating and cooling cannot both be ON")
-    flow = design_supply_flow_kg_s() if flow_kg_s is None else float(flow_kg_s)
+    flow = SUPPLY_FLOW_KG_S if flow_kg_s is None else float(flow_kg_s)
     if heating_on:
         return flow, HEAT_SUPPLY_AIR_C
     if cooling_on:
@@ -281,7 +269,7 @@ def prepare_idf(
     if "Output:SQLite" not in text:
         extra.append("Output:SQLite,SimpleAndTabular;")
     if extra:
-        text = text.rstrip() + "\n\n! Lesson 2 co-simulation outputs\n" + "\n".join(extra) + "\n"
+        text = text.rstrip() + "\n\n! Lesson 3 co-simulation outputs\n" + "\n".join(extra) + "\n"
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(text, encoding="utf-8", newline="\n")
     return {
@@ -291,7 +279,7 @@ def prepare_idf(
         "supply_node": supply_node,
         "heat_setpoint_c": f"{heat_c:g}",
         "cool_setpoint_c": f"{cool_c:g}",
-        "design_flow_kg_s": f"{design_supply_flow_kg_s(heat_setpoint_c=heat_c):.6g}",
+        "design_flow_kg_s": f"{SUPPLY_FLOW_KG_S:.6g}",
     }
 
 
@@ -326,6 +314,8 @@ def resolve_fmu_variables(variables):
                 f"Expected one FMU {causality} {type_name} named {sorted(aliases)}, "
                 f"found {len(hits)} in {names}"
             )
+        if causality == "input" and field(hits[0], "unit") != "K":
+            raise RuntimeError(f"Thermostat input {field(hits[0], 'name')} must use kelvin (K)")
         found[key] = int(field(hits[0], "valueReference"))
     return found
 
@@ -422,7 +412,7 @@ def write_plots(
 ):
     """Zone temperature, CDL heat/cool calls, and SQL interval-mean rates.
 
-    Default output is labs/tutorial02/results/ (gitignored). Pass
+    Default output is labs/tutorial03/results/ (gitignored). Pass
     update_tracked=True (CLI --update-images) to also copy into images/.
     """
     import matplotlib
@@ -632,6 +622,23 @@ class FmuIntervalClock:
         return commands
 
 
+def check_fmu_hysteresis(variables, half_band=DEADBAND_K):
+    """Check the fixed parameters exposed by the course OpenModelica export."""
+    params = {v.name: v.start for v in variables if v.causality == "parameter"}
+    for block in ("hysHea", "hysCoo"):
+        for key, expected in (("uLow", -half_band), ("uHigh", half_band), ("pre_y_start", False)):
+            name = f"{block}.{key}"
+            raw = params.get(name)
+            if key == "pre_y_start":
+                matches = str(raw).lower() == "false"
+            else:
+                matches = raw is not None and float(raw) == expected
+            if not matches:
+                raise RuntimeError(
+                    f"FMU {name}={raw!r}, expected {expected}. Rebuild with labs/tutorial02/export_fmu.py."
+                )
+
+
 class CdlFmu:
     """FMPy wrapper around FmuIntervalClock. Tests inject their own slave instead."""
 
@@ -645,6 +652,7 @@ class CdlFmu:
             raise RuntimeError(f"{self.path} is not an FMI 2.0 co-simulation FMU")
         self.description = description
         self.refs = resolve_fmu_variables(description.modelVariables)
+        check_fmu_hysteresis(description.modelVariables)
         self.unzip = extract(str(self.path))
         self.fmu = FMU2Slave(
             guid=description.guid,
@@ -695,7 +703,7 @@ def _announce_python_shim(reason: str) -> None:
         "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n"
         "  NOT the CDL FMU — PythonHysteresisController test-only shim\n"
         f"  {reason}\n"
-        "  Lab / Lesson 2 path is --controller fmu (HeatingThermostat.fmu).\n"
+        "  Lesson 3 path is --controller fmu (HeatingThermostat.fmu).\n"
         "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n"
     )
     print(banner, flush=True)
@@ -710,6 +718,9 @@ def make_controller(fmu_path: Path, dt: float, *, mode: str = "fmu"):
         raise SystemExit("--controller must be fmu or python")
     if not fmu_path.is_file():
         raise SystemExit(f"FAIL: missing CDL FMU {fmu_path}. Run labs/tutorial02/export_fmu.py.")
+    source = LESSON02 / "models" / "HeatingThermostat.mo"
+    if fmu_path.resolve() == FMU_PATH.resolve() and fmu_path.stat().st_mtime_ns < source.stat().st_mtime_ns:
+        raise SystemExit("The thermostat source is newer than the FMU. Run Lesson 2 again.")
     try:
         return CdlFmu(fmu_path, dt), "fmu"
     except Exception as exc:
@@ -1076,12 +1087,16 @@ def run_cosim(
     global TSET_HEAT_C, TSET_COOL_C, TSET_C
     if controller_mode == "python" and (udp or update_images):
         raise SystemExit("The test shim cannot publish CDL live data or update lesson images")
+    # Do not leave an earlier CSV looking like the result of a failed rerun.
+    work = ROOT / "energyplus" / "cosim"
+    csv_path = work / ("cosim.csv" if controller_mode == "fmu" else "cosim_python_shim.csv")
+    csv_path.unlink(missing_ok=True)
     # Prefer Lesson 0 G36 results when present; module defaults stay house.json for tests.
     runtime_setpoints = load_setpoints()
     TSET_HEAT_C = float(runtime_setpoints["heating_setpoint_c"])
     TSET_COOL_C = float(runtime_setpoints["cooling_setpoint_c"])
     TSET_C = TSET_HEAT_C
-    design_flow = design_supply_flow_kg_s()
+    design_flow = SUPPLY_FLOW_KG_S
     print(
         f"Setpoints heat={TSET_HEAT_C:g} C / cool={TSET_COOL_C:g} C "
         f"({runtime_setpoints['source']})",
@@ -1089,7 +1104,7 @@ def run_cosim(
     )
     print(
         f"IdealLoads supply: heat {HEAT_SUPPLY_AIR_C:.0f} C / cool {COOL_SUPPLY_AIR_C:.0f} C "
-        f"at {design_flow:.4f} kg/s (~{DESIGN_HEAT_W:.0f} W heating stage)",
+        f"at {design_flow:.4f} kg/s, humidity ratio {SUPPLY_HUMIDITY_RATIO:g} kg/kg when on",
         flush=True,
     )
     if steps_per_hour not in ALLOWED_STEPS_PER_HOUR:
@@ -1107,7 +1122,6 @@ def run_cosim(
     )
 
     source = ensure_house_idf()
-    work = ROOT / "energyplus" / "cosim"
     idf = work / "house_cdl.idf"
     schedules = prepare_idf(
         source,
@@ -1431,7 +1445,6 @@ def run_cosim(
         raise SystemExit("Row heating total does not match the SQL rate integral")
     if abs(summary["cool_kWh"] - cool_kwh) > 1e-6:
         raise SystemExit("Row cooling total does not match the SQL rate integral")
-    csv_path = work / ("cosim.csv" if controller_mode == "fmu" else "cosim_python_shim.csv")
     with csv_path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(CSV_FIELDS))
         writer.writeheader()
@@ -1441,7 +1454,7 @@ def run_cosim(
     print("PASS: finite room and HVAC data, each window feeds room results into the next controller step")
     print(
         f"PASS: {controller_label} calls match hysteresis and measured IdealLoads supply air "
-        f"({IDEAL_LOADS_COMPONENT!r} {ACTUATOR_FLOW!r}+{ACTUATOR_TEMP!r} on {ideal_unit!r}; "
+        f"({IDEAL_LOADS_COMPONENT!r} {ACTUATOR_FLOW!r}+{ACTUATOR_TEMP!r}+{ACTUATOR_HUMIDITY!r} on {ideal_unit!r}; "
         f"controller={controller_label})"
     )
     print(
