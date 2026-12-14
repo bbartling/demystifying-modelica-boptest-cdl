@@ -29,7 +29,7 @@ def try_pybog() -> tuple[bool, str]:
     if not pybog_available(tools.pybog_python):
         return False, f"pybog not importable in {tools.pybog_python} (install pybog or set PYBOG_PYTHON)"
     print(
-        f"LESSON 4: primary path — modelica-json → CXF → pybog ({tools.source})",
+        f"LESSON 4: primary path - modelica-json -> CXF -> pybog ({tools.source})",
         flush=True,
     )
     cmd = [
@@ -64,7 +64,7 @@ def try_pybog() -> tuple[bool, str]:
 
 def fallback_bog(graph: Path) -> None:
     print(
-        "\nNOTE: Using generate_bog.py fallback — illustrative kitControl mapping only. "
+        "\nNOTE: Using generate_bog.py fallback - illustrative kitControl mapping only. "
         "For the real path, install tools per labs/tutorial04/README.md "
         "(MODELICA_JSON_APP, BUILDINGS_LIBRARY_ROOT, pybog in .venv or PYBOG_PYTHON).",
         flush=True,
