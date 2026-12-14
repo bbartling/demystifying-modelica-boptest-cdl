@@ -12,17 +12,8 @@ import sys
 ROOT = Path(__file__).resolve().parent
 LABS = ROOT.parent
 HOUSE_JSON = LABS / "house.json"
-SEQUENCE_JSON = LABS / "tutorial02" / "results" / "sequence.json"
-G36_JSON = LABS / "tutorial00" / "results" / "g36_controls.json"
-
-
-def _lab_value(name: str) -> float | None:
-    if SEQUENCE_JSON.is_file():
-        data = json.loads(SEQUENCE_JSON.read_text(encoding="utf-8"))
-        for item in data.get("inputs", []):
-            if item.get("name") == name and "lab_value_C" in item:
-                return float(item["lab_value_C"])
-    return None
+sys.path.insert(0, str(LABS / "tutorial02"))
+from house_setpoint import load_setpoints  # noqa: E402
 
 
 def documented_setpoints() -> tuple[float, float]:
@@ -32,18 +23,9 @@ def documented_setpoints() -> tuple[float, float]:
 
 
 def live_setpoints() -> tuple[float, float]:
-    """Prefer Lesson 2 sequence.json, then G36 results, then house.json."""
-    heat = _lab_value("TSetHeat")
-    cool = _lab_value("TSetCool")
-    if heat is not None and cool is not None:
-        return heat, cool
-    legacy = _lab_value("TSet")
-    if G36_JSON.is_file():
-        g36 = json.loads(G36_JSON.read_text(encoding="utf-8"))
-        if "heating_setpoint_c" in g36 and "cooling_setpoint_c" in g36:
-            return float(g36["heating_setpoint_c"]), float(g36["cooling_setpoint_c"])
-    heat_h, cool_h = documented_setpoints()
-    return float(legacy if legacy is not None else heat_h), cool_h
+    """Resolve exactly as Lesson 2 does, without reading its last exported example."""
+    values = load_setpoints()
+    return float(values["heating_setpoint_c"]), float(values["cooling_setpoint_c"])
 
 
 def default_setpoints() -> tuple[float, float]:

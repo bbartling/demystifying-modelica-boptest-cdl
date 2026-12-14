@@ -144,7 +144,7 @@ def run_grid(ach, lights) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def run_scipy(ach, lights, x0_heat, x0_cool) -> pd.DataFrame:
+def run_scipy(ach, lights, x0_heat, x0_cool) -> tuple[pd.DataFrame, dict]:
     lo = np.array([HEAT_BOUNDS[0], COOL_BOUNDS[0]], dtype=float)
     hi = np.array([HEAT_BOUNDS[1], COOL_BOUNDS[1]], dtype=float)
 
@@ -191,11 +191,20 @@ def run_scipy(ach, lights, x0_heat, x0_cool) -> pd.DataFrame:
             "adaptive": True,
         },
     )
-    if not result.success and "maxfev" not in str(result.message).lower():
-        # maxfev exhaustion is expected with a tiny budget; other failures are loud.
-        if "Maximum number of function evaluations" not in str(result.message):
-            raise SystemExit(f"FAIL: G36 SciPy did not converge: {result.message}")
-    return pd.DataFrame(history)
+    # The run budget is deliberately small. Record convergence separately from
+    # feasibility so a budget-limited search is never described as converged.
+    scipy_status = {
+        "success": bool(result.success),
+        "message": str(result.message),
+        "n_evaluations": int(result.nfev),
+        "budget": MAXFEV,
+        "termination": ("converged" if result.success else
+                        "evaluation_budget" if "Maximum number of function evaluations" in str(result.message)
+                        else "stopped_without_convergence"),
+    }
+    if not result.success and "Maximum number of function evaluations" not in str(result.message):
+        raise SystemExit(f"FAIL: G36 SciPy stopped unexpectedly: {result.message}")
+    return pd.DataFrame(history), scipy_status
 
 
 def pick_best(frame: pd.DataFrame) -> pd.Series:
@@ -205,7 +214,7 @@ def pick_best(frame: pd.DataFrame) -> pd.Series:
     return feasible.loc[feasible["objective"].idxmin()]
 
 
-def write_g36_results(grid: pd.DataFrame, scipy_df: pd.DataFrame, winner: pd.Series) -> None:
+def write_g36_results(grid: pd.DataFrame, scipy_df: pd.DataFrame, winner: pd.Series, scipy_status: dict) -> None:
     RESULTS.mkdir(parents=True, exist_ok=True)
     combined = pd.concat([grid, scipy_df], ignore_index=True, sort=False)
     combined.to_csv(RESULTS / "g36_controls.csv", index=False)
@@ -228,6 +237,7 @@ def write_g36_results(grid: pd.DataFrame, scipy_df: pd.DataFrame, winner: pd.Ser
         "method": str(winner.get("method", "unknown")),
         "n_grid_runs": int(len(grid)),
         "n_scipy_evals": int(len(scipy_df)),
+        "scipy_optimizer": scipy_status,
         "house_json_defaults": {
             "heating_setpoint_c": HEAT_SETPOINT_C,
             "cooling_setpoint_c": COOL_SETPOINT_C,
@@ -258,15 +268,18 @@ def main() -> int:
         flush=True,
     )
     grid = run_grid(ach, lights)
-    scipy_df = run_scipy(ach, lights, HEAT_SETPOINT_C, COOL_SETPOINT_C)
+    scipy_df, scipy_status = run_scipy(ach, lights, HEAT_SETPOINT_C, COOL_SETPOINT_C)
     winner = pick_best(pd.concat([grid, scipy_df], ignore_index=True))
-    write_g36_results(grid, scipy_df, winner)
+    write_g36_results(grid, scipy_df, winner, scipy_status)
     print(
-        f"\nPASS: G36 controls → heat={winner['heat_setpoint_c']:.2f} C, "
-        f"cool={winner['cool_setpoint_c']:.2f} C, "
+        f"\nPASS: feasible setpoints heat={winner['heat_setpoint_c']:g} C, "
+        f"cool={winner['cool_setpoint_c']:g} C, "
         f"comfort_hours={winner['comfort_hours']:.0f}, "
         f"obj={winner['objective']:.1f} ({winner.get('method')})"
     )
+    if winner.get("method") == "SciPy Nelder-Mead":
+        state = "converged" if scipy_status["success"] else scipy_status["termination"].replace("_", " ")
+        print(f"SciPy search {state} ({scipy_status['n_evaluations']}/{MAXFEV} evaluations); feasible trial selected.")
     print(f"PASS: wrote {RESULTS / 'g36_controls.json'} in {time.perf_counter() - started:.1f} s")
     return 0
 

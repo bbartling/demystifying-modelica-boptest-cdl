@@ -26,7 +26,7 @@ HUB_EDITORS = r"C:\Program Files\Unity\Hub\Editor\*\Editor\Unity.exe"
 
 
 def bundled_energyplus_dir():
-    env = os.environ.get("LESSON05_ENERGYPLUS_DIR") or os.environ.get("LESSON05_ENERGYPLUS_DIR")
+    env = os.environ.get("LESSON05_ENERGYPLUS_DIR")
     if env:
         return Path(env)
     eplus = find_openstudio().resolve().parent.parent / "EnergyPlus"

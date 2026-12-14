@@ -75,6 +75,7 @@ def parse_hysteresis_params(mo_text: str) -> dict[str, dict[str, float | bool]]:
 def compare(mo_text: str, doc: dict) -> list[str]:
     """Return a list of human-readable mismatch messages (empty = ok)."""
     problems: list[str] = []
+    mo_text = re.sub(r"/\*.*?\*/|//[^\n]*", "", mo_text, flags=re.DOTALL)
     mo_inst, mo_conn = parse_mo(mo_text)
     fx_inst = fixture_instances(doc)
     fx_conn = fixture_connections(doc)
@@ -94,8 +95,18 @@ def compare(mo_text: str, doc: dict) -> list[str]:
             f"connections differ:\n  .mo={sorted(mo_conn)}\n  fixture={sorted(fx_conn)}"
         )
 
+    if len(fx_inst) != len(doc.get("instances", [])):
+        problems.append("fixture contains duplicate instance names")
+    if len(set(fx_conn)) != len(fx_conn):
+        problems.append("fixture contains duplicate connections")
+
     mo_hys = parse_hysteresis_params(mo_text)
+    summary_params = None
     for inst in doc.get("instances", []):
+        if inst.get("type", "").endswith("RealInput"):
+            decl = re.search(rf"RealInput\s+{re.escape(inst['name'])}\s*\(([^)]*)\)", mo_text)
+            if inst.get("unit") != "K" or not decl or not re.search(r'\bunit\s*=\s*"K"', decl[1]):
+                problems.append(f"{inst['name']}: thermostat temperature inputs must be in K")
         if "Hysteresis" not in inst.get("type", ""):
             continue
         name = inst["name"]
@@ -104,15 +115,35 @@ def compare(mo_text: str, doc: dict) -> list[str]:
         if mo_params is None:
             problems.append(f"{name}: fixture has Hysteresis params but .mo has no matching declaration")
             continue
-        for key in ("uHigh", "uLow", "pre_y_start"):
-            if key not in fx_params:
-                continue
+        required = {"uHigh", "uLow", "pre_y_start"}
+        if set(fx_params) != required:
+            problems.append(
+                f"{name}: fixture Hysteresis parameters must include exactly {sorted(required)}, got {sorted(fx_params)}"
+            )
+        for key in required:
             if key not in mo_params:
                 problems.append(f"{name}: .mo missing {key}")
-            elif mo_params[key] != fx_params[key]:
+            elif fx_params.get(key) != mo_params[key] or (key == "pre_y_start" and type(fx_params.get(key)) is not bool):
                 problems.append(
-                    f"{name}.{key}: .mo={mo_params[key]!r} fixture={fx_params[key]!r}"
+                    f"{name}.{key}: .mo={mo_params[key]!r} fixture={fx_params.get(key)!r}"
                 )
+        if summary_params is None and required.issubset(mo_params):
+            summary_params = mo_params
+    # The top-level summary is metadata only; ensure it does not contradict the
+    # instance parameters that actually drive the graph.
+    expected_summary = (
+        {
+            "uHigh_K": summary_params["uHigh"],
+            "uLow_K": summary_params["uLow"],
+            "pre_y_start": summary_params["pre_y_start"],
+        }
+        if summary_params is not None
+        else None
+    )
+    if doc.get("parameters") != expected_summary:
+        problems.append(
+            f"top-level fixture parameters must summarize {expected_summary}, got {doc.get('parameters')}"
+        )
     return problems
 
 

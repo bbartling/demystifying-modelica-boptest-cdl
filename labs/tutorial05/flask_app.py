@@ -1,4 +1,4 @@
-"""Serve the Lesson 3 WebGL viewer and a small live-data API, with Flask.
+"""Serve the Lesson 5 WebGL viewer and a small live-data API, with Flask.
 
 Usage:
   python flask_app.py                        # http://127.0.0.1:5005/  (webgl/ from build_webgl.py)

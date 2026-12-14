@@ -2,49 +2,7 @@
 
 [Course home](../../README.md) | [Previous: Lesson 1](../tutorial01/README.md) | [Next: Lesson 3](../tutorial03/README.md)
 
-![CDL thermostat on the EnergyPlus house](images/cosim_january.png)
-
-*CDL heating and cooling calls switching the Lesson 1 house in EnergyPlus (winter + summer windows).*
-
-## What you learn
-
-**EnergyPlus is the building. CDL is the thermostat.** Each zone timestep EnergyPlus hands the room temperature to Python, the CDL sequence decides whether heating and cooling should run, and Python flips the equipment on or off. That is the same per-timestep loop a real BAS or digital twin runs.
-
-**CDL** (Control Description Language, ASHRAE Standard 231P) describes portable control sequences as Modelica *blocks*. A CDL sequence takes **sensor and setpoint signals in** and produces **commands out**. It does not know about constructions, UA, or EnergyPlus surfaces.
-
-In this lesson you:
-
-1. Build a heat+cool thermostat from Buildings Library CDL blocks (two subtract + hysteresis pairs)
-2. Test it on **scripted** room-temperature staircases (no plant model)
-3. Export a readable sequence snapshot (`results/sequence.json`, `results/sequence.py`)
-4. Co-simulate: each EnergyPlus zone timestep, **E+ sensor → CDL FMU → IdealLoads supply-air actuators**
-
-Guideline 36 zone terminal control uses heating and cooling setpoints with a deadband so equipment does not chatter. This lab is that idea as two CDL Boolean calls. Full G36 is the direction of travel for [Lesson 6 / BOPTEST](../tutorial06/README.md).
-
-## Controller and plant (co-simulation)
-
-| Role | Who | What moves each timestep |
-| --- | --- | --- |
-| Plant | EnergyPlus (Lesson 1 house) | Zone air temperature and delivered heat/cool |
-| Controller | CDL FMU (`HeatingThermostat`) | Boolean heating call and Boolean cooling call |
-
-**CDL call = BAS binary output; EnergyPlus IdealLoads supply air = the equipment.** Loop: read zone temperature → step the CDL FMU → set Ideal Loads Air System actuators `Air Mass Flow Rate`, `Air Temperature`, and `Air Humidity Ratio` (heat call → design flow at ~40 °C, cool call → same flow at ~12 °C, neither → flow 0; humidity held at 0.007 kg/kg when flowing so supply air stays unsaturated). DualSetpoint stays at the house heating/cooling setpoints (heat < cool) only so EnergyPlus input processing is valid; it does not stage the unit. Actuator names come from `api.exchange.list_available_api_data_csv` (component `Ideal Loads Air System`).
-
-`run_all.py` always passes `--controller fmu`. A missing or broken FMU **fails** — there is no quiet Python fallback on the lesson path. `--controller python` exists for cloud CI without OpenModelica and prints a loud **NOT the CDL FMU** banner when used.
-
-## Comfort reporting (honest)
-
-The PASS check uses a **validator band** of the heating/cooling setpoints ± 1.5 K (at 21/24 °C that is about 19.5–25.5 °C). That is wider than a typical occupied comfort window. The PASS line also prints the fraction of timesteps inside **20–26 °C** so summer overshoot is not hidden. A July day can still briefly climb above 26 °C with this single-stage supply; the lab is teaching external control, not fine-tuning capacity.
-
-## What this lesson is not
-
-- No Modelica room / thermal-mass / tau models
-- No ODE or heat-balance derivations
-- CDL never receives construction or weather as sequence inputs — only signals
-
-## Run it
-
-Install Buildings Library once:
+**EnergyPlus is the house. CDL is the thermostat.** Open [HeatingThermostat.mo](models/HeatingThermostat.mo). Its `equation` section connects signals. It contains no room or wall heat balance.
 
 ~~~powershell
 omc .\labs\tutorial02\install.mos
@@ -52,46 +10,26 @@ omc .\labs\tutorial02\install.mos
 .\.venv\Scripts\python.exe labs\tutorial02\run_all.py
 ~~~
 
-Expected: nine heating and nine cooling checkpoint `PASS` lines, sequence export `PASS` lines, co-simulation `PASS` lines (including never heat+cool together, and OFF ≈ 0 W), then `PASS: Lesson 2 complete`.
+## Follow one ten-minute step
 
-Default co-sim runs a short January window and a short July window so both heat and cool show up, with about the same total timesteps as a single winter week. Plots land in gitignored `results/`; refresh the README figures with:
+1. EnergyPlus finishes warmup using its normal dual setpoints. Python reads the room temperature and sends it and the two setpoints to the compiled controller (FMI 2.0 co-simulation FMU) in kelvin.
+2. At the Lesson 0 example settings of **21.125/25.5°C**, heating starts below 20.625°C and stops above 21.625°C. Cooling starts above 26°C and stops below 25°C. At a threshold the previous call holds. Without Lesson 0 results the defaults are 21/24°C.
+3. Python holds the command until the next zone step. A call supplies about 0.263 kg/s at 40°C for heat or 12°C for cooling. Idle means zero flow. The fixed supply humidity ratio of 0.007 kg water/kg dry air also affects moisture.
+4. EnergyPlus calculates the room response. For example, one January step started at 20.00°C. Heating delivered an average 4.56 kW and the room reached 22.89°C. The next step switched heating off.
 
-~~~powershell
-.\.venv\Scripts\python.exe labs\tutorial02\run_cosim.py --controller fmu --update-images
-~~~
+Supply flow and temperature are prescribed. Delivered sensible heat varies with room conditions. These kW describe heat transfer to the room. They cannot tell you the electric draw or the efficiency of a real furnace.
 
-EnergyPlus may still log IdealLoads humidity notes if the humidity actuator is unavailable on an older build; with the `Air Humidity Ratio` override they should stay quiet.
+## Read the evidence
 
-## Sequence in plain language
+The runner tests 18 scripted points and builds a fresh FMU. It checks each call against the thermostat rules and compares the commanded air with the EnergyPlus supply node. For each interval it checks that mean watts times seconds match reported joules. Inspect `energyplus/cosim/cosim.csv`. Use `heat_mean_W` and `cool_mean_W` for energy. The `sample` columns are end-of-step readings.
 
-Heating setpoint 21 °C and cooling setpoint 24 °C from `labs/house.json` (or Lesson 0 `g36_controls.json` when present). Total deadband 1 K on each call.
+The broad temperature check requires 85% of readings between the heating setpoint minus 1.5 K and the cooling setpoint plus 1.5 K (about **19.6–27.0°C** here). The separate 20–26°C screen includes all hours.
 
-- Heating **off** → turn **on** only when room is below 20.5 °C
-- Heating **on** → turn **off** only when room is above 21.5 °C
-- Cooling **off** → turn **on** only when room is above 24.5 °C
-- Cooling **on** → turn **off** only when room is below 23.5 °C
-- In between, keep the last command
+| Reference run | Outside 20–26°C | Room range |
+| --- | ---: | ---: |
+| Jan 1–4 | 39/576 (6.8%) | 19.08–24.15°C |
+| Jul 1–3 | 88/432 (20.4%) | 23.09–27.17°C |
 
-The Modelica source is [models/HeatingThermostat.mo](models/HeatingThermostat.mo). After `run_all.py`, open `results/sequence.json` and `results/sequence.py` for the same rules without Modelica.
+These are separate weather periods with separate warmups. Passing the broad check does not establish comfort. Try `run_cosim.py --steps-per-hour 12` after the lesson and compare switching, delivered energy and overshoot. This changes the EnergyPlus zone step too. A repeat at five minutes reduced July excursions to 16.9% but increased total switching from 442 to 782 transitions across the two periods. A real compressor would also need minimum on and off times.
 
-## Files
-
-| File | Role |
-| --- | --- |
-| `models/HeatingThermostat.mo` | CDL heat+cool block |
-| `models/ThermostatTest.mo` | Scripted open-loop test |
-| `export_sequence.py` | CDL → JSON + Python |
-| `export_fmu.py` | FMI 2.0 co-simulation FMU |
-| `run_cosim.py` | EnergyPlus + FMPy; IdealLoads supply-air actuators |
-| `house_setpoint.py` | Reads heat/cool setpoints from `house.json` / G36 |
-| `run_all.py` | Checkpoints → export → cosim |
-
-Optional UDP into the Lesson 5 viewer (`cdlHeating` and `cdlCooling`):
-
-~~~powershell
-.\.venv\Scripts\python.exe labs\tutorial02\run_cosim.py --udp 127.0.0.1:8765
-~~~
-
-## Next
-
-[Lesson 3](../tutorial03/README.md) — translate this CDL model to JSON / graph JSONL for deploy tools.
+Fresh plots go to `results/`. The [saved illustration](images/cosim_january.png) changes only with `--update-images`. `sequence.py` and `sequence.json` are hand-written examples populated with current settings. The lesson requires the FMU. Only an explicit `--controller python` uses the CI stand-in, with separate CSV output and no CDL plots or live stream.

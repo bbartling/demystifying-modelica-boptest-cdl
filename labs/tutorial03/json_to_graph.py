@@ -1,4 +1,4 @@
-"""Turn CDL/CXF-style JSON into a graph JSONL for pybog / Normal Framework tooling.
+"""Turn CDL/CXF-style JSON into a graph JSONL for the Lesson 4 examples.
 
 Each line is one JSON object:
   {"op":"node", ...}  — a block or connector

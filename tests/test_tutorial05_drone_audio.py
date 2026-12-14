@@ -180,8 +180,8 @@ class DroneOutputTests(unittest.TestCase):
         self.assertIn("NotifyGesture", audio)
         readme = _text(README)
         self.assertIn("pip install -r labs\\tutorial05\\requirements.txt", readme)
-        self.assertIn("python labs\\tutorial05\\build_webgl.py", readme)
-        self.assertIn("python labs\\tutorial05\\flask_app.py", readme)
+        self.assertIn("labs\\tutorial05\\run_all.py --webgl", readme)
+        self.assertIn("labs\\tutorial05\\flask_app.py", readme)
         self.assertIn("http://127.0.0.1:5005/", readme)
         self.assertIn("first click enables sound", readme.lower())
 

@@ -12,6 +12,7 @@ are unset. Lesson 5 Unity/WebGL extras (build_viewer, WebGL) are listed by --lis
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -24,6 +25,7 @@ LABS = ROOT / "labs"
 
 LESSON_DIR = re.compile(r"^tutorial(\d+)$")
 SELECTOR = re.compile(r"(?:tutorial|lesson)?0*(\d+)")
+STUB_URLS = {6: 'BOPTEST_URL', 7: 'ALFALFA_URL'}
 SMOKE_LESSONS = (0, 1, 2, 3, 4, 5)
 EXTRA_CANDIDATES = (
     "plot_figures.py",
@@ -181,7 +183,7 @@ def format_summary(results: list[Result]) -> str:
         counts[result.status] = counts.get(result.status, 0) + 1
     parts = [
         f"{counts[name]} {name}"
-        for name in ("PASS", "SKIP", "FAIL", "DRY-RUN", "NOT-RUN")
+        for name in ("PASS", "SKIP", "STUB", "FAIL", "DRY-RUN", "NOT-RUN")
         if counts.get(name)
     ]
     rows.append("")
@@ -247,6 +249,9 @@ def execute(
             )
         elapsed = time.perf_counter() - started
         status = "PASS" if code == 0 else "FAIL"
+        if code == 0 and lesson.number in STUB_URLS:
+            # Client scripts exit zero for both a clean skip and an unverified request loop.
+            status = "STUB" if os.getenv(STUB_URLS[lesson.number], "").strip() else "SKIP"
         if status == "FAIL" and not continue_on_error:
             aborted = True
         results.append(Result(lesson, status, elapsed, code))

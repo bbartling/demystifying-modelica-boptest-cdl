@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,6 +57,26 @@ class ReferenceStaircaseTests(unittest.TestCase):
         self.assertEqual(heat, 21.0)
         self.assertEqual(cool, 24.0)
 
+    def test_generated_hook_embeds_resolved_live_defaults_and_accepts_runtime_setpoints(self):
+        graph_path = ensure_graph()
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "live.js"
+            with patch.object(generate_nf_hook, "live_setpoints", return_value=(21.125, 25.5)):
+                generate_nf_hook.write_hook(graph_path, output, documented_defaults=False)
+            content = output.read_text(encoding="utf-8")
+            self.assertIn("DEFAULT_TSET_HEAT_C = 21.125", content)
+            self.assertIn("DEFAULT_TSET_COOL_C = 25.5", content)
+            runner = Path(tmp) / "check.js"
+            runner.write_text(
+                f"const h = require({json.dumps(str(output))});\n"
+                "h.resetHvac();\n"
+                "const r = h.stepHvac(18, 26, 16);\n"
+                "if (!r.heating || r.cooling) process.exit(1);\n",
+                encoding="utf-8",
+            )
+            result = subprocess.run(["node", str(runner)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 
 class BogGeneratorTests(unittest.TestCase):
     def test_bog_zip_contains_xml_and_mapped_blocks(self):
@@ -81,6 +102,32 @@ class BogGeneratorTests(unittest.TestCase):
 
 
 class NormalHookTests(unittest.TestCase):
+    def test_template_rejects_reversed_heating_error(self):
+        graph = ensure_graph()
+        nodes, edges = generate_nf_hook.load_graph(graph)
+        for edge in edges:
+            if edge["to"].startswith("errHea."):
+                edge["to"] = "errHea.u2" if edge["to"] == "errHea.u1" else "errHea.u1"
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(generate_nf_hook, "load_graph", return_value=(nodes, edges)):
+                with self.assertRaisesRegex(ValueError, "wiring"):
+                    generate_nf_hook.write_hook(graph, Path(tmp) / "invalid.js")
+
+    def test_generator_rejects_hysteresis_semantics_not_supported_by_hook(self):
+        graph_path = ensure_graph()
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "hook.js"
+            original = generate_bog.load_graph
+            nodes, edges = original(graph_path)
+            for node in nodes:
+                if node.get("cdl") == "CDL.Reals.Hysteresis":
+                    node["uLow"] = -0.25
+            with patch.object(generate_nf_hook, "load_graph", return_value=(nodes, edges)):
+                with self.assertRaisesRegex(ValueError, "symmetric hysteresis"):
+                    generate_nf_hook.write_hook(
+                        graph_path, output, documented_defaults=True
+                    )
+
     def test_tracked_hook_matches_python_reference_without_rewriting(self):
         # Do not regenerate tracked normal_hook.js from live G36 setpoints.
         hook = T04 / "normal_hook.js"

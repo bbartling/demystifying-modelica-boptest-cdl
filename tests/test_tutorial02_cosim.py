@@ -70,11 +70,13 @@ class ExportScriptTests(unittest.TestCase):
 
 
 class CosimInterfaceTests(unittest.TestCase):
-    def test_availability_values_are_binary(self):
-        self.assertEqual(run_cosim.availability_value(True), 1.0)
-        self.assertEqual(run_cosim.availability_value(False), 0.0)
-        self.assertEqual(run_cosim.hold_availability(), 1.0)
-        self.assertAlmostEqual(run_cosim.kelvin(21.0), 294.15)
+    def test_missing_or_broken_fmu_never_selects_shim(self):
+        from unittest.mock import patch
+        with self.assertRaisesRegex(SystemExit, "missing CDL FMU"):
+            run_cosim.make_controller(Path("missing.fmu"), 600)
+        with patch.object(run_cosim, "CdlFmu", side_effect=RuntimeError("broken")):
+            with self.assertRaisesRegex(SystemExit, "broken"):
+                run_cosim.make_controller(Path(__file__), 600)
 
     def test_heating_schedule_and_run_period_come_from_the_house_idf(self):
         self.assertEqual(run_cosim.heating_schedule_name(HOUSE_IDF), "Heating Setpoint")
@@ -130,6 +132,8 @@ class CosimInterfaceTests(unittest.TestCase):
             )
             text = dest.read_text(encoding="utf-8")
         self.assertEqual(schedules["ideal_loads_unit"], "ZONE ONE Ideal Loads Air System")
+        self.assertEqual(schedules["supply_node"], "NODE 1")
+        self.assertIn("Output:Variable,NODE 1,System Node Mass Flow Rate,Timestep;", text)
         self.assertEqual(schedules["heat_setpoint_c"], "21")
         self.assertEqual(schedules["cool_setpoint_c"], "24")
         self.assertIn("Timestep,6", text.replace(" ", ""))
@@ -174,43 +178,28 @@ class CosimInterfaceTests(unittest.TestCase):
         text = (ROOT / "labs" / "tutorial02" / "run_all.py").read_text(encoding="utf-8")
         self.assertIn('str(ROOT / "run_cosim.py"), "--controller", "fmu"', text)
 
-    def test_patch_does_not_mutate_equipment_list(self):
-        """EquipmentList mentions IdealLoadsAirSystem as a field, not a class header."""
-        before = HOUSE_IDF
-        after = run_cosim._patch_ideal_loads_availability(
-            before, "CDL Heating Availability", "CDL Cooling Availability"
-        )
-        self.assertIn("ZoneHVAC:EquipmentList,", after)
+    def test_room_feedback_is_continuous_only_within_weather_windows(self):
+        rows = [dict(month="1", zone_C="22.8"), dict(month="7", T_in_C="25.5", time="00:10")]
+        run_cosim.verify_feedback(rows)
+        rows[1]["month"] = "1"
+        with self.assertRaisesRegex(run_cosim.CosimCheckError, "prior room result"):
+            run_cosim.verify_feedback(rows)
+        rows[1]["T_in_C"] = "22.8"
+        run_cosim.verify_feedback(rows)
 
-        def objects_by_class(text: str) -> dict[str, str]:
-            found: dict[str, str] = {}
-            cursor = 0
-            while cursor < len(text):
-                nxt = text.find(";", cursor)
-                if nxt < 0:
-                    break
-                raw = text[cursor : nxt + 1]
-                body = re.sub(r"!.*", "", raw).strip().rstrip(";").strip()
-                class_name = body.split(",", 1)[0].strip() if body else ""
-                if class_name:
-                    found[class_name.lower()] = raw
-                cursor = nxt + 1
-            return found
+    def test_supply_node_readback_detects_ignored_commands(self):
+        row = dict(time="12:00", heating=0, cooling=1, supply_flow_kg_s=0.263,
+                   supply_temp_C=12, supply_humidity_kg_kg=0.007)
+        run_cosim.verify_supply(row, 0.263)
+        for key in run_cosim.SUPPLY_REPORTS:
+            with self.subTest(key=key), self.assertRaisesRegex(run_cosim.CosimCheckError, key):
+                run_cosim.verify_supply({**row, key: 0}, 0.263)
+        with self.assertRaises(run_cosim.CosimCheckError):
+            run_cosim.verify_supply(dict(row, cooling=0), 0.263)
 
-        before_objs = objects_by_class(before)
-        after_objs = objects_by_class(after)
-        self.assertEqual(
-            before_objs["zonehvac:equipmentlist"],
-            after_objs["zonehvac:equipmentlist"],
-        )
-        self.assertNotIn("CDL Heating Availability", after_objs["zonehvac:equipmentlist"])
-        ideal = after_objs["zonehvac:idealloadsairsystem"]
-        fields = [part.strip() for part in re.sub(r"!.*", "", ideal).rstrip().rstrip(";").split(",")]
-        self.assertEqual(fields[16], "CDL Heating Availability")
-        self.assertEqual(fields[17], "CDL Cooling Availability")
-        self.assertIn("!- Heating Availability Schedule Name", ideal)
-        self.assertIn("CDL Heating Availability", ideal)
-        self.assertIn("CDL Cooling Availability", ideal)
+    def test_multiple_units_require_an_explicit_mapping(self):
+        with self.assertRaisesRegex(RuntimeError, "exactly one"):
+            run_cosim.ideal_loads_unit_name(HOUSE_IDF + HOUSE_IDF)
 
 
 class FakeSlave:
@@ -429,6 +418,11 @@ class SqlEnergyTests(unittest.TestCase):
         self.assertAlmostEqual(kwh_sql, kwh)
         self.assertAlmostEqual(rel, 0.0)
 
+    def test_interval_errors_cannot_cancel_in_total(self):
+        rows = [dict(interval_s=600, W=10, J=energy) for energy in (5990, 6010)]
+        with self.assertRaises(run_cosim.CosimCheckError):
+            run_cosim.reconcile_sensible_energy(rows, rate_key="W", energy_key="J")
+
     def test_energy_mismatch_is_rejected(self):
         rows = [{
             "interval_s": 600.0, "heat_mean_W": 1000.0, "heat_energy_J": 1.0,
@@ -446,8 +440,6 @@ def _grid_row(i, dt, *, heating, cooling=False, heat, cool=0.0, outdoor, room):
         "outdoor_C": f"{outdoor:.4f}",
         "heating": "1" if heating else "0",
         "cooling": "1" if cooling else "0",
-        "heat_avail": f"{run_cosim.availability_value(heating):.1f}",
-        "cool_avail": f"{run_cosim.availability_value(cooling):.1f}",
         "heat_sample_W": f"{heat:.4f}",
         "heat_mean_W": f"{heat:.4f}",
         "cool_mean_W": f"{cool:.4f}",
@@ -506,8 +498,6 @@ class CosimValidationTests(unittest.TestCase):
         def both(rows):
             rows[2]["heating"] = "1"
             rows[2]["cooling"] = "1"
-            rows[2]["heat_avail"] = "1.0"
-            rows[2]["cool_avail"] = "1.0"
         with self.assertRaises(run_cosim.CosimCheckError) as caught:
             self._validate(self._day(mutate=both))
         self.assertIn("both ON", str(caught.exception))
@@ -517,6 +507,13 @@ class CosimValidationTests(unittest.TestCase):
             rows[3]["heat_mean_W"] = ""
         with self.assertRaises(run_cosim.CosimCheckError):
             self._validate(self._day(mutate=blank))
+
+    def test_one_ignored_call_or_missing_cooling_fails(self):
+        for key, value in (("heat_mean_W", "0"), ("cool_mean_W", ""), ("cool_mean_W", "-10")):
+            rows = self._day()
+            rows[2][key] = value
+            with self.subTest(key=key, value=value), self.assertRaises(run_cosim.CosimCheckError):
+                self._validate(rows)
 
     def test_truncated_run_fails(self):
         with self.assertRaises(run_cosim.CosimCheckError) as caught:

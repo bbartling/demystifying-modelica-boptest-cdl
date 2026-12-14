@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 from json_to_graph import DEFAULT_JSON, load_graph_jsonl, write_graph_jsonl
+from check_fixture import compare
 
 ROOT = Path(__file__).resolve().parent
 RESULTS = ROOT / "results"
@@ -35,10 +36,20 @@ def main() -> int:
         try:
             candidate = json.loads(live.read_text(encoding="utf-8"))
             if "instances" in candidate and "connections" in candidate:
+                problems = compare(MO.read_text(encoding="utf-8"), candidate)
+                if problems:
+                    details = "\n".join(f"  - {problem}" for problem in problems)
+                    raise SystemExit(
+                        "FAIL: modelica-json output uses the fixture graph shape but "
+                        f"does not match HeatingThermostat.mo:\n{details}"
+                    )
                 source = live
                 print(f"Using modelica-json output: {live}")
             else:
-                print("Live JSON lacks instances/connections; using fixture")
+                print(
+                    "Live modelica-json output is not the lesson graph schema; "
+                    "using the checked-in fixture. Raw translator JSON is not parsed here."
+                )
         except json.JSONDecodeError:
             print("Live JSON not parseable; using fixture")
     else:
@@ -50,12 +61,31 @@ def main() -> int:
     rows = load_graph_jsonl(graph_path)
     nodes = [r for r in rows if r.get("op") == "node"]
     edges = [r for r in rows if r.get("op") == "edge"]
+    source_nodes = doc.get("instances", [])
+    source_edges = doc.get("connections", [])
+    if len(nodes) != len(source_nodes) or len(edges) != len(source_edges):
+        raise SystemExit(
+            "FAIL: graph JSONL record counts do not match its selected JSON source "
+            f"(nodes {len(nodes)}/{len(source_nodes)}, edges {len(edges)}/{len(source_edges)})"
+        )
+    node_ids = [node.get("id") for node in nodes]
+    if len(set(node_ids)) != len(node_ids):
+        raise SystemExit("FAIL: graph JSONL contains duplicate node IDs")
+    endpoints = {node_id for node_id in node_ids}
+    for edge in edges:
+        for endpoint in (edge.get("from", "").split(".", 1)[0], edge.get("to", "").split(".", 1)[0]):
+            if endpoint not in endpoints:
+                raise SystemExit(f"FAIL: graph edge references unknown node {endpoint!r}: {edge}")
     types = {n.get("cdl") for n in nodes}
     if "CDL.Reals.Subtract" not in types or "CDL.Reals.Hysteresis" not in types:
         raise SystemExit(f"FAIL: graph missing Subtract/Hysteresis, got {types}")
     if len(edges) < 3:
         raise SystemExit("FAIL: expected at least 3 edges")
-    print(f"PASS: graph JSONL has {len(nodes)} nodes and {len(edges)} edges")
+    source_label = "live modelica-json" if source == live else "checked-in fixture"
+    print(
+        f"PASS: graph JSONL has {len(nodes)} nodes and {len(edges)} edges "
+        f"(source: {source_label})"
+    )
 
     # Side-by-side snapshot for the README
     snapshot = RESULTS / "side_by_side.md"
@@ -64,6 +94,8 @@ def main() -> int:
     graph_text = graph_path.read_text(encoding="utf-8")
     snapshot.write_text(
         "# HeatingThermostat: .mo / JSON / graph JSONL\n\n"
+        f"JSON source: {source_label}. The checked-in JSON is a hand-written fixture; "
+        "raw modelica-json JSON is not translated unless it uses this graph schema.\n\n"
         "## Modelica (Lesson 2)\n\n```modelica\n"
         + mo_text.rstrip()
         + "\n```\n\n## CDL JSON (fixture or modelica-json)\n\n```json\n"

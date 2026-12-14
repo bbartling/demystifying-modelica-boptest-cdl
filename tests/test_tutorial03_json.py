@@ -24,6 +24,28 @@ MO = ROOT / "labs" / "tutorial02" / "models" / "HeatingThermostat.mo"
 
 
 class FixtureTests(unittest.TestCase):
+    def test_skipped_translator_does_not_reuse_a_previous_run(self):
+        import try_modelica_json as translator
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            stale = Path(tmp) / "stale.json"
+            stale.write_text("{}", encoding="utf-8")
+            with patch.object(translator, "OUT", stale), patch.dict("os.environ", MODELICA_JSON_CMD=""):
+                self.assertEqual(translator.main(), 0)
+            self.assertFalse(stale.exists())
+
+
+    def test_changed_input_unit_and_commented_wires_fail(self):
+        source = MO.read_text(encoding="utf-8")
+        fixture = json.loads(DEFAULT_JSON.read_text(encoding="utf-8"))
+        self.assertTrue(compare(source.replace('unit="K"', 'unit="degC"', 1), fixture))
+        self.assertTrue(compare(source.replace("connect(", "// connect(", 1), fixture))
+
+    def test_incomplete_source_parameters_are_reported_as_a_mismatch(self):
+        source = MO.read_text(encoding="utf-8").replace("uLow=-0.5, ", "")
+        fixture = json.loads(DEFAULT_JSON.read_text(encoding="utf-8"))
+        self.assertTrue(any("missing uLow" in p for p in compare(source, fixture)))
+
     def test_fixture_has_instances_and_connections(self):
         doc = json.loads(DEFAULT_JSON.read_text(encoding="utf-8"))
         self.assertIn("instances", doc)
@@ -48,6 +70,21 @@ class FixtureTests(unittest.TestCase):
         doc = json.loads(DEFAULT_JSON.read_text(encoding="utf-8"))
         problems = compare(MO.read_text(encoding="utf-8"), doc)
         self.assertEqual(problems, [])
+
+    def test_fixture_check_rejects_missing_hysteresis_parameter(self):
+        doc = json.loads(DEFAULT_JSON.read_text(encoding="utf-8"))
+        hysteresis = next(i for i in doc["instances"] if i["name"] == "hysHea")
+        del hysteresis["parameters"]["pre_y_start"]
+        self.assertTrue(any("parameters must include exactly" in p for p in compare(
+            MO.read_text(encoding="utf-8"), doc
+        )))
+
+    def test_fixture_check_rejects_false_initialization(self):
+        doc = json.loads(DEFAULT_JSON.read_text(encoding="utf-8"))
+        next(i for i in doc["instances"] if i["name"] == "hysCoo")["parameters"]["pre_y_start"] = True
+        self.assertTrue(any("pre_y_start" in p for p in compare(
+            MO.read_text(encoding="utf-8"), doc
+        )))
 
 
 class GraphConversionTests(unittest.TestCase):

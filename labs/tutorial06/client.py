@@ -73,26 +73,26 @@ def get_measurements(base: str) -> dict:
 
 def control_step(ctl: HeatingThermostat, measurements: dict) -> dict:
     """Map measurements -> CDL heat/cool Booleans -> BOPTEST-style overrides."""
-    raw = measurements.get(KEYS["zone_temp"], measurements.get("TRooAir_y"))
-    if raw is None:
-        for key, val in measurements.items():
-            if "Roo" in key or "zone" in key.lower():
-                raw = val.get("value", val) if isinstance(val, dict) else val
-                break
+    raw = measurements.get(KEYS["zone_temp"])
+    if isinstance(raw, dict):
+        raw = raw.get("value")
     if raw is None:
         raise KeyError(
             f"No zone temperature in measurements; expected {KEYS['zone_temp']}. "
             f"Keys: {sorted(measurements)[:20]}"
         )
-    t_room = float(raw)
+    # This example maps kelvin at the API boundary and Celsius inside the Python reference.
+    t_room = float(raw) - 273.15
+    if not -50 <= t_room <= 80:
+        raise ValueError("Expected a finite zone air temperature in kelvin. Check the BOPTEST point map.")
     heating, cooling = ctl.step(t_room)
     return {
         KEYS["heating_call"]: 1 if heating else 0,
         KEYS["heating_activate"]: 1,
         KEYS["cooling_call"]: 1 if cooling else 0,
         KEYS["cooling_activate"]: 1,
-        KEYS["heating_setpoint"]: ctl.t_set_heat_C,
-        KEYS["cooling_setpoint"]: ctl.t_set_cool_C,
+        KEYS["heating_setpoint"]: ctl.t_set_heat_C + 273.15,
+        KEYS["cooling_setpoint"]: ctl.t_set_cool_C + 273.15,
         "_heating_boolean": heating,
         "_cooling_boolean": cooling,
         "_t_room_C": t_room,
@@ -130,9 +130,9 @@ def main() -> int:
     try:
         run_loop(base)
     except urllib.error.URLError as exc:
-        print(f"FAIL: could not reach BOPTEST at {base}: {exc}")
+        print(f"FAIL: could not reach BOPTEST server: {exc}")
         return 1
-    print("PASS: BOPTEST client loop finished")
+    print("STUB: BOPTEST request loop returned; this does not validate the test case or control response")
     return 0
 
 

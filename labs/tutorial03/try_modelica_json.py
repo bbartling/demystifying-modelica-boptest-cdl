@@ -21,6 +21,7 @@ RESULTS = ROOT / "results"
 
 def main() -> int:
     RESULTS.mkdir(parents=True, exist_ok=True)
+    OUT.unlink(missing_ok=True)  # A skip must never reuse a previous translation.
     if not MO.is_file():
         print(f"SKIP: Modelica source missing at {MO}")
         return 0
@@ -45,25 +46,14 @@ def main() -> int:
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        print(f"SKIP: modelica-json did not run ({exc})")
-        return 0
+        raise SystemExit(f"FAIL: configured translator could not run: {exc}") from exc
 
     if completed.returncode != 0:
-        print("SKIP: modelica-json exited non-zero")
-        if completed.stderr:
-            print(completed.stderr[:500], file=sys.stderr)
-        return 0
-
-    text = completed.stdout.strip()
-    if not text:
-        print("SKIP: modelica-json produced no stdout")
-        return 0
+        raise SystemExit(f"FAIL: configured translator exited {completed.returncode}: {completed.stderr[:500]}")
     try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
-        OUT.write_text(text + "\n", encoding="utf-8", newline="\n")
-        print(f"SKIP: stdout was not JSON; wrote raw text to {OUT}")
-        return 0
+        data = json.loads(completed.stdout)
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"FAIL: translator stdout is not JSON: {exc}") from exc
 
     OUT.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(f"PASS: wrote {OUT} from modelica-json")

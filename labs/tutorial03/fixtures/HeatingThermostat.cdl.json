@@ -2,7 +2,7 @@
   "about": "Checked-in stand-in for LBNL modelica-json output of HeatingThermostat.mo. Used when modelica-json / Node is not available. Shape is illustrative CDL/CXF-style JSON (blocks + connections), not a formal Standards dump.",
   "name": "HeatingThermostat",
   "sourceModelica": "labs/tutorial02/models/HeatingThermostat.mo",
-  "standard": "ASHRAE CDL (ANSI/ASHRAE Standard 231P)",
+  "standard": "ASHRAE CDL (ANSI/ASHRAE Standard 231)",
   "format": "cdl-json-fixture",
   "parameters": {
     "uHigh_K": 0.5,

@@ -1,4 +1,4 @@
-"""Build the Lesson 3 Unity viewer for the browser (WebGL), headless, then check the output.
+"""Build the Lesson 5 Unity viewer for the browser (WebGL), headless, then check the output.
 
 Usage:  python build_webgl.py [--out DIR] [--nographics] [--timeout MIN]
 

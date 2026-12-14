@@ -87,6 +87,9 @@ def export(sql, outdir):
         raise SystemExit("Result TimeIndex is missing month/day/hour metadata")
     _, heat = first_present(con, HEAT)
     _, cool = first_present(con, COOL)
+    # The unconditioned attic may lack HVAC outputs. The occupied zone may not.
+    require_complete("Sensible heating", heat, ["ZONE ONE"])
+    require_complete("Sensible cooling", cool, ["ZONE ONE"])
 
     def write(name, keys, data, scale=1.0):
         with open(outdir / name, "wb") as fh:

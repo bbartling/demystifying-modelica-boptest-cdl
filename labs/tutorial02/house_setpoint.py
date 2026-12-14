@@ -13,6 +13,7 @@ so live Lesson 2/0 hand-off uses the tuned occupied setpoints.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -27,7 +28,7 @@ def load_house_setpoints() -> dict[str, float]:
     house = json.loads(HOUSE_JSON.read_text(encoding="utf-8"))
     heat = float(house["heating_setpoint_c"])
     cool = float(house["cooling_setpoint_c"])
-    if cool - heat < 1.0:
+    if not (math.isfinite(heat) and math.isfinite(cool)) or cool - heat < 1.0:
         raise SystemExit(
             f"FAIL: cooling setpoint {cool} C must be at least 1 K above heating {heat} C"
         )
@@ -50,7 +51,7 @@ def load_setpoints(*, prefer_g36: bool = True) -> dict[str, float]:
         if "heating_setpoint_c" in g36 and "cooling_setpoint_c" in g36:
             heat = float(g36["heating_setpoint_c"])
             cool = float(g36["cooling_setpoint_c"])
-            if cool - heat < 1.0:
+            if not (math.isfinite(heat) and math.isfinite(cool)) or cool - heat < 1.0:
                 raise SystemExit(
                     f"FAIL: G36 cooling setpoint {cool} C must be at least 1 K "
                     f"above heating {heat} C"
@@ -61,6 +62,7 @@ def load_setpoints(*, prefer_g36: bool = True) -> dict[str, float]:
                 "deadband_K": DEADBAND_K,
                 "source": "labs/tutorial00/results/g36_controls.json",
             }
+        raise SystemExit(f"FAIL: {G36_JSON} is missing heating or cooling setpoints")
     return values
 
 
@@ -102,6 +104,6 @@ if __name__ == "__main__":
     out = ROOT / "build"
     values = write_house_data(out)
     print(
-        f"Wrote {out / 'HouseData.mo'}: heat={values['heating_setpoint_c']:.1f} C, "
-        f"cool={values['cooling_setpoint_c']:.1f} C ({values['source']})"
+        f"Wrote {out / 'HouseData.mo'}: heat={values['heating_setpoint_c']:g} C, "
+        f"cool={values['cooling_setpoint_c']:g} C ({values['source']})"
     )
