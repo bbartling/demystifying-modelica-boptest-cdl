@@ -36,4 +36,4 @@ The broad temperature check requires 85% of readings between the heating setpoin
 
 These are separate weather periods with separate warmups. Passing the broad check does not establish comfort. Try `run_cosim.py --steps-per-hour 12` after the lesson and compare switching, delivered energy and overshoot. This changes the EnergyPlus zone step too. A repeat at five minutes reduced July excursions to 16.9% but increased total switching from 442 to 782 transitions across the two periods. A real compressor would also need minimum on and off times.
 
-Fresh plots go to `results/`. The [saved illustration](images/cosim_january.png) changes only with `--update-images`. `sequence.py` and `sequence.json` are hand-written examples populated with current settings. The lesson requires the FMU. Only an explicit `--controller python` uses the CI stand-in, with separate CSV output and no CDL plots or live stream.
+Co-simulation plots and `cosim.csv` live in [Lesson 3](../tutorial03/README.md). Here, `sequence.py` and `sequence.json` are **generated** by `export_sequence.py` from the CDL source (not hand-written). The lesson path requires the FMU through Step 4.

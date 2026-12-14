@@ -204,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     if not args.graph.is_file():
-        raise SystemExit(f"FAIL: missing {args.graph}. Run labs/tutorial03/run_all.py first.")
+        raise SystemExit(f"FAIL: missing {args.graph}. Run labs/tutorial04/run_all.py first.")
     if args.tracked:
         out = args.out or (ROOT / "normal_hook.js")
         path = write_hook(args.graph, out, documented_defaults=True)

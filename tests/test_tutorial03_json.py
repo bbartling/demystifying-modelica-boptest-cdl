@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-T03 = ROOT / "labs" / "tutorial03"
-sys.path.insert(0, str(T03))
+GRAPH_PIPELINE = ROOT / "labs" / "tutorial04" / "graph_pipeline"
+sys.path.insert(0, str(GRAPH_PIPELINE))
 
 from check_fixture import compare  # noqa: E402
 from verify_cxf import course_document, graph_signature  # noqa: E402
@@ -142,15 +142,16 @@ class GraphConversionTests(unittest.TestCase):
 
 class RunAllTests(unittest.TestCase):
     def test_run_all_writes_graph(self):
+        t04_results = ROOT / "labs" / "tutorial04" / "results"
         completed = subprocess.run(
-            [sys.executable, str(T03 / "run_all.py")],
-            cwd=T03,
+            [sys.executable, str(GRAPH_PIPELINE / "run_all.py")],
+            cwd=GRAPH_PIPELINE,
             capture_output=True,
             text=True,
             check=False,
         )
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
-        graph = T03 / "results" / "HeatingThermostat.graph.jsonl"
+        graph = t04_results / "HeatingThermostat.graph.jsonl"
         self.assertTrue(graph.is_file())
         self.assertIn("PASS: Lesson 3 complete", completed.stdout)
 

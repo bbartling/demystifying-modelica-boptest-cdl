@@ -22,8 +22,8 @@ Default run: a short January week and a short July week (about the same total
 timesteps as the old single January week) so both heat and cool are exercised.
 
     python labs/tutorial02/export_fmu.py
-    python labs/tutorial02/run_cosim.py
-    python labs/tutorial02/run_cosim.py --udp 127.0.0.1:8765
+    python labs/tutorial03/run_cosim.py
+    python labs/tutorial03/run_cosim.py --udp 127.0.0.1:8765
 
 Requires EnergyPlus with pyenergyplus (LESSON05_ENERGYPLUS_DIR
 or OpenStudio-bundled), FMPy + FMU from export_fmu.py — or ``--controller python``
@@ -48,8 +48,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 LABS = ROOT.parent
 LESSON01 = LABS / "tutorial01"
+LESSON02 = LABS / "tutorial02"
 LESSON05 = LABS / "tutorial05"
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(LESSON02))
 from house_setpoint import load_house_setpoints, load_setpoints  # noqa: E402
 
 # Module-level defaults always come from labs/house.json so unit tests do not
@@ -61,7 +62,7 @@ TSET_C = TSET_HEAT_C  # alias for older callers / tests
 DEADBAND_K = float(_HOUSE_SETPOINTS["deadband_K"])
 ZONE_NAME = "ZONE ONE"
 BUILD = ROOT / "build"
-FMU_PATH = BUILD / "HeatingThermostat.fmu"
+FMU_PATH = LESSON02 / "build" / "HeatingThermostat.fmu"
 RESULTS = ROOT / "results"
 IMAGES = ROOT / "images"
 COSIM_PLOT_NAMES = ("cosim_january.png", "cosim_heating.png")
@@ -1502,7 +1503,7 @@ def main(argv=None):
     parser.add_argument(
         "--update-images",
         action="store_true",
-        help="Also copy cosim_*.png into tracked labs/tutorial02/images/ "
+        help="Also copy cosim_*.png into tracked labs/tutorial03/images/ "
              "(default writes only to gitignored results/)",
     )
     args = parser.parse_args(argv)

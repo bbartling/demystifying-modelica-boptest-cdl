@@ -6,6 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "labs" / "tutorial02"))
+sys.path.insert(0, str(ROOT / "labs" / "tutorial03"))
 sys.path.insert(0, str(ROOT / "labs" / "tutorial05"))
 
 import export_fmu  # noqa: E402
@@ -175,8 +176,8 @@ class CosimInterfaceTests(unittest.TestCase):
         )
 
     def test_run_all_requires_fmu_controller(self):
-        text = (ROOT / "labs" / "tutorial02" / "run_all.py").read_text(encoding="utf-8")
-        self.assertIn('str(ROOT / "run_cosim.py"), "--controller", "fmu"', text)
+        text = (ROOT / "labs" / "tutorial03" / "run_all.py").read_text(encoding="utf-8")
+        self.assertIn('"--controller", "fmu"', text)
 
     def test_room_feedback_is_continuous_only_within_weather_windows(self):
         rows = [dict(month="1", zone_C="22.8"), dict(month="7", T_in_C="25.5", time="00:10")]

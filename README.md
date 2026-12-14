@@ -21,11 +21,13 @@ Follow one question through the course. **If the thermostat calls for heat, how 
 | --- | --- |
 | [0 · Model and setpoints](labs/tutorial00/README.md) | Match synthetic monthly bills, then search constant setpoints using real EnergyPlus runs. |
 | [1 · OpenStudio](labs/tutorial01/README.md) | Compare annual electricity and gas for two versions of the box. Build a more detailed house. |
-| [2 · Thermostat](labs/tutorial02/README.md) | [Build and test the FMU](labs/tutorial02/FMU.md#2a-build), then drive EnergyPlus IdealLoads and verify the response. |
-| [3 · Graph](labs/tutorial03/README.md) | Follow one thermostat wire into JSONL. [Compare a real CXF JSON-LD export with the course graph](labs/tutorial03/CXF.md) using optional tools. |
-| [4 · Integration examples](labs/tutorial04/README.md) | Inspect a Niagara starter archive and run a JavaScript template in Node. Workbench and Normal Framework remain unverified. |
-| [5 · Viewer](labs/tutorial05/README.md) | Check annual data and a local live stream. Unity and WebGL builds are optional. |
-| [6 · BOPTEST](labs/tutorial06/README.md) and [7 · Alfalfa](labs/tutorial07/README.md) | Optional client stubs with placeholder points and a Python example controller. |
+| [2 · CDL / FMU](labs/tutorial02/README.md) | Export and bench-test the CDL thermostat as an FMU (no EnergyPlus yet). |
+| [3 · Co-simulation](labs/tutorial03/README.md) | Same FMU drives EnergyPlus IdealLoads; read `cosim.csv` for timing and delivery. |
+| [4 · Deploy pipeline](labs/tutorial04/README.md) | CDL → graph JSONL → Niagara `.bog` and Normal Framework hook ([CXF notes](labs/tutorial04/graph_pipeline/CXF.md)). |
+| [5 · Viewer](labs/tutorial05/README.md) | Optional Unity viewer and UDP live stream. |
+| [6 · Generated code](labs/tutorial06/README.md) | Tour Workbench output and the NF hook end to end. |
+| [7 · Scale-out](labs/tutorial07/README.md) | One controller per zone, point mapping, runtime expectations. |
+| [8 · BOPTEST](labs/tutorial08/README.md) | Placeholder only (SKIP): how BOPTEST will test the same CDL later. |
 
 [ASHRAE Standard 231](https://data.ashrae.org/standard231/) describes control logic. The thermostat needs two setpoints and one temperature. EnergyPlus handles the heat balances. The course does not implement full Guideline 36 or establish field savings.
 

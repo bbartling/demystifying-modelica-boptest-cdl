@@ -1,6 +1,6 @@
 """Generate a starter Niagara .bog from Lesson 3 graph JSONL.
 
-Reads labs/tutorial03/results/HeatingThermostat.graph.jsonl (or --graph).
+Reads labs/tutorial04/results/HeatingThermostat.graph.jsonl (or --graph).
 Maps CDL node types onto kitControl-style components.
 
 IMPORTANT: Open the generated .bog in Niagara Workbench and check the wire
@@ -18,7 +18,7 @@ from deploy_paths import GRAPH_REL, repo_relative
 
 ROOT = Path(__file__).resolve().parent
 LABS = ROOT.parent
-DEFAULT_GRAPH = LABS / "tutorial03" / "results" / "HeatingThermostat.graph.jsonl"
+DEFAULT_GRAPH = LABS / "tutorial04" / "results" / "HeatingThermostat.graph.jsonl"
 OUT = ROOT / "results"
 BOG_NAME = "HeatingThermostat.bog"
 
@@ -109,7 +109,7 @@ def write_outputs(graph_path: Path, out_dir: Path | None = None) -> dict:
         _zip_write(
             zf,
             "README.txt",
-            "Starter HeatingThermostat from labs/tutorial03 graph JSONL.\n"
+            "Starter HeatingThermostat from labs/tutorial04 graph JSONL.\n"
             "Verify every component and link by hand in Niagara Workbench.\n",
         )
     return {"bog": bog_path, "xml": xml_path, "json": json_path, "nodes": nodes, "edges": edges}
@@ -121,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.graph.is_file():
         raise SystemExit(
-            f"FAIL: missing {args.graph}. Run labs/tutorial03/run_all.py first."
+            f"FAIL: missing {args.graph}. Run labs/tutorial04/run_all.py first."
         )
     paths = write_outputs(args.graph)
     print(f"PASS: wrote {paths['json']}")

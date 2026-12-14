@@ -3,6 +3,7 @@
 The preferred weather filename is specified in labs/house.json. If that exact
 file is missing, fail instead of silently simulating another climate.
 """
+import os
 import subprocess
 from pathlib import Path
 
@@ -142,9 +143,17 @@ def simulate(
         cool_sat_c=cool_sat_c,
     )
     command = [str(exe), "-w", str(weather), "-d", str(output), "-r", str(idf)]
-    print("Running:", " ".join(command), flush=True)
+    quiet = os.environ.get("LESSON00_VERBOSE_EP", "").strip().lower() not in ("1", "true", "yes")
+    if quiet:
+        print(f"Running EnergyPlus case {tag} ({ach:.3f} ACH, {lights_w_m2:.2f} W/m2)…", flush=True)
+    else:
+        print("Running:", " ".join(command), flush=True)
     (output / "eplusout.csv").unlink(missing_ok=True)
-    completed = subprocess.run(command)
+    completed = subprocess.run(
+        command,
+        stdout=None if not quiet else subprocess.DEVNULL,
+        stderr=None if not quiet else subprocess.DEVNULL,
+    )
     if completed.returncode != 0:
         raise RuntimeError(f"EnergyPlus failed for {tag}. See {output / 'eplusout.err'}")
     csv_path = output / "eplusout.csv"

@@ -19,15 +19,15 @@ sys.path.insert(0, str(ROOT))
 import run_all  # noqa: E402
 
 
-class StubStatusTests(unittest.TestCase):
-    def test_stubs_cannot_earn_pass_by_exiting_zero(self):
-        lessons = [x for x in run_all.discover_lessons(run_all.LABS) if x.number in (6, 7)]
-        for url, code, expected in [("", 0, "SKIP"), ("http://test", 0, "STUB"), ("http://test", 1, "FAIL")]:
-            with patch.dict("os.environ", BOPTEST_URL=url, ALFALFA_URL=url), redirect_stdout(io.StringIO()):
-                results = run_all.execute(lessons, skip=None, only=None, dry_run=False,
-                                          runner=lambda _: code, continue_on_error=True)
-            self.assertEqual([r.status for r in results], [expected, expected])
-            self.assertIn("2 " + expected, run_all.format_summary(results))
+class PlaceholderStatusTests(unittest.TestCase):
+    def test_boptest_placeholder_reports_skip_on_success(self):
+        lessons = [x for x in run_all.discover_lessons(run_all.LABS) if x.number == 8]
+        self.assertEqual(len(lessons), 1)
+        with redirect_stdout(io.StringIO()):
+            results = run_all.execute(
+                lessons, skip=None, only=None, dry_run=False, runner=lambda _: 0, continue_on_error=True
+            )
+        self.assertEqual(results[0].status, "SKIP")
 
 
 class TokenTests(unittest.TestCase):
@@ -75,6 +75,7 @@ class DiscoverTests(unittest.TestCase):
                 "tutorial05",
                 "tutorial06",
                 "tutorial07",
+                "tutorial08",
             ],
         )
         for lesson in lessons:
@@ -84,17 +85,13 @@ class DiscoverTests(unittest.TestCase):
         by_key = {lesson.key: lesson for lesson in lessons}
         self.assertFalse(by_key["tutorial00"].optional)
         self.assertFalse(by_key["tutorial03"].optional)
-        self.assertTrue(by_key["tutorial06"].optional)
-        self.assertTrue(by_key["tutorial07"].optional)
+        self.assertTrue(by_key["tutorial08"].optional)
         self.assertIn("build_viewer.py", by_key["tutorial05"].not_invoked)
         self.assertIn("build_webgl.py", by_key["tutorial05"].not_invoked)
         self.assertIn("flask_app.py", by_key["tutorial05"].not_invoked)
         self.assertIn("csharp_probe", by_key["tutorial05"].not_invoked)
-        self.assertIn("client.py", by_key["tutorial06"].not_invoked)
-        self.assertIn("client.py", by_key["tutorial07"].not_invoked)
         self.assertIn("generate_bog.py", by_key["tutorial04"].not_invoked)
         self.assertIn("normal_hook.js", by_key["tutorial04"].not_invoked)
-        self.assertIn("json_to_graph.py", by_key["tutorial03"].not_invoked)
 
     def test_discovery_sorts_numerically_and_ignores_folders_without_a_runner(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -127,7 +124,7 @@ class SelectionTests(unittest.TestCase):
         for tokens in forms:
             with self.subTest(tokens=tokens):
                 chosen, skipped = run_all.select_lessons(self.lessons, skip=tokens, only=[])
-                self.assertEqual([lesson.number for lesson in chosen], [0, 1, 4, 5, 6, 7])
+                self.assertEqual([lesson.number for lesson in chosen], [0, 1, 4, 5, 6, 7, 8])
                 self.assertEqual([lesson.number for lesson in skipped], [2, 3])
 
     def test_only_keeps_the_requested_lessons_in_course_order(self):
@@ -135,7 +132,7 @@ class SelectionTests(unittest.TestCase):
             self.lessons, skip=[], only=["lesson4", "0"]
         )
         self.assertEqual([lesson.number for lesson in chosen], [0, 4])
-        self.assertEqual([lesson.number for lesson in skipped], [1, 2, 3, 5, 6, 7])
+        self.assertEqual([lesson.number for lesson in skipped], [1, 2, 3, 5, 6, 7, 8])
 
     def test_skip_and_only_together_are_rejected(self):
         with self.assertRaises(ValueError):
@@ -288,6 +285,7 @@ class CliTests(unittest.TestCase):
             "tutorial05",
             "tutorial06",
             "tutorial07",
+            "tutorial08",
         ):
             self.assertIn(key, completed.stdout)
             self.assertIn(str(ROOT / "labs" / key / "run_all.py"), completed.stdout)

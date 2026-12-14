@@ -1,33 +1,27 @@
-# Lesson 3 — From a CDL wire to a graph
+# Lesson 3 — CDL FMU drives EnergyPlus
 
 [Course home](../../README.md) | [Previous: Lesson 2](../tutorial02/README.md) | [Next: Lesson 4](../tutorial04/README.md)
 
-**Why go back to the source?** The [FMU in Lesson 2](../tutorial02/FMU.md#one-design-two-paths) lets us ask what the thermostat does. To draw a wire sheet, we also need to know how the designer connected the blocks. You can run this lesson without an FMU.
+**Purpose.** Run the Lesson 2 FMU as the real thermostat while EnergyPlus solves the house heat balance. You see what crosses the boundary each zone timestep and how to read `cosim.csv` for lag, timestep alignment, and actuation.
 
-### 3A · Follow a signal
+**Prerequisites.** Lesson 2 FMU, FMPy, Lesson 1 house IDF, EnergyPlus (set `ENERGYPLUS_DIR` or use the OpenStudio bundle via Lesson 5 helpers).
 
-Open [HeatingThermostat.mo](../tutorial02/models/HeatingThermostat.mo) beside the [hand-written JSON fixture](fixtures/HeatingThermostat.cdl.json). Follow the heating error from `errHea.y` to `hysHea.u`. Each block or port becomes a node. Each connection becomes an edge.
+**Run (Windows).**
 
 ~~~powershell
+.\.venv\Scripts\python.exe -m pip install FMPy
 .\.venv\Scripts\python.exe labs\tutorial03\run_all.py
 ~~~
 
-Open `results/side_by_side.md`. Find `connect(errHea.y, hysHea.u)` in the Modelica source, then find this line in `results/HeatingThermostat.graph.jsonl`.
+**Run (Linux/macOS).**
 
-~~~json
-{"op":"edge","id":"e2","from":"errHea.y","to":"hysHea.u"}
+~~~bash
+python -m pip install FMPy
+python labs/tutorial03/run_all.py
 ~~~
 
-Read it as “send the heating error to the hysteresis input.” The wire carries a temperature **difference**. The next wire carries a Boolean heating call. The threshold belongs to the `hysHea` block. The setpoint comes from the caller.
+**Expected output.** `PASS: Lesson 3 complete` and plots under `labs/tutorial03/results/`.
 
-**Try this.** Find the two wires leaving `TRoom`. Why does one go to `u2` and the other to `u1`? Heating uses setpoint minus room temperature. Cooling uses room temperature minus setpoint. Reversing one subtraction would keep the wire count unchanged and reverse the error.
+**What to look at.** `energyplus/cosim/cosim.csv` — `T_in_C` is the temperature at the **start** of the step fed to CDL; `zone_C` is at the **end**. Compare `heating`/`cooling` columns with `heat_mean_W` / `cool_mean_W`. The IDF `Timestep` and co-simulation `steps_per_hour` must align (default 4 zone timesteps per hour unless you change both sides).
 
-### 3B · Understand the file formats
-
-The default exercise checks a hand-written JSON example against the source and creates a **course graph** with nine nodes and eight directed wires. `JSONL` means one JSON value per line. `JSON-LD` means JSON for linked data. [CXF](CXF.md) is the ASHRAE exchange format used in the next exercise.
-
-### 3C · Verify a real export (optional)
-
-[Run modelica-json and pybog on this thermostat](CXF.md#3c-run-the-real-export). Compare the graph recovered from CXF with the classroom graph, then inspect the actual pybog block mapping. The default run above requires neither tool.
-
-Advanced users can supply a wrapper through `MODELICA_JSON_CMD`. That older hook expects JSON on stdout using the lesson's `instances` and `connections` schema. Other JSON produces an announced fallback to the fixture. Use 3C for the file-based CXF workflow.
+**Next.** [Lesson 4 — CDL to Niagara and Normal Framework](../tutorial04/README.md).

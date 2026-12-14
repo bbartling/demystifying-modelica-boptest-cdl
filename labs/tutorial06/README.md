@@ -1,18 +1,25 @@
-# Lesson 6 — BOPTEST REST stub (optional)
+# Lesson 6 — Study the generated deployment code
 
 [Course home](../../README.md) | [Previous: Lesson 5](../tutorial05/README.md) | [Next: Lesson 7](../tutorial07/README.md)
 
-This is an **unvalidated client stub**, not a working BOPTEST integration. With no server URL it prints `SKIP` and exits successfully. Setting `BOPTEST_URL` sends example advance, measurement, and input requests; point names and payloads need adapting to a real test case. A returned request loop does not prove that the server applied the controls.
+**Purpose.** Walk the end-to-end pipeline from CDL through the graph JSONL to the Niagara wire sheet and Normal Framework JavaScript hook. You already built these files in Lesson 4; here you learn what to open in Workbench and how the hook maps points.
+
+**Prerequisites.** Lesson 4 passed (`labs/tutorial04/results/` populated).
+
+**Run (Windows).**
 
 ~~~powershell
-# Skip when no server is available
-.\.venv\Scripts\python.exe labs\tutorial06\run_all.py
-
-# Try the stub against a server you have configured
-$env:BOPTEST_URL = "http://127.0.0.1:80"
 .\.venv\Scripts\python.exe labs\tutorial06\run_all.py
 ~~~
 
-Edit `KEYS` and the request mapping in [client.py](client.py) for the selected test case. The example assumes kelvin for temperature points and setpoints, with °C inside the Python controller. Verify the units for your server. The client uses the Python example from [Lesson 4](../tutorial04/README.md).
+**Run (Linux/macOS).**
 
-[BOPTEST project](https://ibpsa.github.io/project1-boptest/) | [Lesson 7: Alfalfa REST stub](../tutorial07/README.md)
+~~~bash
+python labs/tutorial06/run_all.py
+~~~
+
+**Expected output.** A short listing of graph edges, link counts in the `.bog`, and `PASS: Lesson 6 complete`.
+
+**What to look at.** `labs/tutorial04/results/HeatingThermostat.bog`, `wire_sheet.json`, `normal_hook.js`, and the tracked `labs/tutorial04/normal_hook.js`. Match each CDL port name to a BACnet-style tag in your head before you deploy to a live site.
+
+**Next.** [Lesson 7 — Scalability](../tutorial07/README.md).

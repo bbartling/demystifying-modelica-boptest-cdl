@@ -5,7 +5,12 @@ import argparse
 import math
 from contextlib import closing
 
-from run_cosim import FMU_PATH, make_controller
+import sys
+from pathlib import Path
+
+_LABS = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(_LABS / "tutorial03"))
+from run_cosim import FMU_PATH, make_controller  # noqa: E402
 
 # Scripted sensor and setpoint values in Celsius. The last two columns are
 # predictions for checking the result. They are never sent to the controller.

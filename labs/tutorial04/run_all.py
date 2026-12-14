@@ -11,7 +11,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 RESULTS = ROOT / "results"
-GRAPH = ROOT.parent / "tutorial03" / "results" / "HeatingThermostat.graph.jsonl"
+GRAPH = ROOT / "results" / "HeatingThermostat.graph.jsonl"
+GRAPH_PIPELINE = ROOT / "graph_pipeline"
 PY = sys.executable
 
 
@@ -21,8 +22,7 @@ def main() -> int:
                         help="Replay the same inputs on the generated JS and the real Lesson 2 FMU.")
     args = parser.parse_args()
     # Refresh the graph so a stale file cannot bypass the source checks.
-    subprocess.run([PY, str(ROOT.parent / "tutorial03" / "run_all.py")],
-                   cwd=ROOT.parent / "tutorial03", check=True)
+    subprocess.run([PY, str(GRAPH_PIPELINE / "run_all.py")], cwd=GRAPH_PIPELINE, check=True)
 
     print("LESSON 4 STEP 1/3: generate Niagara starter .bog from graph JSONL", flush=True)
     subprocess.run([PY, str(ROOT / "generate_bog.py"), "--graph", str(GRAPH)], cwd=ROOT, check=True)

@@ -1,17 +1,35 @@
-# Lesson 7 — Alfalfa REST stub (optional)
+# Lesson 7 — Scale the same CDL to larger buildings
 
-[Course home](../../README.md) | [Previous: Lesson 6](../tutorial06/README.md)
+[Course home](../../README.md) | [Previous: Lesson 6](../tutorial06/README.md) | [Next: Lesson 8](../tutorial08/README.md)
 
-This is an **unvalidated client stub**, not a working Alfalfa integration. With no server URL it prints `SKIP` and exits successfully. Setting `ALFALFA_URL` sends example advance, point-read, and point-write requests. Routes, point names, and payloads need adapting to your Alfalfa version. A returned request loop does not prove that a simulation ran or applied the controls.
+**Purpose.** The house in `labs/house.json` is one zone. Real offices and schools use one controller instance per zone, VAV box, or air handler. This lesson states the data model and operational pattern without standing up a full multizone model in the repo.
+
+**Prerequisites.** Lessons 2–4 (you understand FMU co-simulation and deployment graphs).
+
+**Run.**
 
 ~~~powershell
-# Skip when no server is available
-.\.venv\Scripts\python.exe labs\tutorial07\run_all.py
-
-# Try the stub against an Alfalfa server you have configured
-$env:ALFALFA_URL = "http://127.0.0.1:8000"
-$env:ALFALFA_SIM_ID = "demo"
 .\.venv\Scripts\python.exe labs\tutorial07\run_all.py
 ~~~
 
-Edit `ENDPOINTS` and `KEYS` in [client.py](client.py). The example assumes °C for temperatures and setpoints. Verify the units for your server. The client uses the Python example from [Lesson 4](../tutorial04/README.md). Compare this placeholder mapping with [Lesson 6: BOPTEST REST stub](../tutorial06/README.md).
+~~~bash
+python labs/tutorial07/run_all.py
+~~~
+
+**Expected output.** A short checklist printed from `house.json`, then `PASS: Lesson 7 complete`.
+
+**What to look at.** README sections below; later you can duplicate the Lesson 3 co-simulation pattern per zone with distinct point mappings.
+
+## One controller per zone
+
+Copy the CDL thermostat block once per controlled zone. Feed each instance its own room temperature and setpoints. Commands stay Booleans (heat on/off, cool on/off) or whatever your CDL sequence exposes — never wire heat-balance inputs into CDL.
+
+## Point mapping and semantics
+
+Map each CDL port to a site tag (BACnet object, MQTT topic, or Niagara point). [Brick](https://brickschema.org/) and ASHRAE 223P names help keep AHU, VAV, and zone roles consistent across Niagara, other BAS stacks, and IoT gateways. Document units (°C vs °F) on every boundary.
+
+## Runtime expectations
+
+Co-simulation cost scales roughly with zones × timesteps per hour. Profile before you put the same loop on an edge device. Batch regression tests (graph parity, FMU replay, Workbench screenshots) before enabling writes on a live plant.
+
+**Next.** [Lesson 8 — BOPTEST placeholder](../tutorial08/README.md).

@@ -12,8 +12,8 @@ from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-T03 = ROOT / "labs" / "tutorial03"
 T04 = ROOT / "labs" / "tutorial04"
+GRAPH_PIPELINE = T04 / "graph_pipeline"
 sys.path.insert(0, str(T04))
 
 import generate_bog  # noqa: E402
@@ -23,11 +23,11 @@ from deploy_paths import GRAPH_REL  # noqa: E402
 
 
 def ensure_graph() -> Path:
-    graph = T03 / "results" / "HeatingThermostat.graph.jsonl"
+    graph = T04 / "results" / "HeatingThermostat.graph.jsonl"
     if not graph.is_file():
         completed = subprocess.run(
-            [sys.executable, str(T03 / "run_all.py")],
-            cwd=T03,
+            [sys.executable, str(GRAPH_PIPELINE / "run_all.py")],
+            cwd=GRAPH_PIPELINE,
             capture_output=True,
             text=True,
             check=False,
