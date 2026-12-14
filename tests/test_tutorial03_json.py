@@ -153,7 +153,7 @@ class RunAllTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         graph = t04_results / "HeatingThermostat.graph.jsonl"
         self.assertTrue(graph.is_file())
-        self.assertIn("PASS: Lesson 3 complete", completed.stdout)
+        self.assertIn("PASS: Lesson 4 graph pipeline complete", completed.stdout)
 
 
 if __name__ == "__main__":

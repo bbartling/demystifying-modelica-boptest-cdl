@@ -38,4 +38,4 @@ with zipfile.ZipFile(RESULTS / "HeatingThermostat.bog") as archive:
 links = xml.findall(".//p[@t='control:Link']")
 print(f"\nNiagara .bog contains {len(links)} control links (open in Workbench to verify labels).")
 print(f"Normal Framework hook at {T04 / 'normal_hook.js'} (tracked) and {RESULTS / 'normal_hook.js'} (may use Lesson 0 setpoints).")
-print("\nPASS: Lesson 6 complete — read README.md for a file-by-file tour.")
+print("\nPASS: Lesson 6 complete.")

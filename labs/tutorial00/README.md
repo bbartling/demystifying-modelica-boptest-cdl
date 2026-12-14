@@ -4,41 +4,16 @@
 
 ![The little house used throughout the course](../tutorial01/images/openstudio_app_house.png)
 
-*This lesson starts with the flat-roof box. Lesson 1 adds the roof, window and door. The house is defined once in [labs/house.json](../house.json).*
-
 ## Purpose
 
-EnergyPlus solves the building heat balance every timestep. You tune inputs and read meters — you do not write room ODEs or Modelica physics here. Step 1 calibrates infiltration and lighting against synthetic monthly bills (ASHRAE Guideline 14). Step 2 freezes that envelope and searches zone heating/cooling setpoints for lower site energy with a simple comfort-hour penalty.
-
-## What you learn
-
-Two different questions, two steps:
-
-1. **Guideline 14 (calibrate the model)** — tune infiltration (ACH) and lighting (W/m²) so the EnergyPlus year matches synthetic monthly bills (NMBE / CV(RMSE)). Winner → `results/best_model.json` for Lesson 1.
-2. **Guideline 36–style (tune the controls)** — freeze that calibrated envelope, then grid search + SciPy on zone heating/cooling setpoints to cut site energy while limiting hours outside a comfort band. Results → `results/g36_controls.json`.
-
-| | Guideline 14 | Guideline 36 (this lab’s slice) |
-| --- | --- | --- |
-| Question | Does the **model** match the meter/bills? | What **control parameters** run the building best? |
-| Knobs | ACH, lighting W/m² | Zone heat / cool setpoints (IdealLoads box) |
-| Score | Monthly NMBE / CV(RMSE) vs bills | Site energy (kWh-eq) + comfort-hour penalty |
-| Output | `best_model.json` | `g36_controls.json` |
-
-`calibrate_scipy.py` prints a **grid vs SciPy** scorecard (runs, wall time, accuracy, monthly fuel charts in `results/grid_vs_scipy.png` and `results/monthly_fuel_comparison.png`).
-
-## What EnergyPlus does under the hood (high level only)
-
-Each timestep, EnergyPlus updates weather and internal loads, balances heat for each zone and surface (conduction, convection, radiation, solar, infiltration, HVAC), advances zone air temperature, and reports meters. You change inputs; EnergyPlus owns the balance.
+**Calibrate the model:** tune a one-zone EnergyPlus box against synthetic monthly bills (ASHRAE Guideline 14), then run a small Guideline 36–style setpoint search on that calibrated envelope. EnergyPlus owns all physics; you only tune ACH, lighting, and zone setpoints.
 
 ## Prerequisites
 
-- Python 3.10+ with repo `requirements.txt`
-- EnergyPlus 26.1 (or set `ENERGYPLUS_DIR` to your install folder)
-- Chicago EPW named in `house.json` (ships under `WeatherData` in the EnergyPlus install)
+- Python 3.10+ and `requirements.txt`
+- EnergyPlus 26.1 (`ENERGYPLUS_DIR`) with Chicago EPW in `WeatherData` (name from `labs/house.json`)
 
-On Windows, PowerShell may show red `NativeCommandError` text when EnergyPlus writes progress to stderr even on success; the lesson uses exit codes and CSV output, not console color.
-
-## Run it
+## Run
 
 ~~~powershell
 $env:ENERGYPLUS_DIR = "C:\EnergyPlusV26-1-0"
@@ -50,30 +25,49 @@ export ENERGYPLUS_DIR=/path/to/EnergyPlus-26-1
 python labs/tutorial00/run_all.py
 ~~~
 
-Set `LESSON00_VERBOSE_EP=1` to print the full EnergyPlus command line again.
+Set `LESSON00_VERBOSE_EP=1` to print the full EnergyPlus command and weather path. Quiet mode keeps the Guideline 14 scorecard readable (no `Weather file:` line after each run).
 
-**Expected final line:** `PASS: Lesson 0 complete`. Then `git status --short` should print nothing under `labs/tutorial00/results/`.
+**Expected:** final line `PASS: Lesson 0 complete`.
+
+## Grid search vs SciPy (`calibrate_scipy.py`)
+
+Same synthetic bills, same monthly Guideline 14 limits. The grid tries six fixed ACH/lighting pairs; SciPy `Nelder-Mead` starts at the baseline and explores until its evaluation budget.
+
+**Reference run (Windows lab, EnergyPlus 26.1):**
+
+| Method | Runs | Wall time | Best ACH | Best W/m² | Elec CV(RMSE) + gas CV(RMSE) | GL14 pass | Winner |
+| --- | ---: | --- | ---: | ---: | ---: | --- | --- |
+| Grid search (best of 6) | 6 | ~2 min | 0.40 | 8.00 | 6.66 | yes | **\*** |
+| SciPy Nelder-Mead (best trial) | 30 | ~8 min | 0.397 | 7.76 | 6.82 | yes | |
+
+Selection rule: monthly Guideline 14 pass on **both** fuels first, then lowest combined CV(RMSE). On this reference machine the grid winner is written to `results/best_model.json`.
+
+Charts: `results/grid_vs_scipy.png`, `results/monthly_fuel_comparison.png`. Table: `results/grid_vs_scipy.csv`.
+
+## Guideline 14 limits
+
+| Metric | Monthly (this lesson) | Hourly (not scored here) |
+| --- | ---: | ---: |
+| \|NMBE\| | 5% | 10% |
+| CV(RMSE) | 15% | 30% |
+
+CV(RMSE) uses the exercise **p = 1** convention. Positive NMBE means the model ran lower than the bills.
+
+## What EnergyPlus does (high level)
+
+Each timestep it updates weather and schedules, balances heat for zones and surfaces (conduction, convection, radiation, solar, infiltration, HVAC), advances zone air temperature, and reports meters. You do not write ODEs or Modelica room models in this course.
 
 ## Files
 
 | File | Role |
 | --- | --- |
-| `make_idf.py` | Writes the one-zone IDF (optional setpoint / IdealLoads SAT knobs) |
-| `make_bills.py` | Hidden “truth” year + noise → synthetic bills |
-| `calibrate.py` | Baseline + 6-run grid search (G14) |
-| `calibrate_scipy.py` | Nelder-Mead vs grid; writes `best_model.json` (G14) |
-| `calibrate_g36.py` | Grid + SciPy on setpoints; writes `g36_controls.json` |
-| `run_all.py` | G14 steps then G36 step |
-
-## Guideline 14 (monthly)
-
-| Limit | Monthly | Hourly (not scored in this lesson) |
-| --- | ---: | ---: |
-| \|NMBE\| | 5% | 10% |
-| CV(RMSE) | 15% | 30% |
-
-NMBE is bills minus model. Passing Guideline 14 does not prove the inputs are “true”; it only says the monthly match is good enough for this exercise. The scorecard uses the exercise’s **p = 1** convention for CV(RMSE).
+| `make_idf.py` | One-zone IDF |
+| `make_bills.py` | Synthetic monthly bills |
+| `calibrate.py` | Six-point grid (G14) |
+| `calibrate_scipy.py` | SciPy vs grid comparison |
+| `calibrate_g36.py` | Setpoint search → `g36_controls.json` |
+| `run_all.py` | Runs the chain |
 
 ## Next
 
-[Lesson 1](../tutorial01/README.md) rebuilds the winning box with OpenStudio and adds the attic, window and door.
+Lesson 1 — OpenStudio (`labs/tutorial01/README.md`).

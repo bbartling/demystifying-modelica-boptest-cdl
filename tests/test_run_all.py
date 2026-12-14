@@ -20,14 +20,14 @@ import run_all  # noqa: E402
 
 
 class PlaceholderStatusTests(unittest.TestCase):
-    def test_boptest_placeholder_reports_skip_on_success(self):
-        lessons = [x for x in run_all.discover_lessons(run_all.LABS) if x.number == 8]
-        self.assertEqual(len(lessons), 1)
+    def test_placeholder_lessons_report_skip_on_success(self):
+        lessons = [x for x in run_all.discover_lessons(run_all.LABS) if x.number in (8, 9)]
+        self.assertEqual(len(lessons), 2)
         with redirect_stdout(io.StringIO()):
             results = run_all.execute(
                 lessons, skip=None, only=None, dry_run=False, runner=lambda _: 0, continue_on_error=True
             )
-        self.assertEqual(results[0].status, "SKIP")
+        self.assertEqual([r.status for r in results], ["SKIP", "SKIP"])
 
 
 class TokenTests(unittest.TestCase):
@@ -76,6 +76,7 @@ class DiscoverTests(unittest.TestCase):
                 "tutorial06",
                 "tutorial07",
                 "tutorial08",
+                "tutorial09",
             ],
         )
         for lesson in lessons:
@@ -86,6 +87,7 @@ class DiscoverTests(unittest.TestCase):
         self.assertFalse(by_key["tutorial00"].optional)
         self.assertFalse(by_key["tutorial03"].optional)
         self.assertTrue(by_key["tutorial08"].optional)
+        self.assertTrue(by_key["tutorial09"].optional)
         self.assertIn("build_viewer.py", by_key["tutorial05"].not_invoked)
         self.assertIn("build_webgl.py", by_key["tutorial05"].not_invoked)
         self.assertIn("flask_app.py", by_key["tutorial05"].not_invoked)
@@ -124,7 +126,7 @@ class SelectionTests(unittest.TestCase):
         for tokens in forms:
             with self.subTest(tokens=tokens):
                 chosen, skipped = run_all.select_lessons(self.lessons, skip=tokens, only=[])
-                self.assertEqual([lesson.number for lesson in chosen], [0, 1, 4, 5, 6, 7, 8])
+                self.assertEqual([lesson.number for lesson in chosen], [0, 1, 4, 5, 6, 7, 8, 9])
                 self.assertEqual([lesson.number for lesson in skipped], [2, 3])
 
     def test_only_keeps_the_requested_lessons_in_course_order(self):
@@ -132,7 +134,7 @@ class SelectionTests(unittest.TestCase):
             self.lessons, skip=[], only=["lesson4", "0"]
         )
         self.assertEqual([lesson.number for lesson in chosen], [0, 4])
-        self.assertEqual([lesson.number for lesson in skipped], [1, 2, 3, 5, 6, 7, 8])
+        self.assertEqual([lesson.number for lesson in skipped], [1, 2, 3, 5, 6, 7, 8, 9])
 
     def test_skip_and_only_together_are_rejected(self):
         with self.assertRaises(ValueError):
@@ -286,6 +288,7 @@ class CliTests(unittest.TestCase):
             "tutorial06",
             "tutorial07",
             "tutorial08",
+            "tutorial09",
         ):
             self.assertIn(key, completed.stdout)
             self.assertIn(str(ROOT / "labs" / key / "run_all.py"), completed.stdout)

@@ -17,20 +17,20 @@ HeatingThermostat.mo  (the control sequence you edit)
   |     OpenModelica compiles the .mo into HeatingThermostat.fmu
   |     Python runs the FMU and exchanges values with EnergyPlus
   |
-  +-- Classroom examples, Lessons 3 and 4
-        Check a hand-written JSON description against the .mo
+  +-- Classroom examples, Lesson 4
+        Check the course JSON fixture against the .mo
         Build a graph of blocks and wires
           +-- Fill a JavaScript template for a Normal Framework example
-          +-- Write a starter Niagara archive for Workbench inspection
+          +-- pybog / fallback Niagara archive for Workbench inspection
 
-  +-- Optional exchange exercise, Lesson 3C
+  +-- Optional exchange exercise (Lesson 4 CXF lab)
         modelica-json exports CXF JSON-LD from the .mo
         pybog reads CXF and builds a separate Niagara archive
 ~~~
 
 **The FMU is the executable reference for this simulation.** The integration examples use the source description. They never unpack an FMU to recover the original CDL wiring. The point list alone cannot tell you which blocks a programmer connected internally.
 
-[Follow a single wire through CDL, CXF, flat JSON and JSONL](../tutorial03/CXF.md#one-wire-in-four-representations). The graph comparison checks how blocks are connected. The FMU comparison checks how the thermostat responds over time.
+[Follow a single wire through CDL, CXF, flat JSON and JSONL](../tutorial04/graph_pipeline/CXF.md#one-wire-in-four-representations). The graph comparison checks how blocks are connected. The FMU comparison checks how the thermostat responds over time.
 
 ## 2A Build
 
@@ -134,10 +134,11 @@ Now use the [EnergyPlus and OpenStudio setup](../../README.md#prerequisites-wind
 ~~~
 
 ~~~powershell
+$lab = "labs\tutorial03"
 & $py "$lab\run_cosim.py" --controller fmu
 ~~~
 
-[Follow the code](run_cosim.py) by searching for these names in order.
+[Follow the code](../tutorial03/run_cosim.py) by searching for these names in order.
 
 | Where | What happens for one zone step |
 | --- | --- |
@@ -185,4 +186,4 @@ Check the [available EnergyPlus actuators](https://bigladdersoftware.com/epx/doc
 
 Unity could eventually send setpoints to the Python runner and display readback. The current viewer receives the house data. The bench test demonstrates changing inputs without a Unity connection.
 
-[Back to the house results](README.md#read-the-evidence) · [Lesson 3 · Follow the source graph](../tutorial03/README.md) · [Lesson 4 · Check the integration examples](../tutorial04/README.md)
+[Back to Lesson 2](README.md) · [Lesson 3 co-simulation](../tutorial03/README.md) · [Lesson 4 deploy pipeline](../tutorial04/README.md)

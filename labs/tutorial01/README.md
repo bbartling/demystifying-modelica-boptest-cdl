@@ -20,14 +20,27 @@ The check compares **annual totals for the box** within 2% for electricity and 5
 
 EnergyPlus accounts for heat through surfaces, sunlight, air exchange, internal gains and HVAC. [Lesson 2](../tutorial02/README.md) keeps that calculation in EnergyPlus and changes who calls for heating and cooling.
 
+## Prerequisites
+
+- Lesson 0 `best_model.json` (runner can invoke `make_bills.py` if missing)
+- OpenStudio SDK 3.11 (`OPENSTUDIO_DIR`) with bundled EnergyPlus for compares
+- EnergyPlus 26.1 for the reference IDF path (`ENERGYPLUS_DIR`)
+
 ## Run it
 
 ~~~powershell
 $env:OPENSTUDIO_DIR = "C:\openstudio-3.11.0"
+$env:ENERGYPLUS_DIR = "C:\EnergyPlusV26-1-0"
 .\.venv\Scripts\python.exe labs\tutorial01\run_all.py
 ~~~
 
-Expected: `PASS: the OpenStudio rebuild reproduces the Lesson 00 box` and `PASS: Lesson 1 complete`.
+~~~bash
+export OPENSTUDIO_DIR=/path/to/openstudio-3.11.0
+export ENERGYPLUS_DIR=/path/to/EnergyPlus-26-1
+python labs/tutorial01/run_all.py
+~~~
+
+**Expected:** `PASS: the OpenStudio rebuild reproduces the Lesson 00 box` and `PASS: Lesson 1 complete`.
 
 ## Files
 

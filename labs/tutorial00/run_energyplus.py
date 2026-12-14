@@ -163,9 +163,11 @@ def simulate(
     monthly.insert(2, "lights_w_m2", lights_w_m2)
     print(
         f"{tag}: annual electricity {monthly['electricity_kwh'].sum():.1f} kWh, "
-        f"gas {monthly['gas_therms'].sum():.1f} therms"
+        f"gas {monthly['gas_therms'].sum():.1f} therms",
+        flush=True,
     )
-    print(f"Weather file: {weather}")
+    if not quiet:
+        print(f"Weather file: {weather}", flush=True)
     if return_comfort:
         hours = comfort_hours_from_csv(csv_path)
         print(f"{tag}: comfort hours outside [{COMFORT_LOW_C:g}, {COMFORT_HIGH_C:g}] C: {hours:.0f}")

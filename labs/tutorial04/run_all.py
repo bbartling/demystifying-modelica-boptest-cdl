@@ -24,8 +24,11 @@ def main() -> int:
     # Refresh the graph so a stale file cannot bypass the source checks.
     subprocess.run([PY, str(GRAPH_PIPELINE / "run_all.py")], cwd=GRAPH_PIPELINE, check=True)
 
-    print("LESSON 4 STEP 1/3: generate Niagara starter .bog from graph JSONL", flush=True)
-    subprocess.run([PY, str(ROOT / "generate_bog.py"), "--graph", str(GRAPH)], cwd=ROOT, check=True)
+    print("LESSON 4 STEP 1/3: Niagara .bog (pybog primary, generate_bog.py fallback)", flush=True)
+    from build_bog import fallback_bog, try_pybog
+
+    if not try_pybog(None, None):
+        fallback_bog(GRAPH)
     bog = RESULTS / "HeatingThermostat.bog"
     wire = RESULTS / "wire_sheet.json"
     if not bog.is_file() or not wire.is_file():

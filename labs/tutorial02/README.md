@@ -1,12 +1,18 @@
-# Lesson 2 — External ASHRAE CDL thermostat on EnergyPlus
+# Lesson 2 — CDL basics and the FMU
 
 [Course home](../../README.md) | [Previous: Lesson 1](../tutorial01/README.md) | [Next: Lesson 3](../tutorial03/README.md)
 
-**EnergyPlus is the house. CDL is the thermostat.** Open [HeatingThermostat.mo](models/HeatingThermostat.mo). Its `equation` section connects signals. It contains no room or wall heat balance.
+## Purpose
 
-**First time with an FMU?** [2A · Build the thermostat](FMU.md#2a-build) → [2B · Try your own setpoints](FMU.md#2b-test) → [2C · Connect it to EnergyPlus](FMU.md#2c-connect) → [2D · Scale beyond one room](FMU.md#2d-scale).
+Learn ASHRAE CDL as control-only logic: read a CDL block in Modelica, compose instances, export it as an FMU, and bench-test it **without** EnergyPlus. All heat balance stays in EnergyPlus (Lesson 3 onward).
 
-To run the full lesson in one go, use these commands from the repository root.
+## Prerequisites
+
+- OpenModelica + Buildings 13.0.1 (`omc labs/tutorial02/install.mos` once)
+- Python 3.10+, `pip install FMPy`
+- Lesson 0 optional (`g36_controls.json` only changes setpoints in exports)
+
+## Run
 
 ~~~powershell
 omc .\labs\tutorial02\install.mos
@@ -14,26 +20,53 @@ omc .\labs\tutorial02\install.mos
 .\.venv\Scripts\python.exe labs\tutorial02\run_all.py
 ~~~
 
-## Follow one ten-minute step
+~~~bash
+omc labs/tutorial02/install.mos
+python -m pip install FMPy
+python labs/tutorial02/run_all.py
+~~~
 
-1. EnergyPlus finishes warmup using its normal dual setpoints. Python reads the room temperature and sends it and the two setpoints to the compiled controller (FMI 2.0 co-simulation FMU) in kelvin.
-2. At the Lesson 0 example settings of **21.125/25.5°C**, heating starts below 20.625°C and stops above 21.625°C. Cooling starts above 26°C and stops below 25°C. At a threshold the previous call holds. Without Lesson 0 results the defaults are 21/24°C.
-3. Python holds the command until the next zone step. A call supplies about 0.263 kg/s at 40°C for heat or 12°C for cooling. Idle means zero flow. The fixed supply humidity ratio of 0.007 kg water/kg dry air also affects moisture.
-4. EnergyPlus calculates the room response. For example, one January step started at 20.00°C. Heating delivered an average 4.56 kW and the room reached 22.89°C. The next step switched heating off.
+**Expected:** `PASS: Lesson 2 complete`.
 
-Supply flow and temperature are prescribed. Delivered sensible heat varies with room conditions. These kW describe heat transfer to the room. They cannot tell you the electric draw or the efficiency of a real furnace.
+## Vocabulary
 
-## Read the evidence
+| Term | Meaning |
+| --- | --- |
+| **Block** | A CDL type (e.g. `Hysteresis`) with parameters |
+| **Port** | Inputs/outputs on the block boundary (`RealInput`, `BooleanOutput`) |
+| **Instance** | One placed block inside your sequence (`hysHea`) |
+| **Parameter** | Fixed tuning on an instance (`uLow`, `uHigh`) |
+| **Composition** | Wiring instances together with `connect()` — no heat-balance equations |
 
-The runner checks 18 scripted points in Modelica, exports a fresh FMU and tests seven input combinations on the compiled controller. Once connected to the house it checks each call against the thermostat rules and compares the commanded air with the EnergyPlus supply node. For each interval it checks that mean watts times seconds match reported joules. Inspect `energyplus/cosim/cosim.csv`. Use `heat_mean_W` and `cool_mean_W` for energy. The `sample` columns are end-of-step readings.
+## Walk through `HeatingThermostat.mo`
 
-The broad temperature check requires 85% of readings between the heating setpoint minus 1.5 K and the cooling setpoint plus 1.5 K (about **19.6–27.0°C** here). The separate 20–26°C screen includes all hours.
+Open [models/HeatingThermostat.mo](models/HeatingThermostat.mo).
 
-| Reference run | Outside 20–26°C | Room range |
-| --- | ---: | ---: |
-| Jan 1–4 | 39/576 (6.8%) | 19.08–24.15°C |
-| Jul 1–3 | 88/432 (20.4%) | 23.09–27.17°C |
+1. **`block HeatingThermostat`** — The sequence name. Anything under `Buildings.Controls.OBC.CDL` is CDL; there is no `der()` or room capacitance here.
+2. **Ports (lines 3–15)** — Three `RealInput` sensors/setpoints in **kelvin** on the wire (displayed as °C). Two `BooleanOutput` calls: `heating` and `cooling`. CDL rule: only control signals cross this boundary.
+3. **Instances (lines 17–27)** — Two `Subtract` blocks (heat error = `TSetHeat - TRoom`, cool error = `TRoom - TSetCool`) and two `Hysteresis` blocks with **`uLow=-0.5`, `uHigh=0.5`, `pre_y_start=false`**. That is a ±0.5 K band around each setpoint in error space (±1 K total width between off and on).
+4. **`equation` / `connect` (lines 28–37)** — Each `connect(A, B)` joins an output port to an input. Trace heating: `TSetHeat` and `TRoom` → `errHea` → `hysHea` → `heating`. Cooling mirrors with `errCoo` / `hysCoo` → `cooling`.
 
-These are separate weather periods with separate warmups. Passing the broad check does not establish comfort. Try `run_cosim.py --steps-per-hour 12` after the lesson and compare switching, delivered energy and overshoot. This changes the EnergyPlus zone step too. A repeat at five minutes reduced July excursions to 16.9% but increased total switching from 442 to 782 transitions across the two periods. A real compressor would also need minimum on and off times.
+`sequence.json` and `sequence.py` under `results/` are **generated** by `export_sequence.py` from this file (readable mirrors, not separate sources of truth).
 
-Co-simulation plots and `cosim.csv` live in [Lesson 3](../tutorial03/README.md). Here, `sequence.py` and `sequence.json` are **generated** by `export_sequence.py` from the CDL source (not hand-written). The lesson path requires the FMU through Step 4.
+## FMU lab
+
+See [FMU.md](FMU.md) for export details, port list, and `try_fmu.py` scenarios. Co-simulation with EnergyPlus is **Lesson 3** only ([FMU.md § 2C](FMU.md#2c-connect) points to `labs/tutorial03`).
+
+## Modify your own CDL (exercise)
+
+1. Edit `hysHea` and `hysCoo` to `uLow=-1, uHigh=1` (±1 K band).
+2. Re-run: `python labs/tutorial02/export_fmu.py` then `python labs/tutorial02/try_fmu.py`.
+3. **Expected:** at the same scripted room temperatures, heat and cool calls stay on longer near the setpoint (wider deadband → fewer edge toggles; thresholds move outward by 0.5 K in error space).
+
+Revert the parameters when you finish so Lessons 3–4 match the course graphs.
+
+## What to look at
+
+- Open-loop Modelica checkpoints in the runner log
+- `build/HeatingThermostat.fmu` (gitignored binary)
+- `results/sequence.json`
+
+## Next
+
+Lesson 3 — CDL FMU drives EnergyPlus (`labs/tutorial03/README.md`).

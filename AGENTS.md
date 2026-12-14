@@ -10,12 +10,14 @@ EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Sta
 | --- | --- | --- |
 | [labs/tutorial00](labs/tutorial00/README.md) | Synthetic monthly bill fit, then limited setpoint search | `run_all.py` |
 | [labs/tutorial01](labs/tutorial01/README.md) | OpenStudio box comparison and house | `run_all.py` |
-| [labs/tutorial02](labs/tutorial02/README.md) | External CDL heat+cool thermostat; E+ plant via IdealLoads supply-air actuators | `run_all.py` |
-| [labs/tutorial03](labs/tutorial03/README.md) | Checked fixture to graph JSONL. Optional real CXF export, graph comparison and offline pybog archive | `run_all.py` / `verify_cxf.py` |
-| [labs/tutorial04](labs/tutorial04/README.md) | Niagara starter archive and NF JavaScript template, no deployment | `run_all.py` |
-| [labs/tutorial05](labs/tutorial05/README.md) | Annual export and UDP self-test, optional Unity / WebGL | `run_all.py` |
-| [labs/tutorial06](labs/tutorial06/README.md) | BOPTEST REST stub (skip without `BOPTEST_URL`) | `run_all.py` |
-| [labs/tutorial07](labs/tutorial07/README.md) | Alfalfa REST stub (skip without `ALFALFA_URL`) | `run_all.py` |
+| [labs/tutorial02](labs/tutorial02/README.md) | CDL thermostat FMU export and bench test (no EnergyPlus) | `run_all.py` |
+| [labs/tutorial03](labs/tutorial03/README.md) | CDL FMU co-sim with EnergyPlus IdealLoads actuators | `run_all.py` |
+| [labs/tutorial04](labs/tutorial04/README.md) | Graph JSONL, pybog/Niagara and NF hook (`graph_pipeline/`) | `run_all.py` / `verify_cxf.py` |
+| [labs/tutorial05](labs/tutorial05/README.md) | Optional Unity viewer and UDP self-test | `run_all.py` |
+| [labs/tutorial06](labs/tutorial06/README.md) | Walk through generated `.bog` and NF hook | `run_all.py` |
+| [labs/tutorial07](labs/tutorial07/README.md) | Scalability notes (zones, tags) | `run_all.py` |
+| [labs/tutorial08](labs/tutorial08/README.md) | BOPTEST placeholder (SKIP; README only) | `run_all.py` |
+| [labs/tutorial09](labs/tutorial09/README.md) | Custom CDL / functional testing placeholder (SKIP) | `run_all.py` |
 
 ## Toolchain (Windows)
 
@@ -55,9 +57,10 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 | 2026-12-13 | FMU lab | Lesson 2A–2D covers FMU export, scripted inputs, house feedback and separate controller memory. Lesson 4 can compare the generated JS with the real FMU in Node. |
 | 2026-12-13 | CXF lab | Lesson 3C runs modelica-json and pybog separately from the default fixture. Check unit metadata, graph agreement and offline archive diagnostics. |
 | 2026-12-13 | Telemetry | Lesson 5 traces an FMU heating call through EnergyPlus into UDP and CSV. Distinguish control wiring, live samples and interval means. |
+| 2026-12-14 | PR #30 follow-up | CDL-centric READMEs; pybog-primary Lesson 4; Lessons 8–9 placeholders; link checker test. |
 
 ## Planned
 
-- Flesh out BOPTEST/Alfalfa clients against real test servers.
-- Expand CDL toward fuller Guideline 36 sequences.
-- Verify the Lesson 3C archive's startup behavior and wiring in Niagara Workbench.
+- BOPTEST client lab (Lesson 8) against public test cases.
+- Custom CDL functional performance testing / digital twin authoring (Lesson 9).
+- Fuller Guideline 36 CDL slices beyond the zone thermostat.

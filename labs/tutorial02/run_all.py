@@ -176,6 +176,4 @@ subprocess.run([sys.executable, str(ROOT / "export_fmu.py")], cwd=ROOT, check=Tr
 print("\nLESSON 2 STEP 4/4: inspect the FMU and change setpoints at a fixed room temperature", flush=True)
 subprocess.run([sys.executable, str(ROOT / "try_fmu.py")], cwd=ROOT, check=True)
 
-print(
-    "\nPASS: Lesson 2 complete. Next: [Lesson 3](../tutorial03/README.md) connects this FMU to EnergyPlus."
-)
+print("\nPASS: Lesson 2 complete. Next: Lesson 3 (labs/tutorial03) connects this FMU to EnergyPlus.")

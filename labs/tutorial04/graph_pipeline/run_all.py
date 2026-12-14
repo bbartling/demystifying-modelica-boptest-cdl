@@ -1,4 +1,4 @@
-"""Lesson 3: CDL Modelica -> JSON -> graph JSONL.
+"""Lesson 4 graph step: CDL Modelica -> JSON -> graph JSONL.
 
 Always produces results/HeatingThermostat.graph.jsonl from the checked-in
 fixture or a compatible stdout wrapper. See verify_cxf.py for real file-based CXF export.
@@ -24,13 +24,13 @@ MO = LABS / "tutorial02" / "models" / "HeatingThermostat.mo"
 def main() -> int:
     RESULTS.mkdir(parents=True, exist_ok=True)
 
-    print("LESSON 3 STEP 1/3: optional JSON stdout wrapper (see CXF.md for file export)", flush=True)
+    print("LESSON 4 STEP 1/3: optional JSON stdout wrapper (see CXF.md for file export)", flush=True)
     subprocess.run([PY, str(ROOT / "try_modelica_json.py")], cwd=ROOT, check=True)
 
-    print("\nLESSON 3 STEP 1b/3: fixture must match HeatingThermostat.mo", flush=True)
+    print("\nLESSON 4 STEP 1b/3: fixture must match HeatingThermostat.mo", flush=True)
     subprocess.run([PY, str(ROOT / "check_fixture.py")], cwd=ROOT, check=True)
 
-    print("\nLESSON 3 STEP 2/3: course JSON -> graph JSONL", flush=True)
+    print("\nLESSON 4 STEP 2/3: course JSON -> graph JSONL", flush=True)
     live = RESULTS / "HeatingThermostat.modelica-json.json"
     source = DEFAULT_JSON
     if live.is_file():
@@ -117,14 +117,14 @@ def main() -> int:
     )
     print(f"PASS: wrote {snapshot}")
 
-    print("\nLESSON 3 STEP 3/3: trace the signals in the Lesson 4 graph", flush=True)
+    print("\nLESSON 4 STEP 3/3: trace signals in the deploy graph", flush=True)
     for edge in edges:
         print(f"  {edge['from']} -> {edge['to']}")
     print(f"Lesson 4 reads {graph_path}")
     handoff = RESULTS / "for_deploy.graph.jsonl"
     shutil.copyfile(graph_path, handoff)
     print(f"Extra copy: {handoff}")
-    print("\nPASS: Lesson 3 complete")
+    print("\nPASS: Lesson 4 graph pipeline complete")
     return 0
 
 

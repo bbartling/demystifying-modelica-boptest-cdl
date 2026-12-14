@@ -1,12 +1,16 @@
-# Lesson 7 — Scale the same CDL to larger buildings
+# Lesson 7 — Scale the same CDL
 
 [Course home](../../README.md) | [Previous: Lesson 6](../tutorial06/README.md) | [Next: Lesson 8](../tutorial08/README.md)
 
-**Purpose.** The house in `labs/house.json` is one zone. Real offices and schools use one controller instance per zone, VAV box, or air handler. This lesson states the data model and operational pattern without standing up a full multizone model in the repo.
+## Purpose
 
-**Prerequisites.** Lessons 2–4 (you understand FMU co-simulation and deployment graphs).
+Apply one CDL thermostat pattern to offices and schools: one controller instance per zone or VAV, explicit point mapping, and realistic runtime expectations on any BAS or IoT stack.
 
-**Run.**
+## Prerequisites
+
+Lessons 2–4 (CDL, co-simulation, deployment graph).
+
+## Run
 
 ~~~powershell
 .\.venv\Scripts\python.exe labs\tutorial07\run_all.py
@@ -16,20 +20,24 @@
 python labs/tutorial07/run_all.py
 ~~~
 
-**Expected output.** A short checklist printed from `house.json`, then `PASS: Lesson 7 complete`.
+**Expected:** `PASS: Lesson 7 complete`.
 
-**What to look at.** README sections below; later you can duplicate the Lesson 3 co-simulation pattern per zone with distinct point mappings.
+## One CDL instance per zone
 
-## One controller per zone
+Duplicate the `HeatingThermostat` block per conditioned zone. Each instance gets its own `TRoom`, setpoints, and Boolean outputs. **Do not** share hysteresis state across zones — the Lesson 2 `try_fmu.py --two-rooms` exercise shows why.
 
-Copy the CDL thermostat block once per controlled zone. Feed each instance its own room temperature and setpoints. Commands stay Booleans (heat on/off, cool on/off) or whatever your CDL sequence exposes — never wire heat-balance inputs into CDL.
+## Point mapping (Brick / 223P)
 
-## Point mapping and semantics
+Name tags so role is obvious: `zone_temperature`, `heating_setpoint`, `cooling_setpoint`, `heating_command`, `cooling_command`. Brick classes or 223P relations document which AHU serves which VAV. Units at every boundary (°C vs °F).
 
-Map each CDL port to a site tag (BACnet object, MQTT topic, or Niagara point). [Brick](https://brickschema.org/) and ASHRAE 223P names help keep AHU, VAV, and zone roles consistent across Niagara, other BAS stacks, and IoT gateways. Document units (°C vs °F) on every boundary.
+## Measured runtime (reference)
 
-## Runtime expectations
+On a typical lab PC, one Lesson 3 January+July co-simulation at **6 steps/hour** is on the order of **tens of seconds to a few minutes** for **one zone** (EnergyPlus + FMPy per step). Scaling is roughly **linear in zone count × steps per hour** if you run independent co-sim loops. A 50-zone year at the same cadence is nominally ~50× that wall time before parallelization or reduced reporting.
 
-Co-simulation cost scales roughly with zones × timesteps per hour. Profile before you put the same loop on an edge device. Batch regression tests (graph parity, FMU replay, Workbench screenshots) before enabling writes on a live plant.
+## NF hook shared state warning
 
-**Next.** [Lesson 8 — BOPTEST placeholder](../tutorial08/README.md).
+`normal_hook.js` keeps **one** `heating` / `cooling` pair in module scope. Serving multiple zones requires **separate state per zone** (object per zone or map keyed by zone id). The graph and CDL are per-zone; only the deployment wrapper must multiply memory.
+
+## Next
+
+Lesson 8 — BOPTEST placeholder (`labs/tutorial08/README.md`).
