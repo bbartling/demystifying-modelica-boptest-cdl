@@ -4,6 +4,10 @@
 
 **EnergyPlus is the house. CDL is the thermostat.** Open [HeatingThermostat.mo](models/HeatingThermostat.mo). Its `equation` section connects signals. It contains no room or wall heat balance.
 
+**First time with an FMU?** [2A · Build the thermostat](FMU.md#2a-build) → [2B · Try your own setpoints](FMU.md#2b-test) → [2C · Connect it to EnergyPlus](FMU.md#2c-connect) → [2D · Scale beyond one room](FMU.md#2d-scale).
+
+To run the full lesson in one go, use these commands from the repository root.
+
 ~~~powershell
 omc .\labs\tutorial02\install.mos
 .\.venv\Scripts\python.exe -m pip install FMPy
@@ -21,7 +25,7 @@ Supply flow and temperature are prescribed. Delivered sensible heat varies with 
 
 ## Read the evidence
 
-The runner tests 18 scripted points and builds a fresh FMU. It checks each call against the thermostat rules and compares the commanded air with the EnergyPlus supply node. For each interval it checks that mean watts times seconds match reported joules. Inspect `energyplus/cosim/cosim.csv`. Use `heat_mean_W` and `cool_mean_W` for energy. The `sample` columns are end-of-step readings.
+The runner checks 18 scripted points in Modelica, exports a fresh FMU and tests seven input combinations on the compiled controller. Once connected to the house it checks each call against the thermostat rules and compares the commanded air with the EnergyPlus supply node. For each interval it checks that mean watts times seconds match reported joules. Inspect `energyplus/cosim/cosim.csv`. Use `heat_mean_W` and `cool_mean_W` for energy. The `sample` columns are end-of-step readings.
 
 The broad temperature check requires 85% of readings between the heating setpoint minus 1.5 K and the cooling setpoint plus 1.5 K (about **19.6–27.0°C** here). The separate 20–26°C screen includes all hours.
 

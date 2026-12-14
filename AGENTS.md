@@ -52,6 +52,7 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 | 2026-12-13 | audit | Lesson 0: missing comfort temperature data now fails; G36 records optimizer stop status and docs avoid promising savings. Lesson 1: reject failed G14 handoffs and require complete monthly meters. |
 | 2026-12-13 | follow-up | Cosim plots → gitignored `results/` ( `--update-images` for tracked); `run_all` requires `--controller fmu`; honest 20–26 C comfort print; cool supply ~12 C + humidity ratio actuator. |
 | 2026-12-13 | engineering review | Check meters, solver status, actual supply node and interval energy. Validate fixture parameters, distinguish deployment examples and report stub status separately. |
+| 2026-12-13 | FMU lab | Lesson 2A–2D covers FMU export, scripted inputs, house feedback and separate controller memory. Lesson 4 can compare the generated JS with the real FMU in Node. |
 
 ## Planned
 

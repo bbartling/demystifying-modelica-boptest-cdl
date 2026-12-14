@@ -638,6 +638,7 @@ class CdlFmu:
         description = read_model_description(str(self.path))
         if description.fmiVersion != "2.0" or description.coSimulation is None:
             raise RuntimeError(f"{self.path} is not an FMI 2.0 co-simulation FMU")
+        self.description = description
         self.refs = resolve_fmu_variables(description.modelVariables)
         self.unzip = extract(str(self.path))
         self.fmu = FMU2Slave(

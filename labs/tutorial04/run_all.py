@@ -1,11 +1,12 @@
-"""Lesson 4: deploy from Lesson 3 graph JSONL -> Niagara .bog + NF JS hook."""
+"""Build the Lesson 4 examples. Optionally compare the generated JS with the FMU."""
 from __future__ import annotations
 
+import argparse
 import json
-import zipfile
-import xml.etree.ElementTree as ET
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -15,6 +16,10 @@ PY = sys.executable
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compare-fmu", action="store_true",
+                        help="Replay the same inputs on the generated JS and the real Lesson 2 FMU.")
+    args = parser.parse_args()
     # Refresh the graph so a stale file cannot bypass the source checks.
     subprocess.run([PY, str(ROOT.parent / "tutorial03" / "run_all.py")],
                    cwd=ROOT.parent / "tutorial03", check=True)
@@ -71,6 +76,10 @@ def main() -> int:
         print(live_check.stderr, file=sys.stderr)
         raise SystemExit("FAIL: results/normal_hook.js staircase did not pass")
     print("PASS: results/normal_hook.js smoke check")
+
+    if args.compare_fmu:
+        from compare_fmu import compare_hook
+        compare_hook(live_hook)
 
     print(
         "\nNOTE: Open labs/tutorial04/results/HeatingThermostat.bog in Niagara "

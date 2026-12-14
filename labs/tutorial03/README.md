@@ -2,6 +2,8 @@
 
 [Course home](../../README.md) | [Previous: Lesson 2](../tutorial02/README.md) | [Next: Lesson 4](../tutorial04/README.md)
 
+**Why go back to the source?** The [FMU in Lesson 2](../tutorial02/FMU.md#one-design-two-paths) lets us ask what the thermostat does. To draw a wire sheet, we also need to know how the designer connected the blocks. This lesson reads the source description. You can run it without an FMU.
+
 Open [HeatingThermostat.mo](../tutorial02/models/HeatingThermostat.mo) beside the [hand-written JSON fixture](fixtures/HeatingThermostat.cdl.json). Follow the heating error from `errHea.y` to `hysHea.u`. Each block or port becomes a node. Each connection becomes an edge.
 
 ~~~powershell

@@ -4,13 +4,15 @@ Video series on YouTube: [Talk Shop With Ben](https://www.youtube.com/@TalkShopW
 
 **EnergyPlus models the building. You write the thermostat.** Start with a simple box from [house.json](labs/house.json), add an attic, window and door, then watch the air temperature respond to calls from a Modelica controller.
 
+**[What is an FMU, and how does it control an EnergyPlus house?](labs/tutorial02/FMU.md)** A Functional Mock-up Unit packages the thermostat so another program can run it. Build one, change its setpoints, and try two rooms with independent memory. Then [compare its decisions with the JavaScript hook](labs/tutorial04/README.md#compare-the-two-paths).
+
 ## Lessons and what a pass means
 
 | Lesson | What runs |
 | --- | --- |
 | [0 · Model and setpoints](labs/tutorial00/README.md) | Match synthetic monthly bills, then search constant setpoints using real EnergyPlus runs. |
 | [1 · OpenStudio](labs/tutorial01/README.md) | Compare annual electricity and gas for two versions of the box. Build a more detailed house. |
-| [2 · Thermostat](labs/tutorial02/README.md) | Compile CDL into an FMU and drive EnergyPlus IdealLoads. Check the supply node and delivered heat and cooling. |
+| [2 · Thermostat](labs/tutorial02/README.md) | [Build and test the FMU](labs/tutorial02/FMU.md#2a-build), then drive EnergyPlus IdealLoads and verify the response. |
 | [3 · Graph](labs/tutorial03/README.md) | Check a hand-written JSON example against the Modelica source and produce graph JSONL. |
 | [4 · Integration examples](labs/tutorial04/README.md) | Inspect a Niagara starter archive and run a JavaScript template in Node. Workbench and Normal Framework remain unverified. |
 | [5 · Viewer](labs/tutorial05/README.md) | Check annual data and a local live stream. Unity and WebGL builds are optional. |

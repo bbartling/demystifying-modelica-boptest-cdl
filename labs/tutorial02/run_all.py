@@ -2,7 +2,9 @@
 
 1. Open-loop CDL thermostat on scripted room-temperature staircases
 2. Export the sequence as readable JSON and Python
-3. Export an FMI 2.0 co-simulation FMU and run it on the Lesson 01 house
+3. Export an FMI 2.0 co-simulation FMU
+4. Read its ports and test setpoint changes without EnergyPlus
+5. Connect it to the Lesson 1 house
 
 EnergyPlus is the plant. The CDL block is the only thing that decides when
 heating and cooling run (IdealLoads supply-air actuators). No Modelica
@@ -29,7 +31,7 @@ omc = os.environ.get("OMC_EXE") or shutil.which("omc")
 if not omc:
     raise SystemExit("Set OMC_EXE or add omc to PATH")
 
-print("LESSON 2 STEP 1/4: house setpoints, then the open-loop CDL test", flush=True)
+print("LESSON 2 STEP 1/5: house setpoints, then the open-loop CDL test", flush=True)
 SETPOINTS = write_house_data(BUILD)
 TSET_HEAT = float(SETPOINTS["heating_setpoint_c"])
 TSET_COOL = float(SETPOINTS["cooling_setpoint_c"])
@@ -165,13 +167,16 @@ print(
     + " s"
 )
 
-print("\nLESSON 2 STEP 2/4: export the sequence as JSON and Python", flush=True)
+print("\nLESSON 2 STEP 2/5: export the sequence as JSON and Python", flush=True)
 subprocess.run([sys.executable, str(ROOT / "export_sequence.py")], cwd=ROOT, check=True)
 
-print("\nLESSON 2 STEP 3/4: export HeatingThermostat as an FMI 2.0 co-simulation FMU", flush=True)
+print("\nLESSON 2 STEP 3/5: export HeatingThermostat as an FMI 2.0 co-simulation FMU", flush=True)
 subprocess.run([sys.executable, str(ROOT / "export_fmu.py")], cwd=ROOT, check=True)
 
-print("\nLESSON 2 STEP 4/4: EnergyPlus + CDL FMU (winter + summer windows)", flush=True)
+print("\nLESSON 2 STEP 4/5: inspect the FMU and change setpoints at a fixed room temperature", flush=True)
+subprocess.run([sys.executable, str(ROOT / "try_fmu.py")], cwd=ROOT, check=True)
+
+print("\nLESSON 2 STEP 5/5: EnergyPlus + CDL FMU (winter + summer windows)", flush=True)
 # Require the real FMU — no quiet Python-shim fallback on the lesson path.
 subprocess.run(
     [sys.executable, str(ROOT / "run_cosim.py"), "--controller", "fmu"],
