@@ -1,6 +1,6 @@
 /**
- * Normal Framework hook generated from Lesson 3 graph JSONL.
- * Graph: labs/tutorial03/results/HeatingThermostat.graph.jsonl
+ * Normal Framework hook generated from Lesson 4 graph JSONL.
+ * Graph: labs/tutorial04/results/HeatingThermostat.graph.jsonl
  *
  * Same heat+cool hysteresis as Lesson 2 CDL. No heat-balance math.
  * Documented defaults are labs/house.json (21.0/24.0 C).

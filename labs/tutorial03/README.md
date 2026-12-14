@@ -1,33 +1,79 @@
-# Lesson 3 — From a CDL wire to a graph
+# Lesson 3 — CDL FMU drives EnergyPlus
 
 [Course home](../../README.md) | [Previous: Lesson 2](../tutorial02/README.md) | [Next: Lesson 4](../tutorial04/README.md)
 
-**Why go back to the source?** The [FMU in Lesson 2](../tutorial02/FMU.md#one-design-two-paths) lets us ask what the thermostat does. To draw a wire sheet, we also need to know how the designer connected the blocks. You can run this lesson without an FMU.
+## Purpose
 
-### 3A · Follow a signal
+Run the Lesson 2 CDL FMU as the only controller while EnergyPlus models the house. Learn the exchange each zone timestep, how to read timing and lag in `cosim.csv`, and why this harness uses Python callbacks instead of FMI `ExternalInterface`.
 
-Open [HeatingThermostat.mo](../tutorial02/models/HeatingThermostat.mo) beside the [hand-written JSON fixture](fixtures/HeatingThermostat.cdl.json). Follow the heating error from `errHea.y` to `hysHea.u`. Each block or port becomes a node. Each connection becomes an edge.
+## Prerequisites
+
+- Lesson 2 FMU (`labs/tutorial02/build/HeatingThermostat.fmu`)
+- FMPy, Lesson 1 house IDF
+- EnergyPlus (`ENERGYPLUS_DIR` or OpenStudio-bundled EP for the viewer path)
+
+## Run
 
 ~~~powershell
 .\.venv\Scripts\python.exe labs\tutorial03\run_all.py
 ~~~
 
-Open `results/side_by_side.md`. Find `connect(errHea.y, hysHea.u)` in the Modelica source, then find this line in `results/HeatingThermostat.graph.jsonl`.
-
-~~~json
-{"op":"edge","id":"e2","from":"errHea.y","to":"hysHea.u"}
+~~~bash
+python labs/tutorial03/run_all.py
 ~~~
 
-Read it as “send the heating error to the hysteresis input.” The wire carries a temperature **difference**. The next wire carries a Boolean heating call. The threshold belongs to the `hysHea` block. The setpoint comes from the caller.
+**Expected:** `PASS: Lesson 3 complete` and plots under `labs/tutorial03/results/`.
 
-**Try this.** Find the two wires leaving `TRoom`. Why does one go to `u2` and the other to `u1`? Heating uses setpoint minus room temperature. Cooling uses room temperature minus setpoint. Reversing one subtraction would keep the wire count unchanged and reverse the error.
+## One zone timestep (plain language)
 
-### 3B · Understand the file formats
+1. **Read** zone mean air temperature at the start of the step (`T_in_C` in CSV).
+2. **FMU** — Write `TRoom`, `TSetHeat`, `TSetCool` (kelvin), call `doStep` once with `dt = 3600 / steps_per_hour`.
+3. **Read** Boolean `heating` / `cooling` from the CDL block.
+4. **Command** IdealLoads supply air (mass flow and temperature actuators) from those calls.
+5. **EnergyPlus** integrates the plant and room to the end of the step (`zone_C`).
 
-The default exercise checks a hand-written JSON example against the source and creates a **course graph** with nine nodes and eight directed wires. `JSONL` means one JSON value per line. `JSON-LD` means JSON for linked data. [CXF](CXF.md) is the ASHRAE exchange format used in the next exercise.
+CDL decides **whether** to condition; EnergyPlus decides **how the room responds**.
 
-### 3C · Verify a real export (optional)
+## Timestep alignment
 
-[Run modelica-json and pybog on this thermostat](CXF.md#3c-run-the-real-export). Compare the graph recovered from CXF with the classroom graph, then inspect the actual pybog block mapping. The default run above requires neither tool.
+The house IDF from Lesson 1 uses `Timestep,4` (15-minute zone steps). For co-simulation the runner patches the IDF to **`Timestep,6`**, matching the default **`--steps-per-hour 6`** → **10-minute** steps (`dt = 600` s). Do not assume 4 steps/hour in this lesson unless you change both the patched IDF and the flag together.
 
-Advanced users can supply a wrapper through `MODELICA_JSON_CMD`. That older hook expects JSON on stdout using the lesson's `instances` and `connections` schema. Other JSON produces an announced fallback to the fixture. Use 3C for the file-based CXF workflow.
+## One-step lag
+
+The FMU sees the temperature at **step start** (`T_in_C`). The room you care about for comfort is at **step end** (`zone_C`). On the next row, **`T_in_C` equals the previous row’s `zone_C`** (within the same weather period). That is the explicit one-step sampling lag.
+
+**Example (reference January run, first heating day):**
+
+| time | T_in_C | heating | heat_mean_W | zone_C |
+| --- | ---: | --- | ---: | ---: |
+| Jan 01 00:20 | 20.00 | 1 | ~4560 | 22.89 |
+| Jan 01 00:30 | 22.89 | 0 | ~0 | … |
+
+Heating was on for the first row; the room warmed; the next row’s `T_in_C` is 22.89 °C.
+
+## Algebraic loops
+
+An algebraic loop would require the HVAC command and the room temperature at the **same** instant to be solved together. This harness avoids that: at step start you read `T_in_C`, the FMU returns a call that does **not** depend on the supply air you are about to command, and EnergyPlus integrates to `zone_C`. There is no row where `heating` was computed from the `zone_C` on that same line — compare `T_in_C` vs `zone_C` on one row, then see the next row’s `T_in_C` equal the previous `zone_C`.
+
+## Why Python callbacks, not FMI ExternalInterface
+
+EnergyPlus’s `ExternalInterface` co-simulation is powerful but heavy for teaching. The Lesson 3 runner uses the **EnergyPlus Python API** (`pyenergyplus`): register `on_begin_zone_timestep` callbacks, call FMPy on the CDL FMU, and write to **EMS actuators** on IdealLoads. Same information exchange, easier to log to `cosim.csv` and to debug.
+
+## Steps-per-hour experiment
+
+After a pass, try:
+
+~~~powershell
+.\.venv\Scripts\python.exe labs\tutorial03\run_cosim.py --controller fmu --steps-per-hour 12
+~~~
+
+The IDF `Timestep` patch updates to 12. Expect more switching rows and finer `cosim.csv` resolution; compare total heat energy and overshoot vs the default 6 steps/hour.
+
+## Files to inspect
+
+- `labs/tutorial03/energyplus/cosim/cosim.csv` — all columns in `run_cosim.CSV_FIELDS`
+- `labs/tutorial03/results/cosim_january.png`
+
+## Next
+
+[Lesson 4 — CDL to Niagara and Normal Framework](../tutorial04/README.md)

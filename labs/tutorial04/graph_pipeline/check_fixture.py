@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 FIXTURE = ROOT / "fixtures" / "HeatingThermostat.cdl.json"
-MO = ROOT.parent / "tutorial02" / "models" / "HeatingThermostat.mo"
+MO = ROOT.parent.parent / "tutorial02" / "models" / "HeatingThermostat.mo"
 
 # Short type leaf used in the fixture / graph mapping.
 _TYPE_ALIASES = {

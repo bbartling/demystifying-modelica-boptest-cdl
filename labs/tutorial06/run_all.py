@@ -1,35 +1,43 @@
-r"""Lesson 6: BOPTEST black-box REST client stub.
-
-Exits 0 with SKIP only when BOPTEST_URL is unset (CI and machines without a server).
-On Windows (PowerShell):
-
-  $env:BOPTEST_URL = "http://127.0.0.1:80"
-  .\.venv\Scripts\python.exe labs\tutorial06\run_all.py
-"""
+"""Lesson 6: guided read-through of generated deployment artifacts (no new builds)."""
 from __future__ import annotations
 
-import subprocess
+import json
 import sys
+import zipfile
 from pathlib import Path
 
-from client import ENV_URL, server_url
-
 ROOT = Path(__file__).resolve().parent
-readme = ROOT / "README.md"
+LABS = ROOT.parent
+T04 = LABS / "tutorial04"
+RESULTS = T04 / "results"
+sys.path.insert(0, str(T04))
+from bog_tools import count_bog_links  # noqa: E402
 
-if not readme.is_file():
-    raise SystemExit("FAIL: Lesson 6 README.md is missing")
-text = readme.read_text(encoding="utf-8")
-if "BOPTEST" not in text:
-    raise SystemExit("FAIL: Lesson 6 README should describe BOPTEST")
+checks = [
+    ("Niagara starter archive", RESULTS / "HeatingThermostat.bog"),
+    ("wire sheet JSON", RESULTS / "wire_sheet.json"),
+    ("generated Normal Framework hook", RESULTS / "normal_hook.js"),
+    ("tracked NF hook (house defaults)", T04 / "normal_hook.js"),
+    ("graph JSONL from Lesson 4", RESULTS / "HeatingThermostat.graph.jsonl"),
+]
 
-base = server_url()
-if not base:
-    print(f"SKIP: no {ENV_URL} set — client stub not run against a live server")
-    raise SystemExit(0)
+missing = [label for label, path in checks if not path.is_file()]
+if missing:
+    print("FAIL: run Lesson 4 first. Missing:")
+    for label in missing:
+        print(f"  - {label}")
+    raise SystemExit(1)
 
-print("BOPTEST URL configured; starting the unvalidated client stub")
-completed = subprocess.run([sys.executable, str(ROOT / "client.py")], cwd=ROOT)
-if completed.returncode != 0:
-    raise SystemExit(completed.returncode)
-print("STUB: Lesson 6 request loop returned; server behavior remains unvalidated")
+wire = json.loads((RESULTS / "wire_sheet.json").read_text(encoding="utf-8"))
+nodes = wire.get("nodes", [])
+edges = wire.get("edges", [])
+print(f"Graph hand-off: {len(nodes)} CDL blocks, {len(edges)} connections")
+for edge in edges:
+    print(f"  {edge['from']} -> {edge['to']}")
+
+with zipfile.ZipFile(RESULTS / "HeatingThermostat.bog") as archive:
+    raw_xml = archive.read("file.xml")
+n_links, kind = count_bog_links(raw_xml)
+print(f"\nNiagara .bog contains {n_links} link elements ({kind}; open in Workbench to verify).")
+print(f"Normal Framework hook at {T04 / 'normal_hook.js'} (tracked) and {RESULTS / 'normal_hook.js'} (may use Lesson 0 setpoints).")
+print("\nPASS: Lesson 6 complete.")

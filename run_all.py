@@ -5,9 +5,8 @@ Each lesson is started with this interpreter (sys.executable) and with the
 lesson directory as the working directory, so the same command works in
 PowerShell, Command Prompt, and a Unix shell.
 
---smoke runs Lessons 0-5 (everything that does not need a BOPTEST/Alfalfa server).
-Lessons 6-7 skip cleanly inside their runners when BOPTEST_URL / ALFALFA_URL
-are unset. Lesson 5 Unity/WebGL extras (build_viewer, WebGL) are listed by --list and not started.
+--smoke runs Lessons 0-5. Lessons 8-9 are documentation placeholders (SKIP).
+Lesson 5 Unity/WebGL extras (build_viewer, WebGL) are listed by --list and not started.
 """
 from __future__ import annotations
 
@@ -25,7 +24,8 @@ LABS = ROOT / "labs"
 
 LESSON_DIR = re.compile(r"^tutorial(\d+)$")
 SELECTOR = re.compile(r"(?:tutorial|lesson)?0*(\d+)")
-STUB_URLS = {6: 'BOPTEST_URL', 7: 'ALFALFA_URL'}
+# Lessons that exit 0 but are not full labs yet (documentation-only placeholders).
+PLACEHOLDER_LESSONS = frozenset({8, 9})
 SMOKE_LESSONS = (0, 1, 2, 3, 4, 5)
 EXTRA_CANDIDATES = (
     "plot_figures.py",
@@ -249,9 +249,8 @@ def execute(
             )
         elapsed = time.perf_counter() - started
         status = "PASS" if code == 0 else "FAIL"
-        if code == 0 and lesson.number in STUB_URLS:
-            # Client scripts exit zero for both a clean skip and an unverified request loop.
-            status = "STUB" if os.getenv(STUB_URLS[lesson.number], "").strip() else "SKIP"
+        if code == 0 and lesson.number in PLACEHOLDER_LESSONS:
+            status = "SKIP"
         if status == "FAIL" and not continue_on_error:
             aborted = True
         results.append(Result(lesson, status, elapsed, code))
@@ -281,8 +280,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "  python run_all.py --continue-on-error\n"
             "\n"
             "Selectors accept a lesson number (2 or 02), tutorial02, tutorial2, or lesson2.\n"
-            "--smoke runs Lessons 0-5 (no BOPTEST/Alfalfa server).\n"
-            "Lessons 6-7 skip inside their runners when BOPTEST_URL / ALFALFA_URL are unset.\n"
+            "--smoke runs Lessons 0-5.\n"
+            "Lessons 8-9 are placeholders and report SKIP when run.\n"
             "Lesson 5 Unity/WebGL extras are listed by --list and are not started here.\n"
         ),
     )
@@ -305,7 +304,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--smoke",
         action="store_true",
-        help="Run Lessons 0-5 only (same as --only 0 1 2 3 4 5). Local Windows check without BOPTEST/Alfalfa.",
+        help="Run Lessons 0-5 only (same as --only 0 1 2 3 4 5).",
     )
     parser.add_argument(
         "--list",

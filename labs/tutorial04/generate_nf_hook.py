@@ -1,4 +1,4 @@
-"""Generate normal_hook.js from Lesson 3 graph JSONL (same source as the .bog).
+"""Generate normal_hook.js from Lesson 4 graph JSONL (same source as the .bog).
 
 Tracked labs/tutorial04/normal_hook.js uses documented labs/house.json defaults
 (21/24 C) so Lesson 0 G36 results cannot dirty git. Per-run hooks that may pick
@@ -18,7 +18,7 @@ RESULTS = ROOT / "results"
 
 
 HOOK_TEMPLATE = '''/**
- * Normal Framework hook generated from Lesson 3 graph JSONL.
+ * Normal Framework hook generated from Lesson 4 graph JSONL.
  * Graph: {graph}
  *
  * Same heat+cool hysteresis as Lesson 2 CDL. No heat-balance math.
@@ -204,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     if not args.graph.is_file():
-        raise SystemExit(f"FAIL: missing {args.graph}. Run labs/tutorial03/run_all.py first.")
+        raise SystemExit(f"FAIL: missing {args.graph}. Run labs/tutorial04/run_all.py first.")
     if args.tracked:
         out = args.out or (ROOT / "normal_hook.js")
         path = write_hook(args.graph, out, documented_defaults=True)

@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_JSON = ROOT / "fixtures" / "HeatingThermostat.cdl.json"
-RESULTS = ROOT / "results"
+RESULTS = ROOT.parent / "results"
 
 
 def short_type(full: str) -> str:

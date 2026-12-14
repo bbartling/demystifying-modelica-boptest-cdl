@@ -1,34 +1,13 @@
-r"""Lesson 7: Alfalfa EnergyPlus server stub (compare with Lesson 6 BOPTEST).
-
-Exits 0 with SKIP only when ALFALFA_URL is unset.
-
-  $env:ALFALFA_URL = "http://127.0.0.1:8000"
-  .\.venv\Scripts\python.exe labs\tutorial07\run_all.py
-"""
+"""Lesson 7: scalability concepts — lightweight checklist (no heavy simulation)."""
 from __future__ import annotations
 
-import subprocess
-import sys
+import json
 from pathlib import Path
 
-from client import ENV_URL, server_url
-
 ROOT = Path(__file__).resolve().parent
-readme = ROOT / "README.md"
-
-if not readme.is_file():
-    raise SystemExit("FAIL: Lesson 7 README.md is missing")
-text = readme.read_text(encoding="utf-8")
-if "Alfalfa" not in text:
-    raise SystemExit("FAIL: Lesson 7 README should describe Alfalfa")
-
-base = server_url()
-if not base:
-    print(f"SKIP: no {ENV_URL} set — client stub not run against a live server")
-    raise SystemExit(0)
-
-print("Alfalfa URL configured; starting the unvalidated client stub")
-completed = subprocess.run([sys.executable, str(ROOT / "client.py")], cwd=ROOT)
-if completed.returncode != 0:
-    raise SystemExit(completed.returncode)
-print("STUB: Lesson 7 request loop returned; server behavior remains unvalidated")
+house = json.loads((ROOT.parent / "house.json").read_text(encoding="utf-8"))
+zones = house.get("zones") or [house.get("zone_name", "ZONE ONE")]
+print(f"Course house: {len(zones)} zone(s) in labs/house.json — scale by copying one CDL instance per zone/VAV.")
+print("Point mapping: one BACnet/IoT tag per sensor, setpoint, and command (see README for Brick / 223P).")
+print("Runtime: co-simulation cost grows with zone count × timesteps; batch offline tests before live dispatch.")
+print("\nPASS: Lesson 7 complete. Next: Lesson 8 (labs/tutorial08, BOPTEST placeholder).")

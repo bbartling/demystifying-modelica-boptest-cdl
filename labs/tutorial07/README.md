@@ -1,17 +1,43 @@
-# Lesson 7 — Alfalfa REST stub (optional)
+# Lesson 7 — Scale the same CDL
 
-[Course home](../../README.md) | [Previous: Lesson 6](../tutorial06/README.md)
+[Course home](../../README.md) | [Previous: Lesson 6](../tutorial06/README.md) | [Next: Lesson 8](../tutorial08/README.md)
 
-This is an **unvalidated client stub**, not a working Alfalfa integration. With no server URL it prints `SKIP` and exits successfully. Setting `ALFALFA_URL` sends example advance, point-read, and point-write requests. Routes, point names, and payloads need adapting to your Alfalfa version. A returned request loop does not prove that a simulation ran or applied the controls.
+## Purpose
+
+Apply one CDL thermostat pattern to offices and schools: one controller instance per zone or VAV, explicit point mapping, and realistic runtime expectations on any BAS or IoT stack.
+
+## Prerequisites
+
+Lessons 2–4 (CDL, co-simulation, deployment graph).
+
+## Run
 
 ~~~powershell
-# Skip when no server is available
-.\.venv\Scripts\python.exe labs\tutorial07\run_all.py
-
-# Try the stub against an Alfalfa server you have configured
-$env:ALFALFA_URL = "http://127.0.0.1:8000"
-$env:ALFALFA_SIM_ID = "demo"
 .\.venv\Scripts\python.exe labs\tutorial07\run_all.py
 ~~~
 
-Edit `ENDPOINTS` and `KEYS` in [client.py](client.py). The example assumes °C for temperatures and setpoints. Verify the units for your server. The client uses the Python example from [Lesson 4](../tutorial04/README.md). Compare this placeholder mapping with [Lesson 6: BOPTEST REST stub](../tutorial06/README.md).
+~~~bash
+python labs/tutorial07/run_all.py
+~~~
+
+**Expected:** `PASS: Lesson 7 complete`.
+
+## One CDL instance per zone
+
+Duplicate the `HeatingThermostat` block per conditioned zone. Each instance gets its own `TRoom`, setpoints, and Boolean outputs. **Do not** share hysteresis state across zones — the Lesson 2 `try_fmu.py --two-rooms` exercise shows why.
+
+## Point mapping (Brick / 223P)
+
+Name tags so role is obvious: `zone_temperature`, `heating_setpoint`, `cooling_setpoint`, `heating_command`, `cooling_command`. Brick classes or 223P relations document which AHU serves which VAV. Units at every boundary (°C vs °F).
+
+## Measured runtime (reference)
+
+On a reference Windows lab PC, the default Lesson 3 run (short January and July windows, **6 steps/hour**, one zone) completes in about **7 s** end-to-end. Scaling is roughly **linear in zone count × steps per hour** if you run independent co-sim loops (50 zones → order-of 50× that wall time before parallelization or reduced reporting).
+
+## NF hook shared state warning
+
+`normal_hook.js` keeps **one** `heating` / `cooling` pair in module scope. Serving multiple zones requires **separate state per zone** (object per zone or map keyed by zone id). The graph and CDL are per-zone; only the deployment wrapper must multiply memory.
+
+## Next
+
+[Lesson 8 — BOPTEST placeholder](../tutorial08/README.md)

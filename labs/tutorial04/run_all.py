@@ -5,13 +5,12 @@ import argparse
 import json
 import subprocess
 import sys
-import xml.etree.ElementTree as ET
-import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 RESULTS = ROOT / "results"
-GRAPH = ROOT.parent / "tutorial03" / "results" / "HeatingThermostat.graph.jsonl"
+GRAPH = ROOT / "results" / "HeatingThermostat.graph.jsonl"
+GRAPH_PIPELINE = ROOT / "graph_pipeline"
 PY = sys.executable
 
 
@@ -21,25 +20,16 @@ def main() -> int:
                         help="Replay the same inputs on the generated JS and the real Lesson 2 FMU.")
     args = parser.parse_args()
     # Refresh the graph so a stale file cannot bypass the source checks.
-    subprocess.run([PY, str(ROOT.parent / "tutorial03" / "run_all.py")],
-                   cwd=ROOT.parent / "tutorial03", check=True)
+    subprocess.run([PY, str(GRAPH_PIPELINE / "run_all.py")], cwd=GRAPH_PIPELINE, check=True)
 
-    print("LESSON 4 STEP 1/3: generate Niagara starter .bog from graph JSONL", flush=True)
-    subprocess.run([PY, str(ROOT / "generate_bog.py"), "--graph", str(GRAPH)], cwd=ROOT, check=True)
-    bog = RESULTS / "HeatingThermostat.bog"
-    wire = RESULTS / "wire_sheet.json"
-    if not bog.is_file() or not wire.is_file():
-        raise SystemExit("FAIL: generate_bog.py did not write results/")
-    graph = json.loads(wire.read_text(encoding="utf-8"))
-    cdl_types = {n.get("cdl") for n in graph.get("nodes", [])}
-    if "CDL.Reals.Subtract" not in cdl_types or "CDL.Reals.Hysteresis" not in cdl_types:
-        raise SystemExit("FAIL: wire sheet missing CDL Subtract/Hysteresis")
-    with zipfile.ZipFile(bog) as archive:
-        xml = ET.fromstring(archive.read("file.xml"))
-    wires = sorted((link.get("from"), link.get("to")) for link in xml.findall(".//p[@t='control:Link']"))
-    if not wires or wires != sorted((edge["from"], edge["to"]) for edge in graph["edges"]):
-        raise SystemExit("FAIL: starter XML links differ from the wire sheet")
-    print(f"PASS: wire sheet block types and {len(wires)} starter XML links checked")
+    print("LESSON 4 STEP 1/3: Niagara .bog (pybog primary, generate_bog.py fallback)", flush=True)
+    from build_bog import fallback_bog, try_pybog
+
+    ok, detail = try_pybog()
+    if not ok:
+        print(f"NOTE: pybog path skipped ({detail}).", flush=True)
+        fallback_bog(GRAPH)
+    subprocess.run([PY, str(ROOT / "validate_bog.py")], cwd=ROOT, check=True)
 
     print("\nLESSON 4 STEP 2/3: generate Normal Framework JS hook from the same graph", flush=True)
     # Live (possibly G36) hook goes under gitignored results/. Tracked normal_hook.js

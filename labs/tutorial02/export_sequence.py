@@ -14,19 +14,25 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from cdl_mo import hysteresis_band_k, hysteresis_params
 from house_setpoint import load_setpoints
 
 ROOT = Path(__file__).resolve().parent
+MO = ROOT / "models" / "HeatingThermostat.mo"
 RESULTS = ROOT / "results"
 RESULTS.mkdir(exist_ok=True)
 
 _SETPOINTS = load_setpoints()
 TSET_HEAT = float(_SETPOINTS["heating_setpoint_c"])
 TSET_COOL = float(_SETPOINTS["cooling_setpoint_c"])
-BAND_K = float(_SETPOINTS["deadband_K"])
+U_LOW, U_HIGH = hysteresis_params(MO)
+BAND_K = hysteresis_band_k(MO)
 
 SEQUENCE = {
-    "provenance": "Hand-written explanation and Python example. No Modelica translation.",
+    "provenance": (
+        f"export_sequence.py reads hysteresis uLow={U_LOW}, uHigh={U_HIGH} from models/HeatingThermostat.mo "
+        "(readable mirror of CDL rules, not a Modelica compiler)."
+    ),
     "standard": "ASHRAE CDL (ANSI/ASHRAE Standard 231)",
     "name": "HeatingThermostat",
     "source_modelica": "models/HeatingThermostat.mo",
@@ -75,17 +81,17 @@ SEQUENCE = {
         {"type": "CDL.Reals.Subtract", "role": "heat error = TSetHeat - TRoom"},
         {
             "type": "CDL.Reals.Hysteresis",
-            "role": "heating: turn on above +0.5 K error, turn off below -0.5 K error",
-            "uHigh_K": BAND_K,
-            "uLow_K": -BAND_K,
+            "role": f"heating: turn on above +{U_HIGH} K error, turn off below {U_LOW} K error",
+            "uHigh_K": U_HIGH,
+            "uLow_K": U_LOW,
             "pre_y_start": False,
         },
         {"type": "CDL.Reals.Subtract", "role": "cool error = TRoom - TSetCool"},
         {
             "type": "CDL.Reals.Hysteresis",
-            "role": "cooling: turn on above +0.5 K error, turn off below -0.5 K error",
-            "uHigh_K": BAND_K,
-            "uLow_K": -BAND_K,
+            "role": f"cooling: turn on above +{U_HIGH} K error, turn off below {U_LOW} K error",
+            "uHigh_K": U_HIGH,
+            "uLow_K": U_LOW,
             "pre_y_start": False,
         },
     ],
@@ -167,6 +173,64 @@ if __name__ == "__main__":
 '''
 
 
+def cdl_step(
+    heating: bool,
+    cooling: bool,
+    t_room_C: float,
+    *,
+    u_low: float,
+    u_high: float,
+    t_set_heat_C: float = TSET_HEAT,
+    t_set_cool_C: float = TSET_COOL,
+) -> tuple[bool, bool]:
+    """One timestep matching CDL Hysteresis uLow/uHigh (same rules as the .mo)."""
+    heat_error = t_set_heat_C - t_room_C
+    if (not heating) and heat_error > u_high:
+        heating = True
+    elif heating and heat_error < u_low:
+        heating = False
+    cool_error = t_room_C - t_set_cool_C
+    if (not cooling) and cool_error > u_high:
+        cooling = True
+    elif cooling and cool_error < u_low:
+        cooling = False
+    return heating, cooling
+
+
+def verify_generated_python(
+    thermostat_cls,
+    *,
+    u_low: float = U_LOW,
+    u_high: float = U_HIGH,
+    t_heat: float = TSET_HEAT,
+    t_cool: float = TSET_COOL,
+) -> None:
+    """Plateau sweeps around each setpoint; expectations follow uLow/uHigh from the .mo."""
+    offsets = (0, 0.5, 1, 0, -0.5, -1)
+
+    ctl = thermostat_cls()
+    ref_h, ref_c = False, False
+    for offset in offsets:
+        room = t_heat - offset
+        got = ctl.step(room)
+        ref_h, ref_c = cdl_step(
+            ref_h, ref_c, room, u_low=u_low, u_high=u_high, t_set_heat_C=t_heat, t_set_cool_C=t_cool
+        )
+        if got != (ref_h, ref_c):
+            raise AssertionError(f"Python example heat sweep at {room:g} C: {got} != {(ref_h, ref_c)}")
+
+    ctl = thermostat_cls()
+    ref_h, ref_c = False, False
+    for offset in offsets:
+        room = t_cool + offset
+        got = ctl.step(room)
+        ref_h, ref_c = cdl_step(
+            ref_h, ref_c, room, u_low=u_low, u_high=u_high, t_set_heat_C=t_heat, t_set_cool_C=t_cool
+        )
+        if got != (ref_h, ref_c):
+            raise AssertionError(f"Python example cool sweep at {room:g} C: {got} != {(ref_h, ref_c)}")
+
+
 def main() -> None:
     json_path = RESULTS / "sequence.json"
     py_path = RESULTS / "sequence.py"
@@ -176,13 +240,7 @@ def main() -> None:
     print(f"PASS: wrote {py_path}")
     ns: dict = {}
     exec(py_path.read_text(encoding="utf-8"), ns)
-    ctl = ns["HeatingThermostat"]()
-    for direction, setpoint in ((-1, TSET_HEAT), (1, TSET_COOL)):
-        for offset, on in ((0, False), (0.5, False), (1, True), (0, True), (-0.5, True), (-1, False)):
-            got = ctl.step(setpoint + direction * offset)
-            expected = (on, False) if direction < 0 else (False, on)
-            if got != expected:
-                raise AssertionError(f"Python example at {setpoint + direction * offset}: {got} != {expected}")
+    verify_generated_python(ns["HeatingThermostat"])
     print("PASS: generated Python matches the heat and cool hysteresis rules")
 
 

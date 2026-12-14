@@ -12,6 +12,10 @@ Unity displays the EnergyPlus results. The dashboard distinguishes saved hourly 
 .\.venv\Scripts\python.exe labs\tutorial05\run_all.py
 ~~~
 
+~~~bash
+python labs/tutorial05/run_all.py
+~~~
+
 The runner reuses the Lesson 1 house IDF if present. Rerun Lesson 1 after changing the house inputs. Lesson 5 then exports geometry and hourly data, checks them against the viewer geometry, and self-tests the seven-day UDP stream. It reports `PASS` only after those checks succeed.
 
 Open `labs\tutorial05\UnityViewer` in Unity Hub and play `Assets\Scenes\Viewer.unity`. Optional builds:
@@ -32,20 +36,20 @@ Open http://127.0.0.1:5005/. The first click enables sound. In Unity, press **G*
 
 ## Follow one heating call
 
-This digital twin exercise uses simulated sensors. The [Lesson 3 graph](../tutorial03/CXF.md) tells you **what is wired to what**. A live message tells you **what happened at a particular simulation time**. Unity receives a copy. Closing the viewer leaves the EnergyPlus and FMU control loop running.
+This digital twin exercise uses simulated sensors. The [Lesson 4 graph doc](../tutorial04/graph_pipeline/CXF.md) tells you **what is wired to what**. A live message tells you **what happened at a particular simulation time**. Unity receives a copy. Closing the viewer leaves the EnergyPlus and FMU control loop running.
 
 Build the [Lesson 2 FMU](../tutorial02/FMU.md#2a-build) first. In the Unity Editor or desktop player, turn on **Live UDP 8765** before running the command. You can also do the CSV exercise without Unity.
 
 ~~~powershell
-.\.venv\Scripts\python.exe labs\tutorial02\run_cosim.py --udp 127.0.0.1:8765
-Import-Csv labs\tutorial02\energyplus\cosim\cosim.csv |
+.\.venv\Scripts\python.exe labs\tutorial03\run_cosim.py --udp 127.0.0.1:8765
+Import-Csv labs\tutorial03\energyplus\cosim\cosim.csv |
     Where-Object heating -eq '1' |
     Select-Object -First 1 time,T_in_C,heating,heat_sample_W,heat_mean_W,zone_C
 ~~~
 
 **Why might the display show heating ON at 22.89°C?** In our January example, the controller saw 20.00°C at the start of the ten-minute step. It called for heat. At 00:20 the room had reached 22.89°C. The message reports the call held during that step alongside the temperature at its end. The controller uses that new temperature for its next decision.
 
-| [JSON message](../tutorial02/run_cosim.py) | What to check |
+| [JSON message](../tutorial03/run_cosim.py) | What to check |
 | --- | --- |
 | `source` and `time` | Look for `cdl-cosim` and the simulation timestamp. A replay can show the same time. |
 | `cdlHeating` | `ON` is a request. Check the delivered heat separately. |

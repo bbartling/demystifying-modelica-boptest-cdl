@@ -5,7 +5,17 @@ import argparse
 import math
 from contextlib import closing
 
-from run_cosim import FMU_PATH, make_controller
+import sys
+from pathlib import Path
+
+_LABS = Path(__file__).resolve().parent.parent
+_T02 = _LABS / "tutorial02"
+sys.path.insert(0, str(_LABS / "tutorial03"))
+sys.path.insert(0, str(_T02))
+from cdl_mo import hysteresis_params  # noqa: E402
+from run_cosim import FMU_PATH, make_controller  # noqa: E402
+
+U_LOW, U_HIGH = hysteresis_params(_T02 / "models" / "HeatingThermostat.mo")
 
 # Scripted sensor and setpoint values in Celsius. The last two columns are
 # predictions for checking the result. They are never sent to the controller.
@@ -31,6 +41,26 @@ def show_interface(description):
             print(f"  {v.variability} parameter {v.name} = {v.start}")
 
 
+def _expected_step(index):
+    """Heating/cooling Booleans for EXPERIMENT row from .mo hysteresis."""
+    h_state = c_state = False
+    for i in range(index + 1):
+        heat, cool, room = EXPERIMENT[i][:3]
+        he = heat - room
+        if not h_state and he > U_HIGH:
+            h_state = True
+        elif h_state and he < U_LOW:
+            h_state = False
+        ce = room - cool
+        if not c_state and ce > U_HIGH:
+            c_state = True
+        elif c_state and ce < U_LOW:
+            c_state = False
+        if i == index:
+            return h_state, c_state
+    return False, False
+
+
 def exercise(controller, points=None):
     """Keep one instance alive so the previous call survives each step."""
     demo = points is None
@@ -45,8 +75,10 @@ def exercise(controller, points=None):
               f"{'ON' if heating else 'OFF':7}   {'ON' if cooling else 'OFF'}")
         if heating and cooling:
             raise RuntimeError(f"Step {step}: simultaneous heat and cool calls")
-        if demo and (heating, cooling) != EXPERIMENT[step - 1][3:]:
-            raise RuntimeError(f"Step {step}: expected heat/cool {EXPERIMENT[step - 1][3:]}")
+        if demo:
+            want = _expected_step(step - 1)
+            if (heating, cooling) != want:
+                raise RuntimeError(f"Step {step}: expected heat/cool {want}")
     if demo:
         print("PASS: all seven FMU responses matched the predictions, including both memory checks.")
     return responses

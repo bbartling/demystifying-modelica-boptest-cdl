@@ -3,6 +3,7 @@
 The preferred weather filename is specified in labs/house.json. If that exact
 file is missing, fail instead of silently simulating another climate.
 """
+import os
 import subprocess
 from pathlib import Path
 
@@ -142,9 +143,17 @@ def simulate(
         cool_sat_c=cool_sat_c,
     )
     command = [str(exe), "-w", str(weather), "-d", str(output), "-r", str(idf)]
-    print("Running:", " ".join(command), flush=True)
+    quiet = os.environ.get("LESSON00_VERBOSE_EP", "").strip().lower() not in ("1", "true", "yes")
+    if quiet:
+        print(f"Running EnergyPlus case {tag} ({ach:.3f} ACH, {lights_w_m2:.2f} W/m2)…", flush=True)
+    else:
+        print("Running:", " ".join(command), flush=True)
     (output / "eplusout.csv").unlink(missing_ok=True)
-    completed = subprocess.run(command)
+    completed = subprocess.run(
+        command,
+        stdout=None if not quiet else subprocess.DEVNULL,
+        stderr=None if not quiet else subprocess.DEVNULL,
+    )
     if completed.returncode != 0:
         raise RuntimeError(f"EnergyPlus failed for {tag}. See {output / 'eplusout.err'}")
     csv_path = output / "eplusout.csv"
@@ -154,9 +163,11 @@ def simulate(
     monthly.insert(2, "lights_w_m2", lights_w_m2)
     print(
         f"{tag}: annual electricity {monthly['electricity_kwh'].sum():.1f} kWh, "
-        f"gas {monthly['gas_therms'].sum():.1f} therms"
+        f"gas {monthly['gas_therms'].sum():.1f} therms",
+        flush=True,
     )
-    print(f"Weather file: {weather}")
+    if not quiet:
+        print(f"Weather file: {weather}", flush=True)
     if return_comfort:
         hours = comfort_hours_from_csv(csv_path)
         print(f"{tag}: comfort hours outside [{COMFORT_LOW_C:g}, {COMFORT_HIGH_C:g}] C: {hours:.0f}")

@@ -2,20 +2,72 @@
 
 [Course home](../../README.md) | [Next: Lesson 1](../tutorial01/README.md)
 
-EnergyPlus models a flat-roof box. Try two separate experiments.
+![The little house used throughout the course](../tutorial01/images/openstudio_app_house.png)
 
-1. **Calibrate the model.** Change infiltration (air changes per hour) and lighting (W/m²). Compare monthly electricity and gas to noisy synthetic bills. The grid includes the exact inputs used to create the bills, 0.40 ACH and 8 W/m². This makes it a reproducible practice problem.
-2. **Try controls.** Freeze those inputs. Test constant heating and cooling setpoints with EnergyPlus's own IdealLoads thermostat. Rank feasible trials by site energy in kWh-equivalent plus 500 kWh-equivalent per hour outside 20–26°C. Reject trials over 24 such hours.
+## Purpose
+
+**Calibrate the model:** tune a one-zone EnergyPlus box against synthetic monthly bills (ASHRAE Guideline 14), then run a small Guideline 36–style setpoint search on that calibrated envelope. EnergyPlus owns all physics; you only tune ACH, lighting, and zone setpoints.
+
+## Prerequisites
+
+- Python 3.10+ and `requirements.txt`
+- EnergyPlus 26.1 (`ENERGYPLUS_DIR`) with Chicago EPW in `WeatherData` (name from `labs/house.json`)
+
+## Run
 
 ~~~powershell
 $env:ENERGYPLUS_DIR = "C:\EnergyPlusV26-1-0"
 .\.venv\Scripts\python.exe labs\tutorial00\run_all.py
 ~~~
 
-## How to read the results
+~~~bash
+export ENERGYPLUS_DIR=/path/to/EnergyPlus-26-1
+python labs/tutorial00/run_all.py
+~~~
 
-- `results/best_model.json` records the monthly Guideline 14-style screen for **each fuel**. Absolute normalized mean bias must be at most 5% and CV(RMSE) at most 15%. Positive bias means the model ran low. Both use 12 months and the exercise's p = 1 convention.
-- `results/g36_controls.csv` contains the trials. `results/g36_controls.json` contains the selection. Compare it to the 21/24°C trial. A search that exhausts its budget can find a feasible pair without finding an optimum.
-- In the reference run, 21.125/25.5°C gave zero **hourly mean air temperatures** outside the range. This says nothing about short swings or humidity. Lesson 2 changes the building, the controller and the sampling interval.
+Set `LESSON00_VERBOSE_EP=1` to print the full EnergyPlus command and weather path. Quiet mode keeps the Guideline 14 scorecard readable (no `Weather file:` line after each run).
 
-Monthly agreement alone cannot identify the true inputs, prove savings or validate operation minute by minute. This is a setpoint exercise inspired by Guideline 36. The box has no VAV or central plant sequence.
+**Expected:** final line `PASS: Lesson 0 complete`.
+
+## Grid search vs SciPy (`calibrate_scipy.py`)
+
+Same synthetic bills, same monthly Guideline 14 limits. The grid tries six fixed ACH/lighting pairs; SciPy `Nelder-Mead` starts at the baseline and explores until its evaluation budget.
+
+**Reference run (Windows lab, EnergyPlus 26.1):**
+
+| Method | Runs | Wall time | Best ACH | Best W/m² | Elec CV(RMSE) + gas CV(RMSE) | GL14 pass | Winner |
+| --- | ---: | --- | ---: | ---: | ---: | --- | --- |
+| Grid search (best of 6) | 6 | ~24 s | 0.40 | 8.00 | 6.66 | yes | **\*** |
+| SciPy Nelder-Mead (best trial) | 30 | ~87 s | 0.397 | 7.76 | 6.82 | yes | |
+
+Selection rule: monthly Guideline 14 pass on **both** fuels first, then lowest combined CV(RMSE). On this reference machine the grid winner is written to `results/best_model.json`.
+
+Charts: `results/grid_vs_scipy.png`, `results/monthly_fuel_comparison.png`. Table: `results/grid_vs_scipy.csv`.
+
+## Guideline 14 limits
+
+| Metric | Monthly (this lesson) | Hourly (not scored here) |
+| --- | ---: | ---: |
+| \|NMBE\| | 5% | 10% |
+| CV(RMSE) | 15% | 30% |
+
+CV(RMSE) uses the exercise **p = 1** convention. Positive NMBE means the model ran lower than the bills.
+
+## What EnergyPlus does (high level)
+
+Each timestep it updates weather and schedules, balances heat for zones and surfaces (conduction, convection, radiation, solar, infiltration, HVAC), advances zone air temperature, and reports meters. You do not write ODEs or Modelica room models in this course.
+
+## Files
+
+| File | Role |
+| --- | --- |
+| `make_idf.py` | One-zone IDF |
+| `make_bills.py` | Synthetic monthly bills |
+| `calibrate.py` | Six-point grid (G14) |
+| `calibrate_scipy.py` | SciPy vs grid comparison |
+| `calibrate_g36.py` | Setpoint search → `g36_controls.json` |
+| `run_all.py` | Runs the chain |
+
+## Next
+
+[Lesson 1 — OpenStudio](../tutorial01/README.md)

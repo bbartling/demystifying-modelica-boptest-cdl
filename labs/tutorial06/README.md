@@ -1,18 +1,74 @@
-# Lesson 6 — BOPTEST REST stub (optional)
+# Lesson 6 — Walk the generated deployment code
 
 [Course home](../../README.md) | [Previous: Lesson 5](../tutorial05/README.md) | [Next: Lesson 7](../tutorial07/README.md)
 
-This is an **unvalidated client stub**, not a working BOPTEST integration. With no server URL it prints `SKIP` and exits successfully. Setting `BOPTEST_URL` sends example advance, measurement, and input requests; point names and payloads need adapting to a real test case. A returned request loop does not prove that the server applied the controls.
+## Purpose
+
+Line up the CDL source with what Lesson 4 produced: graph JSONL, Niagara wire sheet / `.bog` XML, and the Normal Framework hook — port by port.
+
+## Prerequisites
+
+Lesson 4 passed (`labs/tutorial04/results/`).
+
+## Run
 
 ~~~powershell
-# Skip when no server is available
-.\.venv\Scripts\python.exe labs\tutorial06\run_all.py
-
-# Try the stub against a server you have configured
-$env:BOPTEST_URL = "http://127.0.0.1:80"
 .\.venv\Scripts\python.exe labs\tutorial06\run_all.py
 ~~~
 
-Edit `KEYS` and the request mapping in [client.py](client.py) for the selected test case. The example assumes kelvin for temperature points and setpoints, with °C inside the Python controller. Verify the units for your server. The client uses the Python example from [Lesson 4](../tutorial04/README.md).
+~~~bash
+python labs/tutorial06/run_all.py
+~~~
 
-[BOPTEST project](https://ibpsa.github.io/project1-boptest/) | [Lesson 7: Alfalfa REST stub](../tutorial07/README.md)
+**Expected:** edge listing, link count, `PASS: Lesson 6 complete`.
+
+## CDL source → graph edge
+
+**Modelica** (`labs/tutorial02/models/HeatingThermostat.mo`):
+
+```modelica
+  connect(errHea.y, hysHea.u);
+```
+
+**Graph JSONL** (`results/HeatingThermostat.graph.jsonl`) — one line:
+
+```json
+{"op":"edge","id":"e2","from":"errHea.y","to":"hysHea.u"}
+```
+
+**Wire sheet** (`results/wire_sheet.json`): same `from`/`to` in the `edges` array.
+
+## `.bog` XML link shapes
+
+**pybog primary** (`results/bog_source.txt` says `pybog`):
+
+```xml
+<p n="link" t="b:Link" from="…" to="…"/>
+```
+
+(Exact `from`/`to` strings are pybog kit paths — many links per CDL hysteresis.)
+
+**Fallback** (`bog_source.txt` says `fallback`):
+
+```xml
+<p n="link" t="control:Link" from="errHea.y" to="hysHea.u"/>
+```
+
+## CDL port → NF hook
+
+**CDL input port:** `TRoom` (kelvin at the FMU; °C at the BAS boundary).
+
+**Hook** (`labs/tutorial04/normal_hook.js`): `stepHvac(tSetHeatC, tSetCoolC, tRoomC, bandK)` — heating branch:
+
+```javascript
+  const heatErrorK = Number(tSetHeatC) - Number(tRoomC);
+  if (!heating && heatErrorK > bandK) {
+    heating = true;
+  } else if (heating && heatErrorK < -bandK) {
+    heating = false;
+  }
+```
+
+## Next
+
+[Lesson 7 — scale-out](../tutorial07/README.md)

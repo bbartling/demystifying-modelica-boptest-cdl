@@ -4,9 +4,9 @@
 2. Export the sequence as readable JSON and Python
 3. Export an FMI 2.0 co-simulation FMU
 4. Read its ports and test setpoint changes without EnergyPlus
-5. Connect it to the Lesson 1 house
+EnergyPlus co-simulation is Lesson 3.
 
-EnergyPlus is the plant. The CDL block is the only thing that decides when
+EnergyPlus is the plant in Lesson 3. The CDL block is the only thing that decides when
 heating and cooling run (IdealLoads supply-air actuators). No Modelica
 heat-balance / room / tau models.
 Needs omc, Buildings 13.0.1, FMPy, and the OpenStudio-bundled EnergyPlus.
@@ -21,9 +21,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+from cdl_mo import hysteresis_params
 from house_setpoint import write_house_data
 
 ROOT = Path(__file__).resolve().parent
+MO = ROOT / "models" / "HeatingThermostat.mo"
+U_LOW, U_HIGH = hysteresis_params(MO)
 BUILD = ROOT / "build"
 BUILD.mkdir(exist_ok=True)
 
@@ -31,7 +34,7 @@ omc = os.environ.get("OMC_EXE") or shutil.which("omc")
 if not omc:
     raise SystemExit("Set OMC_EXE or add omc to PATH")
 
-print("LESSON 2 STEP 1/5: house setpoints, then the open-loop CDL test", flush=True)
+print("LESSON 2 STEP 1/4: house setpoints, then the open-loop CDL test", flush=True)
 SETPOINTS = write_house_data(BUILD)
 TSET_HEAT = float(SETPOINTS["heating_setpoint_c"])
 TSET_COOL = float(SETPOINTS["cooling_setpoint_c"])
@@ -106,7 +109,22 @@ def transitions(rows, key="heating"):
 print("\nOpen-loop thermostat test around the house setpoints", flush=True)
 rows = simulate("ThermostatTest", 1080, 1080)
 heat_offsets = [0, -1, 0, 1, 0, -0.5, -1, 0.5, 1]
-heat_expected = [False, True, True, False, False, False, True, True, False]
+
+
+def hysteresis_states(errors, u_low, u_high, initial=False):
+    state = initial
+    out = []
+    for error in errors:
+        if not state and error > u_high:
+            state = True
+        elif state and error < u_low:
+            state = False
+        out.append(state)
+    return out
+
+
+heat_errors = [-offset for offset in heat_offsets]
+heat_expected = hysteresis_states(heat_errors, U_LOW, U_HIGH)
 for i, want in enumerate(heat_expected):
     t = i * 60 + 30
     row = min(rows, key=lambda r: abs(float(r["time"]) - t))
@@ -127,7 +145,7 @@ for i, want in enumerate(heat_expected):
 print("PASS: all nine heating checkpoints")
 
 cool_offsets = [0, 1, 0, -1, 0, 0.5, 1, -0.5, -1]
-cool_expected = [False, True, True, False, False, False, True, True, False]
+cool_expected = hysteresis_states(cool_offsets, U_LOW, U_HIGH)
 for i, want in enumerate(cool_expected):
     t = 540 + i * 60 + 30
     row = min(rows, key=lambda r: abs(float(r["time"]) - t))
@@ -149,16 +167,22 @@ print("PASS: all nine cooling checkpoints")
 
 heat_changes = [t for t, _ in transitions(rows, "heating")]
 cool_changes = [t for t, _ in transitions(rows, "cooling")]
-expected_heat_changes = [60, 180, 360, 480]
-expected_cool_changes = [600, 720, 900, 1020]
-if len(heat_changes) != len(expected_heat_changes) or any(
-    abs(got - want) >= 1e-3 for got, want in zip(heat_changes, expected_heat_changes)
-):
-    raise AssertionError(f"Unexpected heating switching times: {heat_changes}")
-if len(cool_changes) != len(expected_cool_changes) or any(
-    abs(got - want) >= 1e-3 for got, want in zip(cool_changes, expected_cool_changes)
-):
-    raise AssertionError(f"Unexpected cooling switching times: {cool_changes}")
+if U_LOW == -0.5 and U_HIGH == 0.5:
+    expected_heat_changes = [60, 180, 360, 480]
+    expected_cool_changes = [600, 720, 900, 1020]
+    if len(heat_changes) != len(expected_heat_changes) or any(
+        abs(got - want) >= 1e-3 for got, want in zip(heat_changes, expected_heat_changes)
+    ):
+        raise AssertionError(f"Unexpected heating switching times: {heat_changes}")
+    if len(cool_changes) != len(expected_cool_changes) or any(
+        abs(got - want) >= 1e-3 for got, want in zip(cool_changes, expected_cool_changes)
+    ):
+        raise AssertionError(f"Unexpected cooling switching times: {cool_changes}")
+else:
+    print(
+        f"NOTE: non-default hysteresis uLow={U_LOW}, uHigh={U_HIGH}; "
+        f"switching times were {heat_changes} / {cool_changes} (not compared to defaults)."
+    )
 print(
     "PASS: heating transitions at "
     + ", ".join(f"{t:g}" for t in heat_changes)
@@ -167,24 +191,13 @@ print(
     + " s"
 )
 
-print("\nLESSON 2 STEP 2/5: export the sequence as JSON and Python", flush=True)
+print("\nLESSON 2 STEP 2/4: export the sequence as JSON and Python", flush=True)
 subprocess.run([sys.executable, str(ROOT / "export_sequence.py")], cwd=ROOT, check=True)
 
-print("\nLESSON 2 STEP 3/5: export HeatingThermostat as an FMI 2.0 co-simulation FMU", flush=True)
+print("\nLESSON 2 STEP 3/4: export HeatingThermostat as an FMI 2.0 co-simulation FMU", flush=True)
 subprocess.run([sys.executable, str(ROOT / "export_fmu.py")], cwd=ROOT, check=True)
 
-print("\nLESSON 2 STEP 4/5: inspect the FMU and change setpoints at a fixed room temperature", flush=True)
+print("\nLESSON 2 STEP 4/4: inspect the FMU and change setpoints at a fixed room temperature", flush=True)
 subprocess.run([sys.executable, str(ROOT / "try_fmu.py")], cwd=ROOT, check=True)
 
-print("\nLESSON 2 STEP 5/5: EnergyPlus + CDL FMU (winter + summer windows)", flush=True)
-# Require the real FMU — no quiet Python-shim fallback on the lesson path.
-subprocess.run(
-    [sys.executable, str(ROOT / "run_cosim.py"), "--controller", "fmu"],
-    cwd=ROOT,
-    check=True,
-)
-
-print(
-    "\nPASS: Lesson 2 complete. Plots: labs/tutorial02/results/cosim_january.png, "
-    "cosim_heating.png (use run_cosim.py --update-images to refresh tracked images/)"
-)
+print("\nPASS: Lesson 2 complete. Next: Lesson 3 (labs/tutorial03) connects this FMU to EnergyPlus.")

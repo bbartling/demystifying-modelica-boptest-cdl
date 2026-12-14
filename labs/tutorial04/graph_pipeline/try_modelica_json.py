@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-MO = ROOT.parent / "tutorial02" / "models" / "HeatingThermostat.mo"
+MO = ROOT.parent.parent / "tutorial02" / "models" / "HeatingThermostat.mo"
 OUT = ROOT / "results" / "HeatingThermostat.modelica-json.json"
 RESULTS = ROOT / "results"
 

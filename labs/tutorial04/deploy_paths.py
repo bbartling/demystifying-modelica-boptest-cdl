@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[1]  # demystifying-modelica-boptest-cdl/
-GRAPH_REL = "labs/tutorial03/results/HeatingThermostat.graph.jsonl"
+GRAPH_REL = "labs/tutorial04/results/HeatingThermostat.graph.jsonl"
 
 
 def repo_relative(path: Path | str, fallback: str = GRAPH_REL) -> str:

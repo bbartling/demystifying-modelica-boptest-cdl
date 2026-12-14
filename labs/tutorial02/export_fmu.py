@@ -6,6 +6,7 @@ build/HeatingThermostat.fmu and is gitignored: it is a platform binary.
 
     python labs/tutorial02/export_fmu.py
 """
+import glob
 import os
 import shutil
 import subprocess
@@ -22,9 +23,14 @@ def find_omc():
     executable = os.environ.get("OMC_EXE") or shutil.which("omc")
     if executable and Path(executable).exists():
         return str(executable)
-    windows = Path(r"C:\Program Files\OpenModelica1.26.3-64bit\bin\omc.exe")
-    if windows.exists():
-        return str(windows)
+    for pattern in (
+        r"C:\Program Files\OpenModelica*\bin\omc.exe",
+        "/usr/local/bin/omc",
+        "/usr/bin/omc",
+    ):
+        matches = sorted(glob.glob(pattern), reverse=True)
+        if matches and Path(matches[0]).exists():
+            return matches[0]
     raise FileNotFoundError("Cannot find omc. Set OMC_EXE or add omc to PATH.")
 
 
