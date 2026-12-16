@@ -83,7 +83,7 @@ git clone https://github.com/lbl-srg/modelica-json.git $mj
 git -C $mj checkout --detach 9f6ec3daa095189ba5f1b1860a07bb40ec68990a
 npm.cmd --prefix $mj install --no-audit --no-fund
 python -m venv "$tools\env"
-& $py -m pip install "git+https://github.com/bbartling/pybog.git@bbcf5efa3145aa2d79a28846d642129466628c35"
+& $py -m pip install "pybog>=0.3.1"   # latest pybog from PyPI
 
 # modelica-json looks for a directory named Buildings without a version suffix.
 $installed = "$env:APPDATA\.openmodelica\libraries\Buildings 13.0.1"
