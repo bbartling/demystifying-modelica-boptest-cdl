@@ -44,7 +44,7 @@ Install steps (PowerShell) are in [graph_pipeline/CXF.md — Run the real export
 ~~~powershell
 $env:MODELICA_JSON_APP = "$HOME\cdl-lab-tools\modelica-json\app.js"
 $env:BUILDINGS_LIBRARY_ROOT = "$HOME\cdl-lab-tools\libraries"
-.\.venv\Scripts\python.exe -m pip install "git+https://github.com/bbartling/pybog.git@bbcf5efa3145aa2d79a28846d642129466628c35"
+.\.venv\Scripts\python.exe -m pip install "pybog>=0.3.1"   # latest pybog from PyPI
 .\.venv\Scripts\python.exe labs\tutorial04\run_all.py
 ~~~
 

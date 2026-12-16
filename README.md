@@ -71,6 +71,22 @@ omc labs/tutorial02/install.mos
 ./.venv/bin/python run_all.py --smoke
 ~~~
 
+## Windows bootstrap
+
+~~~powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1
+~~~
+
+Installs anything missing (EnergyPlus 26.1, OpenStudio 3.11, OpenModelica, Buildings 13.0.1, modelica-json, and a Python 3.12 `.venv` with pybog from PyPI), then smoke-tests every lesson and prints PASS, FAIL or SKIP per lesson. The exit code is nonzero if a lesson fails. OpenModelica may show a Windows admin prompt.
+
+| Flag | Effect |
+| --- | --- |
+| `-SkipInstall` / `-TestOnly` | Skip installs; check tools and run the smoke tests |
+| `-WithWorkbench` | Optional Niagara Workbench check; off by default and skipped if Workbench is absent |
+| `-WithUnity` | Optional Unity editor build for Lesson 5; off by default. Otherwise Lesson 5 uses the prebuilt WebGL viewer |
+
+Lesson 4 targets Normal Framework JavaScript hooks by default.
+
 ## Course runner
 
 ~~~powershell
