@@ -5,7 +5,7 @@ Each lesson is started with this interpreter (sys.executable) and with the
 lesson directory as the working directory, so the same command works in
 PowerShell, Command Prompt, and a Unix shell.
 
---smoke runs Lessons 0-5. Lessons 8-9 are documentation placeholders (SKIP).
+--smoke runs Lessons 0-5. Lesson 8 is a documentation placeholder (SKIP).
 Lesson 5 Unity/WebGL extras (build_viewer, WebGL) are listed by --list and not started.
 """
 from __future__ import annotations
@@ -25,7 +25,7 @@ LABS = ROOT / "labs"
 LESSON_DIR = re.compile(r"^tutorial(\d+)$")
 SELECTOR = re.compile(r"(?:tutorial|lesson)?0*(\d+)")
 # Lessons that exit 0 but are not full labs yet (documentation-only placeholders).
-PLACEHOLDER_LESSONS = frozenset({8, 9})
+PLACEHOLDER_LESSONS = frozenset({8})
 SMOKE_LESSONS = (0, 1, 2, 3, 4, 5)
 EXTRA_CANDIDATES = (
     "plot_figures.py",
@@ -281,7 +281,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "\n"
             "Selectors accept a lesson number (2 or 02), tutorial02, tutorial2, or lesson2.\n"
             "--smoke runs Lessons 0-5.\n"
-            "Lessons 8-9 are placeholders and report SKIP when run.\n"
+            "Lesson 8 is a placeholder and reports SKIP when run.\n"
             "Lesson 5 Unity/WebGL extras are listed by --list and are not started here.\n"
         ),
     )

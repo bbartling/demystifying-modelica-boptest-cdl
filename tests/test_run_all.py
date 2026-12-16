@@ -27,7 +27,7 @@ class PlaceholderStatusTests(unittest.TestCase):
             results = run_all.execute(
                 lessons, skip=None, only=None, dry_run=False, runner=lambda _: 0, continue_on_error=True
             )
-        self.assertEqual([r.status for r in results], ["SKIP", "SKIP"])
+        self.assertEqual([r.status for r in results], ["SKIP", "PASS"])
 
 
 class TokenTests(unittest.TestCase):
