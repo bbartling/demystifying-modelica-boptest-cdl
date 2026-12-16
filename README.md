@@ -23,7 +23,7 @@ For a controls-first introduction, run `python run_all.py --only 2 3` after setu
 | [6](labs/tutorial06/README.md) | Generated code walkthrough |
 | [7](labs/tutorial07/README.md) | Test independent thermostat memory in two FMU instances |
 | [8](labs/tutorial08/README.md) | BOPTEST placeholder (SKIP) |
-| [9](labs/tutorial09/README.md) | Custom CDL / functional testing placeholder (SKIP) |
+| [9](labs/tutorial09/README.md) | Optional CDL virtual commissioning: heat/cool blast test via EnergyPlus actuators |
 
 ![Lesson 5 Unity viewer](labs/tutorial05/images/unity_dashboard.png)
 

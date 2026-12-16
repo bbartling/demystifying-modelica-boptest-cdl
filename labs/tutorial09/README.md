@@ -1,4 +1,4 @@
-# Lesson 9 — Virtual commissioning with CDL and EnergyPlus
+# Lesson 9 — Virtual commissioning with CDL and EnergyPlus (optional)
 
 [Course home](../../README.md) | Prerequisites: [Lesson 3](../tutorial03/README.md), [Lesson 4](../tutorial04/README.md).
 
@@ -11,7 +11,7 @@ From the repository root, after the course setup and Buildings 13.0.1 installati
 node labs/tutorial09/normal_hook.js
 ```
 
-The explicit runner is experimental; the root course runner still skips Lesson 9 until local validation. No hardware is contacted.
+Lesson 9 is optional. `run_all.py` runs both commands and skips cleanly when OpenModelica, FMPy or Node.js is missing. No hardware is contacted.
 
 ## Step 1 — Read the CDL
 
@@ -56,4 +56,4 @@ Never deploy this timed blast directly to an occupied building. A real commissio
 - Inspect plots and EnergyPlus diagnostics; repeat with summer weather as a follow-up.
 - Verify JS parity and actual OBC/pybog export before claiming cross-platform equivalence.
 
-This experimental lesson has not yet been run on Windows or validated against real equipment.
+Validated locally on Windows with OpenModelica 1.26.3, Buildings 13.0.1 and EnergyPlus: the FMU schedule matched all 144 steps, measured supply flow and temperature followed both blasts, and the native thermostat resumed after hour five. Not validated against real equipment.

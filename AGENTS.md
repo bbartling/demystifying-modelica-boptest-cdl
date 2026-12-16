@@ -17,7 +17,7 @@ EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Sta
 | [labs/tutorial06](labs/tutorial06/README.md) | Walk through generated `.bog` and NF hook | `run_all.py` |
 | [labs/tutorial07](labs/tutorial07/README.md) | Two-instance FMU memory check and scalability notes | `run_all.py` |
 | [labs/tutorial08](labs/tutorial08/README.md) | BOPTEST placeholder (SKIP; README only) | `run_all.py` |
-| [labs/tutorial09](labs/tutorial09/README.md) | Custom CDL / functional testing placeholder (SKIP) | `run_all.py` |
+| [labs/tutorial09](labs/tutorial09/README.md) | Optional CDL virtual commissioning blast test (`blast.py`, EnergyPlus actuators) | `run_all.py` |
 
 ## Toolchain (Windows)
 
