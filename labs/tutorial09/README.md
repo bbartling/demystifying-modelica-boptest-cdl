@@ -1,30 +1,59 @@
-# Lesson 9 — Custom CDL for functional testing (optional placeholder)
+# Lesson 9 — Virtual commissioning with CDL and EnergyPlus
 
-[Course home](../../README.md) | [Previous: Lesson 8](../tutorial08/README.md)
+[Course home](../../README.md) | Prerequisites: [Lesson 3](../tutorial03/README.md), [Lesson 4](../tutorial04/README.md).
 
-## Purpose
+## Run locally (PowerShell)
 
-Outline a **future** course direction: authoring your own ASHRAE CDL sequences for **automated functional performance testing** of HVAC (startup, interlocks, economizer prove-out, VAV minimum flow, and similar tests) and for **digital twins** where **EnergyPlus holds all physics** and CDL holds all control logic.
+From the repository root, after the course setup and Buildings 13.0.1 installation:
 
-This lesson is documentation only. There is no exporter, simulator hook, or test harness in the repository yet.
+```powershell
+.\.venv\Scripts\python.exe labs/tutorial09/blast.py
+node labs/tutorial09/normal_hook.js
+```
 
-## What you would build later
+The explicit runner is experimental; the root course runner still skips Lesson 9 until local validation. No hardware is contacted.
 
-- CDL sequences beyond a zone thermostat (staging, occupancy, SAT reset slices)
-- Golden input traces and expected Boolean / analog outputs per timestep
-- Parity checks across FMU, Niagara wire sheets, NF hooks, and test runners
-- Clear separation: plant model supplies temperatures and powers; CDL supplies commands only
+## Step 1 — Read the CDL
 
-## Run today
+Open models/BlastTest.mo. Elapsed seconds enter five threshold blocks; two AND blocks define mutually exclusive heating and cooling windows. The half-second offsets make the integer-second boundary unambiguous on the 600-second grid. The active output distinguishes commanded OFF from relinquished control.
 
-~~~powershell
-.\.venv\Scripts\python.exe labs\tutorial09\run_all.py
-~~~
+| Hours | Active | Heat | Cool |
+|---|---|---|---|
+| 0–1 | true | false | false |
+| 1–2 | true | true | false |
+| 2–3 | true | false | false |
+| 3–4 | true | false | true |
+| 4–5 | true | false | false |
+| 5–24 | false | false | false |
 
-~~~bash
-python labs/tutorial09/run_all.py
-~~~
+## Step 2 — FMU and virtual plant
 
-The course root runner reports **SKIP** for this lesson.
+blast.py compiles the CDL with OpenModelica into an FMI 2 co-simulation FMU. It reuses Lesson 3's house preparation and EnergyPlus discovery. After warmup, the begin-zone-timestep callback sets elapsed time, advances the FMU once per 600 seconds, checks its Boolean outputs against an independent schedule, and writes IdealLoads airflow, temperature and humidity actuators. The end-zone-timestep callback records sensor values. After hour five all overrides are released to the native thermostat, not the Lesson 3 FMU.
 
-**Expected:** `SKIP: Lesson 9 is a roadmap placeholder…`
+Read the [runtime API](https://energyplus.readthedocs.io/en/stable/runtime.html) and [data exchange API](https://energyplus.readthedocs.io/en/stable/datatransfer.html).
+
+## Step 3 — Inspect results
+
+Expected files in results/: BlastTest.fmu, blast.csv, blast.png, EnergyPlus diagnostics. Expect 144 rows, six heat commands, six cool commands, no overlap. The runner checks command counts, not physical delivery. Compare commanded and measured flow and supply temperature, zone start/end temperature, outdoor temperature and sensible heating/cooling rate. Inspect the error file. Verify heat/cool delivery and explain any clipping or unexpected response. The plotted end samples are labeled by interval start; add 600 seconds for interval-end alignment.
+
+Full output here means requested design airflow 0.26332 kg/s at 40 C heating or 12 C cooling. IdealLoads is not a physical valve/coil model; supply temperature is prescribed and may be limited. For a genuine valve-to-leaving-temperature experiment add explicit coils, fans and equipment performance curves. Callback rate samples are not interval-integrated energy; use SQL timestep energy outputs for energy calculations.
+
+## Step 4 — Study deployment representations
+
+normal_hook.js is a handwritten offline reference, not generated OBC output. Run its Node assertions. Compare the five thresholds and two AND blocks with the CDL. For actual NF OBC and pybog translation follow Lesson 4's modelica-json/CXF setup, substituting BlastTest.mo in the exporter and inspecting the exported graph before translation. Verify that the threshold and AND blocks are supported; do not substitute the thermostat fixture or claim an unsupported block works. Compare each translated output against the 144-point schedule, including exact transitions and release. Real NF hook and Niagara BOG generation/import are follow-up validation tasks, not completed by this runner.
+
+## Step 5 — Digital twin versus real building
+
+For a larger AHU/VAV building, map each zone, supply/return sensor, airflow and actuator to stable semantic identifiers. Run the twin with measured outdoor weather, initial conditions, occupancy/internal gains and the same authorized test commands. Align timestamps, units, sensor locations and sample windows. Compare measured and predicted zone/SAT/airflow curves, temperature rise and recovery slope, bias and RMSE. Keep a separate validation test if fitting UA or thermal capacitance with SciPy. A residual is evidence to investigate, not proof of a fault.
+
+Never deploy this timed blast directly to an occupied building. A real commissioning harness requires explicit authorization, equipment/occupancy limits, interlocks, abort conditions, command leases, override priority and guaranteed relinquishment. Test heating and cooling separately when appropriate. The offline schedule has no live safety supervisor.
+
+## Local acceptance checklist
+
+- Compile the FMU and confirm the schedule at every 600-second boundary.
+- Confirm actual supply airflow and temperature during both blasts, and no forced airflow during OFF windows.
+- Confirm native thermostat resumes after hour five.
+- Inspect plots and EnergyPlus diagnostics; repeat with summer weather as a follow-up.
+- Verify JS parity and actual OBC/pybog export before claiming cross-platform equivalence.
+
+This experimental lesson has not yet been run on Windows or validated against real equipment.
