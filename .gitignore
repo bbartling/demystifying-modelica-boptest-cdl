@@ -90,7 +90,6 @@ labs/tutorial05/UnityViewer/.vsconfig
 labs/tutorial05/UnityViewer/Assets/StreamingAssets/geometry.json*
 labs/tutorial05/UnityViewer/Assets/StreamingAssets/results_*
 !labs/tutorial05/UnityViewer/Assets/Materials/*.mat
-labs/tutorial05/webgl/
 labs/tutorial05/dist/
 
 # Lessons 6-7 REST stub outputs
@@ -112,3 +111,4 @@ Thumbs.db
 .claude/
 .codex/
 .cursor/
+!labs/tutorial05/webgl/StreamingAssets/*.bin
