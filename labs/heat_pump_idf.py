@@ -190,27 +190,61 @@ def _zone_context_from_openstudio_idf(text: str) -> tuple[str, str]:
     return zone_name, zone_air_node
 
 
-def _remove_idf_object_lines(text: str, object_type: str) -> str:
-    """Drop one IDF object only when `ObjectType` begins a line (never field values)."""
-    pattern = rf"^[ \t]*{re.escape(object_type)}\s*,[^;]*;"
-    return re.sub(pattern, "", text, count=0, flags=re.IGNORECASE | re.MULTILINE)
+_STRIP_IDF_OBJECT_HEADERS = frozenset(
+    {
+        "zonehvac:idealloadsairsystem",
+        "zonehvac:equipmentlist",
+        "zonehvac:equipmentconnections",
+    }
+)
+
+
+def _idf_chunk_object_header(chunk: str) -> str:
+    """Object type from the first non-blank line (comments stripped), before the first comma."""
+    for line in chunk.splitlines():
+        stripped = re.sub(r"!.*", "", line).strip()
+        if not stripped:
+            continue
+        return stripped.split(",", 1)[0].strip()
+    return ""
+
+
+def _strip_nodelist_chunk(chunk: str) -> bool:
+    """True when this NodeList belongs to IdealLoads inlet/exhaust wiring."""
+    header = _idf_chunk_object_header(chunk)
+    if header.lower() != "nodelist":
+        return False
+    clean = re.sub(r"!.*", "", chunk, flags=re.MULTILINE)
+    body = clean.split(",", 1)[1] if "," in clean else ""
+    body_lower = body.lower()
+    compact = re.sub(r"\s+", "", body_lower)
+    if compact.startswith("zoneinletnodes") or compact.startswith("zoneexhaustnodes"):
+        return True
+    if "inlet node list" in body_lower or "exhaust node list" in body_lower:
+        return True
+    return False
+
+
+def _should_strip_ideal_loads_chunk(chunk: str) -> bool:
+    header = _idf_chunk_object_header(chunk).lower()
+    if header in _STRIP_IDF_OBJECT_HEADERS:
+        return True
+    return _strip_nodelist_chunk(chunk)
 
 
 def _strip_ideal_loads_hvac_objects(text: str) -> str:
-    for object_type in (
-        "ZoneHVAC:IdealLoadsAirSystem",
-        "ZoneHVAC:EquipmentList",
-        "ZoneHVAC:EquipmentConnections",
-    ):
-        text = _remove_idf_object_lines(text, object_type)
-    for pattern in (
-        r"^[ \t]*NodeList\s*,\s*ZoneInletNodes\s*,[^;]*;",
-        r"^[ \t]*NodeList\s*,\s*ZoneExhaustNodes\s*,[^;]*;",
-        r"^[ \t]*NodeList\s*,[^;]*Inlet Node List[^;]*;",
-        r"^[ \t]*NodeList\s*,[^;]*Exhaust Node List[^;]*;",
-    ):
-        text = re.sub(pattern, "", text, flags=re.IGNORECASE | re.MULTILINE)
-    return text
+    """Remove IdealLoads HVAC objects by header, never by field text inside another object."""
+    kept: list[str] = []
+    start = 0
+    for match in re.finditer(r";", text):
+        piece = text[start : match.end()]
+        if piece.strip() and not _should_strip_ideal_loads_chunk(piece):
+            kept.append(piece)
+        start = match.end()
+    tail = text[start:]
+    if tail.strip() and not _should_strip_ideal_loads_chunk(tail):
+        kept.append(tail)
+    return "".join(kept)
 
 
 def replace_ideal_loads_hvac(

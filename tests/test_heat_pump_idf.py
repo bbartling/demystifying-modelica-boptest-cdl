@@ -80,21 +80,29 @@ ZoneHVAC:IdealLoadsAirSystem, IL,
   Always On, ZONE ONE Supply, , 50, 13, 0.0156, 0.0075, , 21, 0.009, , ,
   NoLimit, , , NoLimit, , , , Continuous, , ;
 
-ZoneHVAC:EquipmentList, ZoneEquipment, SequentialLoad, ZoneHVAC:IdealLoadsAirSystem, IL, 1, 1;
+ZoneHVAC:EquipmentList,
+  ZONE ONE Equipment List,                !- Name
+  SequentialLoad,                         !- Load Distribution Scheme
+  ZoneHVAC:IdealLoadsAirSystem,           !- Zone Equipment Object Type 1
+  IL,                                     !- Zone Equipment Name 1
+  1,                                      !- Zone Equipment Cooling Sequence 1
+  1;                                      !- Zone Equipment Heating Sequence 1
 
-Output:Meter,
-  Cooling:Electricity,
-  Monthly;
-Output:Meter,
-  Heating:Electricity,
-  Monthly;
+Output:Meter:MeterFileOnly,
+  Cooling:Electricity,                    !- Key Name
+  Monthly;                                !- Reporting Frequency
+Output:Meter:MeterFileOnly,
+  Heating:Electricity,                    !- Key Name
+  Monthly;                                !- Reporting Frequency
 """
         stripped = _strip_ideal_loads_hvac_objects(snippet)
         self.assertNotIn("ZoneHVAC:EquipmentList", stripped)
-        self.assertNotIn("ZoneHVAC:IdealLoadsAirSystem", stripped)
+        self.assertNotIn("ZONE ONE Equipment List", stripped)
+        self.assertNotIn("ZoneHVAC:IdealLoadsAirSystem, IL", stripped)
+        self.assertIn("Output:Meter:MeterFileOnly", stripped)
         self.assertIn("Cooling:Electricity", stripped)
         self.assertIn("Heating:Electricity", stripped)
-        self.assertEqual(stripped.count("Output:Meter"), 2)
+        self.assertEqual(stripped.count("Output:Meter:MeterFileOnly"), 2)
 
     def test_replace_ideal_loads_openstudio_snippet_wiring(self):
         openstudio_snippet = """
