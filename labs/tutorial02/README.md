@@ -4,6 +4,12 @@
 
 **How can two thermostats see 21°C and make different decisions?** One room just warmed up. The other just cooled down. Our thermostat remembers its last call.
 
+CDL source: [`models/HeatingThermostat.mo`](models/HeatingThermostat.mo) (the same sequence Lesson 4 exports to [`normal_hook.js`](../tutorial04/normal_hook.js)).
+
+![Open-loop FMU staircase — heating and cooling hysteresis](images/thermostat_open_loop.png)
+
+*Scripted room temperatures through the exported FMU; bands come from the `Hysteresis` parameters in the `.mo` file.*
+
 [ASHRAE Standard 231](https://data.ashrae.org/standard231/) defines **Control Description Language (CDL)**. It gives controls engineers a common way to describe a sequence using blocks and wires. The Buildings library supplies the blocks in Modelica. We choose the wiring and settings. OpenModelica packages that design as a **Functional Mock-up Unit (FMU)** so another program can run it.
 
 In this lesson you supply pretend sensor readings. In Lesson 3, EnergyPlus supplies the readings and calculates how the room responds.

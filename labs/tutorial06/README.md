@@ -6,6 +6,12 @@
 
 Line up the CDL source with what Lesson 4 produced: graph JSONL, Niagara wire sheet / `.bog` XML, and the Normal Framework hook — port by port.
 
+| Layer | File to click |
+| --- | --- |
+| CDL | [`../tutorial02/models/HeatingThermostat.mo`](../tutorial02/models/HeatingThermostat.mo) |
+| NF hook (tracked) | [`../tutorial04/normal_hook.js`](../tutorial04/normal_hook.js) |
+| Graph JSONL | `../tutorial04/results/HeatingThermostat.graph.jsonl` (after Lesson 4 runs) |
+
 ## Prerequisites
 
 Lesson 4 passed (`labs/tutorial04/results/`).

@@ -2,6 +2,8 @@
 
 [Course home](../../README.md) | Prerequisites: [Lesson 3](../tutorial03/README.md), [Lesson 4](../tutorial04/README.md).
 
+**Sources to open in GitHub:** CDL schedule [`models/BlastTest.mo`](models/BlastTest.mo) · co-simulation runner [`blast.py`](blast.py) · offline Normal Framework reference [`normal_hook.js`](normal_hook.js). The tracked NF hook generated from the thermostat graph lives in [Lesson 4 `normal_hook.js`](../tutorial04/normal_hook.js); Lesson 9’s hook is a handwritten parity check for the blast schedule, not pybog/OBC output.
+
 ## Run locally (PowerShell)
 
 From the repository root, after the course setup and Buildings 13.0.1 installation:
@@ -13,9 +15,28 @@ node labs/tutorial09/normal_hook.js
 
 Lesson 9 is optional. `run_all.py` runs both commands and skips cleanly when OpenModelica, FMPy or Node.js is missing. No hardware is contacted.
 
+## What the blast chart proves
+
+Validated on Windows with OpenModelica 1.26.3, Buildings 13.0.1, and EnergyPlus **25.2** (bundled with OpenStudio). The FMU schedule matched all 144 ten-minute steps; measured supply flow and temperature followed both overrides; the native thermostat resumed after hour five.
+
+![Blast test — zone air temperature vs heating/cooling actuator overrides (EnergyPlus IdealLoads)](images/blast.png)
+
+*Ten-minute samples for the first day. Actuator overrides are active only during the windows below; hour 5+ releases control to the native heating setpoint (21.0 °C).*
+
+| Simulation hours | Actuator override | What you should see on the chart |
+| --- | --- | --- |
+| 0–1 | None (native thermostat) | Zone drifts toward the heating setpoint from the cold start |
+| 1–2 | **Heating** — 0.263 kg/s supply at **40 °C** | Zone rises from about **15.6 °C** toward **~25.0 °C** under forced warm air |
+| 2–3 | None | Short coast while overrides are off |
+| 3–4 | **Cooling** — same flow at **12 °C** | Zone drops to about **~13.5 °C** under forced cool air |
+| 4–5 | None | Recovery begins as overrides end |
+| 5–24 | Relinquished — native thermostat | Zone settles back toward **21.0 °C** without FMU-driven supply |
+
+Compare commanded vs measured mass flow and supply temperature, interval sensible heating/cooling rate, and outdoor air temperature in `results/blast.csv`. Plot points are labeled by interval **start**; add 600 seconds to align with interval-end readings.
+
 ## Step 1 — Read the CDL
 
-Open models/BlastTest.mo. Elapsed seconds enter five threshold blocks; two AND blocks define mutually exclusive heating and cooling windows. The half-second offsets make the integer-second boundary unambiguous on the 600-second grid. The active output distinguishes commanded OFF from relinquished control.
+Open [`models/BlastTest.mo`](models/BlastTest.mo). Elapsed seconds enter five threshold blocks; two AND blocks define mutually exclusive heating and cooling windows. The half-second offsets make the integer-second boundary unambiguous on the 600-second grid. The active output distinguishes commanded OFF from relinquished control.
 
 | Hours | Active | Heat | Cool |
 |---|---|---|---|
@@ -28,19 +49,21 @@ Open models/BlastTest.mo. Elapsed seconds enter five threshold blocks; two AND b
 
 ## Step 2 — FMU and virtual plant
 
-blast.py compiles the CDL with OpenModelica into an FMI 2 co-simulation FMU. It reuses Lesson 3's house preparation and EnergyPlus discovery. After warmup, the begin-zone-timestep callback sets elapsed time, advances the FMU once per 600 seconds, checks its Boolean outputs against an independent schedule, and writes IdealLoads airflow, temperature and humidity actuators. The end-zone-timestep callback records sensor values. After hour five all overrides are released to the native thermostat, not the Lesson 3 FMU.
+[`blast.py`](blast.py) compiles the CDL with OpenModelica into an FMI 2 co-simulation FMU. It reuses Lesson 3's house preparation and EnergyPlus discovery. After warmup, the begin-zone-timestep callback sets elapsed time, advances the FMU once per 600 seconds, checks its Boolean outputs against an independent schedule, and writes IdealLoads airflow, temperature and humidity actuators. The end-zone-timestep callback records sensor values. After hour five all overrides are released to the native thermostat, not the Lesson 3 FMU.
 
 Read the [runtime API](https://energyplus.readthedocs.io/en/stable/runtime.html) and [data exchange API](https://energyplus.readthedocs.io/en/stable/datatransfer.html).
 
 ## Step 3 — Inspect results
 
-Expected files in results/: BlastTest.fmu, blast.csv, blast.png, EnergyPlus diagnostics. Expect 144 rows, six heat commands, six cool commands, no overlap. The runner checks command counts, not physical delivery. Compare commanded and measured flow and supply temperature, zone start/end temperature, outdoor temperature and sensible heating/cooling rate. Inspect the error file. Verify heat/cool delivery and explain any clipping or unexpected response. The plotted end samples are labeled by interval start; add 600 seconds for interval-end alignment.
+Expected files in `results/`: `BlastTest.fmu`, `blast.csv`, `blast.png`, EnergyPlus diagnostics. Expect 144 rows, six heat commands, six cool commands, no overlap. The runner checks command counts, not physical delivery. Inspect the error file. Verify heat/cool delivery and explain any clipping or unexpected response.
 
-Full output here means requested design airflow 0.26332 kg/s at 40 C heating or 12 C cooling. IdealLoads is not a physical valve/coil model; supply temperature is prescribed and may be limited. For a genuine valve-to-leaving-temperature experiment add explicit coils, fans and equipment performance curves. Callback rate samples are not interval-integrated energy; use SQL timestep energy outputs for energy calculations.
+Full output here means requested design airflow 0.26332 kg/s at 40 °C heating or 12 °C cooling. IdealLoads is not a physical valve/coil model; supply temperature is prescribed and may be limited. For a genuine valve-to-leaving-temperature experiment add explicit coils, fans and equipment performance curves. Callback rate samples are not interval-integrated energy; use SQL timestep energy outputs for energy calculations.
+
+A copy of the chart for the README lives at [`images/blast.png`](images/blast.png); regenerating the run overwrites `results/blast.png`.
 
 ## Step 4 — Study deployment representations
 
-normal_hook.js is a handwritten offline reference, not generated OBC output. Run its Node assertions. Compare the five thresholds and two AND blocks with the CDL. For actual NF OBC and pybog translation follow Lesson 4's modelica-json/CXF setup, substituting BlastTest.mo in the exporter and inspecting the exported graph before translation. Verify that the threshold and AND blocks are supported; do not substitute the thermostat fixture or claim an unsupported block works. Compare each translated output against the 144-point schedule, including exact transitions and release. Real NF hook and Niagara BOG generation/import are follow-up validation tasks, not completed by this runner.
+[`normal_hook.js`](normal_hook.js) is a handwritten offline reference, not generated OBC output. Run its Node assertions. Compare the five thresholds and two AND blocks with the CDL. For actual NF OBC and pybog translation follow Lesson 4's modelica-json/CXF setup, substituting `BlastTest.mo` in the exporter and inspecting the exported graph before translation. Verify that the threshold and AND blocks are supported; do not substitute the thermostat fixture or claim an unsupported block works. Compare each translated output against the 144-point schedule, including exact transitions and release. Real NF hook and Niagara BOG generation/import are follow-up validation tasks, not completed by this runner.
 
 ## Step 5 — Digital twin versus real building
 
@@ -52,8 +75,8 @@ Never deploy this timed blast directly to an occupied building. A real commissio
 
 - Compile the FMU and confirm the schedule at every 600-second boundary.
 - Confirm actual supply airflow and temperature during both blasts, and no forced airflow during OFF windows.
-- Confirm native thermostat resumes after hour five.
+- Confirm native thermostat resumes after hour five (see chart above).
 - Inspect plots and EnergyPlus diagnostics; repeat with summer weather as a follow-up.
 - Verify JS parity and actual OBC/pybog export before claiming cross-platform equivalence.
 
-Validated locally on Windows with OpenModelica 1.26.3, Buildings 13.0.1 and EnergyPlus: the FMU schedule matched all 144 steps, measured supply flow and temperature followed both blasts, and the native thermostat resumed after hour five. Not validated against real equipment.
+Not validated against real equipment.
