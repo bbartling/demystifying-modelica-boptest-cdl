@@ -190,17 +190,26 @@ def _zone_context_from_openstudio_idf(text: str) -> tuple[str, str]:
     return zone_name, zone_air_node
 
 
+def _remove_idf_object_lines(text: str, object_type: str) -> str:
+    """Drop one IDF object only when `ObjectType` begins a line (never field values)."""
+    pattern = rf"^[ \t]*{re.escape(object_type)}\s*,[^;]*;"
+    return re.sub(pattern, "", text, count=0, flags=re.IGNORECASE | re.MULTILINE)
+
+
 def _strip_ideal_loads_hvac_objects(text: str) -> str:
-    for pattern in (
-        r"ZoneHVAC:IdealLoadsAirSystem\s*,[^;]*;",
-        r"ZoneHVAC:EquipmentList\s*,[^;]*;",
-        r"ZoneHVAC:EquipmentConnections\s*,[^;]*;",
-        r"NodeList\s*,\s*ZoneInletNodes\s*,[^;]*;",
-        r"NodeList\s*,\s*ZoneExhaustNodes\s*,[^;]*;",
-        r"NodeList\s*,[^;]*Inlet Node List[^;]*;",
-        r"NodeList\s*,[^;]*Exhaust Node List[^;]*;",
+    for object_type in (
+        "ZoneHVAC:IdealLoadsAirSystem",
+        "ZoneHVAC:EquipmentList",
+        "ZoneHVAC:EquipmentConnections",
     ):
-        text = re.sub(pattern, "", text, flags=re.IGNORECASE)
+        text = _remove_idf_object_lines(text, object_type)
+    for pattern in (
+        r"^[ \t]*NodeList\s*,\s*ZoneInletNodes\s*,[^;]*;",
+        r"^[ \t]*NodeList\s*,\s*ZoneExhaustNodes\s*,[^;]*;",
+        r"^[ \t]*NodeList\s*,[^;]*Inlet Node List[^;]*;",
+        r"^[ \t]*NodeList\s*,[^;]*Exhaust Node List[^;]*;",
+    ):
+        text = re.sub(pattern, "", text, flags=re.IGNORECASE | re.MULTILINE)
     return text
 
 

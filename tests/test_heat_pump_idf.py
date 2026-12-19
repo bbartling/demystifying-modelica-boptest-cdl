@@ -14,6 +14,7 @@ sys.path.insert(0, str(T00))
 from heat_pump_idf import (  # noqa: E402
     FAN_ONOFF_FIELDS_AFTER_NAME,
     IDS,
+    _strip_ideal_loads_hvac_objects,
     assert_zone_hvac_wiring,
     fan_onoff_fields,
     heat_pump_objects,
@@ -73,6 +74,28 @@ class ZoneHvacWiringTests(unittest.TestCase):
     def test_heat_pump_objects_template_wiring(self):
         self._assert_clean_wiring(heat_pump_objects())
 
+    def test_strip_ideal_loads_preserves_output_meters_after_equipment_list(self):
+        snippet = """
+ZoneHVAC:IdealLoadsAirSystem, IL,
+  Always On, ZONE ONE Supply, , 50, 13, 0.0156, 0.0075, , 21, 0.009, , ,
+  NoLimit, , , NoLimit, , , , Continuous, , ;
+
+ZoneHVAC:EquipmentList, ZoneEquipment, SequentialLoad, ZoneHVAC:IdealLoadsAirSystem, IL, 1, 1;
+
+Output:Meter,
+  Cooling:Electricity,
+  Monthly;
+Output:Meter,
+  Heating:Electricity,
+  Monthly;
+"""
+        stripped = _strip_ideal_loads_hvac_objects(snippet)
+        self.assertNotIn("ZoneHVAC:EquipmentList", stripped)
+        self.assertNotIn("ZoneHVAC:IdealLoadsAirSystem", stripped)
+        self.assertIn("Cooling:Electricity", stripped)
+        self.assertIn("Heating:Electricity", stripped)
+        self.assertEqual(stripped.count("Output:Meter"), 2)
+
     def test_replace_ideal_loads_openstudio_snippet_wiring(self):
         openstudio_snippet = """
 ZoneHVAC:IdealLoadsAirSystem, IL,
@@ -97,7 +120,7 @@ Output:Meter, Electricity:Facility, monthly;
 """
         patched = replace_ideal_loads_hvac(openstudio_snippet)
         self.assertIn("ZoneHVAC:PackagedTerminalHeatPump", patched)
-        self.assertNotIn("IdealLoadsAirSystem", patched)
+        self.assertNotIn("ZoneHVAC:IdealLoadsAirSystem", patched)
         self.assertNotIn("ZONE ONE Inlet Node List", patched)
         wire = zone_hvac_wiring(patched)
         self.assertEqual(wire["zone_air_node"], "ZONE ONE Node")
