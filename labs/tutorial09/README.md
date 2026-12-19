@@ -65,6 +65,16 @@ A copy of the chart for the README lives at [`images/blast.png`](images/blast.pn
 
 [`normal_hook.js`](normal_hook.js) is a handwritten offline reference, not generated OBC output. Run its Node assertions. Compare the five thresholds and two AND blocks with the CDL. For actual NF OBC and pybog translation follow Lesson 4's modelica-json/CXF setup, substituting `BlastTest.mo` in the exporter and inspecting the exported graph before translation. Verify that the threshold and AND blocks are supported; do not substitute the thermostat fixture or claim an unsupported block works. Compare each translated output against the 144-point schedule, including exact transitions and release. Real NF hook and Niagara BOG generation/import are follow-up validation tasks, not completed by this runner.
 
+## Digital-Twin Replay Cadence: Nightly Batch vs. Rolling Shadow Twin
+
+Operators usually pick one of two patterns (often both on the same campus):
+
+**Nightly 24-hour fast replay.** At midnight, pull yesterday’s weather file and BAS trend exports (zone temps, flows, setpoints, metered kWh). Run one full-day EnergyPlus replay in seconds—not a process that stays open all week. Compare measured vs. simulated zone curves and daily electricity; roll up **RMSE** and **MBE** for drift detection, fault screening, and M&V. This is the low-ops default: no long-lived simulation to babysit, and easy to automate from the same `blast.csv`-style tables this lesson writes.
+
+**Rolling 10–15 minute shadow twin.** Every 10–15 minutes, re-seed a short warm-up window (for example the last 6–24 hours of real BAS data so thermal mass is right), then step the twin forward one control interval. Worth the extra moving parts when you need **live MPC**, **TOU pre-cooling**, or **virtual sensors** on equipment you cannot instrument. Still archive a **daily RMSE/MBE** at midnight so batch and rolling views stay aligned.
+
+Lesson 9’s timed blast is a *commissioning* harness, not either cadence by itself—but it exercises the same coupling you would reuse: measured or scheduled inputs in, actuators and interval energy out, then parity checks before you trust overnight or rolling replay.
+
 ## Step 5 — Digital twin versus real building
 
 For a larger AHU/VAV building, map each zone, supply/return sensor, airflow and actuator to stable semantic identifiers. Run the twin with measured outdoor weather, initial conditions, occupancy/internal gains and the same authorized test commands. Align timestamps, units, sensor locations and sample windows. Compare measured and predicted zone/SAT/airflow curves, temperature rise and recovery slope, bias and RMSE. Keep a separate validation test if fitting UA or thermal capacitance with SciPy. A residual is evidence to investigate, not proof of a fault.

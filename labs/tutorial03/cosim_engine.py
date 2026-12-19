@@ -12,6 +12,7 @@ import socket
 import sys
 from pathlib import Path
 
+import cosim_config
 import cosim_lib
 from cosim_lib import (  # noqa: E402
     ACTUATOR_COOL_SP,
@@ -61,10 +62,13 @@ def run_cosim(
     csv_path.unlink(missing_ok=True)
 
     sp = load_setpoints()
-    cosim_lib.TSET_HEAT_C = float(sp["heating_setpoint_c"])
-    cosim_lib.TSET_COOL_C = float(sp["cooling_setpoint_c"])
-    cosim_lib.TSET_C = cosim_lib.TSET_HEAT_C
-    heat_sp, cool_sp = cosim_lib.TSET_HEAT_C, cosim_lib.TSET_COOL_C
+    cosim_config.TSET_HEAT_C = float(sp["heating_setpoint_c"])
+    cosim_config.TSET_COOL_C = float(sp["cooling_setpoint_c"])
+    cosim_config.TSET_C = cosim_config.TSET_HEAT_C
+    cosim_lib.TSET_HEAT_C = cosim_config.TSET_HEAT_C
+    cosim_lib.TSET_COOL_C = cosim_config.TSET_COOL_C
+    cosim_lib.TSET_C = cosim_config.TSET_C
+    heat_sp, cool_sp = cosim_config.TSET_HEAT_C, cosim_config.TSET_COOL_C
     print(f"Setpoints {heat_sp:g}/{cool_sp:g} C ({sp['source']}); heat pump via {AVAILABILITY_SCHEDULE!r}")
 
     if steps_per_hour not in ALLOWED_STEPS_PER_HOUR:

@@ -62,7 +62,7 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 | 2026-12-14 | Controls review | Keep supply settings fixed when setpoints change. Test both CDL bands and the FMU interface, document measured switching and temperature excursions, stop on configured CXF export errors and exercise two independent FMU instances in Lesson 7. |
 | 2026-12-14 | Windows logging | Exercise the configured CXF path with redirected Windows output so status messages cannot hide a translator error. |
 | 2026-12-19 | this change | Track verified Lesson 0/1/9 PNG charts under `labs/tutorial*/images/`; polish READMEs for GitHub walkthrough (Lesson 9 blast, CDL/NF anchor links). |
-| 2026-12-19 | this change | All-electric little-house PTHP across Lessons 0–9 (`labs/heat_pump_idf.py`); electric-only GL14; Lesson 3 split into `cosim_engine.py` + `cosim_lib.py`; deadband bench test naming (no “staircase”); CDL→NF mapping in Lesson 2/4 READMEs. |
+| 2026-12-19 | this change | All-electric little-house PTHP across Lessons 0–9 (`labs/heat_pump_idf.py`); electric-only GL14; Lesson 3 modules `cosim_engine.py`, `cosim_lib.py` (+ `cosim_*` helpers); `calibrate_scipy_*` split; deadband bench naming; CDL→NF mapping in Lesson 2/4 READMEs; Lesson 9 digital-twin cadence note. |
 | 2026-12-19 | this change | All-electric PTHP little house: Lesson 3 co-sim drives thermostat setpoints + CDLHeatPumpAvail; Lesson 0 GL14 on electricity only; blast and viewer outputs updated. |
 
 ## Planned
