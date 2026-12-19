@@ -24,7 +24,7 @@ import calibrate_g36  # noqa: E402
 
 
 class WriteIdfControlKnobsTests(unittest.TestCase):
-    def test_setpoints_and_sat_land_in_the_idf(self):
+    def test_setpoints_and_heat_pump_land_in_the_idf(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "box.idf"
             write_idf(
@@ -44,7 +44,8 @@ class WriteIdfControlKnobsTests(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
         self.assertIn("Schedule:Constant, HeatSetpoint, Temperature, 20.5;", text)
         self.assertIn("Schedule:Constant, CoolSetpoint, Temperature, 24.5;", text)
-        self.assertIn("48.0, 14.0, 0.0156, 0.0077,", text)
+        self.assertIn("ZoneHVAC:PackagedTerminalHeatPump", text)
+        self.assertIn("CDLHeatPumpAvail", text)
         self.assertIn("Zone Mean Air Temperature,Hourly;", text)
 
     def test_heat_above_cool_is_rejected(self):
@@ -80,11 +81,9 @@ class ComfortAndEnergyHelpersTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "8760"):
                 monthly_from_hourly(path)
 
-    def test_site_energy_adds_gas_as_kwh_equivalent(self):
-        # 1 therm = 105505585.262 J / 3.6e6 ≈ 29.307 kWh
-        value = site_energy_kwh_eq(100.0, 1.0)
-        self.assertGreater(value, 129.0)
-        self.assertLess(value, 130.0)
+    def test_site_energy_is_electricity_only(self):
+        self.assertEqual(site_energy_kwh_eq(100.0), 100.0)
+        self.assertEqual(site_energy_kwh_eq(100.0, 1.0), 100.0)
 
     def test_comfort_hours_count_outside_band(self):
         with tempfile.TemporaryDirectory() as tmp:

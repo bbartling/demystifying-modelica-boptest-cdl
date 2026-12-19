@@ -11,7 +11,7 @@ EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Sta
 | [labs/tutorial00](labs/tutorial00/README.md) | Synthetic monthly bill fit, then limited setpoint search | `run_all.py` |
 | [labs/tutorial01](labs/tutorial01/README.md) | OpenStudio box comparison and house | `run_all.py` |
 | [labs/tutorial02](labs/tutorial02/README.md) | CDL thermostat FMU export and bench test (no EnergyPlus) | `run_all.py` |
-| [labs/tutorial03](labs/tutorial03/README.md) | CDL FMU co-sim with EnergyPlus IdealLoads actuators | `run_all.py` |
+| [labs/tutorial03](labs/tutorial03/README.md) | CDL FMU co-sim with EnergyPlus heat-pump actuators | `run_all.py` |
 | [labs/tutorial04](labs/tutorial04/README.md) | Graph JSONL, pybog/Niagara and NF hook (`graph_pipeline/`) | `run_all.py` / `verify_cxf.py` |
 | [labs/tutorial05](labs/tutorial05/README.md) | Optional Unity viewer and UDP self-test | `run_all.py` |
 | [labs/tutorial06](labs/tutorial06/README.md) | Walk through generated `.bog` and NF hook | `run_all.py` |
@@ -62,6 +62,8 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 | 2026-12-14 | Controls review | Keep supply settings fixed when setpoints change. Test both CDL bands and the FMU interface, document measured switching and temperature excursions, stop on configured CXF export errors and exercise two independent FMU instances in Lesson 7. |
 | 2026-12-14 | Windows logging | Exercise the configured CXF path with redirected Windows output so status messages cannot hide a translator error. |
 | 2026-12-19 | this change | Track verified Lesson 0/1/9 PNG charts under `labs/tutorial*/images/`; polish READMEs for GitHub walkthrough (Lesson 9 blast, CDL/NF anchor links). |
+| 2026-12-19 | this change | All-electric little-house PTHP across Lessons 0–9 (`labs/heat_pump_idf.py`); electric-only GL14; Lesson 3 split into `cosim_engine.py` + `cosim_lib.py`; deadband bench test naming (no “staircase”); CDL→NF mapping in Lesson 2/4 READMEs. |
+| 2026-12-19 | this change | All-electric PTHP little house: Lesson 3 co-sim drives thermostat setpoints + CDLHeatPumpAvail; Lesson 0 GL14 on electricity only; blast and viewer outputs updated. |
 
 ## Planned
 

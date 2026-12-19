@@ -37,7 +37,7 @@ Same synthetic bills, same monthly Guideline 14 limits. The grid tries six fixed
 
 **Reference run (Windows lab, EnergyPlus 26.1):**
 
-| Method | Runs | Wall time | Best ACH | Best W/m² | Elec CV(RMSE) + gas CV(RMSE) | GL14 pass | Winner |
+| Method | Runs | Wall time | Best ACH | Best W/m² | Elec CV(RMSE) | GL14 pass | Winner |
 | --- | ---: | --- | ---: | ---: | ---: | --- | --- |
 | Grid search (best of 6) | 6 | ~24 s | 0.40 | 8.00 | 6.66 | yes | **\*** |
 | SciPy Nelder-Mead (best trial) | 30 | ~87 s | 0.397 | 7.76 | 6.82 | yes | |
@@ -48,7 +48,7 @@ Charts (regenerated under `results/` on each run; tracked copies for GitHub):
 
 ![Modeled vs synthetic monthly bills after calibration](images/modeled_vs_bills.png)
 
-*Best grid-search model vs the synthetic electricity and gas bills used as targets.*
+*Best grid-search model vs the synthetic electricity bills used as targets.*
 
 ![Grid search vs SciPy — monthly CV(RMSE) by fuel](images/grid_vs_scipy.png)
 

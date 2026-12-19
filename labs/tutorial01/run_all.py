@@ -28,6 +28,8 @@ for step, variant in enumerate(("box", "house"), 1):
     print(f"\nLESSON 1 STEP {step}/3: build and run the {variant} model", flush=True)
     subprocess.run([str(cli), "execute_python_script", "build_model.py", variant, str(epw), str(out)],
                    cwd=ROOT, check=True)
+    subprocess.run([sys.executable, str(ROOT / "patch_heat_pump.py"), str(out / f"{variant}.idf")],
+                   cwd=ROOT, check=True)
     subprocess.run([str(cli), "run", "-w", str(out / f"{variant}.osw")], cwd=ROOT, check=True)
     err = (out / "run" / "eplusout.err").read_text(errors="replace")
     if "Completed Successfully" not in err or "** Severe  **" in err:

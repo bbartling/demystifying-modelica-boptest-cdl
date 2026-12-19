@@ -40,16 +40,16 @@ def ensure_graph() -> Path:
     return graph
 
 
-class ReferenceStaircaseTests(unittest.TestCase):
-    def test_staircase_matches_lesson2_expected(self):
-        rows = reference.staircase_cases(t_set_C=21.0)
+class ReferenceDeadbandBenchTests(unittest.TestCase):
+    def test_heating_deadband_bench_matches_lesson2(self):
+        rows = reference.deadband_bench_cases(t_set_C=21.0)
         self.assertEqual(len(rows), 9)
         for row in rows:
             self.assertEqual(row["heating"], row["expected"], msg=row)
             self.assertFalse(row["cooling"], msg=row)
 
-    def test_cooling_staircase_matches_lesson2_expected(self):
-        rows = reference.cool_staircase_cases(t_set_cool_C=24.0)
+    def test_cooling_deadband_bench_matches_lesson2(self):
+        rows = reference.cool_deadband_bench_cases(t_set_cool_C=24.0)
         self.assertEqual(len(rows), 9)
         for row in rows:
             self.assertEqual(row["cooling"], row["expected"], msg=row)
@@ -156,8 +156,8 @@ class NormalHookTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(completed.returncode, 0, msg=completed.stdout + completed.stderr)
-        heat_rows = reference.staircase_cases(t_set_C=21.0)
-        cool_rows = reference.cool_staircase_cases(t_set_cool_C=24.0)
+        heat_rows = reference.deadband_bench_cases(t_set_C=21.0)
+        cool_rows = reference.cool_deadband_bench_cases(t_set_cool_C=24.0)
         heats, cools = [], []
         for line in completed.stdout.splitlines():
             if "heating=" not in line:

@@ -127,7 +127,7 @@ Now use the [EnergyPlus and OpenStudio setup](../../README.md#prerequisites). Th
        Heating and cooling setpoints ──► FMU
                                          │ heating / cooling calls
                                          ▼
-       Python commands IdealLoads flow, temperature and humidity
+       Python commands heat-pump thermostat setpoints and availability
                                          │
                                          ▼
        EnergyPlus calculates the next room temperature ↺
@@ -144,9 +144,9 @@ $lab = "labs\tutorial03"
 | --- | --- |
 | `on_begin` | After warmup, read `ZONE ONE` mean air temperature. Use the setpoints loaded at startup from Lesson 0 results or the 21/24°C house defaults. |
 | `FmuIntervalClock.advance` | Convert °C to K by adding 273.15, write three values with `setReal`, advance once by 600 seconds at the default cadence, then read the two calls with `getBoolean`. |
-| `supply_air_command` and `apply_supply` | Translate the calls into IdealLoads supply airflow, temperature and humidity ratio. With both calls off, command zero flow. |
+| `heat_pump_actuator_targets` and `apply_cdl_control` | Map the calls to zone setpoints and `CDLHeatPumpAvail`. With both calls off, availability is 0. |
 | `on_end` | Record the resulting room temperature. It becomes the next sensor value within this weather period. |
-| `verify_supply` | After the run, compare actual EnergyPlus supply-node reports with the commands. |
+| `verify_heat_pump_response` | After the run, compare sensible delivery and supply flow with the commanded mode. |
 
 **Check the handoff.** Read the first few steps from the run you just made.
 

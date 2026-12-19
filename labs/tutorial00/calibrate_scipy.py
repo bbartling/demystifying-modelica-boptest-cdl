@@ -1,7 +1,7 @@
 """Second calibration method: SciPy minimize, then compare it with the grid search.
 
-Same building, same synthetic bills, same objective as calibrate.py:
-    score = electricity CV(RMSE) + gas CV(RMSE)
+Same building, same synthetic electric bills, same objective as calibrate.py:
+    score = electricity CV(RMSE)
 
 The grid search tries 6 fixed combinations. scipy.optimize.minimize starts at
 the baseline (1.20 ACH, 14 W/m2) and picks each next trial from the previous
@@ -14,7 +14,7 @@ starting simplex that spans the baseline and the grid's low corners reaches
 the Guideline 14 region in about 20-30 runs, so that is the method used here.
 
 Acceptance is ASHRAE Guideline 14 against MONTHLY bills: |NMBE| <= 5% and
-CV(RMSE) <= 15% for each fuel. (With hourly data the limits are 10% and 30%.)
+CV(RMSE) <= 15% on electricity. (With hourly data the limits are 10% and 30%.)
 
 The winner (Guideline 14 pass first, then lowest combined CV(RMSE)) is written
 to results/best_model.json, which Lesson 01 reads to build its OpenStudio models.
@@ -57,7 +57,7 @@ GL14_LIMITS = {
     "hourly": {"nmbe_pct": 10.0, "cvrmse_pct": 30.0},
 }
 GL14_TEXT = f"GL14 monthly: |NMBE| <= {NMBE_LIMIT:g}%, CV(RMSE) <= {CVRMSE_LIMIT:g}%"
-SELECTION_RULE = "Guideline 14 monthly pass first, then lowest elec CV(RMSE) + gas CV(RMSE)"
+SELECTION_RULE = "Guideline 14 monthly pass first, then lowest electricity CV(RMSE)"
 
 LO = np.array([b[0] for b in BOUNDS])
 HI = np.array([b[1] for b in BOUNDS])
@@ -88,13 +88,11 @@ def objective(z):
         monthly = simulate(f"scipy_{iteration:04d}", ach, lights)
         monthly_by_key[key] = monthly
         elec_nmbe, elec_cv = gl14(bills["electricity_kwh"], monthly["electricity_kwh"])
-        gas_nmbe, gas_cv = gl14(bills["gas_therms"], monthly["gas_therms"])
         row = {
             "iteration": iteration, "ach": ach, "lights_w_m2": lights,
             "elec_nmbe": elec_nmbe, "elec_cvrmse": elec_cv,
-            "gas_nmbe": gas_nmbe, "gas_cvrmse": gas_cv,
-            "score": elec_cv + gas_cv,
-            "meets_gl14_monthly": passes(elec_nmbe, elec_cv) and passes(gas_nmbe, gas_cv),
+            "score": elec_cv,
+            "meets_gl14_monthly": passes(elec_nmbe, elec_cv),
             "reused": False,
         }
         cache[key] = row
@@ -102,7 +100,7 @@ def objective(z):
     note = " (reused)" if row["reused"] else ""
     print(
         f"scipy_{iteration:04d}: ach={ach:.3f}, lights={lights:.2f}, "
-        f"elec_cv={row['elec_cvrmse']:.2f}, gas_cv={row['gas_cvrmse']:.2f}, "
+        f"elec_cv={row['elec_cvrmse']:.2f}, "
         f"score={row['score']:.2f}, GL14={'pass' if row['meets_gl14_monthly'] else 'fail'}{note}",
         flush=True,
     )
@@ -118,12 +116,9 @@ def grid_summary():
             "ach": ach, "lights_w_m2": lights,
             "elec_nmbe": f.loc["electricity_kwh", "nmbe_pct"],
             "elec_cvrmse": f.loc["electricity_kwh", "cvrmse_pct"],
-            "gas_nmbe": f.loc["gas_therms", "nmbe_pct"],
-            "gas_cvrmse": f.loc["gas_therms", "cvrmse_pct"],
-            "score": frame["cvrmse_pct"].sum(),
+            "score": float(f.loc["electricity_kwh", "cvrmse_pct"]),
         }
-        row["meets_gl14_monthly"] = (passes(row["elec_nmbe"], row["elec_cvrmse"])
-                                     and passes(row["gas_nmbe"], row["gas_cvrmse"]))
+        row["meets_gl14_monthly"] = passes(row["elec_nmbe"], row["elec_cvrmse"])
         cases.append(row)
     cases = pd.DataFrame(cases)
     cases.insert(0, "run", np.arange(1, len(cases) + 1))
@@ -139,7 +134,6 @@ def first_pass_run(runs, flags):
 
 def row_for(method, runs, runtime, best, first_pass=None):
     elec_ok = passes(best["elec_nmbe"], best["elec_cvrmse"])
-    gas_ok = passes(best["gas_nmbe"], best["gas_cvrmse"])
     return {
         "method": method, "runs": runs,
         "runtime_s": round(runtime, 1),
@@ -150,14 +144,11 @@ def row_for(method, runs, runtime, best, first_pass=None):
         "best_lights_w_m2": float(best["lights_w_m2"]),
         "elec_nmbe": float(best["elec_nmbe"]),
         "elec_cvrmse": float(best["elec_cvrmse"]),
-        "gas_nmbe": float(best["gas_nmbe"]),
-        "gas_cvrmse": float(best["gas_cvrmse"]),
         "total_score": float(best["score"]),
         "gl14_monthly_nmbe_limit_pct": NMBE_LIMIT,
         "gl14_monthly_cvrmse_limit_pct": CVRMSE_LIMIT,
         "elec_meets_gl14_monthly": bool(elec_ok),
-        "gas_meets_gl14_monthly": bool(gas_ok),
-        "meets_gl14": bool(elec_ok and gas_ok),
+        "meets_gl14": bool(elec_ok),
         "first_gl14_pass_run": first_pass,
     }
 
@@ -245,7 +236,7 @@ def make_figure(grid_cases, table, best_scipy, winner):
                       bbox=dict(facecolor="white", edgecolor="none", alpha=0.85, pad=1))
     conv.set_yscale("log")
     conv.set_xlabel("EnergyPlus run number")
-    conv.set_ylabel("Best score so far: elec CV(RMSE) + gas CV(RMSE), % (log)")
+    conv.set_ylabel("Best score so far: electricity CV(RMSE), % (log)")
     conv.set_title("(b) Convergence: how many simulations each method needed")
     conv.set_xlim(0.5, max(len(sim), len(grid_cases)) + 0.5)
     conv.grid(alpha=0.3, which="both")
@@ -257,24 +248,21 @@ def make_figure(grid_cases, table, best_scipy, winner):
         lab = run_label(row).replace(" (", "\n(")
         labels.append(lab + ("\nWINNER" if idx == winner else ""))
     xs = np.arange(len(table))
-    w = 0.36
+    w = 0.5
     for ax, kind, limit, ylabel, title in (
-        (cv_ax, "cvrmse", CVRMSE_LIMIT, "Monthly CV(RMSE) % (log)", "(c) CV(RMSE) per fuel"),
-        (nmbe_ax, "nmbe", NMBE_LIMIT, "Monthly |NMBE| % (log)", "(d) |NMBE| per fuel"),
+        (cv_ax, "cvrmse", CVRMSE_LIMIT, "Monthly CV(RMSE) % (log)", "(c) Electricity CV(RMSE)"),
+        (nmbe_ax, "nmbe", NMBE_LIMIT, "Monthly |NMBE| % (log)", "(d) Electricity |NMBE|"),
     ):
         elec = table[f"elec_{kind}"].abs().to_numpy()
-        gas = table[f"gas_{kind}"].abs().to_numpy()
-        b1 = ax.bar(xs - w / 2, elec, w, color="#1f77b4", label=f"Electricity {'CV(RMSE)' if kind == 'cvrmse' else '|NMBE|'}")
-        b2 = ax.bar(xs + w / 2, gas, w, color="#ff7f0e", label=f"Gas {'CV(RMSE)' if kind == 'cvrmse' else '|NMBE|'}")
-        signed_e, signed_g = table[f"elec_{kind}"].to_numpy(), table[f"gas_{kind}"].to_numpy()
+        signed_e = table[f"elec_{kind}"].to_numpy()
         fmt = "{:.2f}" if kind == "cvrmse" else "{:+.2f}"
+        b1 = ax.bar(xs, elec, w, color="#1f77b4", label="Electricity")
         ax.bar_label(b1, labels=[fmt.format(v) for v in signed_e], fontsize=8, padding=2)
-        ax.bar_label(b2, labels=[fmt.format(v) for v in signed_g], fontsize=8, padding=2)
         ax.axhline(limit, color="red", linestyle="--", linewidth=1.3,
                    label=f"GL14 monthly limit {limit:g}% (hourly {GL14_LIMITS['hourly'][kind + '_pct']:g}%)")
         ax.set_yscale("log")
-        lo = max(min(elec.min(), gas.min()) / 3, 0.01)
-        ax.set_ylim(lo, max(elec.max(), gas.max()) * 4)
+        lo = max(elec.min() / 3, 0.01)
+        ax.set_ylim(lo, max(elec.max(), limit) * 4)
         ax.set_xticks(xs)
         ax.set_xticklabels(labels, fontsize=9)
         ax.set_ylabel(ylabel)
@@ -286,7 +274,7 @@ def make_figure(grid_cases, table, best_scipy, winner):
     fig.suptitle(
         f"Lesson 00: {GRID_LABEL} ({int(grid_row['runs'])} runs, {grid_t}) vs "
         f"{METHOD_LABEL} ({int(scipy_row['runs'])} runs, {scipy_row['runtime_s']:.0f} s)  |  "
-        f"Winner: {win_name}\n{GL14_TEXT} for each fuel (12 synthetic monthly bills)",
+        f"Winner: {win_name}\n{GL14_TEXT} on electricity (12 synthetic monthly bills)",
         fontsize=13,
     )
     fig.tight_layout(rect=(0, 0, 1, 0.95))
@@ -297,18 +285,17 @@ def make_figure(grid_cases, table, best_scipy, winner):
 
 
 def make_monthly_figure(grid_best, best_scipy, table, winner):
-    """Monthly fuel use: synthetic bills vs baseline vs grid best vs SciPy best."""
-    bills_df = bills.rename(columns={"electricity_kwh": "bill_kwh", "gas_therms": "bill_therms"})
+    """Monthly electricity: synthetic bills vs baseline vs grid best vs SciPy best."""
+    bills_df = bills.rename(columns={"electricity_kwh": "bill_kwh"})
     grid_tag = f"ach{grid_best['ach']:.2f}_lights{grid_best['lights_w_m2']:.0f}"
     grid_month = monthly_from_hourly(ROOT_EP / grid_tag / "output" / "eplusout.csv")
     base_month = monthly_from_hourly(ROOT_EP / "ach1.20_lights14" / "output" / "eplusout.csv")
     key = (round(float(best_scipy["ach"]), 6), round(float(best_scipy["lights_w_m2"]), 6))
     scipy_month = monthly_by_key[key]
 
-    out_csv = bills_df[["month", "bill_kwh", "bill_therms"]].copy()
+    out_csv = bills_df[["month", "bill_kwh"]].copy()
     for name, frame in (("baseline", base_month), ("grid", grid_month), ("scipy", scipy_month)):
         out_csv[f"{name}_kwh"] = frame["electricity_kwh"].to_numpy()
-        out_csv[f"{name}_therms"] = frame["gas_therms"].to_numpy()
     out_csv.round(3).to_csv(RESULTS / "monthly_fuel_comparison.csv", index=False)
 
     win_name = short(table.loc[winner, "method"])
@@ -316,37 +303,33 @@ def make_monthly_figure(grid_best, best_scipy, table, winner):
                (f"{GRID_LABEL} (best)", "grid", "^--", "#1f4e9a"),
                (f"{METHOD_LABEL} (best)", "scipy", "o-", "#d62728"))
     months = out_csv["month"].to_numpy()
-    fig, axes = plt.subplots(2, 1, figsize=(13, 9), sharex=True)
-    for ax, bill_col, unit, fuel, label in (
-        (axes[0], "bill_kwh", "kwh", "elec", "Electricity (kWh)"),
-        (axes[1], "bill_therms", "therms", "gas", "Natural gas (therms)"),
-    ):
-        ax.bar(months, out_csv[bill_col], color="0.82",
-               label=f"Synthetic bills (annual {out_csv[bill_col].sum():,.1f})", zorder=1)
-        lines = [GL14_TEXT]
-        for method, name, style, color in methods:
-            r = table[table["method"] == method].iloc[0]
-            tag = run_label(r)
-            if method == "Baseline":
-                tag = f"Baseline ({r['best_ach']:.2f} ACH, {r['best_lights_w_m2']:.0f} W/m2)"
-            else:
-                tag += f": {r['best_ach']:.3f} ACH, {r['best_lights_w_m2']:.2f} W/m2"
-            if short(method) == win_name:
-                tag += " - WINNER"
-            ax.plot(months, out_csv[f"{name}_{unit}"], style, color=color, label=tag, zorder=3)
-            nmbe, cv = r[f"{fuel}_nmbe"], r[f"{fuel}_cvrmse"]
-            ok = abs(nmbe) <= NMBE_LIMIT and cv <= CVRMSE_LIMIT
-            lines.append(f"{short(method)}: NMBE {nmbe:+.2f}%, CV(RMSE) {cv:.2f}% -> {'pass' if ok else 'FAIL'}")
-        ax.set_ylabel(label)
-        ax.grid(alpha=0.3)
-        ax.text(0.5, 0.97, "\n".join(lines), transform=ax.transAxes, ha="center", va="top",
-                fontsize=8.5, family="monospace",
-                bbox=dict(boxstyle="round", facecolor="white", edgecolor="0.6", alpha=0.95), zorder=5)
-        ax.set_ylim(0, out_csv[[bill_col, f"baseline_{unit}"]].to_numpy().max() * 1.6)
-        ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=8.5, frameon=False)
-    axes[1].set_xlabel("Month")
-    axes[1].set_xticks(list(range(1, 13)))
-    fig.suptitle("Lesson 00: monthly fuel use, synthetic bills vs baseline vs grid search vs SciPy minimize\n"
+    fig, ax = plt.subplots(1, 1, figsize=(13, 5.5))
+    ax.bar(months, out_csv["bill_kwh"], color="0.82",
+           label=f"Synthetic bills (annual {out_csv['bill_kwh'].sum():,.1f})", zorder=1)
+    lines = [GL14_TEXT]
+    for method, name, style, color in methods:
+        r = table[table["method"] == method].iloc[0]
+        tag = run_label(r)
+        if method == "Baseline":
+            tag = f"Baseline ({r['best_ach']:.2f} ACH, {r['best_lights_w_m2']:.0f} W/m2)"
+        else:
+            tag += f": {r['best_ach']:.3f} ACH, {r['best_lights_w_m2']:.2f} W/m2"
+        if short(method) == win_name:
+            tag += " - WINNER"
+        ax.plot(months, out_csv[f"{name}_kwh"], style, color=color, label=tag, zorder=3)
+        nmbe, cv = r["elec_nmbe"], r["elec_cvrmse"]
+        ok = abs(nmbe) <= NMBE_LIMIT and cv <= CVRMSE_LIMIT
+        lines.append(f"{short(method)}: NMBE {nmbe:+.2f}%, CV(RMSE) {cv:.2f}% -> {'pass' if ok else 'FAIL'}")
+    ax.set_ylabel("Electricity (kWh)")
+    ax.grid(alpha=0.3)
+    ax.text(0.5, 0.97, "\n".join(lines), transform=ax.transAxes, ha="center", va="top",
+            fontsize=8.5, family="monospace",
+            bbox=dict(boxstyle="round", facecolor="white", edgecolor="0.6", alpha=0.95), zorder=5)
+    ax.set_ylim(0, out_csv[["bill_kwh", "baseline_kwh"]].to_numpy().max() * 1.6)
+    ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=8.5, frameon=False)
+    ax.set_xlabel("Month")
+    ax.set_xticks(list(range(1, 13)))
+    fig.suptitle("Lesson 00: monthly electricity, synthetic bills vs baseline vs grid vs SciPy\n"
                  f"Winner written to best_model.json: {win_name}", fontsize=13)
     fig.tight_layout(rect=(0, 0, 1, 0.95))
     out = RESULTS / "monthly_fuel_comparison.png"
@@ -375,8 +358,6 @@ def write_best_model(table, winner):
         "lighting_w_per_m2": float(win["best_lights_w_m2"]),
         "elec_nmbe_pct": float(win["elec_nmbe"]),
         "elec_cvrmse_pct": float(win["elec_cvrmse"]),
-        "gas_nmbe_pct": float(win["gas_nmbe"]),
-        "gas_cvrmse_pct": float(win["gas_cvrmse"]),
         "total_cvrmse_score": float(win["total_score"]),
         "gl14_pass": bool(win["meets_gl14"]),
         "gl14_basis": "monthly",
@@ -403,10 +384,10 @@ def main():
             raise SystemExit(f"Missing {needed}. Run make_bills.py and calibrate.py first.")
     bills = pd.read_csv(RESULTS / "utility_bills.csv")
 
-    print(f"{METHOD_LABEL} calibration: minimize elec CV(RMSE) + gas CV(RMSE)")
+    print(f"{METHOD_LABEL} calibration: minimize electricity CV(RMSE)")
     print(f"x0={X0}, bounds={BOUNDS}, parameters scaled to [0, 1], "
           f"initial simplex={INITIAL_SIMPLEX}, maxfev={MAXFEV}")
-    print(f"Acceptance: {GL14_TEXT} on both fuels")
+    print(f"Acceptance: {GL14_TEXT} on electricity")
     start = time.perf_counter()
     result = minimize(
         objective,
@@ -458,14 +439,14 @@ def main():
     table["winner"] = table.index == winner
     table.to_csv(RESULTS / "grid_vs_scipy.csv", index=False)
 
-    print(f"\n{GRID_LABEL} vs SciPy minimize (objective = elec CV(RMSE) + gas CV(RMSE); {GL14_TEXT})")
+    print(f"\n{GRID_LABEL} vs SciPy minimize (objective = electricity CV(RMSE); {GL14_TEXT})")
     print(f"{'method':<26}{'runs':>5}{'time s':>8}{'ACH':>7}{'W/m2':>7}"
-          f"{'eNMBE':>8}{'eCV':>7}{'gNMBE':>8}{'gCV':>7}{'score':>8}{'GL14':>6}{'1st':>5}{'win':>5}")
+          f"{'eNMBE':>8}{'eCV':>7}{'score':>8}{'GL14':>6}{'1st':>5}{'win':>5}")
     for r in table.itertuples(index=False):
         t = "n/a" if pd.isna(r.runtime_s) else f"{r.runtime_s:.1f}"
         fp = "-" if pd.isna(r.first_gl14_pass_run) else str(int(r.first_gl14_pass_run))
         print(f"{r.method:<26}{r.runs:>5}{t:>8}{r.best_ach:>7.3f}{r.best_lights_w_m2:>7.2f}"
-              f"{r.elec_nmbe:>8.2f}{r.elec_cvrmse:>7.2f}{r.gas_nmbe:>8.2f}{r.gas_cvrmse:>7.2f}"
+              f"{r.elec_nmbe:>8.2f}{r.elec_cvrmse:>7.2f}"
               f"{r.total_score:>8.2f}{('yes' if r.meets_gl14 else 'no'):>6}{fp:>5}{('*' if r.winner else ''):>5}")
 
     json_path, best = write_best_model(table, winner)
@@ -485,7 +466,7 @@ def main():
     if not best["gl14_pass"]:
         print("FAIL: the winning model in best_model.json does not meet Guideline 14 monthly limits.")
         return 1
-    print(f"PASS: {METHOD_LABEL} meets Guideline 14 monthly limits ({GL14_TEXT} on both fuels).")
+    print(f"PASS: {METHOD_LABEL} meets Guideline 14 monthly limits ({GL14_TEXT} on electricity).")
     print(f"PASS: best_model.json written with the winning model ({best['method']}).")
     return 0
 

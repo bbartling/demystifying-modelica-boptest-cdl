@@ -1,5 +1,5 @@
 model ThermostatTest
-  "Open-loop check: scripted room temperatures around heat and cool setpoints"
+  "Deadband bench test: scripted zone temperatures through heat and cool hysteresis"
   HeatingThermostat ctl;
   parameter Real TSetHeat = HouseData.TSetHeatC "House heating setpoint, C";
   parameter Real TSetCool = HouseData.TSetCoolC "House cooling setpoint, C";

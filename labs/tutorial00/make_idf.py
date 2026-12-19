@@ -1,12 +1,17 @@
-"""Write a one-zone ideal-loads EnergyPlus IDF as plain text.
+"""Write a one-zone little-house EnergyPlus IDF as plain text.
 
-No eppy. The box is 10 m by 8 m by 3 m. Heating fuel is natural gas
-and cooling fuel is electricity. Lights and plug loads are electric.
+The box is 10 m by 8 m by 3 m with an all-electric packaged terminal heat pump
+(sized for ~80 m²), not IdealLoads. Lights and plug loads are electric.
 """
 from pathlib import Path
 import json
+import sys
 
-HOUSE = json.loads((Path(__file__).resolve().parent.parent / "house.json").read_text(encoding="utf-8"))
+LABS = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(LABS))
+from heat_pump_idf import heat_pump_objects  # noqa: E402
+
+HOUSE = json.loads((LABS / "house.json").read_text(encoding="utf-8"))
 LENGTH_M = HOUSE["length_m"]
 WIDTH_M = HOUSE["width_m"]
 HEIGHT_M = HOUSE["height_m"]
@@ -17,19 +22,11 @@ WALL_RSI = HOUSE["wall_rsi"]
 ROOF_RSI = HOUSE["ceiling_rsi"]
 FLOOR = HOUSE["floor_concrete"]
 
-# Parameters of the hidden model that make_bills.py uses to fabricate bills.
 TRUTH_ACH = HOUSE["infiltration_ach"]
 TRUTH_LIGHTS_W_M2 = HOUSE["lights_w_m2"]
 
-# Starting guess used before calibration. Both are intentionally off.
 BASELINE_ACH = 1.20
 BASELINE_LIGHTS_W_M2 = 14.0
-
-
-# IdealLoads supply-air temperature limits (C). Not a real AHU SAT reset;
-# they are the closest knobs this IdealLoads box has for "how hard HVAC hits."
-DEFAULT_HEAT_SAT_C = 50.0
-DEFAULT_COOL_SAT_C = 13.0
 
 
 def write_idf(
@@ -48,58 +45,39 @@ def write_idf(
 ):
     """Write one annual IDF. ach is infiltration air changes per hour.
 
-    Optional Guideline 36–style control knobs (defaults from house.json / IdealLoads):
-    heat_setpoint_c / cool_setpoint_c — zone dual setpoints
-    heat_sat_c / cool_sat_c — IdealLoads heating max / cooling min supply-air temps
+    heat_setpoint_c / cool_setpoint_c — zone dual setpoints (house.json defaults).
+    heat_sat_c / cool_sat_c — accepted for Lesson 0 API compatibility; ignored for
+    the physical heat pump (supply air comes from coil/fan physics).
     """
+    _ = heat_sat_c, cool_sat_c
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     length, width, height = LENGTH_M, WIDTH_M, HEIGHT_M
     heat_sp = HEAT_SETPOINT_C if heat_setpoint_c is None else float(heat_setpoint_c)
     cool_sp = COOL_SETPOINT_C if cool_setpoint_c is None else float(cool_setpoint_c)
-    heat_sat = DEFAULT_HEAT_SAT_C if heat_sat_c is None else float(heat_sat_c)
-    cool_sat = DEFAULT_COOL_SAT_C if cool_sat_c is None else float(cool_sat_c)
     if heat_sp >= cool_sp:
         raise ValueError(f"heating setpoint {heat_sp} must be below cooling {cool_sp}")
+    hvac = heat_pump_objects()
     text = f"""Version,{version};
 
 SimulationControl,
-  No,                      !- Do Zone Sizing Calculation
-  No,                      !- Do System Sizing Calculation
-  No,                      !- Do Plant Sizing Calculation
-  No,                      !- Run Simulation for Sizing Periods
-  Yes;                     !- Run Simulation for Weather File Run Periods
+  No, No, No, No, Yes;
 
 Building,
   SmallOfficeBox,
-  0,
-  Suburbs,
-  0.04,
-  0.4,
-  FullExterior,
-  25,
-  6;
+  0, Suburbs, 0.04, 0.4, FullExterior, 25, 6;
 
 Timestep,4;
 
 Site:Location,
   WeatherFileLocation,
-  {latitude},
-  {longitude},
-  {timezone},
-  {elevation};
+  {latitude}, {longitude}, {timezone}, {elevation};
 
 RunPeriod,
-  Annual,
-  1, 1, ,
-  12, 31, ,
-  Monday,
-  Yes, Yes, No, Yes, Yes;
+  Annual, 1, 1, , 12, 31, , Monday, Yes, Yes, No, Yes, Yes;
 
 GlobalGeometryRules,
-  UpperLeftCorner,
-  CounterClockWise,
-  World;
+  UpperLeftCorner, CounterClockWise, World;
 
 ScheduleTypeLimits, Fraction, 0, 1, Continuous;
 ScheduleTypeLimits, Temperature, -60, 200, Continuous, Temperature;
@@ -136,15 +114,10 @@ BuildingSurface:Detailed, Roof, Roof, Roof, ZONE ONE, , Outdoors, , SunExposed, 
   0,{width},{height}, 0,0,{height}, {length},0,{height}, {length},{width},{height};
 
 ZoneInfiltration:DesignFlowRate,
-  Infiltration, ZONE ONE, AlwaysOn, AirChanges/Hour,
-  , , , {ach},
-  1, 0, 0, 0;
+  Infiltration, ZONE ONE, AlwaysOn, AirChanges/Hour, , , , {ach}, 1, 0, 0, 0;
 
-Lights,
-  OfficeLights, ZONE ONE, AlwaysOn, Watts/Area, , {lights_w_m2}, , 0, 0.2, 0.2, 0, General;
-
-ElectricEquipment,
-  OfficeEquipment, ZONE ONE, AlwaysOn, Watts/Area, , {EQUIP_W_M2}, , 0, 0, 0;
+Lights, OfficeLights, ZONE ONE, AlwaysOn, Watts/Area, , {lights_w_m2}, , 0, 0.2, 0.2, 0, General;
+ElectricEquipment, OfficeEquipment, ZONE ONE, AlwaysOn, Watts/Area, , {EQUIP_W_M2}, , 0, 0, 0;
 
 ZoneControl:Thermostat,
   ZoneThermostat, ZONE ONE, ControlSched, ThermostatSetpoint:DualSetpoint, DualSetpoints;
@@ -152,27 +125,11 @@ ZoneControl:Thermostat,
 ThermostatSetpoint:DualSetpoint,
   DualSetpoints, HeatSetpoint, CoolSetpoint;
 
-ZoneHVAC:EquipmentList,
-  ZoneEquipment, SequentialLoad, ZoneHVAC:IdealLoadsAirSystem, IdealLoads, 1, 1;
-
-ZoneHVAC:EquipmentConnections,
-  ZONE ONE, ZoneEquipment, ZoneInletNodes, , ZoneAirNode, ZoneReturnNode;
-
-NodeList, ZoneInletNodes, ZoneSupplyNode;
-
-ZoneHVAC:IdealLoadsAirSystem,
-  IdealLoads, AlwaysOn, ZoneSupplyNode, , ,
-  {heat_sat}, {cool_sat}, 0.0156, 0.0077,
-  NoLimit, , ,
-  NoLimit, , ,
-  , ,
-  None, ,
-  None,
-  , , None, NoEconomizer, None, , , ,
-  , NaturalGas, , Electricity;
-
+{hvac}
 Output:Meter, Electricity:Facility, Hourly;
-Output:Meter, NaturalGas:Facility, Hourly;
+Output:Meter, Cooling:Electricity, Hourly;
+Output:Meter, Heating:Electricity, Hourly;
+Output:Meter, Fans:Electricity, Hourly;
 Output:Variable,*,Zone Mean Air Temperature,Hourly;
 """
     path.write_text(text, encoding="utf-8", newline="\n")
@@ -186,15 +143,6 @@ if __name__ == "__main__":
     lat, lon, tz, elev = weather_location(eplus)
     version = energyplus_version()
     target = Path(__file__).resolve().parent / "energyplus" / "baseline" / "box.idf"
-    write_idf(
-        target,
-        BASELINE_ACH,
-        BASELINE_LIGHTS_W_M2,
-        version,
-        lat,
-        lon,
-        tz,
-        elev,
-    )
+    write_idf(target, BASELINE_ACH, BASELINE_LIGHTS_W_M2, version, lat, lon, tz, elev)
     print(f"Wrote {target}")
     print(f"Baseline infiltration {BASELINE_ACH} ACH, lights {BASELINE_LIGHTS_W_M2} W/m2")

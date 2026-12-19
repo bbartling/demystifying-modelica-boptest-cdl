@@ -11,11 +11,11 @@ from viewer_paths import HOUSE_IDF, ROOT
 OUTPUTS = [
     "Zone Mean Air Temperature",
     "Surface Inside Face Temperature",
-    "Zone Ideal Loads Zone Sensible Heating Rate",
-    "Zone Ideal Loads Zone Sensible Cooling Rate",
-    # keyed by zone name (the ideal-loads rates above are keyed by the ideal-loads system name)
     "Zone Air System Sensible Heating Rate",
     "Zone Air System Sensible Cooling Rate",
+    "Cooling Coil Electricity Rate",
+    "Heating Coil Electricity Rate",
+    "Fan Electricity Rate",
     "Site Outdoor Air Drybulb Temperature",
 ]
 

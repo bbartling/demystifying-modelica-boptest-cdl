@@ -71,8 +71,10 @@ def main():
             try:
                 if not handles:
                     handles.update({n:ex.get_variable_handle(st,*p) for n,p in sensors.items()})
-                    acts.extend(ex.get_actuator_handle(st,base.IDEAL_LOADS_COMPONENT,n,info["ideal_loads_unit"])
-                        for n in (base.ACTUATOR_FLOW,base.ACTUATOR_TEMP,base.ACTUATOR_HUMIDITY))
+                    acts.extend(ex.get_actuator_handle(st,base.THERMOSTAT_COMPONENT,n,base.ZONE_NAME)
+                        for n in (base.ACTUATOR_HEAT_SP,base.ACTUATOR_COOL_SP))
+                    acts.append(ex.get_actuator_handle(
+                        st,base.SCHEDULE_COMPONENT,base.ACTUATOR_SCHEDULE_VALUE,base.AVAILABILITY_SCHEDULE))
                     if min([*handles.values(),*acts])<0: raise RuntimeError("Missing API handle")
                 stamp=(ex.day_of_month(st),ex.hour(st),ex.zone_time_step_number(st))
                 if stamp!=last:
@@ -82,18 +84,17 @@ def main():
                     active,heat,cool=slave.getBoolean([refs[n] for n in ("active","heating","cooling")])
                     if tuple(map(bool,(active,heat,cool)))!=(k<30,6<=k<12,18<=k<24):
                         raise RuntimeError(f"FMU schedule mismatch at {t}")
-                    flow,temp=base.supply_air_command(heat,cool,flow_kg_s=base.SUPPLY_FLOW_KG_S)
+                    heat_sp,cool_sp,avail=base.heat_pump_actuator_targets(heat,cool)
                     pending.update(t_start_s=t,active=int(active),heating=int(heat),cooling=int(cool),
-                        command_flow=flow if active else "",command_supply_C=temp if active else "",
+                        command_heat_sp=heat_sp if active else "",command_cool_sp=cool_sp if active else "",
+                        command_avail=avail if active else "",
                         zone_start_C=ex.get_variable_value(st,handles["zone_C"]))
                     k+=1
                     last=stamp
-                if pending["active"]:
-                    ex.set_actuator_value(st,acts[0],pending["command_flow"])
-                    ex.set_actuator_value(st,acts[1],pending["command_supply_C"])
-                    if pending["command_flow"]>0:
-                        ex.set_actuator_value(st,acts[2],base.SUPPLY_HUMIDITY_RATIO)
-                    else: ex.reset_actuator(st,acts[2])
+                if pending.get("active"):
+                    ex.set_actuator_value(st, acts[0], float(pending["command_heat_sp"]))
+                    ex.set_actuator_value(st, acts[1], float(pending["command_cool_sp"]))
+                    ex.set_actuator_value(st, acts[2], float(pending["command_avail"]))
                 else:
                     for a in acts: ex.reset_actuator(st,a)
             except Exception as exc: fail(st,exc)
@@ -125,6 +126,6 @@ def main():
     axes[2].set_xlabel("Simulated hours")
     fig.tight_layout()
     fig.savefig(out/"blast.png")
-    print("PASS: FMU schedule and 144 samples; inspect delivered flow and temperature",result)
+    print("PASS: FMU schedule and 144 samples; inspect heat-pump flow and sensible rates",result)
 
 if __name__=="__main__": main()

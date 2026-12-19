@@ -147,9 +147,10 @@ if VARIANT != "freefloat":
     tstat.setCoolingSetpointTemperatureSchedule(cool_sp)
     zone.setThermostatSetpointDualSetpoint(tstat)
 
+    # Ideal loads are translated then replaced with the course heat pump in patch_heat_pump.py.
     ideal = openstudio.model.ZoneHVACIdealLoadsAirSystem(m)
     ideal.setDehumidificationControlType("None")
-    ideal.setHeatingFuelType("NaturalGas")    # same fuels as Lesson 00
+    ideal.setHeatingFuelType("Electricity")
     ideal.setCoolingFuelType("Electricity")
     ideal.addToThermalZone(zone)
 
@@ -212,8 +213,8 @@ if WITH_ROOF:
     door.setSurface(surfaces["NorthWall"])
     door.setConstruction(door_c)
 
-for meter in ("Electricity:Facility", "NaturalGas:Facility", "Cooling:Electricity",
-              "Heating:NaturalGas", "InteriorLights:Electricity", "InteriorEquipment:Electricity"):
+for meter in ("Electricity:Facility", "Cooling:Electricity", "Heating:Electricity",
+              "Fans:Electricity", "InteriorLights:Electricity", "InteriorEquipment:Electricity"):
     if VARIANT == "freefloat":
         break     # nothing is metered in a free-floating house
     om = openstudio.model.OutputMeter(m)

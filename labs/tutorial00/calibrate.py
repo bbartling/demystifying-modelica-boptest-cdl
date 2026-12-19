@@ -1,12 +1,11 @@
-"""Score a baseline model, then grid-search two inputs against synthetic bills.
+"""Score a baseline model, then grid-search two inputs against synthetic electric bills.
 
 ASHRAE Guideline 14-2014 monthly statistics, with p = 1:
 
     NMBE = 100 * sum(y - yhat) / ((n - p) * mean(y))
     CV(RMSE) = 100 * sqrt(sum((y - yhat)^2) / (n - p)) / mean(y)
 
-y is the bill, yhat is the model. Positive NMBE means the model is low.
-Monthly acceptance used here: abs(NMBE) <= 5% and CV(RMSE) <= 15%.
+Monthly acceptance: abs(NMBE) <= 5% and CV(RMSE) <= 15% on electricity (kWh).
 """
 from pathlib import Path
 
@@ -46,22 +45,17 @@ def passes(nmbe, cvrmse):
 
 def score_case(name, ach, lights, bills):
     monthly = simulate(name, ach, lights)
-    rows = []
-    for fuel, bill_col, model_col in (
-        ("electricity_kwh", "electricity_kwh", "electricity_kwh"),
-        ("gas_therms", "gas_therms", "gas_therms"),
-    ):
-        nmbe, cvrmse = gl14(bills[bill_col], monthly[model_col])
-        rows.append({
-            "case": name,
-            "ach": ach,
-            "lights_w_m2": lights,
-            "fuel": fuel,
-            "nmbe_pct": nmbe,
-            "cvrmse_pct": cvrmse,
-            "meets_limits": passes(nmbe, cvrmse),
-        })
-    return monthly, rows
+    nmbe, cvrmse = gl14(bills["electricity_kwh"], monthly["electricity_kwh"])
+    row = {
+        "case": name,
+        "ach": ach,
+        "lights_w_m2": lights,
+        "fuel": "electricity_kwh",
+        "nmbe_pct": nmbe,
+        "cvrmse_pct": cvrmse,
+        "meets_limits": passes(nmbe, cvrmse),
+    }
+    return monthly, [row]
 
 
 def main():
@@ -107,16 +101,11 @@ def main():
     ], ignore_index=True)
     scorecard.to_csv(RESULTS / "scorecard.csv", index=False)
 
-    comparison = bills.rename(columns={
-        "electricity_kwh": "bill_kwh",
-        "gas_therms": "bill_therms",
-    })
+    comparison = bills.rename(columns={"electricity_kwh": "bill_kwh"})
     base_month = monthly_by_key[baseline_key]
     cal_month = monthly_by_key[best_key]
     comparison["baseline_kwh"] = base_month["electricity_kwh"].to_numpy()
     comparison["calibrated_kwh"] = cal_month["electricity_kwh"].to_numpy()
-    comparison["baseline_therms"] = base_month["gas_therms"].to_numpy()
-    comparison["calibrated_therms"] = cal_month["gas_therms"].to_numpy()
     comparison.to_csv(RESULTS / "monthly_comparison.csv", index=False)
 
     print("\nGuideline 14 monthly scorecard (p = 1, limits |NMBE|<=5% and CV(RMSE)<=15%)")
@@ -127,21 +116,15 @@ def main():
     print(f"Calibrated inputs: {best_key[0]} ACH, {best_key[1]} W/m2 lights")
 
     months = comparison["month"].to_numpy()
-    fig, axes = plt.subplots(2, 1, figsize=(8, 6), sharex=True)
-    axes[0].bar(months, comparison["bill_kwh"], color="0.75", label="Synthetic bills")
-    axes[0].plot(months, comparison["baseline_kwh"], "s--", label="Baseline model")
-    axes[0].plot(months, comparison["calibrated_kwh"], "o-", label="Calibrated model")
-    axes[0].set_ylabel("Electricity (kWh)")
-    axes[0].legend()
-    axes[0].grid(alpha=0.3)
-    axes[1].bar(months, comparison["bill_therms"], color="0.75", label="Synthetic bills")
-    axes[1].plot(months, comparison["baseline_therms"], "s--", label="Baseline model")
-    axes[1].plot(months, comparison["calibrated_therms"], "o-", label="Calibrated model")
-    axes[1].set_ylabel("Gas (therms)")
-    axes[1].set_xlabel("Month")
-    axes[1].set_xticks(list(range(1, 13)))
-    axes[1].legend()
-    axes[1].grid(alpha=0.3)
+    fig, ax = plt.subplots(figsize=(8, 4.5))
+    ax.bar(months, comparison["bill_kwh"], color="0.75", label="Synthetic bills")
+    ax.plot(months, comparison["baseline_kwh"], "s--", label="Baseline model")
+    ax.plot(months, comparison["calibrated_kwh"], "o-", label="Calibrated model")
+    ax.set_ylabel("Electricity (kWh)")
+    ax.set_xlabel("Month")
+    ax.set_xticks(list(range(1, 13)))
+    ax.legend()
+    ax.grid(alpha=0.3)
     fig.tight_layout()
     figure_path = RESULTS / "modeled_vs_bills.png"
     fig.savefig(figure_path, dpi=120)

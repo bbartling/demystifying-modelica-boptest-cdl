@@ -6,7 +6,7 @@
 
 CDL source: [`models/HeatingThermostat.mo`](models/HeatingThermostat.mo) (the same sequence Lesson 4 exports to [`normal_hook.js`](../tutorial04/normal_hook.js)).
 
-![Open-loop FMU staircase — heating and cooling hysteresis](images/thermostat_open_loop.png)
+![Open-loop FMU deadband bench — heating and cooling hysteresis](images/thermostat_open_loop.png)
 
 *Scripted room temperatures through the exported FMU; bands come from the `Hysteresis` parameters in the `.mo` file.*
 
@@ -18,7 +18,7 @@ In this lesson you supply pretend sensor readings. In Lesson 3, EnergyPlus suppl
 
 - OpenModelica + Buildings 13.0.1 (`omc labs/tutorial02/install.mos` once)
 - Python 3.10+, `pip install FMPy`
-- Optional Lesson 0 results set the house targets for the staircase test and readable examples. The FMU accepts setpoints as inputs.
+- Optional Lesson 0 results set the house targets for the deadband bench test and readable examples. The FMU accepts setpoints as inputs.
 
 ## Run
 
@@ -35,6 +35,50 @@ python labs/tutorial02/run_all.py
 ~~~
 
 **Expected:** `PASS: Lesson 2 complete`.
+
+## CDL block → JavaScript (Lesson 4 preview)
+
+The same wiring in [`HeatingThermostat.mo`](models/HeatingThermostat.mo) becomes the tracked hook [`../tutorial04/normal_hook.js`](../tutorial04/normal_hook.js). Export and regenerate with Lesson 4; verify in Node:
+
+```bash
+omc labs/tutorial02/install.mos
+python labs/tutorial02/export_fmu.py
+node labs/tutorial04/normal_hook.js   # deadband bench self-test
+```
+
+```mermaid
+flowchart TB
+  subgraph mo["HeatingThermostat.mo (CDL)"]
+    TSH[TSetHeat] --> EH[errHea Subtract]
+    TR1[TRoom] --> EH
+    EH --> HH[hysHea Hysteresis]
+    HH --> YH[heating Boolean]
+    TSL[TSetCool] --> EC[errCoo Subtract]
+    TR2[TRoom] --> EC
+    EC --> HC[hysCoo Hysteresis]
+    HC --> YC[cooling Boolean]
+  end
+  subgraph js["normal_hook.js"]
+    step[stepHvac] --> he[heatErrorK = TSetHeat - TRoom]
+    he --> hysH[if/else hysteresis state]
+    hysH --> outH[heating]
+    step --> ce[coolErrorK = TRoom - TSetCool]
+    ce --> hysC[if/else hysteresis state]
+    hysC --> outC[cooling]
+  end
+  EH -.->|same math| he
+  HH -.->|±0.5 K band| hysH
+  EC -.->|same math| ce
+  HC -.->|±0.5 K band| hysC
+```
+
+| CDL block (`.mo`) | Normal Framework hook (`normal_hook.js`) |
+| --- | --- |
+| `CDL.Reals.Subtract` `errHea` | `heatErrorK = tSetHeatC - tRoomC` inside `stepHvac` |
+| `CDL.Reals.Hysteresis` `hysHea` | `heating` latch with `bandK` (default 0.5 K half-width) |
+| `CDL.Reals.Subtract` `errCoo` | `coolErrorK = tRoomC - tSetCoolC` |
+| `CDL.Reals.Hysteresis` `hysCoo` | `cooling` latch with the same band |
+| `ThermostatTest.mo` scripted `TRoom` | `runDeadbandBenchTest()` steps zone temperature through the band |
 
 ## Read the controller like a wire sheet
 

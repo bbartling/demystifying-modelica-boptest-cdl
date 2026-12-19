@@ -5,12 +5,14 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "labs"))
 sys.path.insert(0, str(ROOT / "labs" / "tutorial02"))
 sys.path.insert(0, str(ROOT / "labs" / "tutorial03"))
 sys.path.insert(0, str(ROOT / "labs" / "tutorial05"))
+from heat_pump_idf import IDS, cdl_operating_setpoints, heat_pump_objects  # noqa: E402
 
 import export_fmu  # noqa: E402
-import run_cosim  # noqa: E402
+import cosim_lib as run_cosim  # noqa: E402
 from live_stream import timestep_end  # noqa: E402
 
 
@@ -28,31 +30,12 @@ ThermostatSetpoint:DualSetpoint,
   Zone One Thermostat,          !- Name
   Heating Setpoint,             !- Heating Setpoint Temperature Schedule Name
   Cooling Setpoint;             !- Cooling Setpoint Temperature Schedule Name
-ZoneHVAC:EquipmentList,
-  ZONE ONE Equipment List,      !- Name
-  ZoneHVAC:IdealLoadsAirSystem, !- Zone Equipment 1 Object Type
-  ZONE ONE Ideal Loads Air System, !- Zone Equipment 1 Name
-  1,                            !- Zone Equipment 1 Cooling Sequence
-  1;                            !- Zone Equipment 1 Heating or No-Load Sequence
-ZoneHVAC:IdealLoadsAirSystem,
-  ZONE ONE Ideal Loads Air System, !- Name
-  ,                                !- Availability Schedule Name
-  NODE 1,                          !- Zone Supply Air Node Name
-  ,                                !- Zone Exhaust Air Node Name
-  ,                                !- Zone Return Air Node Name
-  50,                              !- Maximum Heating Supply Air Temperature {C}
-  13,                              !- Minimum Cooling Supply Air Temperature {C}
-  0.0156,                          !- Maximum Heating Supply Air Humidity Ratio
-  0.0077,                          !- Minimum Cooling Supply Air Humidity Ratio
-  NoLimit,                         !- Heating Limit
-  ,                                !- Maximum Heating Air Flow Rate
-  ,                                !- Maximum Sensible Heating Capacity
-  NoLimit,                         !- Cooling Limit
-  ,                                !- Maximum Cooling Air Flow Rate
-  ,                                !- Maximum Total Cooling Capacity
-  ,                                !- Heating Availability Schedule Name
-  ,                                !- Cooling Availability Schedule Name
-  None;                            !- Dehumidification Control Type
+""" + heat_pump_objects(
+    zone_name="ZONE ONE",
+    equipment_list="ZONE ONE Equipment List",
+    supply_node="NODE 1",
+    return_node="ZoneReturnNode",
+) + """
 RunPeriod,
   Annual, 1, 1, 2024, 12, 31, UseWeatherFile, Yes, Yes, No, Yes, Yes;
 """
@@ -75,7 +58,7 @@ class CosimInterfaceTests(unittest.TestCase):
         from unittest.mock import patch
         with self.assertRaisesRegex(SystemExit, "missing CDL FMU"):
             run_cosim.make_controller(Path("missing.fmu"), 600)
-        with patch.object(run_cosim, "CdlFmu", side_effect=RuntimeError("broken")):
+        with patch.object(run_cosim, "CdlFmu", side_effect=RuntimeError("broken"), create=True):
             with self.assertRaisesRegex(SystemExit, "broken"):
                 run_cosim.make_controller(Path(__file__), 600)
 
@@ -121,7 +104,7 @@ class CosimInterfaceTests(unittest.TestCase):
         self.assertEqual(hour, 1)
         self.assertEqual(minute, 0)
 
-    def test_prepare_idf_keeps_valid_dual_setpoint_and_names_ideal_loads(self):
+    def test_prepare_idf_keeps_valid_dual_setpoint_and_names_heat_pump(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "house.idf"
@@ -136,7 +119,8 @@ class CosimInterfaceTests(unittest.TestCase):
                 cool_setpoint_c=24.0,
             )
             text = dest.read_text(encoding="utf-8")
-        self.assertEqual(schedules["ideal_loads_unit"], "ZONE ONE Ideal Loads Air System")
+        self.assertEqual(schedules["heat_pump_unit"], IDS.unit_name)
+        self.assertEqual(schedules["ideal_loads_unit"], IDS.unit_name)
         self.assertEqual(schedules["supply_node"], "NODE 1")
         self.assertIn("Output:Variable,NODE 1,System Node Mass Flow Rate,Timestep;", text)
         self.assertEqual(schedules["heat_setpoint_c"], "21")
@@ -151,25 +135,22 @@ class CosimInterfaceTests(unittest.TestCase):
         self.assertIn("Zone Air System Sensible Heating Rate", text)
         self.assertIn("Zone Air System Sensible Cooling Rate", text)
 
-    def test_setpoint_changes_do_not_resize_the_supply(self):
-        from unittest.mock import patch
+    def test_setpoint_changes_do_not_resize_operating_setpoints(self):
+        heat_sp, cool_sp, avail = cdl_operating_setpoints(True, False)
+        self.assertGreater(heat_sp, 30.0)
+        self.assertEqual(avail, 1.0)
+        heat_sp2, cool_sp2, avail2 = cdl_operating_setpoints(False, True)
+        self.assertLess(cool_sp2, 25.0)
+        self.assertEqual(avail2, 1.0)
 
-        for heat in (19, 21.125, 23):
-            with patch.object(run_cosim, "TSET_HEAT_C", heat):
-                self.assertEqual(run_cosim.supply_air_command(True, False), (0.26332, 40))
-                self.assertEqual(run_cosim.supply_air_command(False, True), (0.26332, 12))
-
-    def test_supply_air_command_stages_like_a_furnace_ac(self):
-        flow, temp = run_cosim.supply_air_command(True, False, flow_kg_s=0.26)
-        self.assertAlmostEqual(flow, 0.26)
-        self.assertEqual(temp, run_cosim.HEAT_SUPPLY_AIR_C)
-        flow, temp = run_cosim.supply_air_command(False, True, flow_kg_s=0.26)
-        self.assertAlmostEqual(flow, 0.26)
-        self.assertEqual(temp, run_cosim.COOL_SUPPLY_AIR_C)
-        flow, temp = run_cosim.supply_air_command(False, False, flow_kg_s=0.26)
-        self.assertEqual(flow, 0.0)
+    def test_heat_pump_actuator_targets_match_cdl_operating_setpoints(self):
+        self.assertEqual(run_cosim.heat_pump_actuator_targets(True, False), cdl_operating_setpoints(True, False))
+        self.assertEqual(run_cosim.heat_pump_actuator_targets(False, True), cdl_operating_setpoints(False, True))
+        idle = cdl_operating_setpoints(False, False)
+        self.assertEqual(run_cosim.heat_pump_actuator_targets(False, False), idle)
+        self.assertEqual(idle[2], 0.0)
         with self.assertRaises(ValueError):
-            run_cosim.supply_air_command(True, True)
+            run_cosim.heat_pump_actuator_targets(True, True)
 
     def test_default_plot_paths_are_under_results_not_tracked_images(self):
         """Running cosim must not dirty tracked images/ unless --update-images."""
@@ -200,19 +181,22 @@ class CosimInterfaceTests(unittest.TestCase):
         rows[1]["T_in_C"] = "22.8"
         run_cosim.verify_feedback(rows)
 
-    def test_supply_node_readback_detects_ignored_commands(self):
-        row = dict(time="12:00", heating=0, cooling=1, supply_flow_kg_s=0.263,
-                   supply_temp_C=12, supply_humidity_kg_kg=0.007)
-        run_cosim.verify_supply(row, 0.263)
-        for key in run_cosim.SUPPLY_REPORTS:
-            with self.subTest(key=key), self.assertRaisesRegex(run_cosim.CosimCheckError, key):
-                run_cosim.verify_supply({**row, key: 0}, 0.263)
+    def test_heat_pump_response_check_detects_ignored_commands(self):
+        row = dict(
+            time="12:00", heating=0, cooling=1, supply_flow_kg_s=0.2,
+            heat_mean_W=0, cool_mean_W=500,
+        )
+        run_cosim.verify_heat_pump_response(row, 0.263)
         with self.assertRaises(run_cosim.CosimCheckError):
-            run_cosim.verify_supply(dict(row, cooling=0), 0.263)
+            run_cosim.verify_heat_pump_response({**row, "cooling": 0, "cool_mean_W": 0, "supply_flow_kg_s": 0.2}, 0.263)
+        with self.assertRaises(run_cosim.CosimCheckError):
+            run_cosim.verify_heat_pump_response(
+                {**row, "cooling": 1, "cool_mean_W": 0, "supply_flow_kg_s": 0}, 0.263
+            )
 
     def test_multiple_units_require_an_explicit_mapping(self):
         with self.assertRaisesRegex(RuntimeError, "exactly one"):
-            run_cosim.ideal_loads_unit_name(HOUSE_IDF + HOUSE_IDF)
+            run_cosim.heat_pump_unit_name(HOUSE_IDF + HOUSE_IDF)
 
 
 class FakeSlave:

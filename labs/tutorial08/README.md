@@ -8,7 +8,7 @@ Reserve a slot for [IBPSA BOPTEST](https://ibpsa.github.io/project1-boptest/): r
 
 ## How it will fit
 
-The same CDL sequence you exported as an FMU (Lesson 2), validated in EnergyPlus (Lesson 3), and deployed to Niagara / NF (Lesson 4) would map to BOPTEST `read`/`write` points instead of IdealLoads actuators. You would compare energy and comfort metrics against published test-case benchmarks.
+The same CDL sequence you exported as an FMU (Lesson 2), validated in EnergyPlus (Lesson 3), and deployed to Niagara / NF (Lesson 4) would map to BOPTEST `read`/`write` points instead of the Lesson 3 thermostat and heat-pump availability actuators. You would compare energy and comfort metrics against published test-case benchmarks.
 
 ## Run today
 

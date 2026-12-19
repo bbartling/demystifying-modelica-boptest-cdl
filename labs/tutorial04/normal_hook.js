@@ -48,7 +48,8 @@ function stepHeating(tSetC, tRoomC, bandK = DEFAULT_BAND_K) {
   return stepHvac(tSetC, DEFAULT_TSET_COOL_C, tRoomC, bandK).heating;
 }
 
-function runStaircase(tSetC = DEFAULT_TSET_HEAT_C) {
+/** Zone-temperature deadband bench test: step TRoom through heating hysteresis. */
+function runDeadbandBenchTest(tSetC = DEFAULT_TSET_HEAT_C) {
   resetHvac(false, false);
   const offsets = [0, -1, 0, 1, 0, -0.5, -1, 0.5, 1];
   return offsets.map((offset) => {
@@ -58,7 +59,8 @@ function runStaircase(tSetC = DEFAULT_TSET_HEAT_C) {
   });
 }
 
-function runCoolStaircase(tSetCoolC = DEFAULT_TSET_COOL_C) {
+/** Same bench pattern for cooling deadband (ThermostatTest.mo second half). */
+function runCoolDeadbandBenchTest(tSetCoolC = DEFAULT_TSET_COOL_C) {
   resetHvac(false, false);
   const offsets = [0, 1, 0, -1, 0, 0.5, 1, -0.5, -1];
   return offsets.map((offset) => {
@@ -77,13 +79,13 @@ module.exports = {
   resetHeating,
   stepHvac,
   stepHeating,
-  runStaircase,
-  runCoolStaircase,
+  runDeadbandBenchTest,
+  runCoolDeadbandBenchTest,
 };
 
 if (require.main === module) {
   const expected = [false, true, true, false, false, false, true, true, false];
-  const rows = runStaircase(DEFAULT_TSET_HEAT_C);
+  const rows = runDeadbandBenchTest(DEFAULT_TSET_HEAT_C);
   let ok = true;
   rows.forEach((row, i) => {
     const pass = row.heating === expected[i] && row.cooling === false;
@@ -92,7 +94,7 @@ if (require.main === module) {
       `${pass ? "PASS" : "FAIL"} heat TRoom=${row.tRoomC.toFixed(1)} heating=${row.heating} cooling=${row.cooling}`,
     );
   });
-  const coolRows = runCoolStaircase(DEFAULT_TSET_COOL_C);
+  const coolRows = runCoolDeadbandBenchTest(DEFAULT_TSET_COOL_C);
   coolRows.forEach((row, i) => {
     const pass = row.cooling === expected[i] && row.heating === false;
     if (!pass) ok = false;
@@ -101,5 +103,5 @@ if (require.main === module) {
     );
   });
   if (!ok) process.exit(1);
-  console.log("PASS: normal_hook.js heat and cool staircases match Lesson 2 reference");
+  console.log("PASS: normal_hook.js deadband bench tests match Lesson 2 reference");
 }
