@@ -44,7 +44,19 @@ Same synthetic bills, same monthly Guideline 14 limits. The grid tries six fixed
 
 Selection rule: monthly Guideline 14 pass on **both** fuels first, then lowest combined CV(RMSE). On this reference machine the grid winner is written to `results/best_model.json`.
 
-Charts: `results/grid_vs_scipy.png`, `results/monthly_fuel_comparison.png`. Table: `results/grid_vs_scipy.csv`.
+Charts (regenerated under `results/` on each run; tracked copies for GitHub):
+
+![Modeled vs synthetic monthly bills after calibration](images/modeled_vs_bills.png)
+
+*Best grid-search model vs the synthetic electricity and gas bills used as targets.*
+
+![Grid search vs SciPy — monthly CV(RMSE) by fuel](images/grid_vs_scipy.png)
+
+*Same Guideline 14 gate: both methods pass; the grid winner has slightly lower combined CV(RMSE) on the reference machine.*
+
+![Monthly fuel comparison for the SciPy best trial](images/monthly_fuel_comparison.png)
+
+Table: `results/grid_vs_scipy.csv`.
 
 ## Guideline 14 limits
 

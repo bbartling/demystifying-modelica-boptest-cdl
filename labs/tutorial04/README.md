@@ -2,6 +2,8 @@
 
 [Course home](../../README.md) | [Previous: Lesson 3](../tutorial03/README.md) | [Next: Lesson 5](../tutorial05/README.md)
 
+**Open in GitHub:** CDL [`../tutorial02/models/HeatingThermostat.mo`](../tutorial02/models/HeatingThermostat.mo) · tracked Normal Framework hook [`normal_hook.js`](normal_hook.js) (run `node labs/tutorial04/normal_hook.js` for the staircase self-test).
+
 ## Purpose
 
 Follow one wire from the thermostat to a Niagara example and a Normal Framework JavaScript template. The real CXF export is optional. The course graph comes from a checked fixture by default. You can test the JavaScript in Node without a building automation system.
@@ -96,7 +98,7 @@ flowchart LR
 
 ## Normal Framework hook
 
-`generate_nf_hook.py` reads `results/HeatingThermostat.graph.jsonl`, finds `Hysteresis` parameters (`uLow`/`uHigh` → band in °C), and fills a small JS template (`stepHvac`, `resetHvac`). Tracked `normal_hook.js` keeps `labs/house.json` defaults; `results/normal_hook.js` may use Lesson 0 setpoints.
+[`normal_hook.js`](normal_hook.js) is the file to read in the browser: `stepHvac` / `resetHvac` mirror the CDL hysteresis without heat-balance math. `generate_nf_hook.py` reads `results/HeatingThermostat.graph.jsonl`, finds `Hysteresis` parameters (`uLow`/`uHigh` → band in °C), and fills the template. **Tracked** [`normal_hook.js`](normal_hook.js) keeps [`labs/house.json`](../house.json) defaults (21.0 / 24.0 °C) so unit tests stay stable; `results/normal_hook.js` may embed Lesson 0 setpoints after a local tune.
 
 ## Graph build (Lesson 4 step 0)
 

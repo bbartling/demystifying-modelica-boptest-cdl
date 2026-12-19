@@ -4,6 +4,8 @@
 
 ![Unity viewer with house dashboard](images/unity_dashboard.png)
 
+More tracked screenshots: [drone chase](images/unity_drone.png) · [comfort trend popup](images/unity_trend.png) · [monthly boxplot](images/unity_boxplot.png) · [cold January interior surfaces](images/cold_january_inside_surfaces.png) · [hot July roof](images/hot_july_roof_surfaces.png).
+
 Unity displays the EnergyPlus results. The dashboard distinguishes saved hourly results, hourly replay, and a live EnergyPlus stream. The analytics popup uses saved hourly data. Its CDL setpoint lines are for reference only. The annual playback uses the original 21/24°C schedules. The default live self-test uses native EnergyPlus controls too.
 
 ## Run

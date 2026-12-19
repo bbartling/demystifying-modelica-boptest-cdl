@@ -4,6 +4,14 @@
 
 **The thermostat calls for heat. What happens next?** EnergyPlus calculates the room temperature. The controller decides when to heat or cool. Python connects the two.
 
+Wiring diagram in code: [`../tutorial02/models/HeatingThermostat.mo`](../tutorial02/models/HeatingThermostat.mo) · co-simulation runner [`run_cosim.py`](run_cosim.py).
+
+![January co-simulation — zone air and CDL calls](images/cosim_january.png)
+
+![Heating interval — supply and delivered sensible heat](images/cosim_heating.png)
+
+*Tracked plots from a reference run; refresh with `python labs/tutorial03/run_cosim.py --update-images`.*
+
 ## Run
 
 Use the [course setup](../../README.md#prerequisites) and complete [Lesson 2](../tutorial02/README.md). This runner rebuilds the house from Lesson 1 using OpenStudio. It uses Chicago weather from the EnergyPlus installation and runs the EnergyPlus engine bundled with OpenStudio. You do not need a saved Lesson 1 IDF.

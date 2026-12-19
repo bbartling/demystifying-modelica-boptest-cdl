@@ -18,6 +18,10 @@ This lesson:
 
 The check compares **annual totals for the box** within 2% for electricity and 5% for gas. Both models use the original 21/24°C schedules. The detailed house inherits the fitted infiltration and lighting when available. It has different heat losses and gains, so its results can differ even with the same settings.
 
+![Monthly electricity and gas — OpenStudio box vs EnergyPlus reference IDF](images/monthly_comparison.png)
+
+*Same tuned infiltration and lighting from Lesson 0; monthly shapes should line up within the lesson tolerances.*
+
 EnergyPlus accounts for heat through surfaces, sunlight, air exchange, internal gains and HVAC. [Lesson 2](../tutorial02/README.md) keeps that calculation in EnergyPlus and changes who calls for heating and cooling.
 
 ## Prerequisites
