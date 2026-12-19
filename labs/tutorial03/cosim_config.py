@@ -10,6 +10,7 @@ LESSON01 = LABS / "tutorial01"
 LESSON02 = LABS / "tutorial02"
 LESSON05 = LABS / "tutorial05"
 sys.path.insert(0, str(LABS))
+sys.path.insert(0, str(LESSON02))
 from heat_pump_idf import DESIGN_FLOW_KG_S, IDS  # noqa: E402
 from house_setpoint import load_house_setpoints, load_setpoints  # noqa: E402
 

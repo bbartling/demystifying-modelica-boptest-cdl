@@ -1,15 +1,17 @@
 """Run Lesson 01 from any working directory.
 
 Steps: build the Lesson 00 box and the house (roof, window, door) with the
-OpenStudio SDK, run both with the OpenStudio CLI, then compare them with
-Lesson 00. Set OPENSTUDIO_DIR if the openstudio CLI is not found.
+OpenStudio SDK, patch each translated IDF to the course heat pump, run EnergyPlus
+on the patched IDF, then compare them with Lesson 00. Set OPENSTUDIO_DIR if the
+openstudio CLI is not found.
 """
 import os
 import subprocess
 import sys
 from pathlib import Path
 
-from paths import epw_path, find_openstudio
+from paths import epw_path, find_openstudio, run_energyplus_on_idf
+from patch_heat_pump import patch_idf_path
 
 ROOT = Path(__file__).resolve().parent
 LESSON00 = ROOT.parent / "tutorial00"
@@ -28,9 +30,8 @@ for step, variant in enumerate(("box", "house"), 1):
     print(f"\nLESSON 1 STEP {step}/3: build and run the {variant} model", flush=True)
     subprocess.run([str(cli), "execute_python_script", "build_model.py", variant, str(epw), str(out)],
                    cwd=ROOT, check=True)
-    subprocess.run([sys.executable, str(ROOT / "patch_heat_pump.py"), str(out / f"{variant}.idf")],
-                   cwd=ROOT, check=True)
-    subprocess.run([str(cli), "run", "-w", str(out / f"{variant}.osw")], cwd=ROOT, check=True)
+    patch_idf_path(out / f"{variant}.idf")
+    run_energyplus_on_idf(out / f"{variant}.idf", epw, out / "run")
     err = (out / "run" / "eplusout.err").read_text(errors="replace")
     if "Completed Successfully" not in err or "** Severe  **" in err:
         raise SystemExit(f"EnergyPlus reported a problem, see {out / 'run' / 'eplusout.err'}")

@@ -95,8 +95,17 @@ OutdoorAir:Mixer, {p}OAMixer,
   {p}OAMixedNode, {p}OAInNode, {p}ExhaustNode, {ret};
 
 Fan:OnOff, {p}SupplyFan,
-  {IDS.cdl_availability_schedule}, {p}OAMixedNode, {p}FanOutletNode,
-  {SUPPLY_AIR_FLOW_M3_S:g}, {SUPPLY_AIR_FLOW_M3_S:g}, 0.0, 0.6, 90, 0.9, 1.0, 250;
+  {IDS.cdl_availability_schedule},
+  0.6,
+  90,
+  {SUPPLY_AIR_FLOW_M3_S:g},
+  0.9,
+  1.0,
+  {p}OAMixedNode,
+  {p}FanOutletNode,
+  ,
+  ,
+  General;
 
 Coil:Cooling:DX:SingleSpeed, {p}CoolCoil,
   CoilAlwaysOn, {COOLING_CAPACITY_W:g}, 0.75, 3.1, {SUPPLY_AIR_FLOW_M3_S:g},
@@ -214,6 +223,40 @@ def replace_ideal_loads_hvac(
     else:
         text = text[:insert_at] + fragment + "\n\n" + text[insert_at:]
     return text
+
+
+# EnergyPlus IDD field order after the object name (Fan:OnOff).
+FAN_ONOFF_FIELDS_AFTER_NAME = (
+    "availability_schedule",
+    "fan_total_efficiency",
+    "pressure_rise",
+    "maximum_flow_rate",
+    "motor_efficiency",
+    "motor_in_air_stream_fraction",
+    "air_inlet_node",
+    "air_outlet_node",
+)
+
+
+def fan_onoff_fields(idf_text: str, fan_name: str | None = None) -> list[str]:
+    """Return fields for one Fan:OnOff (type, name, then IDD order)."""
+    hits = []
+    for raw in re.sub(r"!.*", "", idf_text).split(";"):
+        chunk = raw.strip()
+        if not chunk:
+            continue
+        fields = [part.strip() for part in chunk.split(",")]
+        if fields[0].lower() != "fan:onoff":
+            continue
+        if fan_name and (len(fields) < 2 or fields[1] != fan_name):
+            continue
+        hits.append(fields)
+    if len(hits) != 1:
+        raise RuntimeError(f"Expected one Fan:OnOff, found {len(hits)}")
+    fields = hits[0]
+    if len(fields) < 10:
+        raise RuntimeError(f"Fan:OnOff has {len(fields)} fields, expected at least 10")
+    return fields
 
 
 def _first_node_in_list(text: str, list_name: str) -> str | None:

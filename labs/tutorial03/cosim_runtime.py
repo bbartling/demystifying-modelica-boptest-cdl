@@ -43,6 +43,9 @@ def ensure_house_idf() -> Path:
     built = out / "house.idf"
     if not built.is_file():
         raise SystemExit(f"OpenStudio did not write {built}")
+    from patch_heat_pump import patch_idf_path  # noqa: E402
+
+    patch_idf_path(built)
     return built
 
 
