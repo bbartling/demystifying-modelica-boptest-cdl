@@ -24,20 +24,20 @@ On Linux or macOS use `python labs/tutorial03/run_all.py` in your activated envi
 
 ## Follow one decision
 
-The EnergyPlus input file (IDF) describes the building and an ideal air supply. [Python](run_cosim.py) runs the FMU through FMPy. EnergyPlus does not read the CDL source or load the FMU from the IDF.
+The EnergyPlus input file (IDF) describes the building and a packaged terminal heat pump. [Python](run_cosim.py) runs the FMU through FMPy. EnergyPlus does not read the CDL source or load the FMU from the IDF.
 
 1. **Sense.** After warmup, an EnergyPlus callback gives Python the current `ZONE ONE` air temperature. Python sends it and both setpoints to the FMU in kelvin.
 2. **Decide.** Python advances the thermostat once per zone step. The FMU returns two Boolean calls. A separate Python check flags a disagreement with the expected rules.
-3. **Act.** Python sets the [Ideal Loads Air System actuators](https://energyplus.readthedocs.io/en/stable/ems-application-guide/ems-application-guide.html#ideal-loads-air-system). These settings are our choice for the demonstration.
-4. **Check.** EnergyPlus reports actual supply conditions, heat delivered and the next room temperature. Within each weather period the next decision uses that temperature.
+3. **Act.** Python sets thermostat heating/cooling setpoint actuators on `ZONE ONE`, plus the `CDLHeatPumpAvail` schedule fraction that enables the packaged heat pump.
+4. **Check.** EnergyPlus reports supply-node flow, sensible heat/cool delivered and the next room temperature. Within each weather period the next decision uses that temperature.
 
-| FMU call | Supply flow | Supply temperature | Humidity ratio |
+| FMU call | Zone heat setpoint | Zone cool setpoint | `CDLHeatPumpAvail` |
 | --- | ---: | ---: | ---: |
-| Heat | 0.26332 kg/s | 40°C | 0.007 kg water/kg dry air |
-| Cool | 0.26332 kg/s | 12°C | 0.007 kg water/kg dry air |
-| Neither | 0 kg/s | No air delivered | Override released |
+| Heat | 35°C | 45°C | 1 |
+| Cool | 12°C | 20°C | 1 |
+| Neither | 10°C | 32°C | 0 |
 
-The native dual setpoints stay valid for sizing and warmup. During the exercise the FMU calls drive the supply. The runner checks measured flow because EnergyPlus can still limit a command. Prescribing humidity also affects moisture. This example has no compressor, fan power model or minimum run timer.
+The native dual setpoints stay valid for sizing and warmup. During the exercise the FMU calls drive those override setpoints and availability. The runner checks sensible delivery and supply flow, not a prescribed supply-air temperature. DX coils, supplemental electric heat and fan power follow the IDF curves.
 
 ## Read two rows
 

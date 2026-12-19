@@ -25,6 +25,7 @@ def find_omc():
         return str(executable)
     for pattern in (
         r"C:\Program Files\OpenModelica*\bin\omc.exe",
+        r"C:\Program Files (x86)\OpenModelica*\bin\omc.exe",
         "/usr/local/bin/omc",
         "/usr/bin/omc",
     ):

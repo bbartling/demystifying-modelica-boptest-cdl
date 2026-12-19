@@ -42,6 +42,29 @@ def epw_path():
     return find_weather(find_energyplus_dir())
 
 
+def bundled_energyplus_exe():
+    """EnergyPlus bundled with OpenStudio (matches translated IDF version)."""
+    cli = find_openstudio()
+    root = cli.parent.parent
+    for name in ("energyplus.exe", "energyplus"):
+        exe = root / "EnergyPlus" / name
+        if exe.is_file():
+            return exe
+    raise FileNotFoundError(f"No EnergyPlus executable under {root / 'EnergyPlus'}")
+
+
+def run_energyplus_on_idf(idf: Path, epw: Path, run_dir: Path) -> None:
+    """Run EnergyPlus on a patched IDF (not the IdealLoads OSM workflow)."""
+    import shutil
+    import subprocess
+
+    if run_dir.exists():
+        shutil.rmtree(run_dir)
+    run_dir.mkdir(parents=True)
+    exe = bundled_energyplus_exe()
+    subprocess.run([str(exe), "-d", str(run_dir), "-w", str(epw), str(idf)], check=True)
+
+
 if __name__ == "__main__":
     print("OpenStudio CLI:", find_openstudio())
     print("Weather file:", epw_path())

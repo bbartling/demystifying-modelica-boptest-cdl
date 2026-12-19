@@ -61,10 +61,9 @@ THERM_TO_KWH = J_PER_THERM / J_PER_KWH
 def monthly_from_hourly(csv_path):
     frame = pd.read_csv(csv_path)
     electric_col = next((col for col in frame.columns if "Electricity:Facility" in col), None)
-    gas_col = next((col for col in frame.columns if "NaturalGas:Facility" in col), None)
-    if electric_col is None or gas_col is None:
-        raise RuntimeError(f"EnergyPlus CSV is missing required facility meters: {csv_path}")
-    values = frame[[electric_col, gas_col]].apply(pd.to_numeric, errors="coerce")
+    if electric_col is None:
+        raise RuntimeError(f"EnergyPlus CSV is missing Electricity:Facility: {csv_path}")
+    values = frame[[electric_col]].apply(pd.to_numeric, errors="coerce")
     if values.empty or values.isna().any().any() or values.isin([float("inf"), float("-inf")]).any().any():
         raise RuntimeError(f"EnergyPlus CSV has missing or invalid facility meter values: {csv_path}")
     parsed_month = frame["Date/Time"].astype(str).str.extract(r"(\d+)\s*/")[0]
@@ -85,7 +84,6 @@ def monthly_from_hourly(csv_path):
     return pd.DataFrame({
         "month": list(range(1, 13)),
         "electricity_kwh": grouped[electric_col].to_numpy() / J_PER_KWH,
-        "gas_therms": grouped[gas_col].to_numpy() / J_PER_THERM,
     })
 
 
@@ -105,9 +103,10 @@ def comfort_hours_from_csv(csv_path, low_c=COMFORT_LOW_C, high_c=COMFORT_HIGH_C)
     return float(outside.sum())
 
 
-def site_energy_kwh_eq(electricity_kwh, gas_therms):
-    """Rough site energy in kWh-equivalent (elec + gas therms converted)."""
-    return float(electricity_kwh) + float(gas_therms) * THERM_TO_KWH
+def site_energy_kwh_eq(electricity_kwh, gas_therms=0.0):
+    """Annual site electricity for the all-electric heat-pump house (kWh)."""
+    _ = gas_therms
+    return float(electricity_kwh)
 
 
 def simulate(
@@ -162,8 +161,7 @@ def simulate(
     monthly.insert(1, "ach", ach)
     monthly.insert(2, "lights_w_m2", lights_w_m2)
     print(
-        f"{tag}: annual electricity {monthly['electricity_kwh'].sum():.1f} kWh, "
-        f"gas {monthly['gas_therms'].sum():.1f} therms",
+        f"{tag}: annual electricity {monthly['electricity_kwh'].sum():.1f} kWh",
         flush=True,
     )
     if not quiet:

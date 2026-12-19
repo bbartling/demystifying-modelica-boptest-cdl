@@ -1,4 +1,4 @@
-"""Lesson 2 open-loop figure schedule matches the CDL staircase."""
+"""Lesson 2 open-loop figure schedule matches the CDL deadband bench test."""
 import sys
 import unittest
 from pathlib import Path

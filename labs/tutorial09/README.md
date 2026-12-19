@@ -19,7 +19,7 @@ Lesson 9 is optional. `run_all.py` runs both commands and skips cleanly when Ope
 
 Validated on Windows with OpenModelica 1.26.3, Buildings 13.0.1, and EnergyPlus **25.2** (bundled with OpenStudio). The FMU schedule matched all 144 ten-minute steps; measured supply flow and temperature followed both overrides; the native thermostat resumed after hour five.
 
-![Blast test — zone air temperature vs heating/cooling actuator overrides (EnergyPlus IdealLoads)](images/blast.png)
+![Blast test — zone air temperature vs heating/cooling actuator overrides (packaged heat pump)](images/blast.png)
 
 *Ten-minute samples for the first day. Actuator overrides are active only during the windows below; hour 5+ releases control to the native heating setpoint (21.0 °C).*
 
@@ -49,7 +49,7 @@ Open [`models/BlastTest.mo`](models/BlastTest.mo). Elapsed seconds enter five th
 
 ## Step 2 — FMU and virtual plant
 
-[`blast.py`](blast.py) compiles the CDL with OpenModelica into an FMI 2 co-simulation FMU. It reuses Lesson 3's house preparation and EnergyPlus discovery. After warmup, the begin-zone-timestep callback sets elapsed time, advances the FMU once per 600 seconds, checks its Boolean outputs against an independent schedule, and writes IdealLoads airflow, temperature and humidity actuators. The end-zone-timestep callback records sensor values. After hour five all overrides are released to the native thermostat, not the Lesson 3 FMU.
+[`blast.py`](blast.py) compiles the CDL with OpenModelica into an FMI 2 co-simulation FMU. It reuses Lesson 3's house preparation and EnergyPlus discovery. After warmup, the begin-zone-timestep callback sets elapsed time, advances the FMU once per 600 seconds, checks its Boolean outputs against an independent schedule, and writes the same thermostat setpoint and `CDLHeatPumpAvail` actuators as Lesson 3. The end-zone-timestep callback records sensor values. After hour five all overrides are released to the native thermostat, not the Lesson 3 FMU.
 
 Read the [runtime API](https://energyplus.readthedocs.io/en/stable/runtime.html) and [data exchange API](https://energyplus.readthedocs.io/en/stable/datatransfer.html).
 
@@ -57,13 +57,23 @@ Read the [runtime API](https://energyplus.readthedocs.io/en/stable/runtime.html)
 
 Expected files in `results/`: `BlastTest.fmu`, `blast.csv`, `blast.png`, EnergyPlus diagnostics. Expect 144 rows, six heat commands, six cool commands, no overlap. The runner checks command counts, not physical delivery. Inspect the error file. Verify heat/cool delivery and explain any clipping or unexpected response.
 
-Full output here means requested design airflow 0.26332 kg/s at 40 °C heating or 12 °C cooling. IdealLoads is not a physical valve/coil model; supply temperature is prescribed and may be limited. For a genuine valve-to-leaving-temperature experiment add explicit coils, fans and equipment performance curves. Callback rate samples are not interval-integrated energy; use SQL timestep energy outputs for energy calculations.
+Full output here means the heat pump runs with Lesson 3 forcing setpoints and availability while the CDL schedule is active. Supply temperature comes from DX coils and fan physics, not a prescribed IdealLoads outlet. Callback rate samples are not interval-integrated energy; use SQL timestep energy outputs for energy calculations.
 
 A copy of the chart for the README lives at [`images/blast.png`](images/blast.png); regenerating the run overwrites `results/blast.png`.
 
 ## Step 4 — Study deployment representations
 
 [`normal_hook.js`](normal_hook.js) is a handwritten offline reference, not generated OBC output. Run its Node assertions. Compare the five thresholds and two AND blocks with the CDL. For actual NF OBC and pybog translation follow Lesson 4's modelica-json/CXF setup, substituting `BlastTest.mo` in the exporter and inspecting the exported graph before translation. Verify that the threshold and AND blocks are supported; do not substitute the thermostat fixture or claim an unsupported block works. Compare each translated output against the 144-point schedule, including exact transitions and release. Real NF hook and Niagara BOG generation/import are follow-up validation tasks, not completed by this runner.
+
+## Digital-Twin Replay Cadence: Nightly Batch vs. Rolling Shadow Twin
+
+Operators usually pick one of two patterns (often both on the same campus):
+
+**Nightly 24-hour fast replay.** At midnight, pull yesterday’s weather file and BAS trend exports (zone temps, flows, setpoints, metered kWh). Run one full-day EnergyPlus replay in seconds—not a process that stays open all week. Compare measured vs. simulated zone curves and daily electricity; roll up **RMSE** and **MBE** for drift detection, fault screening, and M&V. This is the low-ops default: no long-lived simulation to babysit, and easy to automate from the same `blast.csv`-style tables this lesson writes.
+
+**Rolling 10–15 minute shadow twin.** Every 10–15 minutes, re-seed a short warm-up window (for example the last 6–24 hours of real BAS data so thermal mass is right), then step the twin forward one control interval. Worth the extra moving parts when you need **live MPC**, **TOU pre-cooling**, or **virtual sensors** on equipment you cannot instrument. Still archive a **daily RMSE/MBE** at midnight so batch and rolling views stay aligned.
+
+Lesson 9’s timed blast is a *commissioning* harness, not either cadence by itself—but it exercises the same coupling you would reuse: measured or scheduled inputs in, actuators and interval energy out, then parity checks before you trust overnight or rolling replay.
 
 ## Step 5 — Digital twin versus real building
 

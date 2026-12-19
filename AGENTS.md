@@ -11,7 +11,7 @@ EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Sta
 | [labs/tutorial00](labs/tutorial00/README.md) | Synthetic monthly bill fit, then limited setpoint search | `run_all.py` |
 | [labs/tutorial01](labs/tutorial01/README.md) | OpenStudio box comparison and house | `run_all.py` |
 | [labs/tutorial02](labs/tutorial02/README.md) | CDL thermostat FMU export and bench test (no EnergyPlus) | `run_all.py` |
-| [labs/tutorial03](labs/tutorial03/README.md) | CDL FMU co-sim with EnergyPlus IdealLoads actuators | `run_all.py` |
+| [labs/tutorial03](labs/tutorial03/README.md) | CDL FMU co-sim with EnergyPlus heat-pump actuators | `run_all.py` |
 | [labs/tutorial04](labs/tutorial04/README.md) | Graph JSONL, pybog/Niagara and NF hook (`graph_pipeline/`) | `run_all.py` / `verify_cxf.py` |
 | [labs/tutorial05](labs/tutorial05/README.md) | Optional Unity viewer and UDP self-test | `run_all.py` |
 | [labs/tutorial06](labs/tutorial06/README.md) | Walk through generated `.bog` and NF hook | `run_all.py` |
@@ -62,6 +62,12 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 | 2026-12-14 | Controls review | Keep supply settings fixed when setpoints change. Test both CDL bands and the FMU interface, document measured switching and temperature excursions, stop on configured CXF export errors and exercise two independent FMU instances in Lesson 7. |
 | 2026-12-14 | Windows logging | Exercise the configured CXF path with redirected Windows output so status messages cannot hide a translator error. |
 | 2026-12-19 | this change | Track verified Lesson 0/1/9 PNG charts under `labs/tutorial*/images/`; polish READMEs for GitHub walkthrough (Lesson 9 blast, CDL/NF anchor links). |
+| 2026-12-19 | this change | All-electric little-house PTHP across Lessons 0–9 (`labs/heat_pump_idf.py`); electric-only GL14; Lesson 3 modules `cosim_engine.py`, `cosim_lib.py` (+ `cosim_*` helpers); `calibrate_scipy_*` split; deadband bench naming; CDL→NF mapping in Lesson 2/4 READMEs; Lesson 9 digital-twin cadence note. |
+| 2026-12-19 | follow-up | Smoke fixes: `Fan:OnOff` IDD field order; patch heat pump after OpenStudio translate (Lessons 1/3/9); Lesson 1 runs EnergyPlus on patched IDF; `cosim_config` adds `tutorial02` to `sys.path`; Lesson 2 `find_omc()` Windows discovery. |
+| 2026-12-19 | follow-up | PTHP zone wiring: inlet/exhaust NodeLists + blank return on `ZoneHVAC:EquipmentConnections`; OpenStudio replace strips IdealLoads NodeLists; wiring regression tests (`assert_zone_hvac_wiring`). |
+| 2026-12-19 | follow-up | EP 26.1 setpoint actuators use `Zone Temperature Control`; PTHP rated flow 0.28 m³/s; Lesson 5 refreshes Lesson 01 `house.idf` when `heat_pump_idf.py` is newer. |
+| 2026-12-19 | follow-up | Strip IdealLoads HVAC by semicolon-delimited IDF object header (not regex on field lines) so OpenStudio multi-line `EquipmentList` keeps `Output:Meter:MeterFileOnly` rows. |
+| 2026-12-19 | this change | All-electric PTHP little house: Lesson 3 co-sim drives thermostat setpoints + CDLHeatPumpAvail; Lesson 0 GL14 on electricity only; blast and viewer outputs updated. |
 
 ## Planned
 

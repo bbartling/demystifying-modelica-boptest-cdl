@@ -9,10 +9,10 @@ step 1: a tiny grid search, then SciPy Nelder-Mead. Objective is annual site
 energy (kWh-equivalent) plus a penalty for hours the zone mean air temperature
 is outside [20, 26] C.
 
-This IdealLoads box has no real AHU, so there is no true SAT reset or
+This all-electric heat-pump box has no central AHU SAT reset or
 trim-and-respond. Zone dual setpoints are the knobs the house model supports
-today; IdealLoads supply-air limits stay at the defaults unless you extend
-write_idf later.
+today; coil and fan behavior come from the packaged terminal heat pump unless
+you extend write_idf later.
 
 Keep it small: 4 grid runs + up to 8 SciPy evaluations.
 """
@@ -82,7 +82,6 @@ def score_controls(ach, lights, heat_c, cool_c, tag):
             "heat_setpoint_c": heat_c,
             "cool_setpoint_c": cool_c,
             "elec_kwh": float("nan"),
-            "gas_therms": float("nan"),
             "energy_kwh_eq": 1e9,
             "comfort_hours": 8760.0,
             "objective": 1e9,
@@ -103,8 +102,7 @@ def score_controls(ach, lights, heat_c, cool_c, tag):
         return_comfort=True,
     )
     elec = float(monthly["electricity_kwh"].sum())
-    gas = float(monthly["gas_therms"].sum())
-    energy = site_energy_kwh_eq(elec, gas)
+    energy = site_energy_kwh_eq(elec)
     comfort_ok = float(comfort_hours) <= MAX_COMFORT_HOURS
     objective = energy + COMFORT_PENALTY_KWH * float(comfort_hours)
     if not comfort_ok:
@@ -114,7 +112,6 @@ def score_controls(ach, lights, heat_c, cool_c, tag):
         "heat_setpoint_c": heat_c,
         "cool_setpoint_c": cool_c,
         "elec_kwh": elec,
-        "gas_therms": gas,
         "energy_kwh_eq": energy,
         "comfort_hours": float(comfort_hours),
         "objective": objective,

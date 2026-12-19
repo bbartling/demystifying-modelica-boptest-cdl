@@ -55,7 +55,7 @@ def main() -> int:
     print(completed.stdout, end="")
     if completed.returncode != 0:
         print(completed.stderr, file=sys.stderr)
-        raise SystemExit("FAIL: normal_hook.js staircase did not pass")
+        raise SystemExit("FAIL: normal_hook.js deadband bench test did not pass")
     print("PASS: Normal Framework hook smoke check (tracked house.json defaults)")
     live_check = subprocess.run(
         ["node", str(live_hook)],
@@ -66,7 +66,7 @@ def main() -> int:
     if live_check.returncode != 0:
         print(live_check.stdout, end="")
         print(live_check.stderr, file=sys.stderr)
-        raise SystemExit("FAIL: results/normal_hook.js staircase did not pass")
+        raise SystemExit("FAIL: results/normal_hook.js deadband bench test did not pass")
     print("PASS: results/normal_hook.js smoke check")
 
     if args.compare_fmu:

@@ -16,9 +16,9 @@ This lesson:
 2. Builds the flat-roof box and the full house (gable roof, attic, south window, north door)
 3. Checks that the OpenStudio box matches a plain EnergyPlus IDF at the same inputs
 
-The check compares **annual totals for the box** within 2% for electricity and 5% for gas. Both models use the original 21/24°C schedules. The detailed house inherits the fitted infiltration and lighting when available. It has different heat losses and gains, so its results can differ even with the same settings.
+The check compares **annual electricity for the box** within 2%. Both models use the original 21/24°C schedules and an all-electric packaged terminal heat pump (no natural gas). The detailed house inherits the fitted infiltration and lighting when available. It has different heat losses and gains, so its results can differ even with the same settings.
 
-![Monthly electricity and gas — OpenStudio box vs EnergyPlus reference IDF](images/monthly_comparison.png)
+![Monthly electricity — OpenStudio box vs EnergyPlus reference IDF](images/monthly_comparison.png)
 
 *Same tuned infiltration and lighting from Lesson 0; monthly shapes should line up within the lesson tolerances.*
 

@@ -34,7 +34,7 @@ For a controls-first introduction, run `python run_all.py --only 2 3` after setu
 | Lesson 9 CDL schedule | [`labs/tutorial09/models/BlastTest.mo`](labs/tutorial09/models/BlastTest.mo) |
 | Lesson 9 runner and offline NF reference | [`labs/tutorial09/blast.py`](labs/tutorial09/blast.py), [`labs/tutorial09/normal_hook.js`](labs/tutorial09/normal_hook.js) |
 
-![Lesson 9 blast test — zone temperature follows IdealLoads actuator overrides, then native thermostat](labs/tutorial09/images/blast.png)
+![Lesson 9 blast test — zone temperature follows heat-pump actuator overrides, then native thermostat](labs/tutorial09/images/blast.png)
 
 *Lesson 9 (EnergyPlus 25.2 via OpenStudio): hours 1–2 heating supply at 40 °C, hours 3–4 cooling at 12 °C, hour 5+ control returned to the native 21 °C thermostat. [Full walkthrough](labs/tutorial09/README.md).*
 

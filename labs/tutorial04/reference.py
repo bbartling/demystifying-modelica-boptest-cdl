@@ -70,17 +70,16 @@ class HeatingThermostat:
         return self.heating, self.cooling
 
 
-# Scripted offsets used in Lesson 2 ThermostatTest (degrees from each setpoint).
-STAIRCASE_OFFSETS_C = (0.0, -1.0, 0.0, 1.0, 0.0, -0.5, -1.0, 0.5, 1.0)
-STAIRCASE_EXPECTED = (False, True, True, False, False, False, True, True, False)
-COOL_STAIRCASE_OFFSETS_C = (0.0, 1.0, 0.0, -1.0, 0.0, 0.5, 1.0, -0.5, -1.0)
-COOL_STAIRCASE_EXPECTED = (False, True, True, False, False, False, True, True, False)
+# Scripted offsets in Lesson 2 ThermostatTest.mo (degrees from each setpoint).
+DEADBAND_BENCH_OFFSETS_C = (0.0, -1.0, 0.0, 1.0, 0.0, -0.5, -1.0, 0.5, 1.0)
+DEADBAND_BENCH_EXPECTED = (False, True, True, False, False, False, True, True, False)
+COOL_DEADBAND_BENCH_OFFSETS_C = (0.0, 1.0, 0.0, -1.0, 0.0, 0.5, 1.0, -0.5, -1.0)
+COOL_DEADBAND_BENCH_EXPECTED = (False, True, True, False, False, False, True, True, False)
 
-
-def staircase_cases(t_set_C: float | None = None):
+def deadband_bench_cases(t_set_C: float | None = None):
     ctl = HeatingThermostat(t_set_heat_C=t_set_C)
     rows = []
-    for offset, want in zip(STAIRCASE_OFFSETS_C, STAIRCASE_EXPECTED):
+    for offset, want in zip(DEADBAND_BENCH_OFFSETS_C, DEADBAND_BENCH_EXPECTED):
         t_room = ctl.t_set_heat_C + offset
         heat, cool = ctl.step(t_room)
         rows.append(
@@ -95,10 +94,10 @@ def staircase_cases(t_set_C: float | None = None):
     return rows
 
 
-def cool_staircase_cases(t_set_cool_C: float | None = None):
+def cool_deadband_bench_cases(t_set_cool_C: float | None = None):
     ctl = HeatingThermostat(t_set_cool_C=t_set_cool_C)
     rows = []
-    for offset, want in zip(COOL_STAIRCASE_OFFSETS_C, COOL_STAIRCASE_EXPECTED):
+    for offset, want in zip(COOL_DEADBAND_BENCH_OFFSETS_C, COOL_DEADBAND_BENCH_EXPECTED):
         t_room = ctl.t_set_cool_C + offset
         heat, cool = ctl.step(t_room)
         rows.append(
@@ -115,13 +114,13 @@ def cool_staircase_cases(t_set_cool_C: float | None = None):
 
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
-    for row in staircase_cases():
+    for row in deadband_bench_cases():
         status = "ok" if row["heating"] == row["expected"] else "FAIL"
         print(
             f"{status}: heat TSet={row['t_set_C']:.1f} TRoom={row['t_room_C']:.1f} "
             f"heating={row['heating']} cooling={row['cooling']}"
         )
-    for row in cool_staircase_cases():
+    for row in cool_deadband_bench_cases():
         status = "ok" if row["cooling"] == row["expected"] else "FAIL"
         print(
             f"{status}: cool TSet={row['t_set_cool_C']:.1f} TRoom={row['t_room_C']:.1f} "

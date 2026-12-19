@@ -2,7 +2,7 @@
 
 [Course home](../../README.md) | [Previous: Lesson 3](../tutorial03/README.md) | [Next: Lesson 5](../tutorial05/README.md)
 
-**Open in GitHub:** CDL [`../tutorial02/models/HeatingThermostat.mo`](../tutorial02/models/HeatingThermostat.mo) · tracked Normal Framework hook [`normal_hook.js`](normal_hook.js) (run `node labs/tutorial04/normal_hook.js` for the staircase self-test).
+**Open in GitHub:** CDL [`../tutorial02/models/HeatingThermostat.mo`](../tutorial02/models/HeatingThermostat.mo) · tracked Normal Framework hook [`normal_hook.js`](normal_hook.js) (run `node labs/tutorial04/normal_hook.js` for the deadband bench self-test).
 
 ## Purpose
 
@@ -96,9 +96,49 @@ flowchart LR
 
 `wire_sheet.json` is always built from the course graph JSONL for side-by-side checks in Lesson 6.
 
-## Normal Framework hook
+## Normal Framework hook — CDL blocks beside JavaScript
 
-[`normal_hook.js`](normal_hook.js) is the file to read in the browser: `stepHvac` / `resetHvac` mirror the CDL hysteresis without heat-balance math. `generate_nf_hook.py` reads `results/HeatingThermostat.graph.jsonl`, finds `Hysteresis` parameters (`uLow`/`uHigh` → band in °C), and fills the template. **Tracked** [`normal_hook.js`](normal_hook.js) keeps [`labs/house.json`](../house.json) defaults (21.0 / 24.0 °C) so unit tests stay stable; `results/normal_hook.js` may embed Lesson 0 setpoints after a local tune.
+[`normal_hook.js`](normal_hook.js) is the file to read in the browser: `stepHvac` / `resetHvac` mirror the CDL hysteresis without heat-balance math.
+
+```mermaid
+flowchart LR
+  subgraph cdl["HeatingThermostat.mo"]
+    S1[Subtract errHea]
+    H1[Hysteresis hysHea]
+    S2[Subtract errCoo]
+    H2[Hysteresis hysCoo]
+    S1 --> H1 --> BO1[heating]
+    S2 --> H2 --> BO2[cooling]
+  end
+  subgraph nf["normal_hook.js"]
+    SH[heatErrorK]
+    LH[heating latch]
+    SC[coolErrorK]
+    LC[cooling latch]
+    SH --> LH
+    SC --> LC
+  end
+  S1 -.-> SH
+  H1 -.-> LH
+  S2 -.-> SC
+  H2 -.-> LC
+```
+
+| CDL (`HeatingThermostat.mo`) | Generated / tracked JS |
+| --- | --- |
+| `errHea = TSetHeat - TRoom` | `heatErrorK = tSetHeatC - tRoomC` |
+| `hysHea` (`uLow`/`uHigh` → ±0.5 K) | `if (!heating && heatErrorK > bandK) …` |
+| `errCoo = TRoom - TSetCool` | `coolErrorK = tRoomC - tSetCoolC` |
+| `hysCoo` | `cooling` latch with the same `bandK` |
+| `ThermostatTest.mo` time series | `runDeadbandBenchTest()` / `runCoolDeadbandBenchTest()` |
+
+Commands:
+
+```bash
+python labs/tutorial04/graph_pipeline/run_all.py    # fixture → graph JSONL
+python labs/tutorial04/generate_nf_hook.py          # optional: refresh results/normal_hook.js
+node labs/tutorial04/normal_hook.js               # self-test: 9 heat + 9 cool bench steps
+``` `generate_nf_hook.py` reads `results/HeatingThermostat.graph.jsonl`, finds `Hysteresis` parameters (`uLow`/`uHigh` → band in °C), and fills the template. **Tracked** [`normal_hook.js`](normal_hook.js) keeps [`labs/house.json`](../house.json) defaults (21.0 / 24.0 °C) so unit tests stay stable; `results/normal_hook.js` may embed Lesson 0 setpoints after a local tune.
 
 ## Graph build (Lesson 4 step 0)
 

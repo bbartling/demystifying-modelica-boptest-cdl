@@ -1,4 +1,4 @@
-"""Published open-loop figure for the CDL thermostat staircase.
+"""Published open-loop figure for the zone-temperature deadband bench test.
 
 OpenModelica is not required. The schedule matches ThermostatTest.mo.
 No Modelica plant / heat-balance curves.
@@ -41,7 +41,7 @@ def heating_command(offset, heating):
 
 
 def open_loop_schedule(stop=540, dt=1.0):
-    """ThermostatTest.mo staircase and the heating command it produces."""
+    """ThermostatTest.mo deadband bench and the heating command it produces."""
     bands = [HALF_WIDTH * n for n in (0, -2, 0, 2, 0, -1, -2, 1, 2)]
     times, temps, commands = [], [], []
     heating = False

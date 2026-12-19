@@ -18,9 +18,9 @@ U_LOW, U_HIGH = hysteresis_params(MO)
 BUILD = ROOT / "build"
 BUILD.mkdir(exist_ok=True)
 
-omc = os.environ.get("OMC_EXE") or shutil.which("omc")
-if not omc:
-    raise SystemExit("Set OMC_EXE or add omc to PATH")
+from export_fmu import find_omc  # noqa: E402
+
+omc = find_omc()
 
 print("LESSON 2 STEP 1/4: house setpoints, then the open-loop CDL test", flush=True)
 SETPOINTS = write_house_data(BUILD)

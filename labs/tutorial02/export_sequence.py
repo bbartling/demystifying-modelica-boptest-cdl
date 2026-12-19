@@ -150,7 +150,7 @@ class HeatingThermostat:
 
 if __name__ == "__main__":
     ctl = HeatingThermostat()
-    print("Heating staircase (offsets from heat setpoint)")
+    print("Heating deadband bench (offsets from heat setpoint)")
     for offset in (ctl.band_K * n for n in (0, -2, 0, 2, 0, -1, -2, 1, 2)):
         heat, cool = ctl.step(ctl.t_set_heat_C + offset)
         print(
@@ -158,7 +158,7 @@ if __name__ == "__main__":
             f"heating={{heat}} cooling={{cool}}"
         )
     ctl = HeatingThermostat()
-    print("Cooling staircase (offsets from cool setpoint)")
+    print("Cooling deadband bench (offsets from cool setpoint)")
     for offset in (ctl.band_K * n for n in (0, 2, 0, -2, 0, 1, 2, -1, -2)):
         heat, cool = ctl.step(ctl.t_set_cool_C + offset)
         print(
