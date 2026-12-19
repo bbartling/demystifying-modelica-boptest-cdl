@@ -2,17 +2,25 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "labs"))
+T00 = ROOT / "labs" / "tutorial00"
+sys.path.insert(0, str(T00))
 
 from heat_pump_idf import (  # noqa: E402
     FAN_ONOFF_FIELDS_AFTER_NAME,
+    IDS,
+    assert_zone_hvac_wiring,
     fan_onoff_fields,
     heat_pump_objects,
+    replace_ideal_loads_hvac,
+    zone_hvac_wiring,
 )
+from make_idf import write_idf  # noqa: E402
 
 
 class FanOnOffFieldOrderTests(unittest.TestCase):
@@ -20,7 +28,6 @@ class FanOnOffFieldOrderTests(unittest.TestCase):
         text = heat_pump_objects()
         fields = fan_onoff_fields(text)
         self.assertEqual(fields[0].lower(), "fan:onoff")
-        # IDD order after name: schedule, five numerics, inlet node, outlet node, ...
         schedule = fields[2]
         efficiency = fields[3]
         pressure = fields[4]
@@ -45,8 +52,58 @@ class FanOnOffFieldOrderTests(unittest.TestCase):
         self.assertEqual(len(FAN_ONOFF_FIELDS_AFTER_NAME), 8)
 
 
-class PatchHeatPumpTests(unittest.TestCase):
-    def test_replace_ideal_loads_installs_single_pthp(self):
+class ZoneHvacWiringTests(unittest.TestCase):
+    def _assert_clean_wiring(self, text: str) -> None:
+        assert_zone_hvac_wiring(text)
+        wire = zone_hvac_wiring(text)
+        self.assertEqual(wire["pthp_air_inlet"], IDS.return_node)
+        self.assertEqual(wire["pthp_air_outlet"], IDS.supply_node)
+        self.assertEqual(wire["zone_exhaust_node"], wire["pthp_air_inlet"])
+        self.assertEqual(wire["zone_inlet_node"], wire["pthp_air_outlet"])
+        self.assertFalse(wire["zone_return_node"])
+
+    def test_lesson0_make_idf_wiring(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "box.idf"
+            write_idf(path, 1.2, 14.0, "26.1", 41.98, -87.92, -6, 201)
+            text = path.read_text(encoding="utf-8")
+        self._assert_clean_wiring(text)
+        fan_onoff_fields(text)
+
+    def test_heat_pump_objects_template_wiring(self):
+        self._assert_clean_wiring(heat_pump_objects())
+
+    def test_replace_ideal_loads_openstudio_snippet_wiring(self):
+        openstudio_snippet = """
+ZoneHVAC:IdealLoadsAirSystem, IL,
+  Always On, ZONE ONE Supply, , 50, 13, 0.0156, 0.0075, , 21, 0.009, , ,
+  NoLimit, , , NoLimit, , , , Continuous, , ;
+
+ZoneHVAC:EquipmentList, ZoneEquipment, SequentialLoad, ZoneHVAC:IdealLoadsAirSystem, IL, 1, 1;
+
+ZoneHVAC:EquipmentConnections,
+  ZONE ONE,                    !- Zone Name
+  ZoneEquipment,               !- Zone Conditioning Equipment List Name
+  ZONE ONE Inlet Node List,    !- Zone Air Inlet Node or NodeList Name
+  ,                            !- Zone Air Exhaust Node or NodeList Name
+  ZONE ONE Node,               !- Zone Air Node Name
+  ZONE ONE Return Node;        !- Zone Return Air Node or NodeList Name
+
+NodeList,
+  ZONE ONE Inlet Node List,    !- Name
+  ZONE ONE Inlet Node;         !- Node 1 Name
+
+Output:Meter, Electricity:Facility, monthly;
+"""
+        patched = replace_ideal_loads_hvac(openstudio_snippet)
+        self.assertIn("ZoneHVAC:PackagedTerminalHeatPump", patched)
+        self.assertNotIn("IdealLoadsAirSystem", patched)
+        self.assertNotIn("ZONE ONE Inlet Node List", patched)
+        wire = zone_hvac_wiring(patched)
+        self.assertEqual(wire["zone_air_node"], "ZONE ONE Node")
+        self._assert_clean_wiring(patched)
+
+    def test_patch_heat_pump_file_helper(self):
         sys.path.insert(0, str(ROOT / "labs" / "tutorial01"))
         from patch_heat_pump import patch_idf_path  # noqa: E402
 
@@ -63,8 +120,6 @@ ZoneHVAC:EquipmentConnections,
 NodeList, ZoneInletNodes, Zone Supply Node;
 Output:Meter, Electricity:Facility, monthly;
 """
-        import tempfile
-
         with tempfile.NamedTemporaryFile("w", suffix=".idf", delete=False, encoding="utf-8") as handle:
             handle.write(ideal_snippet)
             path = Path(handle.name)
@@ -73,9 +128,7 @@ Output:Meter, Electricity:Facility, monthly;
             patched = path.read_text(encoding="utf-8")
         finally:
             path.unlink(missing_ok=True)
-        self.assertIn("ZoneHVAC:PackagedTerminalHeatPump", patched)
-        self.assertNotIn("IdealLoadsAirSystem", patched)
-        fan_onoff_fields(patched)
+        self._assert_clean_wiring(patched)
 
 
 if __name__ == "__main__":

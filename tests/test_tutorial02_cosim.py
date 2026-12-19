@@ -33,8 +33,6 @@ ThermostatSetpoint:DualSetpoint,
 """ + heat_pump_objects(
     zone_name="ZONE ONE",
     equipment_list="ZONE ONE Equipment List",
-    supply_node="NODE 1",
-    return_node="ZoneReturnNode",
 ) + """
 RunPeriod,
   Annual, 1, 1, 2024, 12, 31, UseWeatherFile, Yes, Yes, No, Yes, Yes;
@@ -121,8 +119,8 @@ class CosimInterfaceTests(unittest.TestCase):
             text = dest.read_text(encoding="utf-8")
         self.assertEqual(schedules["heat_pump_unit"], IDS.unit_name)
         self.assertEqual(schedules["ideal_loads_unit"], IDS.unit_name)
-        self.assertEqual(schedules["supply_node"], "NODE 1")
-        self.assertIn("Output:Variable,NODE 1,System Node Mass Flow Rate,Timestep;", text)
+        self.assertEqual(schedules["supply_node"], IDS.supply_node)
+        self.assertIn(f"Output:Variable,{IDS.supply_node},System Node Mass Flow Rate,Timestep;", text)
         self.assertEqual(schedules["heat_setpoint_c"], "21")
         self.assertEqual(schedules["cool_setpoint_c"], "24")
         self.assertIn("Timestep,6", text.replace(" ", ""))

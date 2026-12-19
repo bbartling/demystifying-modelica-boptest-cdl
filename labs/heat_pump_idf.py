@@ -20,11 +20,13 @@ class HeatPumpIds(NamedTuple):
 
 IDS = HeatPumpIds(
     unit_name="Little House PTHP",
-    supply_node="ZoneSupplyNode",
-    return_node="ZoneReturnNode",
+    supply_node="LittleHousePTHPSupplyOutletNode",
+    return_node="LittleHousePTHPAirInletNode",
     availability_schedule="HeatPumpAvail",
     cdl_availability_schedule="CDLHeatPumpAvail",
 )
+
+DEFAULT_ZONE_AIR_NODE = "ZoneAirNode"
 
 # Matches historical IdealLoads actuator design mass flow (~0.263 kg/s at ~1.2 kg/m³).
 SUPPLY_AIR_FLOW_M3_S = 0.22
@@ -80,10 +82,12 @@ def heat_pump_objects(
     *,
     supply_node: str | None = None,
     return_node: str | None = None,
+    zone_air_node: str | None = None,
 ) -> str:
     """IDF text for curves, coils, fan, OA mixer, PTHP, and equipment list."""
-    supply = supply_node or IDS.supply_node
-    ret = return_node or IDS.return_node
+    supply_outlet = supply_node or IDS.supply_node
+    air_inlet = return_node or IDS.return_node
+    zone_air = zone_air_node or DEFAULT_ZONE_AIR_NODE
     p = IDS.unit_name.replace(" ", "")
     text = f"""
 Schedule:Constant, CoilAlwaysOn, Fraction, 1.0;
@@ -92,7 +96,7 @@ Schedule:Constant, {IDS.cdl_availability_schedule}, Fraction, 1.0;
 OutdoorAir:Node, {p}OAInNode;
 
 OutdoorAir:Mixer, {p}OAMixer,
-  {p}OAMixedNode, {p}OAInNode, {p}ExhaustNode, {ret};
+  {p}OAMixedNode, {p}OAInNode, {p}ExhaustNode, {air_inlet};
 
 Fan:OnOff, {p}SupplyFan,
   {IDS.cdl_availability_schedule},
@@ -120,10 +124,10 @@ Coil:Heating:DX:SingleSpeed, {p}DXHeatCoil,
 
 Coil:Heating:Electric, {p}SuppHeatCoil,
   CoilAlwaysOn, 1.0, {SUPPLEMENTAL_HEAT_W:g},
-  {p}DXHeatOutletNode, {supply};
+  {p}DXHeatOutletNode, {supply_outlet};
 
 ZoneHVAC:PackagedTerminalHeatPump, {IDS.unit_name},
-  {IDS.cdl_availability_schedule}, {ret}, {supply},
+  {IDS.cdl_availability_schedule}, {air_inlet}, {supply_outlet},
   OutdoorAir:Mixer, {p}OAMixer,
   {SUPPLY_AIR_FLOW_M3_S:g}, {SUPPLY_AIR_FLOW_M3_S:g}, , ,
   0.0, 0.0, 0.0,
@@ -138,9 +142,10 @@ ZoneHVAC:EquipmentList,
   ZoneHVAC:PackagedTerminalHeatPump, {IDS.unit_name}, 1, 1;
 
 ZoneHVAC:EquipmentConnections,
-  {zone_name}, {equipment_list}, ZoneInletNodes, , ZoneAirNode, {ret};
+  {zone_name}, {equipment_list}, ZoneInletNodes, ZoneExhaustNodes, {zone_air}, ;
 
-NodeList, ZoneInletNodes, {supply};
+NodeList, ZoneInletNodes, {supply_outlet};
+NodeList, ZoneExhaustNodes, {air_inlet};
 {_curve_block().strip()}
 """
     return text.strip() + "\n"
@@ -166,6 +171,39 @@ def heat_pump_supply_node(idf_text: str) -> str:
     return heat_pump_fields(idf_text)[4]
 
 
+def _zone_context_from_openstudio_idf(text: str) -> tuple[str, str]:
+    """Zone name and zone air node from a comment-stripped EquipmentConnections object."""
+    zone_name = "ZONE ONE"
+    zone_air_node = DEFAULT_ZONE_AIR_NODE
+    clean = re.sub(r"!.*", "", text)
+    match = re.search(r"ZoneHVAC:EquipmentConnections\s*,([^;]+);", clean, flags=re.IGNORECASE)
+    if not match:
+        return zone_name, zone_air_node
+    fields = [part.strip() for part in match.group(1).split(",")]
+    if fields and fields[0]:
+        zone_name = fields[0]
+    if len(fields) > 4 and fields[4]:
+        candidate = fields[4]
+        lowered = candidate.lower()
+        if "list" not in lowered and "nodelist" not in lowered:
+            zone_air_node = candidate
+    return zone_name, zone_air_node
+
+
+def _strip_ideal_loads_hvac_objects(text: str) -> str:
+    for pattern in (
+        r"ZoneHVAC:IdealLoadsAirSystem\s*,[^;]*;",
+        r"ZoneHVAC:EquipmentList\s*,[^;]*;",
+        r"ZoneHVAC:EquipmentConnections\s*,[^;]*;",
+        r"NodeList\s*,\s*ZoneInletNodes\s*,[^;]*;",
+        r"NodeList\s*,\s*ZoneExhaustNodes\s*,[^;]*;",
+        r"NodeList\s*,[^;]*Inlet Node List[^;]*;",
+        r"NodeList\s*,[^;]*Exhaust Node List[^;]*;",
+    ):
+        text = re.sub(pattern, "", text, flags=re.IGNORECASE)
+    return text
+
+
 def replace_ideal_loads_hvac(
     text: str,
     *,
@@ -175,45 +213,14 @@ def replace_ideal_loads_hvac(
     """Swap ZoneHVAC:IdealLoadsAirSystem objects for the shared PTHP template."""
     if "zonehvac:packagedterminalheatpump" in text.lower() and "idealloadsairsystem" not in text.lower():
         return text
-    equip_list = equipment_list
-    inlet_node = IDS.supply_node
-    return_node = IDS.return_node
-    conn_match = re.search(
-        r"ZoneHVAC:EquipmentConnections\s*,\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^,]+)\s*,[^,]*,\s*([^,]+)\s*,\s*([^,;]+)",
-        text,
-        flags=re.IGNORECASE,
-    )
-    if conn_match:
-        zone_name = conn_match.group(1).strip()
-        equip_list = equip_list or conn_match.group(2).strip()
-        inlet_node = _first_node_in_list(text, conn_match.group(3).strip()) or inlet_node
-        return_node = conn_match.group(5).strip() or return_node
-    if equip_list is None:
-        equip_list = "ZoneEquipment"
-
-    text = re.sub(
-        r"ZoneHVAC:IdealLoadsAirSystem\s*,[^;]*;",
-        "",
-        text,
-        flags=re.IGNORECASE,
-    )
-    text = re.sub(
-        r"ZoneHVAC:EquipmentList\s*,[^;]*;",
-        "",
-        text,
-        flags=re.IGNORECASE,
-    )
-    text = re.sub(
-        r"ZoneHVAC:EquipmentConnections\s*,[^;]*;",
-        "",
-        text,
-        flags=re.IGNORECASE,
-    )
+    parsed_zone, zone_air_node = _zone_context_from_openstudio_idf(text)
+    zone_name = parsed_zone or zone_name
+    equip_list = equipment_list or "ZoneEquipment"
+    text = _strip_ideal_loads_hvac_objects(text)
     fragment = heat_pump_objects(
         zone_name=zone_name,
         equipment_list=equip_list,
-        supply_node=inlet_node,
-        return_node=return_node,
+        zone_air_node=zone_air_node,
     )
     insert_at = text.find("Output:Meter")
     if insert_at < 0:
@@ -259,10 +266,50 @@ def fan_onoff_fields(idf_text: str, fan_name: str | None = None) -> list[str]:
     return fields
 
 
-def _first_node_in_list(text: str, list_name: str) -> str | None:
-    pattern = re.compile(
-        rf"NodeList\s*,\s*{re.escape(list_name)}\s*,\s*([^,;]+)",
-        re.IGNORECASE,
-    )
-    match = pattern.search(text)
-    return match.group(1).strip() if match else None
+def _idf_object_fields(idf_text: str, object_type: str) -> list[str]:
+    clean = re.sub(r"!.*", "", idf_text)
+    match = re.search(rf"{re.escape(object_type)}\s*,([^;]+);", clean, flags=re.IGNORECASE)
+    if not match:
+        raise RuntimeError(f"Missing {object_type} object")
+    return [part.strip() for part in match.group(1).split(",")]
+
+
+def _node_list_members(idf_text: str, list_name: str) -> list[str]:
+    clean = re.sub(r"!.*", "", idf_text)
+    match = re.search(rf"NodeList\s*,\s*{re.escape(list_name)}\s*,([^;]+);", clean, flags=re.IGNORECASE)
+    if not match:
+        raise RuntimeError(f"Missing NodeList named {list_name!r}")
+    return [part.strip() for part in match.group(1).split(",") if part.strip()]
+
+
+def zone_hvac_wiring(idf_text: str) -> dict[str, str]:
+    """Parse PTHP and ZoneHVAC:EquipmentConnections inlet/exhaust/return wiring."""
+    pthp = heat_pump_fields(idf_text)
+    conn = _idf_object_fields(idf_text, "ZoneHVAC:EquipmentConnections")
+    inlet_list = conn[2]
+    exhaust_list = conn[3]
+    zone_air = conn[4]
+    zone_return = conn[5] if len(conn) > 5 else ""
+    inlet_nodes = _node_list_members(idf_text, inlet_list)
+    exhaust_nodes = _node_list_members(idf_text, exhaust_list)
+    if len(inlet_nodes) != 1 or len(exhaust_nodes) != 1:
+        raise RuntimeError("Expected single-node ZoneInletNodes and ZoneExhaustNodes")
+    return {
+        "pthp_air_inlet": pthp[3],
+        "pthp_air_outlet": pthp[4],
+        "zone_inlet_node": inlet_nodes[0],
+        "zone_exhaust_node": exhaust_nodes[0],
+        "zone_air_node": zone_air,
+        "zone_return_node": zone_return,
+    }
+
+
+def assert_zone_hvac_wiring(idf_text: str) -> None:
+    """Validate zone-equipment node naming required by EnergyPlus."""
+    wire = zone_hvac_wiring(idf_text)
+    if not wire["zone_exhaust_node"] or wire["zone_exhaust_node"] != wire["pthp_air_inlet"]:
+        raise RuntimeError("Zone exhaust node must match the PTHP air inlet node")
+    if not wire["zone_inlet_node"] or wire["zone_inlet_node"] != wire["pthp_air_outlet"]:
+        raise RuntimeError("Zone inlet node must match the PTHP air outlet node")
+    if wire["zone_return_node"]:
+        raise RuntimeError("Zone return node must be blank for zone equipment")
