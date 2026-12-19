@@ -65,6 +65,7 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 | 2026-12-19 | this change | All-electric little-house PTHP across Lessons 0–9 (`labs/heat_pump_idf.py`); electric-only GL14; Lesson 3 modules `cosim_engine.py`, `cosim_lib.py` (+ `cosim_*` helpers); `calibrate_scipy_*` split; deadband bench naming; CDL→NF mapping in Lesson 2/4 READMEs; Lesson 9 digital-twin cadence note. |
 | 2026-12-19 | follow-up | Smoke fixes: `Fan:OnOff` IDD field order; patch heat pump after OpenStudio translate (Lessons 1/3/9); Lesson 1 runs EnergyPlus on patched IDF; `cosim_config` adds `tutorial02` to `sys.path`; Lesson 2 `find_omc()` Windows discovery. |
 | 2026-12-19 | follow-up | PTHP zone wiring: inlet/exhaust NodeLists + blank return on `ZoneHVAC:EquipmentConnections`; OpenStudio replace strips IdealLoads NodeLists; wiring regression tests (`assert_zone_hvac_wiring`). |
+| 2026-12-19 | follow-up | EP 26.1 setpoint actuators use `Zone Temperature Control`; PTHP rated flow 0.28 m³/s; Lesson 5 refreshes Lesson 01 `house.idf` when `heat_pump_idf.py` is newer. |
 | 2026-12-19 | this change | All-electric PTHP little house: Lesson 3 co-sim drives thermostat setpoints + CDLHeatPumpAvail; Lesson 0 GL14 on electricity only; blast and viewer outputs updated. |
 
 ## Planned

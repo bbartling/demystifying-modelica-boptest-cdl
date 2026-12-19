@@ -15,6 +15,7 @@ import sys
 import time
 from pathlib import Path
 
+from make_viewer_idf import ensure_house_source_fresh
 from viewer_paths import HOUSE_IDF, STREAMING, energyplus_exe, epw_path
 
 ROOT = Path(__file__).resolve().parent
@@ -30,6 +31,8 @@ total = 5 + ("--unity" in sys.argv) + ("--webgl" in sys.argv)
 if not HOUSE_IDF.exists():
     print("Lesson 01 house is missing, running tutorial01/run_all.py first", flush=True)
     subprocess.run([PY, str(LESSON01 / "run_all.py")], cwd=LESSON01, check=True)
+else:
+    ensure_house_source_fresh()
 
 step(1, total, "copy the Lesson 01 house IDF and add hourly viewer outputs")
 subprocess.run([PY, "make_viewer_idf.py"], cwd=ROOT, check=True)

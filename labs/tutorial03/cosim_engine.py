@@ -137,7 +137,7 @@ def run_cosim(
             st, SCHEDULE_COMPONENT, ACTUATOR_SCHEDULE_VALUE, AVAILABILITY_SCHEDULE,
         )
         if min(acts.values()) < 0:
-            stop("Missing heat-pump actuators (Thermostat setpoints or CDLHeatPumpAvail)")
+            stop("Missing heat-pump actuators (Zone Temperature Control setpoints or CDLHeatPumpAvail)")
             return False
         if not handles:
             for zone in zones:

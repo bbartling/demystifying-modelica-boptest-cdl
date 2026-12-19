@@ -5,8 +5,12 @@ for live_stream.py). The geometry, constructions, loads and setpoints are untouc
 only Output:Variable objects (and, for the live copy, the run period) change.
 """
 import re
+import sys
+from pathlib import Path
 
 from viewer_paths import HOUSE_IDF, ROOT
+
+LESSON01 = ROOT.parent / "tutorial01"
 
 OUTPUTS = [
     "Zone Mean Air Temperature",
@@ -40,9 +44,19 @@ def set_run_period(text, end_month, end_day):
     return text[:match.start()] + new + text[match.end():]
 
 
+def ensure_house_source_fresh() -> Path:
+    """Rebuild Lesson 01 house IDF when heat_pump_idf or patch helpers are newer."""
+    sys.path.insert(0, str(LESSON01))
+    from refresh_house_idf import ensure_house_idf_fresh, house_idf_is_stale  # noqa: E402
+
+    if house_idf_is_stale() or not HOUSE_IDF.exists():
+        print("Refreshing Lesson 01 house.idf (heat-pump template or build script changed)", flush=True)
+        ensure_house_idf_fresh()
+    return HOUSE_IDF
+
+
 def main():
-    if not HOUSE_IDF.exists():
-        raise SystemExit(f"{HOUSE_IDF} not found. Run labs/tutorial01/run_all.py first.")
+    ensure_house_source_fresh()
     text = HOUSE_IDF.read_text(encoding="utf-8", errors="replace")
     out = ROOT / "energyplus"
     out.mkdir(exist_ok=True)

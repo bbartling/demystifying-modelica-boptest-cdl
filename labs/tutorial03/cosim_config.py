@@ -26,7 +26,7 @@ RESULTS = ROOT / "results"
 IMAGES = ROOT / "images"
 COSIM_PLOT_NAMES = ("cosim_january.png", "cosim_heating.png")
 
-THERMOSTAT_COMPONENT = "Thermostat"
+THERMOSTAT_COMPONENT = "Zone Temperature Control"
 ACTUATOR_HEAT_SP = "Heating Setpoint"
 ACTUATOR_COOL_SP = "Cooling Setpoint"
 SCHEDULE_COMPONENT = "Schedule:Constant"

@@ -9,7 +9,7 @@ sys.path.insert(0, str(ROOT / "labs"))
 sys.path.insert(0, str(ROOT / "labs" / "tutorial02"))
 sys.path.insert(0, str(ROOT / "labs" / "tutorial03"))
 sys.path.insert(0, str(ROOT / "labs" / "tutorial05"))
-from heat_pump_idf import IDS, cdl_operating_setpoints, heat_pump_objects  # noqa: E402
+from heat_pump_idf import DESIGN_FLOW_KG_S, IDS, cdl_operating_setpoints, heat_pump_objects  # noqa: E402
 
 import export_fmu  # noqa: E402
 import cosim_lib as run_cosim  # noqa: E402
@@ -184,12 +184,15 @@ class CosimInterfaceTests(unittest.TestCase):
             time="12:00", heating=0, cooling=1, supply_flow_kg_s=0.2,
             heat_mean_W=0, cool_mean_W=500,
         )
-        run_cosim.verify_heat_pump_response(row, 0.263)
-        with self.assertRaises(run_cosim.CosimCheckError):
-            run_cosim.verify_heat_pump_response({**row, "cooling": 0, "cool_mean_W": 0, "supply_flow_kg_s": 0.2}, 0.263)
+        design_flow = DESIGN_FLOW_KG_S
+        run_cosim.verify_heat_pump_response(row, design_flow)
         with self.assertRaises(run_cosim.CosimCheckError):
             run_cosim.verify_heat_pump_response(
-                {**row, "cooling": 1, "cool_mean_W": 0, "supply_flow_kg_s": 0}, 0.263
+                {**row, "cooling": 0, "cool_mean_W": 0, "supply_flow_kg_s": 0.2}, design_flow
+            )
+        with self.assertRaises(run_cosim.CosimCheckError):
+            run_cosim.verify_heat_pump_response(
+                {**row, "cooling": 1, "cool_mean_W": 0, "supply_flow_kg_s": 0}, design_flow
             )
 
     def test_multiple_units_require_an_explicit_mapping(self):

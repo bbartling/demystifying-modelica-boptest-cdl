@@ -28,12 +28,12 @@ IDS = HeatPumpIds(
 
 DEFAULT_ZONE_AIR_NODE = "ZoneAirNode"
 
-# Matches historical IdealLoads actuator design mass flow (~0.263 kg/s at ~1.2 kg/m³).
-SUPPLY_AIR_FLOW_M3_S = 0.22
+# ~415 CFM/ton at 5 kW rated cooling — avoids DX outlet below dew point at SHR 0.75.
+SUPPLY_AIR_FLOW_M3_S = 0.28
 COOLING_CAPACITY_W = 5000.0
 HEATING_DX_CAPACITY_W = 5500.0
 SUPPLEMENTAL_HEAT_W = 3500.0
-DESIGN_FLOW_KG_S = 0.26332
+DESIGN_FLOW_KG_S = 0.336
 
 # CDL forcing setpoints (°C) when only one mode is active.
 FORCE_HEAT_HEAT_SP_C = 35.0
