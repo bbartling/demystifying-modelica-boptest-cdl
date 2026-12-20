@@ -7,6 +7,7 @@ Video series on YouTube: [Talk Shop With Ben](https://www.youtube.com/@TalkShopW
 1. [Read the thermostat](labs/tutorial02/README.md). ASHRAE Control Description Language (CDL) describes how control blocks connect. OpenModelica packages the sequence as a [Functional Mock-up Unit (FMU)](labs/tutorial02/FMU.md).
 2. [Run it against the house](labs/tutorial03/README.md). Python passes EnergyPlus sensor readings to the FMU and applies its calls to a simulated air supply. Check what EnergyPlus delivered.
 3. [Trace the same wires](labs/tutorial04/README.md) into a graph, a JavaScript template and a Niagara example. These are offline checks. [Unity](labs/tutorial05/README.md) can display simulated telemetry.
+4. [Replay a field comparison](labs/tutorial10/shadow.md). Follow the CDL thermostat into JavaScript and separate command disagreements from room temperature prediction errors.
 
 For a controls-first introduction, run `python run_all.py --only 2 3` after setup. Without Lesson 0 results the house uses 21°C heating and 24°C cooling.
 

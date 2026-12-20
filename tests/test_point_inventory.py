@@ -32,3 +32,19 @@ class ScannerTest(unittest.TestCase):
         self.ex.get_actuator_value.return_value = 321
         self.assertIn("321", probe(self.ex, 1, self.rows))
         self.ex.reset_actuator.assert_called_once_with(1, 0)
+
+
+class ShadowTest(unittest.TestCase):
+    def test_replay(self):
+        import csv
+        import shutil
+        from labs.tutorial10.shadow import HERE, evaluate
+        if not shutil.which("node"):
+            self.skipTest("Node required")
+        with (HERE / "synthetic.csv").open() as f:
+            rows = list(csv.DictReader(f))
+        data = evaluate(rows)
+        self.assertEqual([r[3] for r in data], [0, 0, 1, 1])
+        self.assertAlmostEqual(sum(r[4] ** 2 for r in data) / len(data), 0.25 ** 2)
+        with self.assertRaises(ValueError):
+            evaluate(rows[::2])

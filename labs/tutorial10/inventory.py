@@ -97,7 +97,8 @@ def probe(ex, state, rows):
     return "Skipped. No eligible fan or pump actuator."
 
 
-def scan(root, name, out, test):
+def scan(root, model, out, test, weather=None):
+    name = model.stem
     sys.path.insert(0, str(root))
     from pyenergyplus.api import EnergyPlusAPI
     api = EnergyPlusAPI()
@@ -126,8 +127,8 @@ def scan(root, name, out, test):
                          "Pump Electricity Rate"):
             ex.request_variable(state, variable, "*")
         rt.callback_end_zone_timestep_after_zone_reporting(state, collect)
-        model = root / "ExampleFiles" / (name + ".idf")
-        rc = rt.run_energyplus(state, ["-D", "-d", str(out), str(model)])
+        period = ["-w", str(weather.resolve())] if weather else ["-D"]
+        rc = rt.run_energyplus(state, [*period, "-d", str(out), str(model)])
         if errors:
             raise errors[0]
         if rc or not rows:
@@ -147,16 +148,25 @@ def main():
     parser.add_argument("--probe", action="store_true")
     parser.add_argument("--static", action="store_true")
     parser.add_argument("--one", choices=MODELS)
+    parser.add_argument("--idf", type=Path)
+    parser.add_argument("--weather", type=Path)
     args = parser.parse_args()
     root = args.root.resolve()
     out = HERE / "results"
     out.mkdir(exist_ok=True)
-    if args.one:
-        folder = out / args.one
+    if args.weather and not args.idf:
+        parser.error("--weather requires --idf")
+    if args.idf and (args.one or args.static or args.probe):
+        parser.error("Custom IDFs are read-only. Use --idf and optionally --weather alone.")
+    if args.one or args.idf:
+        model = args.idf.resolve() if args.idf else root / "ExampleFiles" / (args.one + ".idf")
+        if not model.is_file() or model.suffix.lower() != ".idf":
+            parser.error(f"Missing IDF: {model}")
+        folder = out / ("custom-" + model.stem if args.idf else args.one)
         folder.mkdir(exist_ok=True)
         for ext in ("md", "csv"):
             (folder / ("points." + ext)).unlink(missing_ok=True)
-        scan(root, args.one, folder, args.probe)
+        scan(root, model, folder, args.probe, args.weather)
         return
     index = out / "README.md"
     index.unlink(missing_ok=True)

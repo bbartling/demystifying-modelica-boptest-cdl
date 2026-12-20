@@ -1,5 +1,7 @@
 # Lesson 10 · Build a BAS point list from EnergyPlus
 
+For the controls and IoT exercise, start with [Replay a digital twin in shadow mode](shadow.md).
+
 See the [engineering review of Lessons 0–9](review.md).
 Start with [139 equipment groups and example keys](equipment.md) extracted from six
 [EnergyPlus 26.1 example IDFs](https://github.com/NatLabRockies/EnergyPlus/tree/v26.1.0/testfiles).
@@ -88,3 +90,15 @@ testing supervisory logic. A load request is a demand, not guaranteed delivery. 
 damper angle to determine pressure-dependent flow, first investigate AirflowNetwork and the
 terminal model. Missing command access alone does not justify replacing the heat balance.
 Use a custom component only when its behavior is missing and matters to the experiment.
+
+## Scan your own building
+
+~~~powershell
+& $py "$lab\inventory.py" --idf .\DemoHeatPump.idf
+~~~
+
+Use a trusted self-contained 26.1 IDF with design days. For a model with weather run periods
+instead, append --weather C:\EnergyPlusV26-1-0\WeatherData\USA_CO_Golden-NREL.724666_TMY3.epw
+and enable weather runs in SimulationControl. Use a location-matched EPW for performance studies.
+See results/custom-DemoHeatPump/points.md. Custom scans issue no actuator commands. Existing
+model scripts and EMS still run. Each report covers only its own model and version.
