@@ -7,7 +7,6 @@ Video series on YouTube: [Talk Shop With Ben](https://www.youtube.com/@TalkShopW
 1. [Read the thermostat](labs/tutorial02/README.md). ASHRAE Control Description Language (CDL) describes how control blocks connect. OpenModelica packages the sequence as a [Functional Mock-up Unit (FMU)](labs/tutorial02/FMU.md).
 2. [Run it against the house](labs/tutorial03/README.md). Python passes EnergyPlus sensor readings to the FMU and applies its calls to a simulated air supply. Check what EnergyPlus delivered.
 3. [Trace the same wires](labs/tutorial04/README.md) into a graph, a JavaScript template and a Niagara example. These are offline checks. [Unity](labs/tutorial05/README.md) can display simulated telemetry.
-4. [Replay a field comparison](labs/tutorial10/shadow.md). Follow the CDL thermostat into JavaScript and separate command disagreements from room temperature prediction errors.
 
 For a controls-first introduction, run `python run_all.py --only 2 3` after setup. Without Lesson 0 results the house uses 21°C heating and 24°C cooling.
 
@@ -24,8 +23,8 @@ For a controls-first introduction, run `python run_all.py --only 2 3` after setu
 | [6](labs/tutorial06/README.md) | Generated code walkthrough |
 | [7](labs/tutorial07/README.md) | Test independent thermostat memory in two FMU instances |
 | [8](labs/tutorial08/README.md) | **CDL functional performance testing:** EnergyPlus `set_actuator`/`get_actuator` heat-pump blast + live Normal Framework hook |
-| [9](labs/tutorial09/README.md) | BOPTEST & `nf-boptest-sdk` placeholder (SKIP) |
-| [10](labs/tutorial10/README.md) | Standalone EnergyPlus BAS point inventory and optional actuator readback |
+| [9](labs/tutorial09/README.md) | BOPTEST & `nf-boptest-sdk` final placeholder (SKIP) |
+| [10](labs/tutorial10/README.md) | EnergyPlus BAS points list: readable and writable points across six stock HVAC systems, with a live actuator probe |
 
 ## Walkthrough anchors (GitHub browser)
 
@@ -114,7 +113,7 @@ Lesson 4 targets Normal Framework JavaScript hooks by default.
 ./.venv/bin/python run_all.py --smoke
 ~~~
 
-`--smoke` runs Lessons 0–5. [Lesson 8](labs/tutorial08/README.md) is optional (EnergyPlus + FMU + Node + Normal Framework hook); the root runner executes it when tools are present and skips cleanly when they are not. [Lesson 9](labs/tutorial09/README.md) (BOPTEST + `nf-boptest-sdk`) is a documentation placeholder and reports **SKIP**. Lesson 5 Unity/WebGL extras are listed by `--list` but not started by the root runner.
+`--smoke` runs Lessons 0–5. [Lesson 8](labs/tutorial08/README.md) is optional (EnergyPlus + FMU + Node + Normal Framework hook); the root runner executes it when tools are present and skips cleanly when they are not. [Lesson 9](labs/tutorial09/README.md) (BOPTEST + `nf-boptest-sdk`) is a final documentation placeholder and reports **SKIP**. Lesson 5 Unity/WebGL extras are listed by `--list` but not started by the root runner.
 
 Unit tests (no EnergyPlus):
 

@@ -1,104 +1,57 @@
-# Lesson 10 · Build a BAS point list from EnergyPlus
+# Lesson 10 · EnergyPlus BAS points list: what can be read and written
 
-For the controls and IoT exercise, start with [Replay a digital twin in shadow mode](shadow.md).
+[Course home](../../README.md) | [Previous: Lesson 9](../tutorial09/README.md)
 
-See the [engineering review of Lessons 0–9](review.md).
-Start with [139 equipment groups and example keys](equipment.md) extracted from six
-[EnergyPlus 26.1 example IDFs](https://github.com/NatLabRockies/EnergyPlus/tree/v26.1.0/testfiles).
-This is a standalone lab. Keep Lesson 9 for BOPTEST. No FMU, OpenStudio, weather file or live BAS required.
+**Open on GitHub:** [POINTS_LIST.md](POINTS_LIST.md) is the generated points list. [`inventory.py`](inventory.py) builds it.
 
-**Question:** Can Python command a VAV damper, or can it only change an airflow constraint?
-Start with SPACE1-1 VAV Reheat in 5ZoneAirCooled. Find the terminal, its inlet and outlet nodes,
-the reheat coil and its minimum flow method in the IDF. Search for all those names in the runtime report.
-A damper position output alone is insufficient evidence of a writable damper.
+## Purpose
 
-## Run from the repository root
+Lessons 3 and 8 drive EnergyPlus through `set_actuator` / `get_actuator`. This lesson asks the question a controls tech asks on a new site: **which points exist, which are read-only, and which can be written?**
 
-~~~powershell
-$py = ".\.venv\Scripts\python.exe"
-$lab = "labs\tutorial10"
-& $py "$lab\inventory.py" --root C:\EnergyPlusV26-1-0
-Get-Content "$lab\results\README.md"
-Import-Csv "$lab\results\5ZoneAirCooled\points.csv" |
-    Where-Object { $_.Key -match 'SPACE1-1' -or $_.Control -match 'Flow' } |
-    Format-Table -AutoSize
+The script runs six stock EnergyPlus example buildings that cover the common HVAC archetypes. It lists every point the Python API exposes, sorts the writable ones into BAS-style buckets, and exercises one actuator per system. EnergyPlus does all of the building and equipment physics. Python only discovers points and writes, reads back and releases actuators.
+
+| Example | System |
+| --- | --- |
+| `HeatPump` | Single-speed air-to-air heat pump |
+| `MultiSpeedHeatPump` | Multispeed heat pump with compressor speed control |
+| `RefBldgSmallOfficeNew2004_Chicago` | Small office with packaged single-zone RTUs |
+| `5ZoneAirCooled` | VAV AHU with reheat, air-cooled chiller and boiler |
+| `RefBldgLargeOfficeNew2004_Chicago` | Large office with VAV AHUs, chillers, boiler and cooling tower |
+| `CoolingTower_VariableSpeed` | Variable-speed cooling tower and condenser pump |
+
+## Run
+
+From the repository root, with EnergyPlus installed:
+
+~~~bash
+python labs/tutorial10/inventory.py
 ~~~
 
-Use matching stock ExampleFiles and pyenergyplus from the same installation. Each child runs
-design days (-D) in its own process. Inspect eplusout.err in the corresponding results subfolder
-for warnings and failures. A missing example stops catalog generation. Use --one HeatPump for
-a single scan, or --static for only the local equipment table. The full run rebuilds the index.
-Output files are local and replaced on reruns. Keep copies when comparing versions.
-
-## Interpret a point
-
-| Report | Evidence | Limitation |
-| --- | --- | --- |
-| Read | OutputVariable, InternalVariable or OutputMeter handle resolved | An internal design quantity may be constant. A meter is an aggregate. |
-| Write candidate | Actuator handle resolved using component, control and unique key | May be sizing-only, ignored in this mode or overwritten later |
-| Unresolved | Lookup returned a negative handle | Check version, keys and configuration. Zero is valid. |
-| Missing | Not registered at this snapshot | Check RDD, EDD, requested outputs, schedules and related nodes before declaring unsupported |
-
-The snapshot is at the first reported zone timestep after warmup. Outputs depend on requests.
-The scanner requests five common variables plus the model's existing outputs. For more sensors
-add request_variable calls before starting EnergyPlus. Never persist numeric handles across runs.
-Use get_variable_value for a measured output and get_actuator_value for command readback.
-Plugin globals and trends are excluded. Counts are API records, not unique physical devices.
-
-### Optional write exercise
-
 ~~~powershell
-& $py "$lab\inventory.py" --one 5ZoneAirCooled --probe
-Get-Content "$lab\results\5ZoneAirCooled\points.md" -TotalCount 8
+.\.venv\Scripts\python.exe labs\tutorial10\inventory.py
 ~~~
 
-This exercises one eligible fan pressure or pump flow handle in a disposable stock simulation.
-It sets a test value, reads it back, and calls reset_actuator in a finally block during the same
-callback. No simulation step elapses. A skipped probe means no eligible handle was found.
-Never sweep arbitrary values across every actuator. Different controls use different units,
-enumerations, timing and operating limits.
+The EnergyPlus folder is found in this order: `--root`, then the `ENERGYPLUS_DIR` environment variable, then common install folders such as `~/EnergyPlus`, `/usr/local`, `/opt` and `C:\`. The run takes about a minute and rewrites [`POINTS_LIST.md`](POINTS_LIST.md). The committed list was generated on EnergyPlus 24.2.0. Regenerate it on 26.1 with `--root /path/to/EnergyPlus-26-1-0` or `--root C:\EnergyPlusV26-1-0`.
 
-## Field guide for choosing controls
+## How to read the points list
 
-These are search terms from the [26.1 EMS guide](https://bigladdersoftware.com/epx/docs/26-1/ems-application-guide/ems-application-guide.html),
-not observed results. Search Name, Control and Key. Some components have no direct command.
+| Bucket | Meaning |
+| --- | --- |
+| HVAC Equipment & Supervisory Control | BAS-style writable points: fans, pumps, coils, outdoor air controllers, unitary load and speed controls, air loop availability, plant loop and component on/off supervision, zone setpoints |
+| Schedules | Schedule value actuators |
+| System Node Setpoints | Node setpoint actuators. They exist on nearly every node, but a node setpoint only drives equipment when a setpoint manager or controller uses that node |
+| Building / Weather / Surface / Other | Surfaces, materials, curves, weather, internal gains, infiltration and autosizing actuators |
 
-| System and example | Candidate controls to look for | Independent evidence to trend |
-| --- | --- | --- |
-| HeatPump | Unitary HVAC / Sensible Load Request, availability schedule | DX coil rate, supply flow, compressor electricity |
-| MultiSpeedHeatPump | Coil Speed Control / Unitary System DX Coil Speed Value | Speed ratio, coil rate, power in the correct mode |
-| Small office packaged RTU-style system | AirLoopHVAC availability, schedule, OA controller | Fan power, mixed air temperature, outdoor flow |
-| 5ZoneAirCooled AHU | Fan pressure rise, outdoor air mass flow, node temperature setpoint | Fan electricity, measured airflow, discharge temperature |
-| VAV controller and reheat terminal | Minimum airflow schedule if configured, thermostat setpoints | Terminal flow, damper position, reheat rate |
-| Chiller | Plant supervisory control, chilled water node setpoint | Evaporator rate, leaving water temperature, power |
-| Boiler | Plant branch availability, hot water node setpoint | Fuel rate, flow, leaving temperature |
-| Single and variable speed towers | Condenser loop setpoint, branch supervision | Tower fan power, heat rejection, leaving water temperature |
-| Constant and variable speed pumps | Pump / Pump Mass Flow Rate | Actual flow and pump power. A flow override does not convert a fixed-speed pump into a VFD. |
+Read points are output variables, internal variables and meters. A resolved actuator handle means the point can be written. It does not prove the equipment responds, which is why the list includes a live probe.
 
-### Prove a response
+## Live actuator probe
 
-1. Run a native baseline and save the trend. Pick a time when the equipment carries load.
-2. Repeat with the same weather and initial conditions. Change one supported command before
-   the equipment solves, hold across multiple intervals, then release. Check callback order.
-3. Compare aligned command, independent output and recovery against baseline. For example,
-   a fan running without coil cooling is inconclusive for compressor operation.
-4. Record IDF version, key, callback, units, duration, threshold and outcome. Classify unloaded
-   or overridden tests as inconclusive. See [Lesson 8](../tutorial08/README.md).
+For each system the script runs the design day twice. The baseline run writes nothing. The override run writes one actuator for 6 zone timesteps and then calls `reset_actuator`. The probe table reports the actuator readback before the write, the value written, the readback while held, and the readback after reset, plus an independent sensor compared with the baseline.
 
-Keep heat balances in EnergyPlus. Prefer schedules, availability and native setpoints when
-testing supervisory logic. A load request is a demand, not guaranteed delivery. If you need
-damper angle to determine pressure-dependent flow, first investigate AirflowNetwork and the
-terminal model. Missing command access alone does not justify replacing the heat balance.
-Use a custom component only when its behavior is missing and matters to the experiment.
+Readback shows that the API accepted the override. The sensor shows whether the equipment responded. `get_actuator_value` keeps returning the last written value after a reset, so judge the release by the sensor returning to its baseline.
 
-## Scan your own building
+## Things to notice
 
-~~~powershell
-& $py "$lab\inventory.py" --idf .\DemoHeatPump.idf
-~~~
-
-Use a trusted self-contained 26.1 IDF with design days. For a model with weather run periods
-instead, append --weather C:\EnergyPlusV26-1-0\WeatherData\USA_CO_Golden-NREL.724666_TMY3.epw
-and enable weather runs in SimulationControl. Use a location-matched EPW for performance studies.
-See results/custom-DemoHeatPump/points.md. Custom scans issue no actuator commands. Existing
-model scripts and EMS still run. Each report covers only its own model and version.
+- Most actuator handles are not HVAC controls. Node setpoints and building, weather and surface actuators outnumber the HVAC points in every model.
+- A written value is a request. The condenser pump in `CoolingTower_VariableSpeed` accepts 5 kg/s but delivers about 1.4 kg/s.
+- Compressor speed control needs care. Writing speed level 1 to the multispeed heat pump on the heating design day stopped zone heating while it was held, and heating resumed after the reset.

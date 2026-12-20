@@ -1,196 +1,305 @@
-"""Read stock EnergyPlus 26.1 examples. Each runtime scan gets its own process."""
+"""Lesson 10: build POINTS_LIST.md, a BAS-style read/write points list, from stock EnergyPlus HVAC examples.
+EnergyPlus runs all building and equipment physics. Python only lists API points and exercises
+one actuator per system: get handle, set value, read back, reset."""
 import argparse
-import csv
-import re
+import json
+import os
 import subprocess
 import sys
+import tempfile
 from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+POINTS_LIST = HERE / "POINTS_LIST.md"
+
+# Stock example -> (system description, probe actuator, probe value, observed sensor, design day)
 MODELS = {
-    "HeatPump": "Single-speed heat pump with supplemental heat",
-    "MultiSpeedHeatPump": "Multispeed heat pump",
-    "RefBldgSmallOfficeNew2004_Chicago": "Packaged single-zone air loops (RTU study)",
-    "5ZoneAirCooled": "VAV AHU, reheat, air-cooled plant",
-    "RefBldgLargeOfficeNew2004_Chicago": "VAV AHUs and water-cooled plant",
-    "CoolingTower_VariableSpeed": "Variable-speed tower and pumping",
+    "HeatPump": ("Single-speed air-to-air heat pump", ("Outdoor Air Controller", "Air Mass Flow Rate", "OA CONTROLLER 1"),
+                 0.05, ("Air System Outdoor Air Mass Flow Rate", "TYPICAL TERMINAL REHEAT 1"), (1, 21)),
+    "MultiSpeedHeatPump": ("Multispeed heat pump", ("Coil Speed Control", "Unitary System DX Coil Speed Value", "DXAC HEAT PUMP 1"),
+                           1.0, ("Zone Air System Sensible Heating Rate", "EAST ZONE"), (1, 21)),
+    "RefBldgSmallOfficeNew2004_Chicago": ("Small office, packaged single-zone RTUs", ("Fan", "Fan Pressure Rise", "PSZ-AC:1_FAN"),
+                                          100.0, ("Fan Electricity Rate", "PSZ-AC:1_FAN"), (1, 21)),
+    "5ZoneAirCooled": ("VAV AHU with reheat, air-cooled chiller, boiler", ("Fan", "Fan Pressure Rise", "SUPPLY FAN 1"),
+                       100.0, ("Fan Electricity Rate", "SUPPLY FAN 1"), (1, 21)),
+    "RefBldgLargeOfficeNew2004_Chicago": ("Large office, VAV AHUs, chillers, boiler, cooling tower",
+                                          ("Pump", "Pump Mass Flow Rate", "HEATSYS1 PUMP"), 5.0,
+                                          ("Pump Mass Flow Rate", "HEATSYS1 PUMP"), (1, 21)),
+    "CoolingTower_VariableSpeed": ("Variable-speed cooling tower and condenser pump", ("Pump", "Pump Mass Flow Rate", "CW CIRC PUMP"),
+                                   5.0, ("Pump Mass Flow Rate", "CW CIRC PUMP"), (7, 21)),
 }
-FAMILIES = ("airloophvac", "airterminal:", "fan:", "coil:", "controller:",
-            "pump:", "headeredpumps:", "chiller:", "boiler:", "coolingtower:",
-            "zonecontrol:thermostat", "zonehvac:", "plantloop", "setpointmanager:")
+
+HVAC = "HVAC Equipment & Supervisory Control"
+SCHEDULES = "Schedules"
+NODES = "System Node Setpoints"
+OTHER = "Building / Weather / Surface / Other"
+CATEGORIES = (HVAC, SCHEDULES, NODES, OTHER)
+HVAC_COMPONENTS = ("fan", "pump", "coil", "airloophvac", "airterminal:", "unitary hvac",
+                   "outdoor air controller", "zone temperature control", "zone humidity control",
+                   "plant loop overall", "supply side", "demand side", "plant component")
+SIZING_WORDS = ("autosized", "sizing:")
+
+# Representative BAS read points, in display order.
+READ_POINTS = ("Site Outdoor Air Drybulb Temperature", "Zone Mean Air Temperature",
+               "Zone Thermostat Heating Setpoint Temperature", "Zone Thermostat Cooling Setpoint Temperature",
+               "System Node Temperature", "System Node Mass Flow Rate", "System Node Setpoint Temperature",
+               "Fan Electricity Rate", "Fan Air Mass Flow Rate", "Air System Outdoor Air Mass Flow Rate",
+               "Zone Air System Sensible Heating Rate", "Zone Air System Sensible Cooling Rate",
+               "Heating Coil Heating Rate", "Cooling Coil Total Cooling Rate",
+               "Boiler Heating Rate", "Chiller Electricity Rate", "Chiller Evaporator Outlet Temperature",
+               "Pump Mass Flow Rate", "Pump Electricity Rate", "Cooling Tower Fan Electricity Rate")
+READ_METERS = ("Electricity:Facility", "Electricity:HVAC", "NaturalGas:Facility")
 
 
-def equipment(path):
-    # Only for the six stock examples, not a general IDF parser.
-    objects = re.sub(r"!.*", "", path.read_text(errors="replace")).split(";")
-    for obj in objects:
-        fields = [s.strip() for s in obj.split(",")]
-        if len(fields) > 1 and fields[0].lower().startswith(FAMILIES):
-            yield fields[0], fields[1]
-
-
-def table(path, title, header, rows):
-    def line(cells):
-        return "| " + " | ".join(str(c).replace("|", "&#124;") for c in cells) + " |\n"
-    with path.open("w", encoding="utf-8") as f:
-        f.write(title + "\n\n" + line(header) + line(["---"] * len(header)))
-        for row in rows:
-            f.write(line(row))
-
-
-def catalog(folder, target):
-    rows = []
-    for name in MODELS:
-        objects = list(equipment(folder / (name + ".idf")))
-        if not objects:
-            raise ValueError(f"No equipment in {name}")
-        for kind, count in sorted(Counter(k for k, _ in objects).items()):
-            example = next(key for k, key in objects if k == kind)
-            rows.append((name, kind, count, example))
-    table(target, "# Equipment in EnergyPlus 26.1 examples\n\n"
-          "Selected IDF object families only. Names are search keys, not proof of API access. "
-          "See [the lab](README.md) for the runtime test.",
-          ["Example", "Object", "Count", "First name"], rows)
-
-
-def handles(ex, state):
+def category(component, control):
+    name, kind = component.lower(), control.lower()
+    if name.startswith("schedule"):
+        return SCHEDULES
+    if name == "system node setpoint":
+        return NODES
+    if any(word in kind or word in name for word in SIZING_WORDS):
+        return OTHER
+    if name.startswith(HVAC_COMPONENTS):
+        return HVAC
+    return OTHER
+def find_root(cli_root=None):
+    """--root, then ENERGYPLUS_DIR, then common install folders."""
+    if cli_root:
+        return Path(cli_root).expanduser().resolve()
+    if os.environ.get("ENERGYPLUS_DIR"):
+        return Path(os.environ["ENERGYPLUS_DIR"]).expanduser().resolve()
+    homes = [Path.home() / "EnergyPlus", Path("/usr/local"), Path("/opt"), Path("C:/"), Path("/")]
+    found = [p for home in homes if home.is_dir() for p in home.glob("[Ee]nergy[Pp]lus*")
+             if (p / "pyenergyplus").is_dir()]
+    if not found:
+        raise SystemExit("EnergyPlus not found. Pass --root or set ENERGYPLUS_DIR to the install folder.")
+    return sorted(found, key=lambda p: p.name)[-1].resolve()
+def version(root):
+    exe = root / ("energyplus.exe" if (root / "energyplus.exe").is_file() else "energyplus")
+    try:
+        out = subprocess.run([str(exe), "--version"], capture_output=True, text=True).stdout
+    except OSError:
+        out = ""
+    return out.strip().replace("EnergyPlus, Version ", "") or root.name
+def discover(ex, state):
+    """Every API point with its handle. Returns rows: (access, kind, component, control, key, unit)."""
     rows = []
     for p in ex.get_api_data(state):
-        args = (p.name, p.type, p.key)
         if p.what == "Actuator":
-            h = ex.get_actuator_handle(state, *args)
-            access = "Write candidate"
+            h = ex.get_actuator_handle(state, p.name, p.type, p.key)
+            access = "W"
         elif p.what == "OutputVariable":
-            h = ex.get_variable_handle(state, p.name, p.key)
-            access = "Read"
+            h, access = ex.get_variable_handle(state, p.name, p.key), "R"
         elif p.what == "InternalVariable":
-            h = ex.get_internal_variable_handle(state, p.name, p.key)
-            access = "Read"
+            h, access = ex.get_internal_variable_handle(state, p.name, p.key), "R"
         elif p.what == "OutputMeter":
-            h = ex.get_meter_handle(state, p.key)
-            access = "Read"
+            h, access = ex.get_meter_handle(state, p.key), "R"
+            # EnergyPlus returns -1 for meter index 0 (Electricity:Facility), but handle 0 reads it.
+            if h < 0 and p.key == "Electricity:Facility":
+                h = 0
         else:
-            continue  # Plugin globals and trends are outside this exercise.
-        rows.append((access if h >= 0 else "Unresolved", p.what, *args, p.unit, h))
+            continue
+        rows.append((access if h >= 0 else "?", p.what, p.name, p.type, p.key, p.unit))
     return sorted(set(rows))
-
-
-def probe(ex, state, rows):
-    # Disposable simulation only. No timestep elapses between write and release.
-    for access, kind, name, control, key, unit, h in rows:
-        if access != "Write candidate":
-            continue
-        pair = (name.lower(), control.lower())
-        value = {("fan", "fan pressure rise"): 321.0,
-                 ("pump", "pump mass flow rate"): 0.125}.get(pair)
-        if value is None:
-            continue
-        try:
-            ex.set_actuator_value(state, h, value)
-            echo = ex.get_actuator_value(state, h)
-        finally:
-            ex.reset_actuator(state, h)
-        if ex.api_error_flag(state) or not abs(echo - value) < 1e-6:
-            raise RuntimeError(f"Probe failed for {key}: {value} -> {echo}")
-        return f"{key} / {control} wrote and read back {echo} {unit}, then called reset."
-    return "Skipped. No eligible fan or pump actuator."
-
-
-def scan(root, model, out, test, weather=None):
-    name = model.stem
+def scan(root, name, work):
     sys.path.insert(0, str(root))
     from pyenergyplus.api import EnergyPlusAPI
     api = EnergyPlusAPI()
     state = api.state_manager.new_state()
     ex, rt = api.exchange, api.runtime
-    errors, rows = [], []
-    note = "No writes requested."
-
+    rows = []
     def collect(s):
-        nonlocal note
-        if rows or errors or not ex.api_data_fully_ready(s) or ex.warmup_flag(s):
+        if rows or not ex.api_data_fully_ready(s) or ex.warmup_flag(s):
             return
-        try:
-            rows.extend(handles(ex, s))
-            if ex.api_error_flag(s) or not any(r[0] == "Write candidate" for r in rows):
-                raise RuntimeError("Could not verify actuator handles")
-            if test:
-                note = probe(ex, s, rows)
-        except Exception as error:
-            errors.append(error)
-            rt.stop_simulation(s)
-
-    try:
-        for variable in ("Zone Mean Air Temperature", "System Node Temperature",
-                         "System Node Mass Flow Rate", "Fan Electricity Rate",
-                         "Pump Electricity Rate"):
-            ex.request_variable(state, variable, "*")
-        rt.callback_end_zone_timestep_after_zone_reporting(state, collect)
-        period = ["-w", str(weather.resolve())] if weather else ["-D"]
-        rc = rt.run_energyplus(state, [*period, "-d", str(out), str(model)])
-        if errors:
-            raise errors[0]
-        if rc or not rows:
-            raise RuntimeError(f"Scan failed. Inspect {out / 'eplusout.err'}")
-    finally:
+        rows.extend(discover(ex, s))
+    for sensor in READ_POINTS:
+        ex.request_variable(state, sensor, "*")
+    rt.callback_end_zone_timestep_after_zone_reporting(state, collect)
+    rc = rt.run_energyplus(state, ["-D", "-d", str(work), str(root / "ExampleFiles" / (name + ".idf"))])
+    api.state_manager.delete_state(state)
+    if rc or not rows:
+        raise RuntimeError(f"Scan failed for {name}; see {work}")
+    return rows
+def probe(root, name, work):
+    """Baseline run, then a run that writes one actuator for 6 zone timesteps and releases it."""
+    sys.path.insert(0, str(root))
+    from pyenergyplus.api import EnergyPlusAPI
+    _, act, value, sensor, day = MODELS[name]
+    def run(write, tag):
+        api = EnergyPlusAPI()
+        state = api.state_manager.new_state()
+        ex, rt = api.exchange, api.runtime
+        log, st = [], {"k": -1, "h": None, "sh": None, "before": None, "readback": None, "after": None}
+        ex.request_variable(state, *sensor)
+        def ready(s):
+            return (ex.api_data_fully_ready(s) and not ex.warmup_flag(s) and ex.kind_of_sim(s) == 1
+                    and (ex.month(s), ex.day_of_month(s)) == day)
+        def begin(s):  # actuator writes take effect for the upcoming zone timestep
+            if not write or not ready(s):
+                return
+            if st["h"] is None:
+                st["h"] = ex.get_actuator_handle(s, *act)
+                if st["h"] < 0:
+                    raise RuntimeError(f"Probe actuator not found: {act}")
+            k = st["k"] + 1
+            if k == 4:
+                st["before"] = ex.get_actuator_value(s, st["h"])
+                ex.set_actuator_value(s, st["h"], value)
+                st["readback"] = ex.get_actuator_value(s, st["h"])
+            elif k == 10:
+                ex.reset_actuator(s, st["h"])
+            elif k == 11:
+                st["after"] = ex.get_actuator_value(s, st["h"])
+        def end(s):
+            if not ready(s):
+                return
+            if st["sh"] is None:
+                st["sh"] = ex.get_variable_handle(s, *sensor)
+            st["k"] += 1
+            log.append(ex.get_variable_value(s, st["sh"]) if st["sh"] >= 0 else None)
+        rt.callback_begin_zone_timestep_before_init_heat_balance(state, begin)
+        rt.callback_end_zone_timestep_after_zone_reporting(state, end)
+        rt.run_energyplus(state, ["-D", "-d", str(work / tag), str(root / "ExampleFiles" / (name + ".idf"))])
         api.state_manager.delete_state(state)
-    header = ["Access", "Kind", "Name", "Control", "Key", "Unit", "Run handle"]
-    with (out / "points.csv").open("w", newline="", encoding="utf-8") as f:
-        csv.writer(f).writerows([header, *rows])
-    table(out / "points.md", f"# {name}\n\n{note} No physical response tested.",
-          header, rows)
-
-
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--root", type=Path, default=Path(r"C:\EnergyPlusV26-1-0"))
-    parser.add_argument("--probe", action="store_true")
-    parser.add_argument("--static", action="store_true")
-    parser.add_argument("--one", choices=MODELS)
-    parser.add_argument("--idf", type=Path)
-    parser.add_argument("--weather", type=Path)
-    args = parser.parse_args()
-    root = args.root.resolve()
-    out = HERE / "results"
-    out.mkdir(exist_ok=True)
-    if args.weather and not args.idf:
-        parser.error("--weather requires --idf")
-    if args.idf and (args.one or args.static or args.probe):
-        parser.error("Custom IDFs are read-only. Use --idf and optionally --weather alone.")
-    if args.one or args.idf:
-        model = args.idf.resolve() if args.idf else root / "ExampleFiles" / (args.one + ".idf")
-        if not model.is_file() or model.suffix.lower() != ".idf":
-            parser.error(f"Missing IDF: {model}")
-        folder = out / ("custom-" + model.stem if args.idf else args.one)
-        folder.mkdir(exist_ok=True)
-        for ext in ("md", "csv"):
-            (folder / ("points." + ext)).unlink(missing_ok=True)
-        scan(root, model, folder, args.probe, args.weather)
-        return
-    index = out / "README.md"
-    index.unlink(missing_ok=True)
-    catalog(root / "ExampleFiles", out / "equipment.md")
-    if args.static:
-        return
-    summary = []
-    failed = []
-    for name, system in MODELS.items():
-        cmd = [sys.executable, str(Path(__file__).resolve()), "--root", str(root), "--one", name]
-        if args.probe:
-            cmd.append("--probe")
-        if subprocess.run(cmd).returncode:
-            failed.append(name)
-            summary.append((system, name, "FAILED", "-", "-"))
+        return st, log
+    _, base = run(False, "baseline")
+    st, test = run(True, "override")
+    avg = lambda xs: sum(xs) / len(xs) if xs and None not in xs else None
+    return {"actuator": list(act), "sensor": list(sensor), "day": list(day), "value": value,
+            "before": st["before"], "readback": st["readback"], "after": st["after"],
+            "sensor_hold": avg(test[4:10]),
+            "sensor_hold_base": avg(base[4:10]), "sensor_after": avg(test[10:13]),
+            "sensor_after_base": avg(base[10:13])}
+def run_child(root, name, mode, work):
+    folder = work / f"{name}-{mode}"
+    folder.mkdir()
+    out = folder / "result.json"
+    cmd = [sys.executable, __file__, "--root", str(root), "--child", name, "--mode", mode, "--work", str(folder)]
+    if subprocess.run(cmd, stdout=subprocess.DEVNULL).returncode:
+        raise SystemExit(f"{mode} failed for {name}")
+    return json.loads(out.read_text(encoding="utf-8"))
+def fmt(x, digits=3):
+    if x is None:
+        return "n/a"
+    return f"{x:.{digits}f}".rstrip("0").rstrip(".") if abs(x) < 1e5 else f"{x:.0f}"
+def unit(u):
+    return u.strip("[] ") or "-"
+def md_table(header, rows):
+    esc = lambda c: str(c).replace("|", "&#124;")
+    lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
+    return "\n".join(lines + ["| " + " | ".join(esc(c) for c in row) + " |" for row in rows])
+def group(rows, access):
+    """Group points by component and control/variable: (component, control, unit, count, example key)."""
+    counts, example = Counter(), {}
+    for acc, kind, comp, ctrl, key, u in rows:
+        if acc != access:
             continue
-        with (out / name / "points.csv").open(encoding="utf-8") as f:
-            counts = Counter(r["Access"] for r in csv.DictReader(f))
-        summary.append((system, f"[{name}]({name}/points.md)", counts["Read"],
-                        counts["Write candidate"], counts["Unresolved"]))
-    table(index, "# EnergyPlus point inventory", ["System", "Example", "Read", "Write candidates", "Unresolved"], summary)
-    print(index)
-    if failed:
-        raise SystemExit(f"Failed scans: {failed}")
+        k = ((key if kind == "OutputMeter" else comp or kind), ctrl or kind, unit(u))
+        counts[k] += 1
+        example.setdefault(k, key)
+    return [(c, t, u, n, example[(c, t, u)]) for (c, t, u), n in sorted(counts.items())]
+def response(p):
+    hold, base = p["sensor_hold"], p["sensor_hold_base"]
+    if hold is None or base is None:
+        return "Sensor not available"
+    moved = abs(hold - base) > max(1e-3, 0.02 * abs(base))
+    back = (p["sensor_after"] is not None and p["sensor_after_base"] is not None
+            and abs(p["sensor_after"] - p["sensor_after_base"]) <= max(1e-3, 0.05 * abs(p["sensor_after_base"])))
+    if not moved:
+        return "Readback OK; sensor unchanged vs baseline"
+    return "Sensor moved vs baseline; " + ("returned to baseline after reset" if back else "still off baseline after reset")
+def points_list(results, probes, ver):
+    out = ["# Lesson 10 · EnergyPlus BAS points list", "",
+           f"Generated by [`inventory.py`](inventory.py) on **EnergyPlus {ver}** from the stock example IDFs "
+           "(design days). EnergyPlus computes every heat balance and equipment model; Python only lists points "
+           "and exercises actuators through `get_actuator_handle`, `set_actuator_value`, `get_actuator_value` "
+           "and `reset_actuator`.", "",
+           "Regenerate (output goes to `labs/tutorial10/POINTS_LIST.md`):", "",
+           "~~~bash",
+           "python labs/tutorial10/inventory.py --root /path/to/EnergyPlus-26-1-0      # Linux",
+           "~~~", "", "~~~powershell",
+           ".\\.venv\\Scripts\\python.exe labs\\tutorial10\\inventory.py --root C:\\EnergyPlusV26-1-0   # Windows",
+           "~~~", "",
+           "## Summary", "",
+           "Writable points are split into four buckets. Only the first bucket is a BAS-style HVAC control list. "
+           "**System Node Setpoints** exist on nearly every node, but a node setpoint only drives equipment when a "
+           "setpoint manager or controller uses that node. **Building / Weather / Surface / Other** covers EMS-style "
+           "actuators such as surfaces, materials, curves, weather, internal gains, infiltration and autosizing.", ""]
+    summary = []
+    for name, rows in results.items():
+        cats = Counter(category(r[2], r[3]) for r in rows if r[0] == "W")
+        reads = Counter(r[1] for r in rows if r[0] == "R")
+        summary.append((MODELS[name][0], f"`{name}`", reads["OutputVariable"], reads["InternalVariable"],
+                        reads["OutputMeter"], *(cats[c] for c in CATEGORIES), sum(1 for r in rows if r[0] == "?")))
+    out += [md_table(["System", "Example", "Output vars", "Internal vars", "Meters", "HVAC writable",
+                      "Schedules", "Node setpoints", "Bldg/weather/other", "Unresolved"], summary), ""]
+    out += ["`Electricity:Facility` is meter index 0, and this EnergyPlus API returns -1 from "
+            "`get_meter_handle` for it. The script maps that one meter to handle 0, which reads it correctly, "
+            "so it is counted as a read point.", ""]
+    out += ["## Live actuator probe: get, set, read back, reset", "",
+            "Each row runs the design day twice. The baseline run writes nothing. The override run records the "
+            "actuator value, writes the test value at zone timestep 4, holds it for 6 zone timesteps, then calls "
+            "`reset_actuator`. Sensor columns are averages over the same timesteps in each run.", "",
+            "Readback proves the API accepted the override. The sensor columns show whether EnergyPlus physics "
+            "responded. `get_actuator_value` keeps returning the last written value after `reset_actuator`, so "
+            "the release is judged from the sensor returning to its baseline, not from the actuator readback. A readback of 0 before the write means no override was active, not that the equipment was off or at zero.", ""]
+    rows = []
+    for name, p in probes.items():
+        comp, ctrl, key = p["actuator"]
+        d = f"{p['day'][0]:02d}/{p['day'][1]:02d}"
+        rows.append((f"`{name}`", f"{comp} / {ctrl}", key, d,
+                     f"{fmt(p['before'])} -> {fmt(p['value'])} -> {fmt(p['readback'])} -> {fmt(p['after'])}",
+                     f"{p['sensor'][0]} ({p['sensor'][1]})",
+                     fmt(p['sensor_hold_base']), fmt(p['sensor_hold']),
+                     f"{fmt(p['sensor_after_base'])} / {fmt(p['sensor_after'])}", response(p)))
+    out += [md_table(["Example", "Actuator", "Key", "Design day", "Actuator readback: before -> written -> held -> after reset",
+                      "Observed sensor", "Sensor during hold: baseline", "Sensor during hold: override", "After reset: baseline / override",
+                      "Result"], rows), ""]
+    for name, rows_ in results.items():
+        out += [f"## {MODELS[name][0]} (`{name}`)", "", "### Writable HVAC points", ""]
+        hvac = [g for g in group(rows_, "W") if category(g[0], g[1]) == HVAC]
+        out += [md_table(["Component", "Control type", "Units", "Count", "Example key", "R/W"],
+                         [(c, t, u, n, k, "W") for c, t, u, n, k in hvac]), ""]
+        others = Counter(category(r[2], r[3]) for r in rows_ if r[0] == "W")
+        out += [f"Other writable points: {others[SCHEDULES]} schedule, {others[NODES]} system node setpoint, "
+                f"{others[OTHER]} building/weather/surface/other.", "", "### Representative read points", ""]
+        reads = []
+        for comp, ctrl, u, n, k in group(rows_, "R"):
+            if comp in READ_POINTS:
+                reads.append((comp, k if n == 1 else f"{k} (+{n - 1} more)", u, n))
+        order = {v: i for i, v in enumerate(READ_POINTS)}
+        reads.sort(key=lambda r: order.get(r[0], 99))
+        meters = [(r[4], unit(r[5])) for r in rows_ if r[1] == "OutputMeter" and r[4] in READ_METERS]
+        table = [(a, b, c, "Variable", "R") for a, b, c, n in reads if a not in READ_METERS]
+        table += [(m, "Whole building", u, "Meter", "R") for m, u in meters]
+        out += [md_table(["Point", "Key", "Units", "Kind", "R/W"], table), ""]
+    return "\n".join(out) + "\n"
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--root", help="EnergyPlus install folder (default: ENERGYPLUS_DIR or auto-detect)")
+    parser.add_argument("--child", choices=MODELS, help=argparse.SUPPRESS)
+    parser.add_argument("--mode", choices=("scan", "probe"), help=argparse.SUPPRESS)
+    parser.add_argument("--work", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    root = find_root(args.root)
+    if not (root / "pyenergyplus").is_dir():
+        raise SystemExit(f"No pyenergyplus folder in {root}")
+    if args.mode:  # child process: one EnergyPlus state per process
+        work = Path(args.work)
+        data = {"rows": scan(root, args.child, work)} if args.mode == "scan" else probe(root, args.child, work)
+        (work / "result.json").write_text(json.dumps(data), encoding="utf-8")
+        return
+    results, probes = {}, {}
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in MODELS:
+            if not (root / "ExampleFiles" / (name + ".idf")).is_file():
+                raise SystemExit(f"Missing example {name}.idf in {root / 'ExampleFiles'}")
+            results[name] = [tuple(r) for r in run_child(root, name, "scan", Path(tmp))["rows"]]
+            probes[name] = run_child(root, name, "probe", Path(tmp))
+            print(f"scanned {name}: {len(results[name])} points")
+    POINTS_LIST.write_text(points_list(results, probes, version(root)), encoding="utf-8")
+    print(f"wrote {POINTS_LIST}")
 
 
 if __name__ == "__main__":

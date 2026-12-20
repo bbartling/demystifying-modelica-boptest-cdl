@@ -18,8 +18,7 @@ EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Sta
 | [labs/tutorial07](labs/tutorial07/README.md) | Two-instance FMU memory check and scalability notes | `run_all.py` |
 | [labs/tutorial08](labs/tutorial08/README.md) | Optional CDL functional performance testing (`blast.py`, EnergyPlus actuators, deployable NF hook `cdl-fpt-demo`) | `run_all.py` |
 | [labs/tutorial09](labs/tutorial09/README.md) | BOPTEST & `nf-boptest-sdk` final placeholder (SKIP; README only) | `run_all.py` |
-
-Lesson 10 is a standalone inventory lab. Run labs/tutorial10/inventory.py separately.
+| [labs/tutorial10](labs/tutorial10/README.md) | Standalone EnergyPlus BAS points list (`inventory.py` writes `POINTS_LIST.md`) | run separately |
 
 ## Toolchain (Windows)
 
@@ -45,7 +44,7 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
-| 2026-12-20 | this change | Add standalone Lesson 10 BAS inventory and separate Lesson 8 requests from delivery. |
+| 2026-12-20 | PR #39 | Add standalone Lesson 10 EnergyPlus BAS points list and separate Lesson 8 requests from delivery. |
 | 2026-12-08 … 2026-12-12 | (see git) | Earlier course history: EP calibration, OpenStudio, 1R1C/Modelica physics, CDL, Unity viewer. |
 | 2026-12-13 | a9ae095 (#25) | Drone audio (now Lesson 5 / `tutorial05`): runtime AudioListener, VCA21 waveforms, WebGL unlock. |
 | 2026-12-13 | d2ff52e (#26) | Radical simplify: drop Modelica physics; outline 0 EP+SciPy, 1 OpenStudio, 2 CDL, 3 deploy, 4 viewer, 5 BOPTEST, 6 Alfalfa. |
