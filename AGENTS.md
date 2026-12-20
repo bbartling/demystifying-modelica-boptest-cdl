@@ -16,8 +16,8 @@ EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Sta
 | [labs/tutorial05](labs/tutorial05/README.md) | Optional Unity viewer and UDP self-test | `run_all.py` |
 | [labs/tutorial06](labs/tutorial06/README.md) | Walk through generated `.bog` and NF hook | `run_all.py` |
 | [labs/tutorial07](labs/tutorial07/README.md) | Two-instance FMU memory check and scalability notes | `run_all.py` |
-| [labs/tutorial08](labs/tutorial08/README.md) | BOPTEST placeholder (SKIP; README only) | `run_all.py` |
-| [labs/tutorial09](labs/tutorial09/README.md) | Optional CDL virtual commissioning blast test (`blast.py`, EnergyPlus actuators) | `run_all.py` |
+| [labs/tutorial08](labs/tutorial08/README.md) | Optional CDL functional performance testing (`blast.py`, EnergyPlus actuators, deployable NF hook `cdl-fpt-demo`) | `run_all.py` |
+| [labs/tutorial09](labs/tutorial09/README.md) | BOPTEST & `nf-boptest-sdk` final placeholder (SKIP; README only) | `run_all.py` |
 
 ## Toolchain (Windows)
 
@@ -71,6 +71,6 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 
 ## Planned
 
-- BOPTEST client lab (Lesson 8) against public test cases.
-- Custom CDL functional performance testing / digital twin authoring (Lesson 9).
+- Custom CDL functional performance testing + live Normal Framework hook & Unity bridge (Lesson 8).
+- BOPTEST + `nf-boptest-sdk` capstone client lab (Lesson 9) against public test cases.
 - Fuller Guideline 36 CDL slices beyond the zone thermostat.

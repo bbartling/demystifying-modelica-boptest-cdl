@@ -22,8 +22,8 @@ For a controls-first introduction, run `python run_all.py --only 2 3` after setu
 | [5](labs/tutorial05/README.md) | Optional Unity viewer |
 | [6](labs/tutorial06/README.md) | Generated code walkthrough |
 | [7](labs/tutorial07/README.md) | Test independent thermostat memory in two FMU instances |
-| [8](labs/tutorial08/README.md) | BOPTEST placeholder (SKIP) |
-| [9](labs/tutorial09/README.md) | **CDL virtual commissioning:** EnergyPlus actuator heat/cool blast test |
+| [8](labs/tutorial08/README.md) | **CDL functional performance testing:** EnergyPlus `set_actuator`/`get_actuator` heat-pump blast + live Normal Framework hook |
+| [9](labs/tutorial09/README.md) | BOPTEST & `nf-boptest-sdk` final placeholder (SKIP) |
 
 ## Walkthrough anchors (GitHub browser)
 
@@ -31,12 +31,12 @@ For a controls-first introduction, run `python run_all.py --only 2 3` after setu
 | --- | --- |
 | CDL thermostat source | [`labs/tutorial02/models/HeatingThermostat.mo`](labs/tutorial02/models/HeatingThermostat.mo) |
 | Normal Framework hook (tracked; `house.json` 21/24 °C defaults) | [`labs/tutorial04/normal_hook.js`](labs/tutorial04/normal_hook.js) |
-| Lesson 9 CDL schedule | [`labs/tutorial09/models/BlastTest.mo`](labs/tutorial09/models/BlastTest.mo) |
-| Lesson 9 runner and offline NF reference | [`labs/tutorial09/blast.py`](labs/tutorial09/blast.py), [`labs/tutorial09/normal_hook.js`](labs/tutorial09/normal_hook.js) |
+| Lesson 8 CDL schedule | [`labs/tutorial08/models/BlastTest.mo`](labs/tutorial08/models/BlastTest.mo) |
+| Lesson 8 runner, NF hook & app package | [`labs/tutorial08/blast.py`](labs/tutorial08/blast.py), [`labs/tutorial08/normal_hook.js`](labs/tutorial08/normal_hook.js), [`labs/tutorial08/nf_app/app.json`](labs/tutorial08/nf_app/app.json) |
 
-![Lesson 9 blast test — zone temperature follows heat-pump actuator overrides, then native thermostat](labs/tutorial09/images/blast.png)
+![Lesson 8 blast test — zone temperature follows heat-pump actuator overrides, then native thermostat](labs/tutorial08/images/blast.png)
 
-*Lesson 9 (EnergyPlus 25.2 via OpenStudio): hours 1–2 heating supply at 40 °C, hours 3–4 cooling at 12 °C, hour 5+ control returned to the native 21 °C thermostat. [Full walkthrough](labs/tutorial09/README.md).*
+*Lesson 8 (EnergyPlus 25.2 via OpenStudio, `Little House PTHP`): hours 1–2 forced heating (~30–34 °C supply at ~0.329 kg/s), hours 3–4 forced cooling fan/mode check, hour 5+ control relinquished to the native 21 °C / 24 °C thermostat. [Full walkthrough](labs/tutorial08/README.md).*
 
 ![Lesson 5 Unity viewer](labs/tutorial05/images/unity_dashboard.png)
 
@@ -47,10 +47,10 @@ For a controls-first introduction, run `python run_all.py --only 2 3` after setu
 | Windows, PowerShell, or Linux/macOS shell, Git | All |
 | Python 3.10+ (`.venv`, `requirements.txt`) | All |
 | EnergyPlus 26.1 (`ENERGYPLUS_DIR`, Chicago EPW in install `WeatherData`) | 0, 1, 3, 5 |
-| OpenStudio SDK 3.11 (`OPENSTUDIO_DIR`) | 1, 3, 5, 9 |
-| OpenModelica + Buildings 13.0.1 | 2 (CDL / FMU), 9 |
-| FMPy | 2, 3, 7, 9; optional FMU comparison in 4 |
-| Node.js | 4, 9 |
+| OpenStudio SDK 3.11 (`OPENSTUDIO_DIR`) | 1, 3, 5, 8 |
+| OpenModelica + Buildings 13.0.1 | 2 (CDL / FMU), 8 |
+| FMPy | 2, 3, 7, 8; optional FMU comparison in 4 |
+| Node.js | 4, 8 |
 | modelica-json + pybog (optional) | 4 primary `.bog` path — see Lesson 4 |
 | Unity 6 | 5 optional |
 
@@ -112,7 +112,7 @@ Lesson 4 targets Normal Framework JavaScript hooks by default.
 ./.venv/bin/python run_all.py --smoke
 ~~~
 
-`--smoke` runs Lessons 0–5. [Lesson 8](labs/tutorial08/README.md) is a documentation placeholder and reports **SKIP**. [Lesson 9](labs/tutorial09/README.md) is optional (EnergyPlus + FMU + Node); the root runner executes it when tools are present and skips cleanly when they are not. Lesson 5 Unity/WebGL extras are listed by `--list` but not started by the root runner.
+`--smoke` runs Lessons 0–5. [Lesson 8](labs/tutorial08/README.md) is optional (EnergyPlus + FMU + Node + Normal Framework hook); the root runner executes it when tools are present and skips cleanly when they are not. [Lesson 9](labs/tutorial09/README.md) (BOPTEST + `nf-boptest-sdk`) is a final documentation placeholder and reports **SKIP**. Lesson 5 Unity/WebGL extras are listed by `--list` but not started by the root runner.
 
 Unit tests (no EnergyPlus):
 

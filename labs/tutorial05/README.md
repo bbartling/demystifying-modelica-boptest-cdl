@@ -59,3 +59,21 @@ Import-Csv labs\tutorial03\energyplus\cosim\cosim.csv |
 | `names` and `temps` | Look up `ZONE ONE` again in `names`. The first temperature in our run belonged to the attic. |
 
 **Try scaling it.** If two buildings both have a `ZONE ONE`, how would you keep their readings separate? Include building and zone identifiers, units, source and simulation time. Flag stale or missing samples. This local stream has no path for Unity to write setpoints or schedules.
+
+## Optional Normal Framework Read/Write Bridge (Lesson 8)
+
+`flask_app.py` includes an optional Normal Framework bridge (`nf_bridge.py` + `nf_bar.js`) configured strictly via environment variables (no hardcoded credentials):
+
+- `NF_URL` — Normal Framework console base URL (for example `http://127.0.0.1:18090` over an SSH tunnel to BOSSPI, or a local Docker NF instance).
+- `NF_TOKEN` (or `NF_USER` / `NF_PASS`) — optional auth if connecting over LAN.
+- `NF_APP_ID` (default `cdl-fpt-demo`) and `NF_HOOK_ID` (default `fpt-blast`).
+
+Routes added to `flask_app.py`:
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/nf/status` | Read live `cdl-fpt-demo` virtual points from NF's `automation` layer plus latest hook run |
+| `POST /api/nf/write` | Trigger `fpt-blast` (`mode`: `heat`, `cool`, `off`, `release`, `schedule` + optional setpoints) and push the updated reading into `/api/live` |
+| `POST /api/live/start?mode=nf` | Poll live NF points and stream them directly to the Unity WebGL canvas |
+
+Launch with `$env:NF_URL = "http://127.0.0.1:18090"; python labs/tutorial05/flask_app.py --live nf` and open `http://127.0.0.1:5005/` to use the top **NF Bridge** control bar above the 3D house.

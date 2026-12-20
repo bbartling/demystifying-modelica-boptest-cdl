@@ -1,0 +1,107 @@
+{
+  "id": "cdl-fpt-demo",
+  "name": "cdl-fpt-demo",
+  "description": "Tiny on-demand Normal Framework hook compiled from Lesson 8 BlastTest.mo. Reads/writes virtual globalVariables points only (never touches field BACnet devices).",
+  "runtime": "RUNTIME_NODE_JS",
+  "auth": {
+    "apiKey": {
+      "scopes": [
+        "normalgw.hpl.v1.readwrite",
+        "normalgw.hpl.v2.readwrite"
+      ]
+    }
+  },
+  "files": {
+    "/hooks/fpt_blast.js": "hooks/fpt_blast.js"
+  },
+  "hooks": [
+    {
+      "id": "fpt-blast",
+      "name": "fpt-blast",
+      "entryPoint": "/hooks/fpt_blast.js",
+      "mode": "MODE_ON_REQUEST",
+      "invokeTimeout": "30s",
+      "status": "HOOK_STATUS_STARTED",
+      "runtimeConfig": {
+        "memoryLimit": 64,
+        "cpuLimit": 0,
+        "maxRequestsPerLifetime": 0,
+        "minInstances": 0,
+        "maxInstances": 1
+      },
+      "points": {
+        "noPoints": true,
+        "globalVariables": [
+          {
+            "label": "fpt_active",
+            "attrs": {
+              "description": "CDL FPT override active (0/1)",
+              "source": "cdl-fpt-demo"
+            }
+          },
+          {
+            "label": "fpt_heating",
+            "attrs": {
+              "description": "CDL FPT forced heating command (0/1)",
+              "source": "cdl-fpt-demo"
+            }
+          },
+          {
+            "label": "fpt_cooling",
+            "attrs": {
+              "description": "CDL FPT forced cooling command (0/1)",
+              "source": "cdl-fpt-demo"
+            }
+          },
+          {
+            "label": "fpt_heat_setpoint_c",
+            "attrs": {
+              "description": "CDL FPT zone heating setpoint",
+              "units": "degC",
+              "source": "cdl-fpt-demo"
+            }
+          },
+          {
+            "label": "fpt_cool_setpoint_c",
+            "attrs": {
+              "description": "CDL FPT zone cooling setpoint",
+              "units": "degC",
+              "source": "cdl-fpt-demo"
+            }
+          },
+          {
+            "label": "fpt_hp_avail",
+            "attrs": {
+              "description": "CDL FPT heat pump availability (0/1)",
+              "source": "cdl-fpt-demo"
+            }
+          },
+          {
+            "label": "fpt_zone_temp_c",
+            "attrs": {
+              "description": "CDL FPT virtual zone temperature",
+              "units": "degC",
+              "source": "cdl-fpt-demo"
+            }
+          },
+          {
+            "label": "fpt_supply_temp_c",
+            "attrs": {
+              "description": "CDL FPT virtual supply air temperature",
+              "units": "degC",
+              "source": "cdl-fpt-demo"
+            }
+          },
+          {
+            "label": "fpt_elapsed_s",
+            "attrs": {
+              "description": "CDL FPT elapsed test time",
+              "units": "s",
+              "source": "cdl-fpt-demo"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
