@@ -36,7 +36,10 @@ import threading
 import time
 from pathlib import Path
 
-from flask import Flask, abort, jsonify, request, send_from_directory
+from flask import Flask, Response, abort, jsonify, request, send_from_directory
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from nf_bridge import NFBridge
 
 HERE = Path(__file__).resolve().parent
 WEBGL_ROOT = HERE / "webgl"
@@ -182,6 +185,22 @@ class LiveHub:
                     self.status = "finished"
         threading.Thread(target=run, daemon=True).start()
 
+    def start_nf(self, bridge: NFBridge, delay: float = 2.0):
+        """Poll live Normal Framework virtual FPT points and relay them into /api/live."""
+        if not bridge.configured:
+            raise ValueError("NF_URL is not configured")
+        self._reset("nf")
+        stop = self.stop_event
+
+        def run():
+            while not stop.is_set():
+                st = bridge.status()
+                if st.get("connected"):
+                    self._publish(NFBridge.to_live_msg(st.get("points") or {}), "nf")
+                stop.wait(max(delay, 0.5))
+
+        threading.Thread(target=run, daemon=True).start()
+
     def stop(self):
         self.stop_event.set()
         proc, self.proc = self.proc, None
@@ -229,8 +248,10 @@ def live_start():
             get_hub().start_energyplus(delay)
         elif mode == "replay":
             get_hub().start_replay(delay)
+        elif mode == "nf":
+            get_hub().start_nf(get_nf_bridge(), max(delay, 0.5))
         else:
-            abort(400, description="mode must be energyplus or replay")
+            abort(400, description="mode must be energyplus, replay, or nf")
     except (FileNotFoundError, ValueError, struct.error) as exc:
         abort(409, description=str(exc))
     return jsonify(get_hub().snapshot())
@@ -242,12 +263,50 @@ def live_stop():
     return jsonify(get_hub().snapshot())
 
 
+def get_nf_bridge() -> NFBridge:
+    return NFBridge()
+
+
+@app.get("/api/nf/status")
+def nf_status():
+    resp = jsonify(get_nf_bridge().status())
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.post("/api/nf/write")
+def nf_write():
+    bridge = get_nf_bridge()
+    if not bridge.configured:
+        abort(409, description="NF_URL is not configured")
+    payload = request.get_json(silent=True) or {}
+    try:
+        result = bridge.write_command(payload)
+    except ValueError as exc:
+        abort(400, description=str(exc))
+    except Exception as exc:
+        abort(502, description=str(exc))
+    st = result.get("status") or {}
+    if st.get("connected"):
+        get_hub()._publish(NFBridge.to_live_msg(st.get("points") or {}), "nf")
+    return jsonify(result)
+
+
+@app.get("/nf-bar.js")
+def nf_bar_script():
+    return send_from_directory(HERE, "nf_bar.js", mimetype="application/javascript")
+
+
 @app.get("/")
 def index():
     root = find_build_root()
     if root is None:
         abort(404, description="WebGL build missing. Run build_webgl.py (writes labs/tutorial05/webgl/).")
-    return send_from_directory(root, "index.html")
+    html = (root / "index.html").read_text(encoding="utf-8")
+    tag = '<script src="/nf-bar.js" defer></script>'
+    if tag not in html and "</body>" in html:
+        html = html.replace("</body>", tag + "</body>", 1)
+    return Response(html, mimetype="text/html")
 
 
 @app.get("/<path:asset_path>")
@@ -285,7 +344,7 @@ def main():
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "5005")))
     ap.add_argument("--udp-port", type=int, default=8766, help="where live_stream.py sends to this server")
-    ap.add_argument("--live", choices=["none", "energyplus", "replay"], default="none", help="start a stream at launch")
+    ap.add_argument("--live", choices=["none", "energyplus", "replay", "nf"], default="none", help="start a stream at launch")
     ap.add_argument("--delay", type=float, default=0.05, help="seconds per timestep for --live")
     args = ap.parse_args()
     os.environ["LESSON05_UDP_PORT"] = str(args.udp_port)
@@ -295,6 +354,8 @@ def main():
         get_hub().start_energyplus(args.delay)
     elif args.live == "replay":
         get_hub().start_replay(args.delay)
+    elif args.live == "nf":
+        get_hub().start_nf(get_nf_bridge(), max(args.delay, 0.5))
     print(f"Lesson 5 viewer: http://{args.host}:{args.port}/  (live API /api/live, UDP in on 127.0.0.1:{args.udp_port})", flush=True)
     app.run(host=args.host, port=args.port, debug=False, threaded=True, use_reloader=False)
 

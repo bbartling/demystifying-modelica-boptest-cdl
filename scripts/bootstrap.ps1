@@ -255,12 +255,12 @@ if ($WithUnity) {
 
 Invoke-Lesson "6 generated code walkthrough" @("labs/tutorial06/run_all.py")
 Invoke-Lesson "7 two FMU instances" @("labs/tutorial07/run_all.py")
-Add-Result "8 BOPTEST" "SKIP" "placeholder lesson; no BOPTEST code yet"
-if (Test-Path (Join-Path $Repo "labs\tutorial09\blast.py")) {
-    Invoke-Lesson "9 CDL virtual commissioning (actuators)" @("labs/tutorial09/run_all.py")
+if (Test-Path (Join-Path $Repo "labs\tutorial08\blast.py")) {
+    Invoke-Lesson "8 CDL functional performance testing (actuators + NF hook)" @("labs/tutorial08/run_all.py")
 } else {
-    Add-Result "9 custom CDL" "SKIP" "placeholder lesson"
+    Add-Result "8 CDL FPT" "SKIP" "optional lesson"
 }
+Add-Result "9 BOPTEST + nf-boptest-sdk" "SKIP" "final placeholder lesson; no BOPTEST code yet"
 
 if ($WithWorkbench) {
     $wb = Get-ChildItem "C:\Niagara" -Directory -ErrorAction SilentlyContinue | Select-Object -First 1

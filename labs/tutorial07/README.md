@@ -34,4 +34,4 @@ Measure several sizes at the same timestep, weather period and reporting setting
 
 ## Next
 
-[Lesson 8 — BOPTEST placeholder](../tutorial08/README.md)
+[Lesson 8 — Functional performance testing: CDL, EnergyPlus actuators & Normal Framework hook](../tutorial08/README.md)
