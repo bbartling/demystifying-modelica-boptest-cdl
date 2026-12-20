@@ -29,7 +29,7 @@ can still cycle internally.
 ## Reproduce the narrow checks
 
 ~~~powershell
-python -m unittest discover -s labs/tutorial10 -v
+python -m unittest discover -s tests -p test_point_inventory.py -v
 python -m unittest discover -s tests -v
 node labs/tutorial08/normal_hook.js
 ~~~

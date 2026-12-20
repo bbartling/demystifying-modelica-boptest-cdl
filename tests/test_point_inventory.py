@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from inventory import handles, probe
+from labs.tutorial10.inventory import handles, probe
 
 
 class ScannerTest(unittest.TestCase):
