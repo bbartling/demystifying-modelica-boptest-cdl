@@ -10,20 +10,23 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "labs" / "tutorial05"))
 
-import flask_app  # noqa: E402
 from nf_bridge import NFBridge  # noqa: E402
 
+try:
+    import flask_app  # noqa: E402
+except ModuleNotFoundError:
+    flask_app = None
 
-class NFBridgeUnitTests(unittest.TestCase):
-    def test_unconfigured_status_and_write_409(self):
+
+class NFBridgeCoreTests(unittest.TestCase):
+    def test_unconfigured_bridge_status(self):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("NF_URL", None)
-            client = flask_app.app.test_client()
-            st = client.get("/api/nf/status")
-            self.assertEqual(st.status_code, 200)
-            self.assertFalse(st.get_json()["configured"])
-            wr = client.post("/api/nf/write", json={"mode": "heat"})
-            self.assertEqual(wr.status_code, 409)
+            bridge = NFBridge()
+            self.assertFalse(bridge.configured)
+            st = bridge.status()
+            self.assertFalse(st["configured"])
+            self.assertFalse(st["connected"])
 
     def test_to_live_msg_maps_points_for_unity(self):
         pts = {
@@ -42,6 +45,24 @@ class NFBridgeUnitTests(unittest.TestCase):
         self.assertTrue(msg["cdlHeating"])
         self.assertFalse(msg["cdlCooling"])
         self.assertEqual(msg["nfHeatSpC"], 35.0)
+
+    def test_invalid_mode_raises(self):
+        bridge = NFBridge(url="http://mock-nf")
+        with self.assertRaises(ValueError):
+            bridge.write_command({"mode": "bogus"})
+
+
+@unittest.skipUnless(flask_app is not None, "flask is an optional Lesson 5 dependency")
+class NFBridgeFlaskTests(unittest.TestCase):
+    def test_unconfigured_status_and_write_409(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("NF_URL", None)
+            client = flask_app.app.test_client()
+            st = client.get("/api/nf/status")
+            self.assertEqual(st.status_code, 200)
+            self.assertFalse(st.get_json()["configured"])
+            wr = client.post("/api/nf/write", json={"mode": "heat"})
+            self.assertEqual(wr.status_code, 409)
 
     def test_mocked_write_publishes_live_msg(self):
         fake_status = {
