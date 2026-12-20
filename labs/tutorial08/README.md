@@ -28,7 +28,7 @@ Validated on Windows with OpenModelica 1.26.3, Buildings 13.0.1, and EnergyPlus 
 | 0–1 | `1 / 0 / 0` (Commanded OFF) | `10 °C / 32 °C / 0.0` | Heat pump OFF; supply flow **0.000 kg/s**; zone drifts **19.9 → 15.7 °C** |
 | 1–2 | `1 / 1 / 0` (**Forced Heating**) | `35 °C / 45 °C / 1.0` | Supply air **29.6–33.6 °C** at **0.329 kg/s** (~3.48 kW sensible heat); zone rises **17.9 → 23.1 °C** |
 | 2–3 | `1 / 0 / 0` (Commanded OFF) | `10 °C / 32 °C / 0.0` | Heat pump OFF; supply flow **0.000 kg/s**; zone coasts **20.8 → 15.5 °C** |
-| 3–4 | `1 / 0 / 1` (**Forced Cooling**) | `12 °C / 20 °C / 1.0` | Fan runs at **0.329 kg/s**; on Jan 1 Chicago cold air the zone is already **14.5–15.2 °C** (below 20 °C cool SP), so DX cooling stays unloaded and supply tracks **14.8–15.3 °C** (~89 W fan heat) |
+| 3–4 | `1 / 0 / 1` (**Cooling requested**) | `12 °C / 20 °C / 1.0` | Fan runs at **0.329 kg/s**; on Jan 1 Chicago cold air the zone is already **14.5–15.2 °C** (below 20 °C cool SP), so DX cooling stays unloaded and supply tracks **14.8–15.3 °C** (~89 W fan heat) |
 | 4–5 | `1 / 0 / 0` (Commanded OFF) | `10 °C / 32 °C / 0.0` | Heat pump OFF; supply flow **0.000 kg/s**; zone coasts **14.4 → 13.8 °C** |
 | 5–24 | `0 / 0 / 0` (Relinquished) | `reset_actuator()` on all 3 | Native **21.0 °C / 24.0 °C** thermostat resumes; supply cycles up to **31.3 °C** at **0.329 kg/s** and holds zone at **21.0 °C** |
 

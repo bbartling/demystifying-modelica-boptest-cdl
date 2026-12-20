@@ -24,6 +24,7 @@ For a controls-first introduction, run `python run_all.py --only 2 3` after setu
 | [7](labs/tutorial07/README.md) | Test independent thermostat memory in two FMU instances |
 | [8](labs/tutorial08/README.md) | **CDL functional performance testing:** EnergyPlus `set_actuator`/`get_actuator` heat-pump blast + live Normal Framework hook |
 | [9](labs/tutorial09/README.md) | BOPTEST & `nf-boptest-sdk` final placeholder (SKIP) |
+| [10](labs/tutorial10/README.md) | EnergyPlus BAS points list: readable and writable points across six stock HVAC systems, with a live actuator probe |
 
 ## Walkthrough anchors (GitHub browser)
 

@@ -126,6 +126,13 @@ def main():
     axes[2].set_xlabel("Simulated hours")
     fig.tight_layout()
     fig.savefig(out/"blast.png")
-    print("PASS: FMU schedule and 144 samples; inspect heat-pump flow and sensible rates",result)
+    print("PASS: FMU schedule and 144 samples", result)
+    # Zone sensible output is independent of command readback. It cannot identify compressor stages.
+    for call, sensor in (("heating", "heat_W"), ("cooling", "cool_W")):
+        peak = max(r[sensor] for r in rows if r[call])
+        print(f"{call} request: peak zone sensible rate {peak:.1f} W")
+        if peak <= 0:
+            print(f"INCONCLUSIVE: no positive {call} delivery during the request")
+    print("Compare against a loaded baseline before attributing delivery to the command.")
 
 if __name__=="__main__": main()
