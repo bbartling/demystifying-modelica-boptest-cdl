@@ -23,7 +23,8 @@ For a controls-first introduction, run `python run_all.py --only 2 3` after setu
 | [6](labs/tutorial06/README.md) | Generated code walkthrough |
 | [7](labs/tutorial07/README.md) | Test independent thermostat memory in two FMU instances |
 | [8](labs/tutorial08/README.md) | **CDL functional performance testing:** EnergyPlus `set_actuator`/`get_actuator` heat-pump blast + live Normal Framework hook |
-| [9](labs/tutorial09/README.md) | BOPTEST & `nf-boptest-sdk` final placeholder (SKIP) |
+| [9](labs/tutorial09/README.md) | BOPTEST & `nf-boptest-sdk` placeholder (SKIP) |
+| [10](labs/tutorial10/README.md) | Standalone EnergyPlus BAS point inventory and optional actuator readback |
 
 ## Walkthrough anchors (GitHub browser)
 
@@ -112,7 +113,7 @@ Lesson 4 targets Normal Framework JavaScript hooks by default.
 ./.venv/bin/python run_all.py --smoke
 ~~~
 
-`--smoke` runs Lessons 0–5. [Lesson 8](labs/tutorial08/README.md) is optional (EnergyPlus + FMU + Node + Normal Framework hook); the root runner executes it when tools are present and skips cleanly when they are not. [Lesson 9](labs/tutorial09/README.md) (BOPTEST + `nf-boptest-sdk`) is a final documentation placeholder and reports **SKIP**. Lesson 5 Unity/WebGL extras are listed by `--list` but not started by the root runner.
+`--smoke` runs Lessons 0–5. [Lesson 8](labs/tutorial08/README.md) is optional (EnergyPlus + FMU + Node + Normal Framework hook); the root runner executes it when tools are present and skips cleanly when they are not. [Lesson 9](labs/tutorial09/README.md) (BOPTEST + `nf-boptest-sdk`) is a documentation placeholder and reports **SKIP**. Lesson 5 Unity/WebGL extras are listed by `--list` but not started by the root runner.
 
 Unit tests (no EnergyPlus):
 

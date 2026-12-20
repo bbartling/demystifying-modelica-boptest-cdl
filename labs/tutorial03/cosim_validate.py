@@ -154,6 +154,9 @@ def validate_cosim_rows(
         "comfort_fraction": comfort_fraction,
         "heat_kWh": heat_j / JOULES_PER_KWH,
         "cool_kWh": cool_j / JOULES_PER_KWH,
+        # Keep the original heating-only field for older consumers. Calls are mutually exclusive.
+        "heating_on_fraction": heat_on_seconds / total_seconds if total_seconds else 0.0,
+        "any_call_fraction": (heat_on_seconds + cool_on_seconds) / total_seconds if total_seconds else 0.0,
         "command_on_fraction": heat_on_seconds / total_seconds if total_seconds else 0.0,
         "cooling_on_fraction": cool_on_seconds / total_seconds if total_seconds else 0.0,
         "actuator": "changed" if heated else "not exercised",

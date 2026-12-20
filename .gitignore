@@ -112,4 +112,5 @@ Thumbs.db
 .codex/
 .cursor/
 labs/tutorial09/results/
+labs/tutorial10/results/
 !labs/tutorial05/webgl/StreamingAssets/*.bin
