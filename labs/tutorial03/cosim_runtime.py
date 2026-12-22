@@ -12,7 +12,7 @@ from cosim_config import AVAILABILITY_SCHEDULE, CSV_FIELDS, LESSON01, LESSON05, 
 from cosim_parse import CosimCheckError
 from cosim_plots import write_plots
 from cosim_sql import merge_sql_hvac, read_zone_timestep_hvac, reconcile_sensible_energy
-from cosim_validate import validate_cosim_rows, verify_feedback, verify_heat_pump_response
+from cosim_validate import equipment_summary, validate_cosim_rows, verify_feedback, verify_heat_pump_response
 
 
 def energyplus_error_summary(err_path: Path, *, max_lines: int = 40) -> str:
@@ -114,6 +114,7 @@ def finalize_cosim(
     )
     if abs(summary["heat_kWh"] - heat_kwh) > 1e-6 or abs(summary["cool_kWh"] - cool_kwh) > 1e-6:
         raise SystemExit("Row HVAC totals do not match the SQL integrals")
+    used = equipment_summary(rows)
     with csv_path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(CSV_FIELDS))
         writer.writeheader()
@@ -125,6 +126,12 @@ def finalize_cosim(
         f"({AVAILABILITY_SCHEDULE!r}, unit={heat_pump_unit!r}, {controller_label})"
     )
     print(f"PASS: wrote {csv_path}")
+    for mode, call in (("heat", "heating"), ("cool", "cooling")):
+        print(f"{call}: {used[f'{mode}_delivered_kWh']:.1f} kWh delivered to the room | "
+              f"{used[f'{mode}_compressor_electric_kWh']:.1f} kWh compressor electricity | "
+              f"{used[f'{mode}_compressor_runtime_h']:.1f} h compressor runtime | {used[f'{call}_call_h']:.1f} h of calls")
+    print(f"whole unit: {used['unit_electric_kWh']:.1f} kWh electricity, including {used['backup_heat_electric_kWh']:.1f} kWh "
+          f"backup heat and {used['fan_electric_kWh']:.1f} kWh fan")
     if figures:
         print(f"PASS: plots {figures[0].name}, {figures[1].name}")
     return csv_path

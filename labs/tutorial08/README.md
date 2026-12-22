@@ -13,11 +13,27 @@ From the repository root, after the course setup and Buildings 13.0.1 installati
 node labs/tutorial08/normal_hook.js
 ```
 
-Lesson 8 is optional. `run_all.py` runs both commands and skips cleanly when OpenModelica, FMPy or Node.js is missing. No field hardware is contacted.
+Lesson 8 is optional. `run_all.py` runs both commands and skips cleanly when OpenModelica, FMPy, Node.js, OpenStudio or EnergyPlus is missing. No field hardware is contacted.
 
-## What the heat-pump blast chart proves
+## What this test proves
 
-Validated on Windows with OpenModelica 1.26.3, Buildings 13.0.1, and EnergyPlus **25.2** (bundled with OpenStudio) against the all-electric `Little House PTHP` (`ZoneHVAC:PackagedTerminalHeatPump`, 5.5 kW DX heat + 3.5 kW supplemental electric heat, 5.0 kW DX cool, 0.28 m³/s design fan). The FMU schedule matched all 144 ten-minute steps, measured supply flow and temperature followed the setpoint-forced heat-pump overrides, and the native thermostat resumed after hour five.
+`blast.py` runs the same FMU schedule three times and prints a verdict for each request.
+
+| Request | Evidence | Verdict |
+| --- | --- | --- |
+| January heating | 3,452 W of heat reached the room. The compressor used 0 W and the backup electric coil 3,500 W, at −11.9 °C outdoors | **Proven** for heat delivery. It says nothing about the compressor |
+| January cooling | The room was at most 15.4 °C, below the 20 °C cooling setpoint. The fan ran, the compressor did not | **Inconclusive**: there was no load |
+| July cooling | Compressor 1,599 W against 0 W, room cooling 3,610 W against 0 W, room 25.1 °C against 35.0 °C at the end of the hour | **Proven** against a matched run |
+
+The July run starts the schedule at noon on Jul 18 (33 °C outdoors). Its matched run is identical except that the cooling call is withheld, so both rooms are the same until the call starts. A setpoint readback, a running fan or a change in room temperature alone would not be proof.
+
+![July blast test: the cooling call against the same day with the call withheld](images/blast_july.png)
+
+**Limits.** This is a simulated heat pump with one compressor stage. The test does not show capacity at rated conditions, efficiency, stage order or how a real unit behaves. The model locks the heating compressor out below 2 °C outdoors, so the January case can never test heat-pump heating.
+
+## The January chart in detail
+
+Validated on Windows with OpenModelica 1.26.3 and on Linux with OpenModelica 1.24.4, with Buildings 13.0.1 and EnergyPlus **25.2** (bundled with OpenStudio) against the all-electric `Little House PTHP` (`ZoneHVAC:PackagedTerminalHeatPump`, 5.5 kW DX heat + 3.5 kW supplemental electric heat, 5.0 kW DX cool, 0.28 m³/s design fan). The FMU schedule matched all 144 ten-minute steps, measured supply flow and temperature followed the setpoint-forced heat-pump overrides, and the native thermostat resumed after hour five.
 
 ![Blast test — zone air temperature vs heating/cooling actuator overrides (packaged heat pump)](images/blast.png)
 
@@ -26,7 +42,7 @@ Validated on Windows with OpenModelica 1.26.3, Buildings 13.0.1, and EnergyPlus 
 | Simulation hours | CDL state (`active / heat / cool`) | Actuator targets (`Heat SP / Cool SP / Avail`) | Observed `Little House PTHP` response (`results/blast.csv`) |
 | --- | --- | --- | --- |
 | 0–1 | `1 / 0 / 0` (Commanded OFF) | `10 °C / 32 °C / 0.0` | Heat pump OFF; supply flow **0.000 kg/s**; zone drifts **19.9 → 15.7 °C** |
-| 1–2 | `1 / 1 / 0` (**Forced Heating**) | `35 °C / 45 °C / 1.0` | Supply air **29.6–33.6 °C** at **0.329 kg/s** (~3.48 kW sensible heat); zone rises **17.9 → 23.1 °C** |
+| 1–2 | `1 / 1 / 0` (**Forced Heating**) | `35 °C / 45 °C / 1.0` | Supply air **29.6–33.6 °C** at **0.329 kg/s** (~3.45 kW, all from the backup electric coil); zone rises **17.9 → 23.1 °C** |
 | 2–3 | `1 / 0 / 0` (Commanded OFF) | `10 °C / 32 °C / 0.0` | Heat pump OFF; supply flow **0.000 kg/s**; zone coasts **20.8 → 15.5 °C** |
 | 3–4 | `1 / 0 / 1` (**Cooling requested**) | `12 °C / 20 °C / 1.0` | Fan runs at **0.329 kg/s**; on Jan 1 Chicago cold air the zone is already **14.5–15.2 °C** (below 20 °C cool SP), so DX cooling stays unloaded and supply tracks **14.8–15.3 °C** (~89 W fan heat) |
 | 4–5 | `1 / 0 / 0` (Commanded OFF) | `10 °C / 32 °C / 0.0` | Heat pump OFF; supply flow **0.000 kg/s**; zone coasts **14.4 → 13.8 °C** |
@@ -58,6 +74,9 @@ Use `ex.get_actuator_value(state, handle)` at any callback to read back the acti
 | `System Node Mass Flow Rate` | `LittleHousePTHPSupplyOutletNode` | kg/s | `flow_kg_s` |
 | `Zone Air System Sensible Heating Rate` | `ZONE ONE` | W | `heat_W` |
 | `Zone Air System Sensible Cooling Rate` | `ZONE ONE` | W | `cool_W` |
+| `Zone Packaged Terminal Heat Pump Electricity Rate` | `Little House PTHP` | W | `unit_electric_W` |
+| `Heating Coil Electricity Rate` | `LittleHousePTHPDXHeatCoil`, `LittleHousePTHPSuppHeatCoil` | W | `heat_compressor_W`, `backup_heat_W` |
+| `Cooling Coil Electricity Rate`, `Cooling Coil Runtime Fraction` | `LittleHousePTHPCoolCoil` | W, fraction | `cool_compressor_W`, `cool_runtime` |
 
 ### 3. Complete discoverable `Little House PTHP` actuator catalog (`list_available_api_data_csv`)
 

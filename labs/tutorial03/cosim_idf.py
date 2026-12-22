@@ -7,7 +7,7 @@ from pathlib import Path
 from heat_pump_idf import cdl_operating_setpoints, heat_pump_fields, heat_pump_unit_name
 
 import cosim_config
-from cosim_config import SUPPLY_FLOW_KG_S, SUPPLY_REPORTS
+from cosim_config import EQUIPMENT_REPORTS, SUPPLY_FLOW_KG_S, SUPPLY_REPORTS
 
 
 def kelvin(celsius: float) -> float:
@@ -122,6 +122,8 @@ def prepare_idf(
     extra = [f"Output:Variable,*,{name},Timestep;" for name in outputs if name not in text]
     for variable, _ in SUPPLY_REPORTS.values():
         extra.append(f"Output:Variable,{supply_node},{variable},Timestep;")
+    for variable, key, _ in EQUIPMENT_REPORTS.values():
+        extra.append(f"Output:Variable,{key},{variable},Timestep;")
     if "Output:SQLite" not in text:
         extra.append("Output:SQLite,SimpleAndTabular;")
     if extra:

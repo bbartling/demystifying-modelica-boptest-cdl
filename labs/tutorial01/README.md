@@ -22,6 +22,19 @@ The check compares **annual electricity for the box** within 2%. Both models use
 
 *Same tuned infiltration and lighting from Lesson 0; monthly shapes should line up within the lesson tolerances.*
 
+## Read the months, not only the year
+
+`compare.py` also writes `results/monthly_residuals.csv`: model minus bill for each month. In our run with the Lesson 0 fit:
+
+| Model | Annual difference | Lowest month | Highest month |
+| --- | ---: | ---: | ---: |
+| Flat-roof box | −0.1% | November −5.5% | April +6.1% |
+| Detailed house | +1.6% | November −4.4% | April +8.9% |
+
+The box matches the year almost exactly because high and low months cancel. An annual match alone does not show that heating, cooling and base load are each right.
+
+The bills are synthetic: Lesson 0 made them with EnergyPlus. This is a check of the method and of two model files against each other. It is not a calibration to a real house.
+
 EnergyPlus accounts for heat through surfaces, sunlight, air exchange, internal gains and HVAC. [Lesson 2](../tutorial02/README.md) keeps that calculation in EnergyPlus and changes who calls for heating and cooling.
 
 ## Prerequisites

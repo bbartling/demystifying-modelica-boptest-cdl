@@ -50,6 +50,19 @@ The time label marks the **end** of each ten-minute interval. Our January exampl
 
 The call applied during the same interval. The room warmed past the stop threshold before the next decision. Use `heat_mean_W` for interval averages. The sample at the end is an instantaneous reading. Both describe sensible heat delivered to the room, not electric power consumed.
 
+## Heat, electricity and runtime are three different numbers
+
+The runner prints them side by side. For four January days and three July days with the default 21/24°C setpoints:
+
+| | Delivered to the room | Compressor electricity | Compressor runtime | Calls |
+| --- | ---: | ---: | ---: | ---: |
+| Heating | 108.5 kWh | 0.3 kWh | 0.2 h | 32.3 h |
+| Cooling | 58.7 kWh | 19.1 kWh | 14.7 h | 15.2 h |
+
+The unit used 139.4 kWh of electricity in all, and 113.1 kWh of that was **backup electric heat**. The model locks the compressor out below 2°C outdoors, and these January days stay below or near that. The thermostat called for heat and the room got it, but the compressor hardly ran. From the call and the room temperature alone you would not see this. A lower limit is common on newer cold-climate units, so treat 2°C as a property of this model.
+
+The run fails if a compressor runs without a call, if a runtime is impossible or if the unit uses less than the sum of its parts.
+
 ## What does a pass mean?
 
 The runner checks the calls, supply measurements, interval energy and feedback. It also requires at least 85% of all end readings between 1.5 K below the heating setpoint and 1.5 K above the cooling setpoint. That broad check is separate from the 20–26°C screen below. Neither establishes occupant comfort.
