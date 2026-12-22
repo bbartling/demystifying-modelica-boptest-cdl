@@ -167,9 +167,11 @@ class Lesson10Tests(unittest.TestCase):
 
     def test_fpt_passes_through_nf_api(self):
         done = subprocess.run([sys.executable, str(L10 / "fpt.py"), "--nf", f"http://127.0.0.1:{self.port}",
-                               "--boptest", self.mock.url], capture_output=True, text=True, timeout=300)
+                               "--boptest", self.mock.url, "--poll", "0.05"], capture_output=True, text=True, timeout=300)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("6/6 checks passed", done.stdout)
+        self.assertIn("9/9 checks passed", done.stdout)
+        self.assertIn("evidence tier mocked", done.stdout)
+        self.assertTrue(self.mock.sessions and all(s.stopped for s in self.mock.sessions.values()))
 
     def test_hook_rejects_bad_url_and_unknown_action(self):
         script = ("const h=require(process.argv[1]);(async()=>{for (const a of [{action:'start',boptest_url:'nope'},"

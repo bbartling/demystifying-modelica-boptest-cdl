@@ -116,7 +116,7 @@ Lesson 4 targets Normal Framework JavaScript hooks by default.
 ./.venv/bin/python run_all.py --smoke
 ~~~
 
-`--smoke` runs Lessons 0–5. [Lesson 8](labs/tutorial08/README.md) is optional (EnergyPlus + FMU + Node + Normal Framework hook); the root runner executes it when tools are present and skips cleanly when they are not. [Lesson 9](labs/tutorial09/README.md) runs BOPTEST when the Docker service is reachable and otherwise reports **SKIP**; [Lesson 10](labs/tutorial10/README.md) packages the Normal Framework app and runs its FPT when `NF_URL` is reachable. Lesson 5 Unity/WebGL extras are listed by `--list` but not started by the root runner.
+`--smoke` runs Lessons 0–5. [Lesson 8](labs/tutorial08/README.md) is optional (EnergyPlus + FMU + Node + Normal Framework hook); the root runner executes it when tools are present and skips cleanly when they are not. [Lesson 9](labs/tutorial09/README.md) runs BOPTEST when the Docker service is reachable and otherwise reports **SKIP**; [Lesson 10](labs/tutorial10/README.md) packages the Normal Framework app and runs its FPT when `NF_URL` is set (otherwise **SKIP**). Lesson 5 Unity/WebGL extras are listed by `--list` but not started by the root runner.
 
 Unit tests (no EnergyPlus):
 

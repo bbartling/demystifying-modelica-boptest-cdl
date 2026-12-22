@@ -86,18 +86,32 @@ $env:NF_URL = "http://<bosspi>:8090"
 .\.venv\Scripts\python.exe labs\tutorial10\fpt.py --boptest http://<WINDOWS_LAN_IP>:5000
 ~~~
 
-`fpt.py` calls only the NF API; NF calls BOPTEST. Checks:
+`fpt.py` calls only the NF API; NF calls BOPTEST. It runs three sessions from the same initial state: CDL (6 h), setback then release (6 h + 6 h), and native (12 h). Each check is **PASS**, **FAIL** or **INCONCLUSIVE**, and an inconclusive check keeps the whole test from passing.
 
-| # | Check |
-| --- | --- |
-| 1 | NF hook starts a BOPTEST 0.9 session on the peak heating day |
-| 2 | CDL heating call is ON whenever the zone is more than 0.5 K below the 21 °C heating setpoint |
-| 3 | Setpoint step: after 6 h the CDL run is more than 1 K warmer than a 16 °C setback run |
-| 4 | Override and release: overwrite active while held, inactive after release, setpoint equals the baseline controller setpoint |
-| 5 | NF virtual points equal the hook results that Unity reads |
-| 6 | BOPTEST KPIs `ener_tot` and `tdis_tot` are finite and the session stops |
+| # | Check | Evidence |
+| --- | --- | --- |
+| 1 | NF hook starts a BOPTEST 0.9 session on the peak heating day | session id and first sample |
+| 2 | Every applied thermostat call and overwrite payload is right | replay of each 15 min interval through the Python port |
+| 3 | After 6 h the CDL run is more than 1 K warmer than a 16 °C setback run | zone temperature at the same model time |
+| 4a | Release is requested, then applied | next advance sent `oveTSet_activate = 0` and BOPTEST returned 0 |
+| 4b | The effective setpoint is native again | overwrite block output `oveTSet_u` against the native run |
+| 4c | The plant recovers | floor heat comes back and the zone gap to the native run at least halves |
+| 5 | NF points match the sample | separate NF read: UUID, value, quality and sample timestamp |
+| 6 | BOPTEST KPIs `ener_tot` and `tdis_tot` are finite numbers | NaN, infinity and booleans fail |
+| 7 | Every session of this test is stopped | also after an error or Ctrl+C |
 
-Measured through a local NF API test double driving the real Docker BOPTEST: 6/6 PASS, for example check 3 "after 6 h: CDL zone 21.11 C vs setback zone 19.05 C". This has not yet been run on BOSSPI hardware or against a real Normal Framework console; treat that as the next acceptance step.
+Two things are easy to get wrong here. `reaTSetHea_y` is the native *schedule*, so comparing two copies of it proves nothing about a release; `oveTSet_u` is the output of the overwrite block and does change. The radiant floor is slow, so recovery is not judged before 4 h.
+
+**Measured on the real Docker BOPTEST 0.9.0, through a local NF API test double (evidence tier `docker`):** 9/9 PASS. After 6 h the CDL zone was 21.11 °C and the setback zone 19.05 °C. After release the overwrite block output was 20.50 °C in both runs, the zone gap went from 2.14 K below native to 0.50 K above it in 6 h, and mean floor heat went from 0 W to 8.6 kW. This has not yet been run on BOSSPI hardware or against a real Normal Framework; treat that as the next acceptance step.
+
+### What the hook promises
+
+- `status` only reads. It never writes points, clears an error or lets a second action in.
+- One action at a time, from the BOPTEST call until its NF points are written. The sample id `bop_seq` is written last.
+- If the points cannot be written after an advance, the next `step` or `publish` retries the write. It does not advance again.
+- If BOPTEST does not answer an advance, nobody knows whether the model moved. The hook then refuses to step; stop and start again.
+- The BOPTEST test id is kept until BOPTEST confirms the stop.
+- Every interval records the input temperature, earlier memory, applied call, actual payload, result and next decision. In baseline and setback modes the call is marked advisory.
 
 ### D. BACnet FEC
 
@@ -105,7 +119,7 @@ BOSSPI's Normal Framework keeps its existing BACnet/IP connection to the Johnson
 
 ## Course runner
 
-`python labs/tutorial10/run_all.py` packages the NF app and prints `SKIP` unless `NF_URL` is set and reachable; then it runs the FPT.
+`python labs/tutorial10/run_all.py` packages the NF app and prints `SKIP` when `NF_URL` is not set. When it is set, an unreachable NF, a 401/403 answer or a failed FPT is a **FAIL**. `results/runner_status.json` records the result and its evidence tier: `skipped`, `mocked` (plant test double), `docker` (real BOPTEST, NF test double) or `live_nf`.
 
 ## Next
 
