@@ -21,31 +21,36 @@ MEASUREMENTS = {k: {"Unit": u} for k, u in {
 PERIOD_START = {"peak_heat_day": 23 * 86400.0, "typical_heat_day": 115 * 86400.0}
 
 
+NATIVE_K = 273.15 + 21.2  # native overwrite-block signal; not the same number as the schedule reaTSetHea_y
+
+
 class Session:
     def __init__(self):
         self.time = 0.0
         self.step = 3600.0
-        self.zone = 273.15 + 18.0
+        self.zone = 273.15 + 21.9  # warm start like the real case: the thermostat switches off, then on
         self.override = None
         self.energy_j = 0.0
         self.discomfort = 0.0
         self.stopped = False
         self.pending = None
+        self.heat = 0.0
 
     def sample(self):
-        setpoint = self.override if self.override is not None else 273.15 + 21.0
+        # Like BOPTEST, oveTSet_u returns the overwrite block output: the native signal while released.
+        setpoint = self.override if self.override is not None else NATIVE_K
         return {
             "time": self.time, "reaTZon_y": self.zone, "weaSta_reaWeaTDryBul_y": 273.15 - 2.0,
-            "reaTSup_y": 273.15 + 35.0, "reaPHeaPum_y": 2500.0 if self.zone < setpoint else 0.0,
-            "reaQFloHea_y": 6000.0 if self.zone < setpoint else 0.0, "reaTSetHea_y": 273.15 + 21.0,
+            "reaTSup_y": 273.15 + 35.0, "reaPHeaPum_y": self.heat / 3.0,
+            "reaQFloHea_y": self.heat, "reaTSetHea_y": 273.15 + 21.0,
             "oveTSet_u": setpoint, "oveTSet_activate": 1 if self.override is not None else 0,
         }
 
     def advance(self, signals):
         if "oveTSet_activate" in signals:
             self.override = float(signals.get("oveTSet_u", 294.15)) if float(signals["oveTSet_activate"]) >= 0.5 else None
-        setpoint = self.override if self.override is not None else 273.15 + 21.0
-        heat = 7000.0 if self.zone < setpoint - 0.2 else 0.0
+        setpoint = self.override if self.override is not None else NATIVE_K
+        heat = self.heat = 7000.0 if self.zone < setpoint - 0.2 else 0.0
         hours = self.step / 3600
         outdoor = 273.15 - 2.0
         self.zone += ((outdoor - self.zone) / 60.0 + heat / 2500.0) * hours
@@ -84,7 +89,7 @@ class MockBoptest:
                 parts = path.split("/")
                 ok = lambda payload: self._send(200, {"status": 200, "message": "ok", "payload": payload})
                 if path == "version":
-                    return ok({"version": "0.9.0"})
+                    return ok({"version": "0.9.0", "test_double": True})
                 if parts[0] == "testcases" and parts[-1] in ("select", "select-async") and method == "POST":
                     mock.counter += 1
                     tid = f"mock-{mock.counter}"
@@ -95,7 +100,7 @@ class MockBoptest:
                 route, tid = parts
                 s = mock.sessions.get(tid)
                 if s is None or s.stopped:
-                    return self._send(400, {"status": 400, "message": "Bad Request: testid not valid", "payload": None})
+                    return self._send(400, {"status": 400, "message": f"Invalid testid: {tid}", "payload": None})
                 body = self._body() if method in ("POST", "PUT") else {}
                 if route == "status":
                     return self._send(200, json.dumps("Running"))

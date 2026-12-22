@@ -26,3 +26,11 @@ jobs:
         run: python run_all.py --list
       - name: Dry run every lesson
         run: python run_all.py --dry-run
+      - name: Lesson 10 evidence tier
+        run: |
+          python -m unittest discover -s tests -p test_lesson10_evidence.py -k configured_run
+          python - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json
+          print("Lesson 10 FPT in CI, evidence tier:", json.load(open("labs/tutorial10/results/runner_status.json"))["evidence_tier"])
+          print("Docker BOPTEST: skipped in CI. Live Normal Framework: skipped in CI.")
+          PY

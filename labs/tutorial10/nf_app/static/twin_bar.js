@@ -1,8 +1,50 @@
 // Lesson 10 control bar: the browser talks only to the Normal Framework API (same origin as this page).
 // Commands trigger the boptest-twin hook; NF's hook calls BOPTEST. Live playback steps the model on a timer.
-(function () {
-  const APP = 'boptest-twin';
-  const HOOK = `/api/v1/apps/${APP}/hooks/${APP}`;
+const TWIN_APP = 'boptest-twin';
+const TWIN_HOOK = `/api/v1/apps/${TWIN_APP}/hooks/${TWIN_APP}`;
+const TWIN_FINAL = ['STATE_SUCCESS', 'STATE_FAILED', 'STATE_ABORTED'];
+
+/** The run with this pid, or (when the trigger gave no pid) the run that carries our request id. Never just the newest. */
+async function findRun(getJson, pid, requestId, pageSize = 25, maxPages = 8) {
+  let first = null;
+  for (let page = 0; page < maxPages; page++) {
+    const body = await getJson(`${TWIN_HOOK}/runs?include_results=true&page_size=${pageSize}&page_offset=${page * pageSize}`);
+    const runs = body.runs || [];
+    const key = runs.length ? JSON.stringify([runs[0].pid, runs[0].results]) : null;
+    if (page && key === first) return null; // the server ignored the offset
+    if (!page) first = key;
+    const hit = runs.find((r) => (pid ? String(r.pid) === pid
+      : JSON.stringify([r.results, r.result, r.error]).includes(requestId)));
+    if (hit) return hit;
+    if (runs.length < pageSize) return null;
+  }
+  return null;
+}
+
+/** Start the hook once and wait for that run. ok is false when it failed or when its outcome is unknown. */
+async function runHookOnce(args, { post, getJson, wait, tries = 900 }) {
+  const requestId = globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2);
+  let trigger = {};
+  try {
+    trigger = await post(TWIN_HOOK, { ...args, request_id: requestId });
+  } catch (e) {
+    if (e.refused) return { ok: false, state: 'trigger refused', error: String(e.message) };
+  }
+  const pid = String((trigger && trigger.pid) || '');
+  for (let i = 0; i < tries; i++) {
+    await wait(1000);
+    const run = await findRun(getJson, pid, requestId).catch(() => null);
+    if (!run || !TWIN_FINAL.includes(run.state)) continue;
+    let result = run.results || run.result || null;
+    if (typeof result === 'string') { try { result = JSON.parse(result); } catch (e) { /* error text */ } }
+    return { ok: run.state === 'STATE_SUCCESS', state: run.state, result };
+  }
+  return { ok: false, state: 'outcome unknown', error: 'no finished run for this request' };
+}
+
+if (typeof module !== 'undefined') module.exports = { findRun, runHookOnce };
+
+if (typeof document !== 'undefined') (function () {
   const params = new URLSearchParams(location.search);
   const BOPTEST_URL = params.get('boptest') || localStorage.getItem('boptest_url') || '';
 
@@ -30,27 +72,32 @@
   document.body.appendChild(bar);
 
   let playing = false;
-  let latest = null;
+  let queue = Promise.resolve(); // one action at a time; Stop waits for a step that is under way
 
-  async function trigger(args) {
+  async function getJson(url) {
+    const r = await fetch(url, { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  }
+
+  async function post(url, body) {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (r.status >= 400 && r.status < 500) throw Object.assign(new Error('hook HTTP ' + r.status), { refused: true });
+    return r.ok ? r.json() : {};
+  }
+
+  function trigger(args) {
     const badge = document.getElementById('tw-badge');
-    badge.textContent = args.action + '...';
-    const r = await fetch(HOOK, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args) });
-    if (!r.ok) { badge.textContent = 'hook HTTP ' + r.status; return null; }
-    const pid = String((await r.json()).pid || '');
-    for (let i = 0; i < 900; i++) {
-      await new Promise((res) => setTimeout(res, 1000));
-      const runs = await (await fetch(`/api/v1/apps/${APP}/hooks/${APP}/runs?page_size=1&include_results=true`, { cache: 'no-store' })).json();
-      const run = (runs.runs || [])[0];
-      if (run && (!pid || String(run.pid) === pid) && ['STATE_SUCCESS', 'STATE_FAILED', 'STATE_ABORTED'].includes(run.state)) {
-        latest = run.results || run.result || latest;
-        if (typeof latest === 'string') { try { latest = JSON.parse(latest); } catch (e) { /* keep */ } }
-        badge.textContent = run.state === 'STATE_SUCCESS' ? ((latest && latest.status) || 'ok') : run.state;
-        return run;
-      }
-    }
-    badge.textContent = 'hook timeout';
-    return null;
+    const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+    const job = queue.then(async () => {
+      badge.textContent = args.action + '...';
+      const out = await runHookOnce(args, { post, getJson, wait });
+      badge.textContent = out.ok ? ((out.result && out.result.status) || 'ok') : out.state;
+      badge.title = out.ok ? '' : String(out.error || (typeof out.result === 'string' ? out.result : ''));
+      return out;
+    });
+    queue = job.catch(() => {});
+    return job;
   }
 
   async function refreshPoints() {
@@ -78,12 +125,14 @@
   document.getElementById('tw-release').onclick = () => trigger({ action: 'release' }).then(refreshPoints);
   document.getElementById('tw-stop').onclick = () => { playing = false; trigger({ action: 'stop' }).then(refreshPoints); };
   document.getElementById('tw-sp-write').onclick = () => trigger({ action: 'setpoint', heat_sp_c: document.getElementById('tw-sp').value });
-  document.getElementById('tw-play').onclick = async (ev) => {
+  document.getElementById('tw-play').onclick = async () => {
+    const button = document.getElementById('tw-play');
     playing = !playing;
-    ev.target.textContent = playing ? 'Pause live' : 'Live play';
+    button.textContent = playing ? 'Pause live' : 'Live play';
     while (playing) {
-      await trigger({ action: 'step' });
-      await refreshPoints();
+      const out = await trigger({ action: 'step' });
+      if (!out.ok) { playing = false; button.textContent = 'Live play'; } // never repeat a step that failed or is unknown
+      await refreshPoints().catch(() => {});
       await new Promise((r) => setTimeout(r, 500));
     }
   };
