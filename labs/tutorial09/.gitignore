@@ -1,0 +1,3 @@
+# Local clone of upstream IBPSA BOPTEST used by docker-compose.yml
+boptest
+results/

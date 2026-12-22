@@ -1,0 +1,56 @@
+{
+  "id": "boptest-twin",
+  "name": "boptest-twin",
+  "description": "Lesson 10: BOPTEST heat-pump house driven by the Lesson 2 CDL thermostat, published as NF virtual points, with the Unity WebGL digital twin served from this app's static files.",
+  "runtime": "RUNTIME_NODE_JS",
+  "auth": {
+    "apiKey": {
+      "scopes": [
+        "normalgw.hpl.v1.readwrite",
+        "normalgw.hpl.v2.readwrite"
+      ]
+    }
+  },
+  "files": {
+    "/hooks/boptest_twin.js": "hooks/boptest_twin.js",
+    "/static/index.html": "static/index.html",
+    "/static/twin_bar.js": "static/twin_bar.js",
+    "/static/unity_bridge_sw.js": "static/unity_bridge_sw.js"
+  },
+  "hooks": [
+    {
+      "id": "boptest-twin",
+      "name": "boptest-twin",
+      "entryPoint": "/hooks/boptest_twin.js",
+      "mode": "MODE_ON_REQUEST",
+      "invokeTimeout": "900s",
+      "status": "HOOK_STATUS_STARTED",
+      "runtimeConfig": {
+        "memoryLimit": 128,
+        "cpuLimit": 0,
+        "maxRequestsPerLifetime": 0,
+        "minInstances": 1,
+        "maxInstances": 1
+      },
+      "points": {
+        "noPoints": true,
+        "globalVariables": [
+          { "label": "bop_zone_temp_c", "attrs": { "description": "BOPTEST zone operative temperature", "units": "degC", "source": "boptest-twin" } },
+          { "label": "bop_outdoor_temp_c", "attrs": { "description": "BOPTEST outdoor dry-bulb temperature", "units": "degC", "source": "boptest-twin" } },
+          { "label": "bop_supply_water_c", "attrs": { "description": "BOPTEST radiant floor supply water temperature", "units": "degC", "source": "boptest-twin" } },
+          { "label": "bop_hp_power_w", "attrs": { "description": "BOPTEST heat pump electrical power", "units": "W", "source": "boptest-twin" } },
+          { "label": "bop_floor_heat_w", "attrs": { "description": "BOPTEST floor heating thermal power to the zone", "units": "W", "source": "boptest-twin" } },
+          { "label": "bop_setpoint_c", "attrs": { "description": "BOPTEST zone operative setpoint after overwrite", "units": "degC", "source": "boptest-twin" } },
+          { "label": "bop_override_active", "attrs": { "description": "BOPTEST setpoint overwrite active (0/1)", "source": "boptest-twin" } },
+          { "label": "bop_baseline_setpoint_c", "attrs": { "description": "BOPTEST baseline controller heating setpoint", "units": "degC", "source": "boptest-twin" } },
+          { "label": "bop_cdl_heating", "attrs": { "description": "Lesson 2 CDL heating call (0/1)", "source": "boptest-twin" } },
+          { "label": "bop_cdl_cooling", "attrs": { "description": "Lesson 2 CDL cooling call (0/1)", "source": "boptest-twin" } },
+          { "label": "bop_heat_setpoint_c", "attrs": { "description": "CDL heating setpoint used by the supervisor", "units": "degC", "source": "boptest-twin" } },
+          { "label": "bop_sim_time_h", "attrs": { "description": "BOPTEST model time since start of year", "units": "h", "source": "boptest-twin" } },
+          { "label": "bop_running", "attrs": { "description": "BOPTEST session running (0/1)", "source": "boptest-twin" } },
+          { "label": "bop_seq", "attrs": { "description": "Hook action sequence number", "source": "boptest-twin" } }
+        ]
+      }
+    }
+  ]
+}

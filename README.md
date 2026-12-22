@@ -2,6 +2,8 @@
 
 Video series on YouTube: [Talk Shop With Ben](https://www.youtube.com/@TalkShopWithBen).
 
+**Read the whole course as a paper:** [paper/demystifying-modelica-boptest-cdl.pdf](paper/demystifying-modelica-boptest-cdl.pdf) (Lessons 0-10, Lesson 11 appendix; rebuild with `python scripts/build_paper.py`).
+
 **EnergyPlus models the house. You write the thermostat.** Start with a question. When the thermostat calls for heat, how do you know the room actually received it?
 
 1. [Read the thermostat](labs/tutorial02/README.md). ASHRAE Control Description Language (CDL) describes how control blocks connect. OpenModelica packages the sequence as a [Functional Mock-up Unit (FMU)](labs/tutorial02/FMU.md).
@@ -23,8 +25,9 @@ For a controls-first introduction, run `python run_all.py --only 2 3` after setu
 | [6](labs/tutorial06/README.md) | Generated code walkthrough |
 | [7](labs/tutorial07/README.md) | Test independent thermostat memory in two FMU instances |
 | [8](labs/tutorial08/README.md) | **CDL functional performance testing:** EnergyPlus `set_actuator`/`get_actuator` heat-pump blast + live Normal Framework hook |
-| [9](labs/tutorial09/README.md) | BOPTEST & `nf-boptest-sdk` final placeholder (SKIP) |
-| [10](labs/tutorial10/README.md) | EnergyPlus BAS points list: readable and writable points across six stock HVAC systems, with a live actuator probe |
+| [9](labs/tutorial09/README.md) | BOPTEST Docker (`bestest_hydronic_heat_pump`) + Flask + Unity digital twin, Lesson 2 CDL thermostat as supervisor |
+| [10](labs/tutorial10/README.md) | Normal Framework serves the Unity twin, BOPTEST through an NF hook, `boptest-sdk` audit, FPT checks, split-host bench |
+| [11](labs/tutorial11/README.md) | EnergyPlus BAS points list: readable and writable points across six stock HVAC systems, with a live actuator probe |
 
 ## Walkthrough anchors (GitHub browser)
 
@@ -113,7 +116,7 @@ Lesson 4 targets Normal Framework JavaScript hooks by default.
 ./.venv/bin/python run_all.py --smoke
 ~~~
 
-`--smoke` runs Lessons 0–5. [Lesson 8](labs/tutorial08/README.md) is optional (EnergyPlus + FMU + Node + Normal Framework hook); the root runner executes it when tools are present and skips cleanly when they are not. [Lesson 9](labs/tutorial09/README.md) (BOPTEST + `nf-boptest-sdk`) is a final documentation placeholder and reports **SKIP**. Lesson 5 Unity/WebGL extras are listed by `--list` but not started by the root runner.
+`--smoke` runs Lessons 0–5. [Lesson 8](labs/tutorial08/README.md) is optional (EnergyPlus + FMU + Node + Normal Framework hook); the root runner executes it when tools are present and skips cleanly when they are not. [Lesson 9](labs/tutorial09/README.md) runs BOPTEST when the Docker service is reachable and otherwise reports **SKIP**; [Lesson 10](labs/tutorial10/README.md) packages the Normal Framework app and runs its FPT when `NF_URL` is reachable. Lesson 5 Unity/WebGL extras are listed by `--list` but not started by the root runner.
 
 Unit tests (no EnergyPlus):
 

@@ -5,7 +5,7 @@ Each lesson is started with this interpreter (sys.executable) and with the
 lesson directory as the working directory, so the same command works in
 PowerShell, Command Prompt, and a Unix shell.
 
---smoke runs Lessons 0-5. Lesson 9 is a documentation placeholder (SKIP).
+--smoke runs Lessons 0-5. Lessons 9 and 10 report SKIP when BOPTEST or Normal Framework is not reachable.
 Lesson 5 Unity/WebGL extras (build_viewer, WebGL) are listed by --list and not started.
 """
 from __future__ import annotations
@@ -24,8 +24,8 @@ LABS = ROOT / "labs"
 
 LESSON_DIR = re.compile(r"^tutorial(\d+)$")
 SELECTOR = re.compile(r"(?:tutorial|lesson)?0*(\d+)")
-# Lessons that exit 0 but are not full labs yet (documentation-only placeholders).
-PLACEHOLDER_LESSONS = frozenset({9})
+# Lessons that print SKIP themselves when their service (BOPTEST, Normal Framework) is absent.
+SKIP_CAPABLE_LESSONS = frozenset({9, 10})
 SMOKE_LESSONS = (0, 1, 2, 3, 4, 5)
 EXTRA_CANDIDATES = (
     "plot_figures.py",
@@ -168,6 +168,15 @@ def lesson_command(lesson: Lesson) -> list[str]:
     return [sys.executable, str(lesson.script)]
 
 
+def lesson_reported_skip(lesson: Lesson) -> bool:
+    """Lessons 9/10 write their output to the terminal; detect SKIP by rerunning nothing and reading a marker file.
+
+    The lesson writes results/runner_status.txt with PASS or SKIP.
+    """
+    marker = lesson.directory / "results" / "runner_status.txt"
+    return marker.is_file() and marker.read_text(encoding="utf-8").strip() == "SKIP"
+
+
 def default_runner(lesson: Lesson) -> int:
     completed = subprocess.run(lesson_command(lesson), cwd=lesson.directory)
     return int(completed.returncode)
@@ -249,7 +258,7 @@ def execute(
             )
         elapsed = time.perf_counter() - started
         status = "PASS" if code == 0 else "FAIL"
-        if code == 0 and lesson.number in PLACEHOLDER_LESSONS:
+        if code == 0 and lesson.number in SKIP_CAPABLE_LESSONS and lesson_reported_skip(lesson):
             status = "SKIP"
         if status == "FAIL" and not continue_on_error:
             aborted = True
@@ -281,7 +290,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "\n"
             "Selectors accept a lesson number (2 or 02), tutorial02, tutorial2, or lesson2.\n"
             "--smoke runs Lessons 0-5.\n"
-            "Lesson 9 is a placeholder and reports SKIP when run.\n"
+            "Lessons 9 and 10 report SKIP when BOPTEST or Normal Framework is not reachable.\n"
             "Lesson 5 Unity/WebGL extras are listed by --list and are not started here.\n"
         ),
     )

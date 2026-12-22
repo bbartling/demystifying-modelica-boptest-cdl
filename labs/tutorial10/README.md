@@ -1,57 +1,112 @@
-# Lesson 10 · EnergyPlus BAS points list: what can be read and written
+# Lesson 10 — Normal Framework IoT app: Unity digital twin, BOPTEST, FPT and the split-host bench (optional)
 
-[Course home](../../README.md) | [Previous: Lesson 9](../tutorial09/README.md)
+[Course home](../../README.md) | [Previous: Lesson 9](../tutorial09/README.md) | [Next: Lesson 11](../tutorial11/README.md)
 
-**Open on GitHub:** [POINTS_LIST.md](POINTS_LIST.md) is the generated points list. [`inventory.py`](inventory.py) builds it.
+**Files:** NF hook [`nf_app/hooks/boptest_twin.js`](nf_app/hooks/boptest_twin.js) · NF app manifest [`nf_app/app.json`](nf_app/app.json) · viewer control bar [`nf_app/static/twin_bar.js`](nf_app/static/twin_bar.js) · Unity bridge service worker [`nf_app/static/unity_bridge_sw.js`](nf_app/static/unity_bridge_sw.js) · packager/deployer [`deploy_nf.py`](deploy_nf.py) · functional performance test [`fpt.py`](fpt.py) · bench diagram [`make_bench_diagram.py`](make_bench_diagram.py).
 
 ## Purpose
 
-Lessons 3 and 8 drive EnergyPlus through `set_actuator` / `get_actuator`. This lesson asks the question a controls tech asks on a new site: **which points exist, which are read-only, and which can be written?**
+[Lesson 9](../tutorial09/README.md) put a Flask app between BOPTEST and the Unity viewer. Lesson 10 removes Flask: **Normal Framework itself serves the Unity WebGL digital twin**, stores the BOPTEST values as NF virtual points, runs the commands, and hosts the functional performance test checks. The same BOPTEST Docker service and the same Lesson 2 CDL thermostat are reused.
 
-The script runs six stock EnergyPlus example buildings that cover the common HVAC archetypes. It lists every point the Python API exposes, sorts the writable ones into BAS-style buckets, and exercises one actuator per system. EnergyPlus does all of the building and equipment physics. Python only discovers points and writes, reads back and releases actuators.
+![Split-host bench: Windows BOPTEST, LAN firewall, BOSSPI Normal Framework, BACnet JCI FEC, browser](images/bench_architecture.png)
 
-| Example | System |
-| --- | --- |
-| `HeatPump` | Single-speed air-to-air heat pump |
-| `MultiSpeedHeatPump` | Multispeed heat pump with compressor speed control |
-| `RefBldgSmallOfficeNew2004_Chicago` | Small office with packaged single-zone RTUs |
-| `5ZoneAirCooled` | VAV AHU with reheat, air-cooled chiller and boiler |
-| `RefBldgLargeOfficeNew2004_Chicago` | Large office with VAV AHUs, chillers, boiler and cooling tower |
-| `CoolingTower_VariableSpeed` | Variable-speed cooling tower and condenser pump |
+## Lesson 9 vs Lesson 10
 
-## Run
+| | Lesson 9 | Lesson 10 |
+| --- | --- | --- |
+| Serves the Unity viewer | `labs/tutorial09/flask_app.py` | Normal Framework static app hosting: `/api/v1/apps/static/boptest-twin/index.html` |
+| Talks to BOPTEST | Python `boptest_client.py` inside Flask | NF Node.js hook `boptest-twin`, from BOSSPI over the LAN |
+| Steps the simulation | Flask timer thread | Browser "Live play" or `fpt.py` triggers hook `step` actions |
+| Data for Unity `/api/live` | Flask memory | NF virtual points `bop_*`, mapped by a service worker in the page |
+| Commands | Flask `/api/boptest/command` | `POST /api/v1/apps/boptest-twin/hooks/boptest-twin` |
+| Verification | CSV + KPI summary | `fpt.py` PASS/FAIL checks through the NF API |
+| Platform features | none | NF point history, auth, BACnet to the bench FEC, remote access |
 
-From the repository root, with EnergyPlus installed:
+## Audit of `normalframework/boptest-sdk`
 
-~~~bash
-python labs/tutorial10/inventory.py
-~~~
+Read at commit `32ae540` ("Document independent standalone thermostat trial for Claude Code"). Findings:
+
+1. **It is not an installable SDK.** There is no Python or npm package, no `nf-boptest-sdk` module to import. It is a repository with a pinned BOPTEST submodule (v0.9.0, `9b1610b`), Docker bench compose files, a BACnet/IP bridge (`boptest_bridge/`, `app.py`), a graph binding helper (`project_model/graph.py`) and examples. Lesson 10 therefore follows its documented client contract instead of importing it.
+2. **Its own architecture says BOPTEST REST stays the session owner.** `docs/BOPTEST_NF_ARCHITECTURE.md` places the NF adapter in the NF repository as a thin binding over upstream endpoints and warns against a second session API. The Lesson 10 hook does exactly that.
+3. **`docs/CLIENT_CONTRACT.md` rules used here:** async select plus status polling, bounded timeouts, one advance at a time, check that model time advances by exactly one step, treat missing/non-finite observations as faults, `_activate = 1` for an active command and `_activate = 0` to release, stop the session you own, and accept plain-text answers from stop.
+4. **linux/amd64 only.** The README states arm64 is unsupported because the worker image and FMUs ship x86_64 binaries. A Raspberry Pi BOSSPI cannot run BOPTEST itself; this is the reason for the split-host bench.
+5. **MinIO images.** The SDK notes public `minio/minio` images could not be pulled (2026-12-01) and uses the `ghcr.io/natlabrockies/alfalfa` mirror. We confirmed upstream v0.9.0 `docker-compose.yml` fails with "pull access denied for minio/mc"; the Lesson 9 compose file uses the same mirror.
+6. **Bench API is localhost-only.** `docker-compose.bench.yml` publishes the REST API on `127.0.0.1:18080`. That is right for a single host but blocks BOSSPI from reaching it over the LAN; bind `0.0.0.0` (Lesson 9 compose: `BOPTEST_BIND=0.0.0.0`) and scope the firewall.
+7. **One worker, one test at a time.** A session that is never stopped holds the worker until `BOPTEST_TIMEOUT` (900 s) and later selects queue behind it. Always stop sessions.
+8. **Default test case differs.** The SDK single-zone example uses `bestest_air`; the BACnet bridge default is also `bestest_air`. Lesson 10 uses the heat-pump case `bestest_hydronic_heat_pump`.
+9. **Status and stop responses are not enveloped.** `GET /status/{testid}` is a JSON string and `PUT /stop/{testid}` may be plain text. The clients accept both.
+10. **Bridge fixes worth knowing:** the SDK BACnet bridge documents that the previous bridge published the prior advance response (one interval lag), ignored `AUTO_ADVANCE=false`, and had no HTTP timeouts. If you expose BOPTEST as a BACnet device, use the SDK bridge, not the older upstream proxy.
+11. **Not a Python client library for NF hooks:** NF hooks are JavaScript, so the Lesson 10 hook re-implements the small REST subset in `fetch`.
+
+## Normal Framework hosting details
+
+- NF serves an app's `static/` folder at `/api/v1/apps/static/<app-id>/` on the console origin, with `cache-control: max-age=300`; reload with `?v=N` after redeploying.
+- The Unity player polls `api/live` relative to its own folder. NF has no such route, so [`unity_bridge_sw.js`](nf_app/static/unity_bridge_sw.js) answers it from the `bop_*` NF points. Service workers need a secure context: open the page as `http://localhost:8090/...` (SSH tunnel from the PC: `ssh -N -L 8090:127.0.0.1:8090 ben@<bosspi>`) or through the HTTPS Caddy front end. Plain `http://<bosspi-ip>:8090` will load Unity but not live data.
+- The service worker also decompresses Unity's `.gz` build files if the static server does not send `Content-Encoding: gzip`.
+- The hook keeps the BOPTEST session id in hook memory; `minInstances: 1` keeps that instance warm. If NF restarts the hook, start a new session.
+
+## Run on the split-host bench
+
+### A. Windows PC: BOPTEST on the LAN
 
 ~~~powershell
-.\.venv\Scripts\python.exe labs\tutorial10\inventory.py
+cd labs\tutorial09
+$env:BOPTEST_BIND = "0.0.0.0"
+docker compose up -d --build
+docker compose --profile provision run --rm provision
+
+# Allow BOSSPI (LAN subnet) to reach the BOPTEST REST port. Run PowerShell as Administrator.
+New-NetFirewallRule -DisplayName "BOPTEST REST 5000 from LAN" -Direction Inbound -Protocol TCP -LocalPort 5000 -RemoteAddress LocalSubnet -Profile Private -Action Allow
+
+# WSL2 without mirrored networking: forward the Windows LAN port into WSL2 (replace <WSL_IP> from `wsl hostname -I`).
+# netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=5000 connectaddress=<WSL_IP> connectport=5000
+
+ipconfig   # note the Windows LAN IPv4 address
 ~~~
 
-The EnergyPlus folder is found in this order: `--root`, then the `ENERGYPLUS_DIR` environment variable, then common install folders such as `~/EnergyPlus`, `/usr/local`, `/opt` and `C:\`. The run takes about a minute and rewrites [`POINTS_LIST.md`](POINTS_LIST.md). The committed list was generated on EnergyPlus 24.2.0. Regenerate it on 26.1 with `--root /path/to/EnergyPlus-26-1-0` or `--root C:\EnergyPlusV26-1-0`.
+From BOSSPI, verify: `curl http://<WINDOWS_LAN_IP>:5000/version`.
 
-## How to read the points list
+### B. BOSSPI: deploy the NF app that serves Unity
 
-| Bucket | Meaning |
+~~~powershell
+# On the Windows PC, from the repository root
+$env:NF_URL = "http://<bosspi>:8090"
+.\.venv\Scripts\python.exe labs\tutorial10\deploy_nf.py --package-only   # builds labs/tutorial10/results/nf_app
+.\.venv\Scripts\python.exe labs\tutorial10\deploy_nf.py
+~~~
+
+`deploy_nf.py` creates the `boptest-twin` app if needed, uploads the hook and the Lesson 5 prebuilt Unity viewer with the control bar and bridge service worker, registers the hook with its `bop_*` virtual points, and restarts the app. Credentials come from `NF_TOKEN` or `NF_USER`/`NF_PASS`.
+
+Open `http://localhost:8090/api/v1/apps/static/boptest-twin/index.html?boptest=http://<WINDOWS_LAN_IP>:5000` (through the tunnel or HTTPS), press **Start peak heat day**, then **Live play**, and tick **Live** in the viewer.
+
+### C. Functional performance test
+
+~~~powershell
+$env:NF_URL = "http://<bosspi>:8090"
+.\.venv\Scripts\python.exe labs\tutorial10\fpt.py --boptest http://<WINDOWS_LAN_IP>:5000
+~~~
+
+`fpt.py` calls only the NF API; NF calls BOPTEST. Checks:
+
+| # | Check |
 | --- | --- |
-| HVAC Equipment & Supervisory Control | BAS-style writable points: fans, pumps, coils, outdoor air controllers, unitary load and speed controls, air loop availability, plant loop and component on/off supervision, zone setpoints |
-| Schedules | Schedule value actuators |
-| System Node Setpoints | Node setpoint actuators. They exist on nearly every node, but a node setpoint only drives equipment when a setpoint manager or controller uses that node |
-| Building / Weather / Surface / Other | Surfaces, materials, curves, weather, internal gains, infiltration and autosizing actuators |
+| 1 | NF hook starts a BOPTEST 0.9 session on the peak heating day |
+| 2 | CDL heating call is ON whenever the zone is more than 0.5 K below the 21 °C heating setpoint |
+| 3 | Setpoint step: after 6 h the CDL run is more than 1 K warmer than a 16 °C setback run |
+| 4 | Override and release: overwrite active while held, inactive after release, setpoint equals the baseline controller setpoint |
+| 5 | NF virtual points equal the hook results that Unity reads |
+| 6 | BOPTEST KPIs `ener_tot` and `tdis_tot` are finite and the session stops |
 
-Read points are output variables, internal variables and meters. A resolved actuator handle means the point can be written. It does not prove the equipment responds, which is why the list includes a live probe.
+Measured through a local NF API test double driving the real Docker BOPTEST: 6/6 PASS, for example check 3 "after 6 h: CDL zone 21.11 C vs setback zone 19.05 C". This has not yet been run on BOSSPI hardware or against a real Normal Framework console; treat that as the next acceptance step.
 
-## Live actuator probe
+### D. BACnet FEC
 
-For each system the script runs the design day twice. The baseline run writes nothing. The override run writes one actuator for 6 zone timesteps and then calls `reset_actuator`. The probe table reports the actuator readback before the write, the value written, the readback while held, and the readback after reset, plus an independent sensor compared with the baseline.
+BOSSPI's Normal Framework keeps its existing BACnet/IP connection to the Johnson Controls FEC on the bench (UDP 47808). Lesson 10 does not write BOPTEST values to the FEC. Optionally, the `boptest-sdk` BACnet bridge can expose a BOPTEST test case as a BACnet device.
 
-Readback shows that the API accepted the override. The sensor shows whether the equipment responded. `get_actuator_value` keeps returning the last written value after a reset, so judge the release by the sensor returning to its baseline.
+## Course runner
 
-## Things to notice
+`python labs/tutorial10/run_all.py` packages the NF app and prints `SKIP` unless `NF_URL` is set and reachable; then it runs the FPT.
 
-- Most actuator handles are not HVAC controls. Node setpoints and building, weather and surface actuators outnumber the HVAC points in every model.
-- A written value is a request. The condenser pump in `CoolingTower_VariableSpeed` accepts 5 kg/s but delivers about 1.4 kg/s.
-- Compressor speed control needs care. Writing speed level 1 to the multispeed heat pump on the heating design day stopped zone heating while it was held, and heating resumed after the reset.
+## Next
+
+[Lesson 11 — EnergyPlus BAS points list](../tutorial11/README.md)
