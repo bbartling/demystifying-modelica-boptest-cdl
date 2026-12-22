@@ -52,10 +52,14 @@ class Supervisor:
     heat_sp_c: float
     cool_sp_c: float
     setback_c: float = 16.0
-    mode: str = "cdl"
+    mode: str = "cdl"                 # the plant only heats, so the cooling call is advisory in every mode
     thermostat: HeatingThermostat = field(default_factory=HeatingThermostat)
     heating: bool = False
     cooling: bool = False
+
+    def __post_init__(self):
+        if self.mode not in ("cdl", "baseline", "setback"):
+            raise ValueError(f"unknown mode {self.mode!r}")
 
     def command(self, sample: dict) -> dict:
         zone_c = k_to_c(float(sample[ZONE_K]))
@@ -86,10 +90,10 @@ def to_live_msg(sample: dict, supervisor: Supervisor | None, status_source: str 
     """Map one BOPTEST advance sample into the /api/live JSON that the Lesson 5 Unity viewer polls."""
     clock = sim_clock(sample["time"])
     zone_c = round(k_to_c(float(sample[ZONE_K])), 3)
-    floor_w = float(sample.get(FLOOR_HEAT_W) or 0.0)
+    floor_w = sample.get(FLOOR_HEAT_W)  # signed; a missing value stays missing
+    loads = [] if floor_w is None else [round(float(floor_w), 1)]
     months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
-    heating = bool(supervisor.heating) if supervisor else False
-    cooling = bool(supervisor.cooling) if supervisor else False
+    call = lambda name: "" if supervisor is None else "ON" if getattr(supervisor, name) else "OFF"
     return {
         "time": f"BOPTEST {months[clock['month'] - 1]} {clock['day']:02d} {clock['hour']:02d}:{clock['minute']:02d}",
         "outdoor": round(k_to_c(float(sample[OUTDOOR_K])), 3),
@@ -99,10 +103,11 @@ def to_live_msg(sample: dict, supervisor: Supervisor | None, status_source: str 
         "surfTemps": [],
         **clock,
         "stepsPerHour": 4,
-        "hvacNames": ["ZONE ONE"],
-        "heatW": [round(max(floor_w, 0.0), 1)],
-        "coolW": [0.0],
-        "cdlHeating": "ON" if heating else "OFF",
-        "cdlCooling": "ON" if cooling else "OFF",
+        "hvacNames": ["ZONE ONE"] if loads else [],
+        "heatW": loads,
+        "coolW": [0.0] if loads else [],  # the viewer needs a number; this plant has no cooling
+        "coolingStatus": "unsupported",
+        "cdlHeating": call("heating"),
+        "cdlCooling": call("cooling"),
         "source": status_source,
     }

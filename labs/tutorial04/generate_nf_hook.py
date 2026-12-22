@@ -20,6 +20,7 @@ RESULTS = ROOT / "results"
 HOOK_TEMPLATE = '''/**
  * Normal Framework hook generated from Lesson 4 graph JSONL.
  * Graph: {graph}
+ * Route: generated from the CDL graph. tests/test_thermostat_parity.py compares it with a recorded FMU run.
  *
  * Same heat+cool hysteresis as Lesson 2 CDL. No heat-balance math.
  * {setpoint_note} ({tset_heat}/{tset_cool} C).
@@ -34,12 +35,29 @@ const DEFAULT_TSET_COOL_C = {tset_cool};
 const DEFAULT_TSET_C = DEFAULT_TSET_HEAT_C;
 const DEFAULT_BAND_K = {band};
 
-let heating = false;
-let cooling = false;
+/** One controller with its own memory. Use one per zone; the functions below share a single zone. */
+function createThermostat(initialHeat = false, initialCool = false) {{
+  let heat = Boolean(initialHeat);
+  let cool = Boolean(initialCool);
+  return {{
+    step(tSetHeatC, tSetCoolC, tRoomC, bandK = DEFAULT_BAND_K) {{
+      const heatErrorK = Number(tSetHeatC) - Number(tRoomC);
+      const coolErrorK = Number(tRoomC) - Number(tSetCoolC);
+      heat = heatErrorK > bandK ? true : heatErrorK < -bandK ? false : heat;
+      cool = coolErrorK > bandK ? true : coolErrorK < -bandK ? false : cool;
+      return {{ heating: heat, cooling: cool }};
+    }},
+    reset(heatOn = false, coolOn = false) {{
+      heat = Boolean(heatOn);
+      cool = Boolean(coolOn);
+    }},
+  }};
+}}
+
+const zone = createThermostat();
 
 function resetHvac(initialHeat = false, initialCool = false) {{
-  heating = Boolean(initialHeat);
-  cooling = Boolean(initialCool);
+  zone.reset(initialHeat, initialCool);
 }}
 
 function resetHeating(initial = false) {{
@@ -47,20 +65,7 @@ function resetHeating(initial = false) {{
 }}
 
 function stepHvac(tSetHeatC, tSetCoolC, tRoomC, bandK = DEFAULT_BAND_K) {{
-  const heatErrorK = Number(tSetHeatC) - Number(tRoomC);
-  if (!heating && heatErrorK > bandK) {{
-    heating = true;
-  }} else if (heating && heatErrorK < -bandK) {{
-    heating = false;
-  }}
-
-  const coolErrorK = Number(tRoomC) - Number(tSetCoolC);
-  if (!cooling && coolErrorK > bandK) {{
-    cooling = true;
-  }} else if (cooling && coolErrorK < -bandK) {{
-    cooling = false;
-  }}
-  return {{ heating, cooling }};
+  return zone.step(tSetHeatC, tSetCoolC, tRoomC, bandK);
 }}
 
 function stepHeating(tSetC, tRoomC, bandK = DEFAULT_BAND_K) {{
@@ -94,6 +99,7 @@ module.exports = {{
   DEFAULT_TSET_HEAT_C,
   DEFAULT_TSET_COOL_C,
   DEFAULT_BAND_K,
+  createThermostat,
   resetHvac,
   resetHeating,
   stepHvac,

@@ -138,7 +138,11 @@ Commands:
 python labs/tutorial04/graph_pipeline/run_all.py    # fixture → graph JSONL
 python labs/tutorial04/generate_nf_hook.py          # optional: refresh results/normal_hook.js
 node labs/tutorial04/normal_hook.js               # self-test: 9 heat + 9 cool bench steps
-``` `generate_nf_hook.py` reads `results/HeatingThermostat.graph.jsonl`, finds `Hysteresis` parameters (`uLow`/`uHigh` → band in °C), and fills the template. **Tracked** [`normal_hook.js`](normal_hook.js) keeps [`labs/house.json`](../house.json) defaults (21.0 / 24.0 °C) so unit tests stay stable; `results/normal_hook.js` may embed Lesson 0 setpoints after a local tune.
+```
+
+For more than one zone, call `createThermostat()` once per zone. Each one keeps its own heating and cooling memory; a shared latch would let one room switch another.
+
+`generate_nf_hook.py` reads `results/HeatingThermostat.graph.jsonl`, finds `Hysteresis` parameters (`uLow`/`uHigh` → band in °C), and fills the template. **Tracked** [`normal_hook.js`](normal_hook.js) keeps [`labs/house.json`](../house.json) defaults (21.0 / 24.0 °C) so unit tests stay stable; `results/normal_hook.js` may embed Lesson 0 setpoints after a local tune.
 
 ## Graph build (Lesson 4 step 0)
 

@@ -83,7 +83,7 @@ test('applied command and next decision are separate at a threshold crossing', a
   const [i] = r.intervals;
   assert.equal(i.input_temp_c, 20);
   assert.deepEqual(i.prior_memory, { heating: false, cooling: false });
-  assert.deepEqual(i.applied_call, { heating: true, cooling: false, advisory: false });
+  assert.deepEqual(i.applied_call, { heating: true, cooling: false, advisory: false, cooling_advisory: true });
   assert.deepEqual(i.actual_override_payload, { oveTSet_u: 294.15, oveTSet_activate: 1 });
   assert.deepEqual(plant.advances.at(-1), i.actual_override_payload);
   assert.equal(i.result.bop_zone_temp_c, 22);

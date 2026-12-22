@@ -1,0 +1,68 @@
+{
+  "profile": "mock_two_name_house",
+  "profile_version": 1,
+  "description": "Test double only: other point names and 600 s steps. Not a real BOPTEST test case.",
+  "boptest_version": "0.9.0",
+  "testcase": "mock_two_name_house",
+  "scenario": {
+    "time_period": "cold_week",
+    "electricity_price": "constant"
+  },
+  "step_s": 600,
+  "setpoints_c": {
+    "heat": 21,
+    "cool": 24,
+    "setback": 16
+  },
+  "band_k": 0.5,
+  "modes": [
+    "baseline",
+    "cdl",
+    "setback"
+  ],
+  "cooling": "unsupported",
+  "signals": {
+    "zone_temp": {
+      "point": "zonLiv_TAir_y",
+      "unit": "K",
+      "required": true
+    },
+    "outdoor_temp": {
+      "point": "wea_TOut_y",
+      "unit": "K",
+      "required": true
+    },
+    "supply_water_temp": {
+      "point": "loo_TSup_y",
+      "unit": "K",
+      "required": false
+    },
+    "hp_power": {
+      "point": "hp_PEle_y",
+      "unit": "W",
+      "required": false
+    },
+    "floor_heat": {
+      "point": "flo_QHea_y",
+      "unit": "W",
+      "required": true
+    },
+    "schedule_setpoint": {
+      "point": "con_TSetSch_y",
+      "unit": "K",
+      "required": false
+    }
+  },
+  "overwrite": {
+    "value": "con_TSetOve_u",
+    "activate": "con_TSetOve_activate",
+    "unit": "K"
+  },
+  "fpt": {
+    "hours": 6,
+    "recovery_hours": 6,
+    "settle_s": 14400,
+    "min_response_k": 1,
+    "min_gap_k": 0.5
+  }
+}

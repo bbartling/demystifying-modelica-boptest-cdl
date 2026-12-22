@@ -1,5 +1,8 @@
 """Lesson 2 CDL zone thermostat (labs/tutorial02/models/HeatingThermostat.mo) in plain Python.
 
+Route: hand port. This is not the FMU and not generated code. tests/test_thermostat_parity.py compares it with
+a recorded run of the compiled CDL FMU (labs/tutorial02/models/thermostat_trace.json).
+
 Two CDL hysteresis blocks with uLow=-0.5 K and uHigh=0.5 K:
   heating: ON when TSetHeat - TRoom > +0.5 K, OFF when < -0.5 K, hold in between
   cooling: ON when TRoom - TSetCool > +0.5 K, OFF when < -0.5 K, hold in between
@@ -24,9 +27,9 @@ class Hysteresis:
 class HeatingThermostat:
     """Same inputs and outputs as the CDL block: setpoints and room temperature in, two calls out."""
 
-    def __init__(self):
-        self.hys_heat = Hysteresis()
-        self.hys_cool = Hysteresis()
+    def __init__(self, band_k: float = BAND_K):
+        self.hys_heat = Hysteresis(-band_k, band_k)
+        self.hys_cool = Hysteresis(-band_k, band_k)
 
     def step(self, t_set_heat: float, t_set_cool: float, t_room: float) -> tuple[bool, bool]:
         heating = self.hys_heat.step(t_set_heat - t_room)

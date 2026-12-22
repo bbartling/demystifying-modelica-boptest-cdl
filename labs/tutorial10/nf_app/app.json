@@ -14,6 +14,7 @@
   "files": {
     "/hooks/boptest_twin.js": "hooks/boptest_twin.js",
     "/static/index.html": "static/index.html",
+    "/static/twin_points.js": "static/twin_points.js",
     "/static/twin_bar.js": "static/twin_bar.js",
     "/static/unity_bridge_sw.js": "static/unity_bridge_sw.js"
   },
@@ -50,6 +51,7 @@
           { "label": "bop_mode", "attrs": { "description": "Supervisor mode: 0 baseline, 1 CDL thermostat, 2 setback", "source": "boptest-twin" } },
           { "label": "bop_heat_setpoint_c", "attrs": { "description": "CDL heating setpoint used by the supervisor", "units": "degC", "source": "boptest-twin" } },
           { "label": "bop_sim_time_h", "attrs": { "description": "BOPTEST model time since start of year", "units": "h", "source": "boptest-twin" } },
+          { "label": "bop_step_s", "attrs": { "description": "BOPTEST communication step", "units": "s", "source": "boptest-twin" } },
           { "label": "bop_running", "attrs": { "description": "BOPTEST session running (0/1)", "source": "boptest-twin" } },
           { "label": "bop_seq", "attrs": { "description": "Sample id, written last and only after every other point of the sample was acknowledged", "source": "boptest-twin" } }
         ]

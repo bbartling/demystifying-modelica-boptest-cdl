@@ -124,6 +124,8 @@ See [FMU.md](FMU.md) for export details, port list, and `try_fmu.py` scenarios. 
 
 The course checks assume matching symmetric bands and an initial OFF state. Those are choices for this exercise. The generated `results/sequence.py` and `sequence.json` are templates using the selected settings. The compiled FMU runs the actual Modelica wiring.
 
+[`thermostat_trace.py`](thermostat_trace.py) records the FMU's answer for 52 steps: band edges, setpoint changes and resets. Every Python and JavaScript copy of this thermostat in the course must give the same answers. If you change the model, record the trace again; the tests fail until you do.
+
 ## Next
 
 [Lesson 3 — CDL FMU drives EnergyPlus](../tutorial03/README.md)

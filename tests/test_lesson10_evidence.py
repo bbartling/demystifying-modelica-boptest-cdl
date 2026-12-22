@@ -39,6 +39,10 @@ def quiet(call, *args, **kwargs):
         return call(*args, **kwargs)
 
 
+PROFILE = fpt.load_profile()
+LIMITS = PROFILE["fpt"]
+
+
 class ReleaseEvidenceTests(unittest.TestCase):
     good = {"requested": True, "override_was_active": True, "applied": True, "returned_activate": 0,
             "requested_at_s": 0.0, "applied_start_s": 0.0, "applied_end_s": 900.0}
@@ -64,7 +68,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
         self.assertEqual(fpt.check_effective_setpoint(self.released, [])[0], fpt.INCONCLUSIVE)
 
     def test_recovery(self):
-        verdict = lambda held, rel: fpt.check_recovery(held, rel, self.native)[0]
+        verdict = lambda held, rel: fpt.check_recovery(held, rel, self.native, LIMITS)[0]
         self.assertEqual(verdict(self.held, self.released), fpt.PASS)
         self.assertEqual(verdict(self.held, self.released[:4]), fpt.INCONCLUSIVE)               # inside the floor lag
         stuck = [interval(r["index"], 19.2, 0) for r in self.released]
@@ -97,14 +101,14 @@ class CommandReplayTests(unittest.TestCase):
         return out
 
     def test_replay(self):
-        self.assertEqual(fpt.check_commands(self.rows())[0], fpt.PASS)
+        self.assertEqual(fpt.check_commands(self.rows(), PROFILE)[0], fpt.PASS)
         advisory = self.rows()
         advisory[1]["actual_override_payload"] = {"oveTSet_activate": 0}   # call ON, nothing sent
-        self.assertEqual(fpt.check_commands(advisory)[0], fpt.FAIL)
+        self.assertEqual(fpt.check_commands(advisory, PROFILE)[0], fpt.FAIL)
         wrong = self.rows()
         wrong[2]["applied_call"]["heating"] = True
-        self.assertEqual(fpt.check_commands(wrong)[0], fpt.FAIL)
-        self.assertEqual(fpt.check_commands(self.rows()[:2])[0], fpt.INCONCLUSIVE)  # never switched
+        self.assertEqual(fpt.check_commands(wrong, PROFILE)[0], fpt.FAIL)
+        self.assertEqual(fpt.check_commands(self.rows()[:2], PROFILE)[0], fpt.INCONCLUSIVE)  # never switched
 
 
 class PointEvidenceTests(unittest.TestCase):
@@ -256,6 +260,43 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(nf.calls, [])
 
 
+class ProfileTests(unittest.TestCase):
+    def test_same_start(self):
+        good = {"steps": 0, "step_s": 900, "points": {"bop_sim_time_h": 1, "bop_zone_temp_c": 20, "bop_outdoor_temp_c": 1,
+                                                      "bop_floor_heat_w": 5, "bop_override_active": 0}}
+        self.assertEqual(fpt.check_same_start([good] * 3, 900)[0], fpt.PASS)
+        for key, value in (("bop_zone_temp_c", 21), ("bop_override_active", 1), ("bop_sim_time_h", None)):
+            self.assertEqual(fpt.check_same_start([good, {**good, "points": {**good["points"], key: value}}], 900)[0], fpt.FAIL)
+        self.assertEqual(fpt.check_same_start([good, {**good, "step_s": 600}], 900)[0], fpt.FAIL)
+
+    def test_profile_limits_are_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "p.json"
+            path.write_text(json.dumps({**PROFILE, "fpt": {**LIMITS, "settle_s": 0}}))
+            with self.assertRaisesRegex(ValueError, "settle_s"):
+                fpt.load_profile(path)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_fpt_with_a_second_profile(self):
+        from boptest_mock import MockBoptest
+        from test_boptest_lessons import free_port
+        port = free_port()
+        nf = subprocess.Popen(["node", str(ROOT / "tests" / "nf_mock.js"), str(port)], stdout=subprocess.PIPE)
+        try:
+            nf.stdout.readline()
+            with MockBoptest() as plant:
+                trace, rep = {}, fpt.Report()
+                profile = fpt.load_profile(ROOT / "tests" / "fixtures" / "mock_two_name_house.v1.json")
+                quiet(fpt.fpt, fpt.NF(f"http://127.0.0.1:{port}", 0.02), plant.url, trace=trace, rep=rep, profile=profile)
+            self.assertEqual(rep.verdict, fpt.PASS, rep.checks)
+            self.assertEqual(len(trace["cdl"]), 36)                      # 6 h of 600 s steps
+            self.assertIn("con_TSetOve_u", trace["cdl"][0]["actual_override_payload"])
+        finally:
+            nf.terminate()
+            nf.wait(timeout=10)
+            nf.stdout.close()
+
+
 class KpiTests(unittest.TestCase):
     def verdict(self, kpi):
         rep = fpt.Report()
@@ -266,8 +307,8 @@ class KpiTests(unittest.TestCase):
         own.nf.points.return_value = {}
         own.do.return_value = {"kpi": kpi}
         with mock.patch.object(fpt, "check_commands", return_value=(fpt.PASS, "")):
-            quiet(fpt._checks, own, rep, 6, 6, {})
-        return {c["check"][0]: c["result"] for c in rep.checks}["6"]
+            quiet(fpt._checks, own, rep, 6, 6, {}, PROFILE)
+        return {c["check"].split()[0]: c["result"] for c in rep.checks}["6"]
 
     def test_kpi_values(self):
         self.assertEqual(self.verdict({"ener_tot": 1.0, "tdis_tot": 0}), fpt.PASS)

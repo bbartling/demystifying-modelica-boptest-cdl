@@ -2,7 +2,8 @@
 
 Runs blast.py (OpenModelica FMU + EnergyPlus actuator callbacks) and the
 JavaScript / Normal Framework hook self-test. Skips cleanly when OpenModelica,
-FMPy or Node are not installed, because CI runs without them.
+FMPy, Node, or OpenStudio and EnergyPlus (for the Lesson 1 house) are not
+installed, because CI runs without them.
 """
 from __future__ import annotations
 
@@ -27,6 +28,13 @@ def missing_tools() -> list[str]:
         missing.append("FMPy")
     if shutil.which("node") is None:
         missing.append("Node.js")
+    sys.path.insert(0, str(ROOT.parent / "tutorial01"))
+    try:
+        from paths import epw_path, find_openstudio
+        find_openstudio()
+        epw_path()
+    except (Exception, SystemExit):
+        missing.append("OpenStudio and EnergyPlus")
     return missing
 
 

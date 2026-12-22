@@ -12,8 +12,20 @@ function freshHook() {
   return require(HOOK);
 }
 
+const NAMES = { zone: 'reaTZon_y', out: 'weaSta_reaWeaTDryBul_y', sup: 'reaTSup_y', hp: 'reaPHeaPum_y', floor: 'reaQFloHea_y',
+  sched: 'reaTSetHea_y', value: 'oveTSet_u', activate: 'oveTSet_activate' };
+
+/** Plant point names of a case profile. */
+const namesOf = (p) => ({ zone: p.signals.zone_temp.point, out: p.signals.outdoor_temp.point, sup: p.signals.supply_water_temp.point,
+  hp: p.signals.hp_power.point, floor: p.signals.floor_heat.point, sched: p.signals.schedule_setpoint.point,
+  value: p.overwrite.value, activate: p.overwrite.activate });
+
 class Plant {
-  constructor({ zoneC = 20, nativeC = 21.2 } = {}) {
+  constructor({ zoneC = 20, nativeC = 21.2, names = NAMES } = {}) {
+    this.names = names;
+    this.inputs = { [names.value]: { Unit: 'K', Minimum: 278.15, Maximum: 308.15 }, [names.activate]: { Unit: null } };
+    this.measurements = Object.fromEntries(['zone', 'out', 'sup', 'sched', 'hp', 'floor'].map((k, i) => [names[k], { Unit: i < 4 ? 'K' : 'W' }]));
+    this.cases = [];
     Object.assign(this, { zoneC, nativeC, time: 0, advances: [], stops: [], selects: 0, live: new Set(), step: 0, zones: [], on: {} });
     this.sampleEdit = (s) => s;
   }
@@ -21,11 +33,11 @@ class Plant {
   install() { global.fetch = (url, init) => this.handle(url, init); return this; }
 
   sample(signals) {
-    const active = signals.oveTSet_activate === 1;
+    const n = this.names;
+    const active = signals[n.activate] === 1;
     return this.sampleEdit({
-      time: this.time, reaTZon_y: 273.15 + this.zoneC, weaSta_reaWeaTDryBul_y: 271.15, reaTSup_y: 305.15,
-      reaPHeaPum_y: 2000, reaQFloHea_y: 6000, reaTSetHea_y: 294.15,
-      oveTSet_u: active ? signals.oveTSet_u : 273.15 + this.nativeC, oveTSet_activate: active ? 1 : 0,
+      time: this.time, [n.zone]: 273.15 + this.zoneC, [n.out]: 271.15, [n.sup]: 305.15, [n.hp]: 2000, [n.floor]: 6000, [n.sched]: 294.15,
+      [n.value]: active ? signals[n.value] : 273.15 + this.nativeC, [n.activate]: active ? 1 : 0,
     });
   }
 
@@ -36,11 +48,13 @@ class Plant {
     const fault = this.on[route] && (await this.on[route]({ id, init }));
     if (fault) return reply(fault.code, fault.body || '');
     if (route === 'version') return ok({ version: '0.9.0', test_double: true });
-    if (route === 'testcases') { const t = 'T' + (++this.selects); this.live.add(t); this.time = 1000; return reply(200, { testid: t }); }
+    if (route === 'testcases') { this.cases.push(id); const t = 'T' + (++this.selects); this.live.add(t); this.time = 1000; return reply(200, { testid: t }); }
     if (!this.live.has(id)) return reply(400, { errors: [{ msg: 'Invalid testid: ' + id }] });
     const body = init.body ? JSON.parse(init.body) : {};
     if (route === 'status') return reply(200, JSON.stringify('Running'));
-    if (route === 'scenario') return ok({});
+    if (route === 'inputs') return ok(this.inputs);
+    if (route === 'measurements') return ok(this.measurements);
+    if (route === 'scenario') { this.scenario = body; return ok({}); }
     if (route === 'step') { if (init.method === 'PUT') this.step = body.step; return ok(this.step); }
     if (route === 'kpi') return ok({ ener_tot: 1, tdis_tot: 2 });
     if (route === 'stop') { this.stops.push(id); this.live.delete(id); return reply(200, 'stopped'); }
@@ -81,4 +95,4 @@ async function started(args = {}, plantOptions = {}) {
   return { plant, points, hook, run };
 }
 
-module.exports = { Plant, Points, started, freshHook, deferred, tick };
+module.exports = { namesOf, Plant, Points, started, freshHook, deferred, tick };
