@@ -2,7 +2,7 @@
 
 Video series on YouTube: [Talk Shop With Ben](https://www.youtube.com/@TalkShopWithBen).
 
-**Read the whole course as a paper:** [paper/demystifying-modelica-boptest-cdl.pdf](paper/demystifying-modelica-boptest-cdl.pdf) (Lessons 0-10, Lesson 11 appendix; rebuild with `python scripts/build_paper.py`).
+**Read the whole course as a paper:** [paper/demystifying-modelica-boptest-cdl.pdf](paper/demystifying-modelica-boptest-cdl.pdf) (Lessons 0-10 and 12, Lesson 11 appendix; rebuild with `python scripts/build_paper.py`).
 
 **EnergyPlus models the house. You write the thermostat.** Start with a question. When the thermostat calls for heat, how do you know the room actually received it?
 
@@ -28,6 +28,19 @@ For a controls-first introduction, run `python run_all.py --only 2 3` after setu
 | [9](labs/tutorial09/README.md) | BOPTEST Docker (`bestest_hydronic_heat_pump`) + Flask + Unity digital twin, Lesson 2 CDL thermostat as supervisor |
 | [10](labs/tutorial10/README.md) | Normal Framework serves the Unity twin, BOPTEST through an NF hook, `boptest-sdk` audit, FPT checks, split-host bench |
 | [11](labs/tutorial11/README.md) | EnergyPlus BAS points list: readable and writable points across six stock HVAC systems, with a live actuator probe |
+| [12](labs/tutorial12/README.md) | **Offline field-comparison pilot:** replay a synthetic, anonymized heating log against the CDL sequence and a BOPTEST twin |
+
+## What has been tested, and on what
+
+| Evidence | Lessons | Not shown |
+| --- | --- | --- |
+| EnergyPlus runs with a compiled CDL FMU | 3, 8 | A real house. The bills in Lesson 0 are synthetic |
+| EnergyPlus design-day probes | 11 | How equipment on a site will respond |
+| Real BOPTEST 0.9.0 in Docker | 9, and 10 through a stand-in for the Normal Framework API | Lesson 10 on a real Normal Framework or on the BOSSPI |
+| Test doubles for BOPTEST and Normal Framework (what CI runs) | 9, 10 | Plant behavior |
+| Offline replay of saved files | 12 | A field result. The log is synthetic and uses the same plant model as the twin |
+
+No lesson has commanded equipment in a building.
 
 ## Walkthrough anchors (GitHub browser)
 
@@ -61,7 +74,7 @@ For a controls-first introduction, run `python run_all.py --only 2 3` after setu
 ## Quick start (Windows)
 
 ~~~powershell
-git clone https://github.com/bbartling/demystifying-modelica-boptest-cdl.git
+git clone https://github.com/[REDACTED]/demystifying-modelica-boptest-cdl.git
 cd demystifying-modelica-boptest-cdl
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt FMPy
@@ -76,7 +89,7 @@ omc .\labs\tutorial02\install.mos
 ## Quick start (Linux / macOS)
 
 ~~~bash
-git clone https://github.com/bbartling/demystifying-modelica-boptest-cdl.git
+git clone https://github.com/[REDACTED]/demystifying-modelica-boptest-cdl.git
 cd demystifying-modelica-boptest-cdl
 python3 -m venv .venv
 ./.venv/bin/pip install -r requirements.txt FMPy
@@ -94,7 +107,7 @@ omc labs/tutorial02/install.mos
 powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1
 ~~~
 
-Installs anything missing (EnergyPlus 26.1, OpenStudio 3.11, OpenModelica, Buildings 13.0.1, modelica-json, and a Python 3.12 `.venv` with pybog from PyPI), then smoke-tests every lesson and prints PASS, FAIL or SKIP per lesson. The exit code is nonzero if a lesson fails. OpenModelica may show a Windows admin prompt.
+Installs anything missing (EnergyPlus 26.1, OpenStudio 3.11, OpenModelica, Buildings 13.0.1, modelica-json, and a Python 3.12 `.venv` with pybog from PyPI), then smoke-tests every lesson and prints PASS, FAIL or SKIP per lesson. The exit code is nonzero if a lesson fails. OpenModelica may show a Windows [REDACTED] prompt.
 
 | Flag | Effect |
 | --- | --- |
@@ -116,7 +129,7 @@ Lesson 4 targets Normal Framework JavaScript hooks by default.
 ./.venv/bin/python run_all.py --smoke
 ~~~
 
-`--smoke` runs Lessons 0–5. [Lesson 8](labs/tutorial08/README.md) is optional (EnergyPlus + FMU + Node + Normal Framework hook); the root runner executes it when tools are present and skips cleanly when they are not. [Lesson 9](labs/tutorial09/README.md) runs BOPTEST when the Docker service is reachable and otherwise reports **SKIP**; [Lesson 10](labs/tutorial10/README.md) packages the Normal Framework app and runs its FPT when `NF_URL` is set (otherwise **SKIP**). Lesson 5 Unity/WebGL extras are listed by `--list` but not started by the root runner.
+`--smoke` runs Lessons 0–5. [Lesson 8](labs/tutorial08/README.md) is optional (EnergyPlus + FMU + Node + Normal Framework hook); the root runner executes it when tools are present and skips cleanly when they are not. [Lesson 9](labs/tutorial09/README.md) runs BOPTEST when the Docker service is reachable and otherwise reports **SKIP**; [Lesson 10](labs/tutorial10/README.md) packages the Normal Framework app and runs its FPT when `NF_URL` is set (otherwise **SKIP**). [Lesson 12](labs/tutorial12/README.md) needs no service and always runs. Lesson 5 Unity/WebGL extras are listed by `--list` but not started by the root runner.
 
 Unit tests (no EnergyPlus):
 

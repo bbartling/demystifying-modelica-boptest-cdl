@@ -40,8 +40,7 @@ def main() -> int:
         print(f"FAIL: Typst reported {len(warnings)} warning(s)")
         return 1
     PDF.write_bytes(pdf)
-    pages = pdf.count(b"/Type /Page\n") or pdf.count(b"/Type /Page")
-    print(f"PASS: wrote {PDF.relative_to(ROOT)} ({len(pdf) / 1e6:.1f} MB, about {pages} pages)")
+    print(f"PASS: wrote {PDF.relative_to(ROOT)} ({len(pdf) / 1e6:.1f} MB)")
     return 0
 
 

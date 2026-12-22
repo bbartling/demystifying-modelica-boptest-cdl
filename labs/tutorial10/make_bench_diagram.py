@@ -40,7 +40,7 @@ def build() -> str:
         f"<rect width='{W}' height='{H}' fill='#ffffff'/>",
         label(W / 2, 40, ["Lesson 10 bench: Windows BOPTEST  -  LAN  -  BOSSPI Normal Framework  -  BACnet  -  JCI FEC"], size=22, weight="700"),
         # Windows workstation
-        box(40, 90, 380, 300, "Windows workstation (BENSSOFSOLUTLLC)", [
+        box(40, 90, 380, 300, "Windows workstation", [
             "Docker Desktop or WSL2, linux/amd64",
             "IBPSA BOPTEST 0.9.0 containers:",
             "web (REST API, port 5000)",

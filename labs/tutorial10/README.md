@@ -130,7 +130,7 @@ The thermostat runs by one of these routes, and each result names its route:
 
 | Route | Used by | Checked against the compiled FMU |
 | --- | --- | --- |
-| Compiled CDL FMU | Lessons 2, 3 and 8 | it is the reference |
+| Compiled CDL FMU | Lessons 2, 3 and 7 | it is the reference |
 | Python port | Lesson 9, `fpt.py` | every step of [`thermostat_trace.json`](../tutorial02/models/thermostat_trace.json) |
 | Generated JavaScript | Lesson 4 | the same trace |
 | Hand-ported JavaScript | this NF hook | the same trace |

@@ -1,0 +1,17 @@
+{
+  "bas_band_k": 0.3,
+  "bas_scan_s": 300,
+  "pre_log_setpoint_c": 18.0,
+  "zone_sensor_offset_k": -0.15,
+  "heat_meter_gain": 0.96,
+  "noise_seed": 20261222,
+  "noise_sd": {
+    "zone_c": 0.03,
+    "outdoor_c": 0.1,
+    "supply_c": 0.05,
+    "return_c": 0.05,
+    "flow_kg_s": 0.002,
+    "heat_w": 40.0,
+    "power_w": 15.0
+  }
+}
