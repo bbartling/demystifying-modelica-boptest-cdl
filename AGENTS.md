@@ -17,8 +17,9 @@ EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Sta
 | [labs/tutorial06](labs/tutorial06/README.md) | Walk through generated `.bog` and NF hook | `run_all.py` |
 | [labs/tutorial07](labs/tutorial07/README.md) | Two-instance FMU memory check and scalability notes | `run_all.py` |
 | [labs/tutorial08](labs/tutorial08/README.md) | Optional CDL functional performance testing (`blast.py`, EnergyPlus actuators, deployable NF hook `cdl-fpt-demo`) | `run_all.py` |
-| [labs/tutorial09](labs/tutorial09/README.md) | BOPTEST & `nf-boptest-sdk` final placeholder (SKIP; README only) | `run_all.py` |
-| [labs/tutorial10](labs/tutorial10/README.md) | Standalone EnergyPlus BAS points list (`inventory.py` writes `POINTS_LIST.md`) | run separately |
+| [labs/tutorial09](labs/tutorial09/README.md) | BOPTEST 0.9 Docker + Flask + Unity digital twin (`simulate.py`, `flask_app.py`); SKIP when BOPTEST is unreachable | `run_all.py` |
+| [labs/tutorial10](labs/tutorial10/README.md) | Normal Framework serves the Unity twin; NF hook drives BOPTEST; FPT (`fpt.py`); bench diagram | `run_all.py` |
+| [labs/tutorial11](labs/tutorial11/README.md) | Standalone EnergyPlus BAS points list (`inventory.py` writes `POINTS_LIST.md`) | run separately |
 
 ## Toolchain (Windows)
 
@@ -44,6 +45,7 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-22 | this change | Real Lesson 9 (BOPTEST Docker + Flask + Unity) and Lesson 10 (NF-served Unity, NF hook to BOPTEST, `boptest-sdk` audit, FPT, split-host bench diagram); EnergyPlus BAS points list moved to Lesson 11; Typst course paper in `paper/`. |
 | 2026-12-20 | PR #39 | Add standalone Lesson 10 EnergyPlus BAS points list and separate Lesson 8 requests from delivery. |
 | 2026-12-08 … 2026-12-12 | (see git) | Earlier course history: EP calibration, OpenStudio, 1R1C/Modelica physics, CDL, Unity viewer. |
 | 2026-12-13 | a9ae095 (#25) | Drone audio (now Lesson 5 / `tutorial05`): runtime AudioListener, VCA21 waveforms, WebGL unlock. |
@@ -74,5 +76,5 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 ## Planned
 
 - Custom CDL functional performance testing + live Normal Framework hook & Unity bridge (Lesson 8).
-- BOPTEST + `nf-boptest-sdk` capstone client lab (Lesson 9) against public test cases.
+- Run Lesson 10 on BOSSPI with a real Normal Framework console and the Windows BOPTEST host.
 - Fuller Guideline 36 CDL slices beyond the zone thermostat.

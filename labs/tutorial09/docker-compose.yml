@@ -1,0 +1,88 @@
+# Lesson 9/10: upstream IBPSA BOPTEST v0.9.0 service (web + worker + redis + minio), unmodified images built from source.
+#
+#   git clone --depth 1 --branch v0.9.0 https://github.com/ibpsa/project1-boptest.git boptest
+#   docker compose up -d --build            # REST API on http://127.0.0.1:5000 (BOPTEST_BIND=0.0.0.0 for the LAN bench)
+#   docker compose --profile provision run --rm provision   # upload the test cases (first start only)
+#   curl http://127.0.0.1:5000/version
+#
+# Differences from upstream docker-compose.yml: MinIO images come from the public NREL/NLR Alfalfa mirror because the
+# minio/minio images named upstream are no longer publicly pullable; the API port is configurable.
+name: boptest
+
+x-boptest-env: &boptest-env
+  NODE_ENV: production
+  BOPTEST_TIMEOUT: ${BOPTEST_TIMEOUT:-900}
+  BOPTEST_LOGLEVEL: INFO
+  BOPTEST_REDIS_HOST: redis
+  BOPTEST_INTERNAL_S3_URL: http://minio:9000
+  BOPTEST_PUBLIC_S3_URL: http://minio:9000
+  BOPTEST_S3_BUCKET: boptest
+  BOPTEST_REGION: us-west-1
+  BOPTEST_SERVER: http://web
+  AWS_ACCESS_KEY_ID: boptest-local-access
+  AWS_SECRET_ACCESS_KEY: boptest-local-secret-key
+  BOPTEST_USE_TEST_USERS: "true"
+  BOPTEST_TEST_USERNAME: canary
+  BOPTEST_TEST_KEY: canarykey
+  BOPTEST_TEST_PRIVILEGED_USERNAME: crusader
+  BOPTEST_TEST_PRIVILEGED_KEY: crusaderkey
+
+services:
+  web:
+    build:
+      context: ./boptest
+      dockerfile: service/web/Dockerfile
+      args:
+        NODE_ENV: production
+    environment: *boptest-env
+    ports:
+      - "${BOPTEST_BIND:-127.0.0.1}:${BOPTEST_PORT:-5000}:80"
+    depends_on: [redis, worker, mc]
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ./boptest
+      dockerfile: service/worker/Dockerfile
+    platform: linux/amd64
+    environment: *boptest-env
+    depends_on: [redis, mc]
+    restart: unless-stopped
+
+  provision:
+    build: ./boptest/service/provision
+    environment:
+      <<: *boptest-env
+      BOPTEST_DASHBOARD_API_KEY: crusaderkey
+    volumes:
+      - ./boptest:/usr/src/boptest:ro
+    depends_on: [web]
+    profiles: [provision]
+
+  minio:
+    image: ghcr.io/natlabrockies/alfalfa/minio:RELEASE.2024-04-18T19-09-19Z
+    entrypoint: ["minio", "server", "/data"]
+    environment:
+      MINIO_ROOT_USER: boptest-local
+      MINIO_ROOT_PASSWORD: boptest-local-password
+    volumes:
+      - minio-data:/data
+    restart: unless-stopped
+
+  mc:
+    image: ghcr.io/natlabrockies/alfalfa/mc:RELEASE.2022-12-13T00-23-28Z
+    entrypoint: >
+      /bin/sh -c "
+      sleep 5;
+      mc alias set local http://minio:9000 boptest-local boptest-local-password;
+      mc mb --ignore-existing local/boptest;
+      mc admin user svcacct add --access-key boptest-local-access --secret-key boptest-local-secret-key local boptest-local || true;
+      "
+    depends_on: [minio]
+
+  redis:
+    image: redis:7.4.2-alpine
+    restart: unless-stopped
+
+volumes:
+  minio-data:

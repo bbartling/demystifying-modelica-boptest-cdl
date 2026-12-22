@@ -1,0 +1,224 @@
+"""Lessons 9 and 10: BOPTEST client, CDL supervisor, Flask bridge, NF app package, and moved Lesson 11.
+
+BOPTEST is replaced by tests/boptest_mock.py and Normal Framework by tests/nf_mock.js, so CI needs no Docker.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import unittest
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+L9 = ROOT / "labs" / "tutorial09"
+L10 = ROOT / "labs" / "tutorial10"
+sys.path.insert(0, str(ROOT / "tests"))
+sys.path.insert(0, str(L9))
+
+from boptest_mock import MockBoptest  # noqa: E402
+from boptest_client import BoptestClient, BoptestError  # noqa: E402
+from cdl_thermostat import HeatingThermostat  # noqa: E402
+from heat_pump_case import Supervisor, sim_clock, to_live_msg  # noqa: E402
+import simulate  # noqa: E402
+
+
+class CdlThermostatTests(unittest.TestCase):
+    def test_heating_hysteresis_band(self):
+        t = HeatingThermostat()
+        self.assertEqual(t.step(21.0, 24.0, 20.4)[0], True)    # error +0.6 > 0.5
+        self.assertEqual(t.step(21.0, 24.0, 20.8)[0], True)    # inside band: hold
+        self.assertEqual(t.step(21.0, 24.0, 21.6)[0], False)   # error -0.6 < -0.5
+        self.assertEqual(t.step(21.0, 24.0, 21.2)[0], False)   # hold
+
+    def test_cooling_call(self):
+        t = HeatingThermostat()
+        self.assertTrue(t.step(21.0, 24.0, 24.6)[1])
+        self.assertFalse(t.step(21.0, 24.0, 23.4)[1])
+
+    def test_supervisor_maps_calls_to_overwrite(self):
+        sup = Supervisor(21.0, 24.0)
+        cold = sup.command({"reaTZon_y": 273.15 + 19.0})
+        self.assertAlmostEqual(cold["oveTSet_u"], 294.15)
+        self.assertEqual(cold["oveTSet_activate"], 1)
+        warm = sup.command({"reaTZon_y": 273.15 + 22.0})
+        self.assertAlmostEqual(warm["oveTSet_u"], 289.15)
+        sup.mode = "baseline"
+        self.assertEqual(sup.command({"reaTZon_y": 293.15}), {"oveTSet_activate": 0})
+
+    def test_clock_and_live_message_schema(self):
+        self.assertEqual(sim_clock(1386900), {"month": 1, "day": 17, "hour": 1, "minute": 15})
+        sup = Supervisor(21.0, 24.0)
+        msg = to_live_msg({"time": 1386900, "reaTZon_y": 294.0, "weaSta_reaWeaTDryBul_y": 273.15, "reaQFloHea_y": 5000},
+                          sup)
+        for key in ("time", "outdoor", "names", "temps", "month", "day", "hour", "minute", "hvacNames", "heatW",
+                    "coolW", "cdlHeating", "cdlCooling"):
+            self.assertIn(key, msg)
+        self.assertEqual(msg["names"], ["ZONE ONE"])
+        self.assertIn(msg["cdlHeating"], ("ON", "OFF"))
+        json.dumps(msg)
+
+
+class BoptestClientTests(unittest.TestCase):
+    def test_session_lifecycle_and_stop(self):
+        with MockBoptest() as mock:
+            c = BoptestClient(mock.url)
+            self.assertEqual(c.version(), "0.9.0")
+            first = c.start("bestest_hydronic_heat_pump", scenario={"time_period": "peak_heat_day"}, step_s=900)
+            self.assertIn("reaTZon_y", first)
+            self.assertIn("oveTSet_u", c.inputs())
+            nxt = c.advance({"oveTSet_u": 294.15, "oveTSet_activate": 1})
+            self.assertAlmostEqual(nxt["time"] - first["time"], 900)
+            self.assertIn("tdis_tot", c.kpi())
+            c.stop()
+            self.assertEqual(mock.stopped_count(), 1)
+
+    def test_unreachable_server_raises(self):
+        with self.assertRaises(BoptestError):
+            BoptestClient("http://127.0.0.1:9", timeout=2).version()
+
+    def test_simulate_baseline_and_cdl(self):
+        with MockBoptest() as mock:
+            base = simulate.run_case(mock.url, "baseline")
+            cdl = simulate.run_case(mock.url, "cdl")
+            setback = simulate.run_case(mock.url, "setback")
+        self.assertEqual(len(base["rows"]), 96)
+        self.assertEqual(mock.stopped_count(), 3)
+        self.assertGreater(cdl["rows"][-1]["zone_C"], setback["rows"][-1]["zone_C"] + 1.0)
+        self.assertTrue(any(r["cdl_heating"] == 1 for r in cdl["rows"]))
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def get_json(url, data=None):
+    req = urllib.request.Request(url, data=None if data is None else json.dumps(data).encode(),
+                                 headers={"Content-Type": "application/json"}, method="GET" if data is None else "POST")
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read())
+
+
+class FlaskBridgeTests(unittest.TestCase):
+    def test_flask_streams_boptest_to_unity_contract(self):
+        try:
+            import flask  # noqa: F401
+        except ImportError:
+            self.skipTest("flask not installed")
+        with MockBoptest() as mock:
+            port = free_port()
+            env = {**__import__("os").environ, "BOPTEST_URL": mock.url, "BOPTEST_PACE_S": "0.05"}
+            proc = subprocess.Popen([sys.executable, str(L9 / "flask_app.py"), "--port", str(port)], env=env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                base = f"http://127.0.0.1:{port}"
+                for _ in range(50):
+                    try:
+                        self.assertTrue(get_json(base + "/api/health")["ok"])
+                        break
+                    except OSError:
+                        time.sleep(0.2)
+                html = urllib.request.urlopen(base + "/", timeout=10).read().decode()
+                self.assertIn("boptest_bar.js", html)
+                get_json(base + "/api/boptest/command", {"action": "start", "mode": "cdl"})
+                snap = {"seq": 0}
+                for _ in range(100):
+                    snap = get_json(base + "/api/live")
+                    if snap["seq"] >= 3:
+                        break
+                    time.sleep(0.1)
+                self.assertGreaterEqual(snap["seq"], 3)
+                self.assertEqual(snap["msg"]["names"], ["ZONE ONE"])
+                info = get_json(base + "/api/boptest/command", {"action": "stop"})
+                self.assertEqual(info["status"], "idle")
+            finally:
+                proc.terminate()
+                proc.wait(timeout=10)
+            time.sleep(0.5)
+            self.assertEqual(mock.stopped_count(), 1)
+
+
+@unittest.skipUnless(shutil.which("node"), "node not installed")
+class Lesson10Tests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.mock = MockBoptest().__enter__()
+        cls.port = free_port()
+        cls.nf = subprocess.Popen(["node", str(ROOT / "tests" / "nf_mock.js"), str(cls.port)],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(50):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{cls.port}/api/v1/apps", timeout=2).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.nf.terminate()
+        cls.nf.wait(timeout=10)
+        cls.mock.__exit__(None, None, None)
+
+    def test_fpt_passes_through_nf_api(self):
+        done = subprocess.run([sys.executable, str(L10 / "fpt.py"), "--nf", f"http://127.0.0.1:{self.port}",
+                               "--boptest", self.mock.url], capture_output=True, text=True, timeout=300)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("6/6 checks passed", done.stdout)
+
+    def test_hook_rejects_bad_url_and_unknown_action(self):
+        script = ("const h=require(process.argv[1]);(async()=>{for (const a of [{action:'start',boptest_url:'nope'},"
+                  "{action:'dance'}]){try{await h({args:a});console.log('NOERROR')}catch(e){console.log('ERR')}}})()")
+        done = subprocess.run(["node", "-e", script, str(L10 / "nf_app" / "hooks" / "boptest_twin.js")],
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.stdout.split(), ["ERR", "ERR"], done.stderr)
+
+    def test_package_contains_unity_hook_and_bridge(self):
+        sys.path.insert(0, str(L10))
+        import deploy_nf
+        files = {p.relative_to(deploy_nf.OUT).as_posix() for p in deploy_nf.package()}
+        for rel in ("hooks/boptest_twin.js", "static/index.html", "static/twin_bar.js",
+                    "static/unity_bridge_sw.js", "static/Build/webgl.wasm.gz", "app.json"):
+            self.assertIn(rel, files)
+        html = (deploy_nf.OUT / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("unity_bridge_sw.js", html)
+        self.assertIn("twin_bar.js", html)
+        manifest = json.loads((L10 / "nf_app" / "app.json").read_text(encoding="utf-8"))
+        labels = {g["label"] for g in manifest["hooks"][0]["points"]["globalVariables"]}
+        self.assertIn("bop_zone_temp_c", labels)
+        hook = (L10 / "nf_app" / "hooks" / "boptest_twin.js").read_text(encoding="utf-8")
+        for label in labels:
+            self.assertIn(label, hook)
+
+    def test_bench_diagram_files(self):
+        svg = (L10 / "images" / "bench_architecture.svg").read_text(encoding="utf-8")
+        for word in ("BOSSPI", "BACnet", "JCI FEC", "Windows Firewall", "BOPTEST", "browser"):
+            self.assertIn(word, svg)
+        self.assertTrue((L10 / "images" / "bench_architecture.png").is_file())
+
+
+class LessonStructureTests(unittest.TestCase):
+    def test_points_list_moved_to_lesson_11(self):
+        self.assertFalse((ROOT / "labs" / "tutorial10" / "inventory.py").exists())
+        for name in ("inventory.py", "POINTS_LIST.md", "README.md"):
+            self.assertTrue((ROOT / "labs" / "tutorial11" / name).is_file(), name)
+        self.assertIn("Lesson 11", (ROOT / "labs" / "tutorial11" / "README.md").read_text(encoding="utf-8"))
+        self.assertNotIn("tutorial10", (ROOT / "labs" / "tutorial11" / "inventory.py").read_text(encoding="utf-8"))
+
+    def test_runners_skip_without_services(self):
+        env = {k: v for k, v in __import__("os").environ.items() if k not in ("NF_URL",)}
+        env["BOPTEST_URL"] = "http://127.0.0.1:9"
+        for lesson in ("tutorial09", "tutorial10"):
+            done = subprocess.run([sys.executable, str(ROOT / "labs" / lesson / "run_all.py")], env=env,
+                                  capture_output=True, text=True, timeout=120)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertIn("SKIP", done.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

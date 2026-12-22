@@ -113,3 +113,6 @@ Thumbs.db
 .cursor/
 labs/tutorial09/results/
 !labs/tutorial05/webgl/StreamingAssets/*.bin
+
+# Lessons 9-10 BOPTEST / Normal Framework generated outputs
+labs/tutorial10/results/

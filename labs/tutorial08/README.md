@@ -134,4 +134,4 @@ Lesson 8's timed blast is a *commissioning* harness exercising the same coupling
 
 ## Next
 
-[Lesson 9 — BOPTEST & `nf-boptest-sdk` (final placeholder)](../tutorial09/README.md)
+[Lesson 9 — BOPTEST Docker + Flask + Unity digital twin](../tutorial09/README.md)

@@ -1,13 +1,45 @@
-"""Lesson 9: BOPTEST + nf-boptest-sdk final placeholder — documentation only until added."""
+"""Lesson 9 runner: BOPTEST baseline vs CDL thermostat, only when a BOPTEST service is reachable.
+
+Without BOPTEST (for example in CI) it checks the lesson files and reports SKIP with exit code 0.
+Set BOPTEST_URL (default http://127.0.0.1:5000) to point at the Docker service.
+"""
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
-readme = Path(__file__).resolve().parent / "README.md"
-if not readme.is_file():
-    raise SystemExit("FAIL: Lesson 9 README.md is missing")
-text = readme.read_text(encoding="utf-8")
-if "BOPTEST" not in text:
-    raise SystemExit("FAIL: Lesson 9 README should describe BOPTEST")
-print("SKIP: Lesson 9 (BOPTEST + nf-boptest-sdk) is a placeholder — no client or server code in this repository yet.")
-print("See labs/tutorial09/README.md for how BOPTEST and nf-boptest-sdk will cap the CDL pipeline.")
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from boptest_client import BoptestClient, BoptestError
+
+REQUIRED = ["README.md", "boptest_client.py", "cdl_thermostat.py", "heat_pump_case.py", "simulate.py",
+            "flask_app.py", "boptest_bar.js", "docker-compose.yml"]
+
+
+def mark(status: str) -> None:
+    (HERE / "results").mkdir(exist_ok=True)
+    (HERE / "results" / "runner_status.txt").write_text(status + "\n", encoding="utf-8")
+
+
+def main() -> int:
+    missing = [name for name in REQUIRED if not (HERE / name).is_file()]
+    if missing:
+        print(f"FAIL: Lesson 9 files missing: {missing}")
+        return 1
+    url = os.environ.get("BOPTEST_URL", "http://127.0.0.1:5000")
+    try:
+        version = BoptestClient(url, timeout=5).version()
+    except BoptestError as exc:
+        print(f"SKIP: Lesson 9 files present; no BOPTEST service at {url} ({exc}).")
+        print("Start it with labs/tutorial09/docker-compose.yml, then rerun, or run simulate.py / flask_app.py.")
+        mark("SKIP")
+        return 0
+    print(f"Lesson 9: BOPTEST {version} at {url}", flush=True)
+    mark("PASS")
+    return subprocess.run([sys.executable, str(HERE / "simulate.py"), "--url", url, "--plot"], cwd=HERE).returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

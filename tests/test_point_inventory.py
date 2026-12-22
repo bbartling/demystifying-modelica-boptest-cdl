@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from labs.tutorial10 import inventory as inv
+from labs.tutorial11 import inventory as inv
 
 
 def point(what, name, kind, key, unit=""):

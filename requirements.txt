@@ -5,3 +5,6 @@ scipy>=1.11
 
 # Lesson 4 CDL translation checks. Always use the latest pybog from PyPI.
 pybog>=0.3.1
+
+# Lesson 9 Flask bridge for the prebuilt Unity WebGL viewer (exercised by tests)
+flask>=2.3
