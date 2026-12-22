@@ -1,6 +1,6 @@
 # Lesson 11 · EnergyPlus BAS points list: what can be read and written
 
-[Course home](../../README.md) | [Previous: Lesson 10](../tutorial10/README.md)
+[Course home](../../README.md) | [Previous: Lesson 10](../tutorial10/README.md) | [Next: Lesson 12](../tutorial12/README.md)
 
 **Open on GitHub:** [POINTS_LIST.md](POINTS_LIST.md) is the generated points list. [`inventory.py`](inventory.py) builds it.
 

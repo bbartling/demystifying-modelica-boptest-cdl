@@ -4,7 +4,7 @@
 #let navy = rgb("#1e3a5f")
 #let accent = rgb("#2563eb")
 
-#set document(title: "Demystifying Modelica, BOPTEST, and CDL for HVAC Controls", author: "Ben Bartling")
+#set document(title: "Demystifying Modelica, BOPTEST, and CDL for HVAC Controls", author: "Ben Bartling", date: datetime(year: 2026, month: 12, day: 22))
 #set page(
   paper: "us-letter",
   margin: (x: 2.2cm, top: 2.2cm, bottom: 2.2cm),
@@ -40,7 +40,7 @@
   #linebreak()
   #text(10.5pt)[Bens Software Solutions LLC]
   #linebreak()
-  #text(9.5pt, fill: rgb("#475569"))[YouTube series: Talk Shop With Ben \u{00b7} Course repository: github.com/bbartling/demystifying-modelica-boptest-cdl]
+  #text(9.5pt, fill: rgb("#475569"))[YouTube series: Talk Shop With Ben \u{00b7} Course repository: github.com/[REDACTED]/demystifying-modelica-boptest-cdl]
   #v(0.2cm)
   #text(9.5pt, fill: rgb("#475569"))[December 2026]
 ]
@@ -51,18 +51,20 @@
   #set text(size: 10pt)
   #par(justify: true)[
   Building automation technicians are often asked to trust a control sequence without seeing what the equipment
-  actually delivered. This paper compiles a twelve-lesson course that answers that question with open tools.
+  actually delivered. This paper compiles a thirteen-lesson course that works on that question with mostly open tools.
   EnergyPlus solves the building heat balance of one small all-electric house with a packaged terminal heat pump.
   The thermostat is written in the ASHRAE Standard 231 Control Description Language (CDL), exported as a
   Functional Mock-up Unit (FMU) with OpenModelica and the Modelica Buildings library, and translated into a
   Niagara (pybog) example and a Normal Framework JavaScript hook. A Unity WebGL viewer turns simulation results
-  into a digital twin. The capstone moves the same CDL thermostat logic onto the IBPSA BOPTEST benchmark
+  into a digital twin display. The capstone moves the same CDL thermostat logic onto the IBPSA BOPTEST benchmark
   service: first behind a small Flask bridge, then as a Normal Framework IoT application that serves the Unity
-  twin itself, runs a functional performance test (FPT), and connects a Windows BOPTEST host to a Raspberry Pi
-  Normal Framework node and a BACnet field controller. All numbers quoted come from recorded runs.
+  twin itself, runs a functional performance test (FPT), and is designed for a Windows BOPTEST host next to a Raspberry Pi
+  Normal Framework node. A last lesson replays a heating log offline against the design sequence and a BOPTEST twin.
+  All numbers quoted come from recorded simulation runs. That log is synthetic, the split-host bench has not yet been
+  commissioned, and no equipment in a building was commanded.
   ]
   #v(0.2cm)
-  *Keywords:* CDL, ASHRAE 231P, Modelica, FMU, EnergyPlus, BOPTEST, Spawn of EnergyPlus, Normal Framework, digital twin, functional performance testing.
+  *Keywords:* CDL, ASHRAE 231P, Modelica, FMU, EnergyPlus, BOPTEST, Spawn of EnergyPlus, Normal Framework, digital twin, functional performance testing, offline replay.
 ]
 
 #v(0.4cm)
@@ -92,6 +94,7 @@ Python glues the pieces together, and Normal Framework is the IoT platform that 
     [9], [BOPTEST Docker + Flask + Unity digital twin], [BOPTEST 0.9, Flask],
     [10], [Normal Framework IoT app, FPT, split-host bench], [NF, boptest-sdk patterns],
     [11], [Appendix: EnergyPlus BAS points list], [EnergyPlus API],
+    [12], [Offline field-comparison pilot], [NumPy, saved BOPTEST runs],
   ),
   caption: [Course map. Lessons 9 and 10 are the BOPTEST capstone.],
 )
@@ -99,6 +102,24 @@ Python glues the pieces together, and Normal Framework is the IoT platform that 
 #figure(
   image("../labs/tutorial05/images/unity_dashboard.png", width: 85%),
   caption: [Lesson 5 Unity viewer dashboard for the little house.],
+)
+
+== What was tested, and on what <evidence>
+
+A passing test is worth only as much as the thing it ran on. This paper uses five names for that.
+
+#figure(
+  table(
+    columns: (auto, 1fr, 1.1fr),
+    align: left,
+    table.header([*Evidence*], [*What ran*], [*What it cannot show*]),
+    [EnergyPlus run], [Lessons 0, 1, 3, 8 and 11; compiled CDL FMUs drive Lessons 3 and 8], [How a real house or unit behaves. The bills in Lesson 0 are synthetic],
+    [Test double], [Small stand-ins for BOPTEST and Normal Framework; this is what continuous integration runs], [Plant behavior. It checks messages, errors and bookkeeping],
+    [Docker BOPTEST], [The real BOPTEST 0.9.0 service: Lesson 9, and Lesson 10 through a stand-in for the Normal Framework API], [Lesson 10 on a real Normal Framework],
+    [Offline replay], [Saved files only: Lesson 12], [A field result. The log is synthetic],
+    [Live], [Nothing in this paper], [],
+  ),
+  caption: [Evidence used in the course.],
 )
 
 = Lesson 0: EnergyPlus does the heat balance
@@ -130,6 +151,10 @@ south window and north door, all from the shared `labs/house.json`. It checks th
 plain EnergyPlus IDF at the same inputs (annual electricity within 2%). Both models use 21/24 °C schedules and an
 all-electric packaged terminal heat pump.
 
+An annual match can hide errors that cancel. The lesson therefore also lists the model minus the synthetic bill for
+each month. With the Lesson 0 fit the box is within 0.1% for the year, but its months run from 5.5% low in November to
+6.1% high in April. The detailed house is 1.6% high for the year, with months from 4.4% low to 8.9% high.
+
 #figure(
   grid(columns: (1fr, 1fr), gutter: 8pt,
     image("../labs/tutorial01/images/openstudio_app_house.png"),
@@ -159,11 +184,37 @@ OpenModelica compiles the block to an FMU, which FMPy runs on the bench with scr
   caption: [Lesson 2: scripted room temperatures through the exported FMU; bands come from the hysteresis parameters.],
 )
 
+The same thermostat exists in several copies, because Normal Framework and BOPTEST cannot all load an FMU. A recorded
+run of the compiled FMU is the reference for all of them. It covers both band edges from both sides, reversals, setpoint
+changes and two zones side by side, and it is tied to the hash of the CDL source.
+
+#table(
+  columns: (auto, auto, 1fr),
+  table.header([*Route*], [*Used by*], [*Check*]),
+  [Compiled CDL FMU], [Lessons 2, 3, 7], [is the reference],
+  [Python port], [Lesson 9, the Lesson 10 test], [gives the same calls at every step of the FMU trace],
+  [Generated JavaScript], [Lesson 4], [the same trace],
+  [Hand-ported JavaScript], [Lesson 10 hook], [the same trace],
+)
+
 = Lesson 3: CDL FMU drives EnergyPlus
 
 Python connects the controller and the building. After warmup, an EnergyPlus callback gives Python the current
 `ZONE ONE` air temperature; Python sends it and both setpoints to the FMU in kelvin, and applies the FMU calls to
 the packaged terminal heat pump. The lesson checks calls, supply measurements, interval energy and feedback.
+
+A call, delivered heat, electricity and compressor runtime are different numbers. For four January days and three July
+days at 21/24 °C the run gave:
+
+#table(
+  columns: (1fr, auto, auto, auto, auto),
+  table.header([], [*Delivered to the room*], [*Compressor electricity*], [*Compressor runtime*], [*Calls*]),
+  [Heating], [108.5 kWh], [0.3 kWh], [0.2 h], [32.3 h],
+  [Cooling], [58.7 kWh], [19.1 kWh], [14.7 h], [15.2 h],
+)
+
+The unit used 139.4 kWh, and 113.1 kWh of that was backup electric heat. This model locks the compressor out below 2 °C
+outdoors, so the room got its heat while the compressor hardly ran. The call and the room temperature do not show that.
 
 #figure(
   grid(columns: (1fr, 1fr), gutter: 8pt,
@@ -183,8 +234,7 @@ automation system. The real CXF export is optional.
 
 Unity displays the EnergyPlus results as a 3D digital twin of the house. The dashboard distinguishes saved hourly
 results, hourly replay and a live EnergyPlus stream. A browser cannot open UDP sockets, so the WebGL player polls a
-Flask server at `/api/live`, which relays the newest timestep. Lessons 9 and 10 reuse this viewer and its JSON
-contract unchanged.
+Flask server at `/api/live`, which relays the newest timestep. Lessons 9 and 10 reuse this viewer.
 
 #figure(
   grid(columns: (1fr, 1fr), gutter: 8pt,
@@ -212,9 +262,26 @@ pump availability schedule, then releases control with `reset_actuator` so the n
 The same sequence is boiled down into a deployable Normal Framework hook (`cdl-fpt-demo`) that writes only virtual
 points, and the Lesson 5 viewer can follow those points through the Flask NF bridge.
 
+The test gives a verdict for each request and does not accept a setpoint readback or a running fan as proof.
+
+#table(
+  columns: (auto, 1fr, auto),
+  table.header([*Request*], [*Evidence*], [*Verdict*]),
+  [January heating], [3,452 W reached the room; compressor 0 W, backup coil 3,500 W, at -11.9 °C outdoors], [proven for heat delivery, not for the compressor],
+  [January cooling], [room at most 15.4 °C, below the 20 °C cooling setpoint; the fan ran, the compressor did not], [inconclusive: no load],
+  [July cooling], [compressor 1,599 W against 0 W and room cooling 3,610 W against 0 W in a matched run without the call], [proven],
+)
+
+These are verdicts on one simulated unit. They do not cover rated capacity or efficiency.
+
 #figure(
-  image("../labs/tutorial08/images/blast.png", width: 85%),
-  caption: [Lesson 8: zone temperature follows the heat-pump actuator overrides, then the native thermostat.],
+  image("../labs/tutorial08/images/blast.png", width: 78%),
+  caption: [Lesson 8 in January: the actuator overrides, then the native thermostat. All heat comes from the backup coil.],
+)
+
+#figure(
+  image("../labs/tutorial08/images/blast_july.png", width: 78%),
+  caption: [Lesson 8 in July: the cooling call against the same day with the call withheld.],
 )
 
 = Lesson 9: BOPTEST Docker, Flask and the Unity digital twin
@@ -272,7 +339,8 @@ python flask_app.py        # http://127.0.0.1:5009/
 )
 
 The CDL supervisor uses less energy but allows more discomfort because its on/off setpoint switching lets the zone
-dip further than the modulating PI baseline. Both kept the zone between about 20.3 and 21.6 °C.
+dip further than the modulating PI baseline. Both kept the zone between about 20.3 and 21.6 °C. This is one simulated day
+in one benchmark case, not a savings estimate. The plant only heats, so the CDL cooling call is advisory here.
 
 = Lesson 10: Normal Framework IoT application and the split-host bench
 
@@ -281,7 +349,24 @@ dip further than the modulating PI baseline. Both kept the zone between about 20
 Lesson 10 removes Flask. Normal Framework serves the Unity WebGL twin from the app's static folder at
 `/api/v1/apps/static/boptest-twin/`. An NF Node.js hook owns the BOPTEST session, applies the CDL supervisor and
 writes NF virtual points (`bop_zone_temp_c`, `bop_hp_power_w`, `bop_cdl_heating`, ...). A service worker in the page
-answers Unity's `api/live` request from those points, so the browser talks only to the NF API.
+answers Unity's `api/live` request from those points, so the browser talks only to the NF API. Missing data is shown as
+missing, with the age of the last good sample, and never as 0 °C or 0 W.
+
+== One session, one owner
+
+The hook runs one action at a time and has one owner per session. A status request only reads. If NF points cannot be
+written after an advance, the next action repeats the write and not the advance. If BOPTEST does not answer an advance,
+nobody knows whether the model moved, so the hook refuses to step until the session is stopped and started again. The
+session id is kept until BOPTEST confirms the stop. Every interval records the input temperature, the earlier memory,
+the applied call, the payload that was sent, the result and the next decision.
+
+== A versioned case profile
+
+Point names, units, limits, step length, scenarios and setpoints are in one versioned file, not in the control code.
+Before the first advance the hook compares the profile with the inputs and measurements that BOPTEST offers, and stops
+if a point is missing or a unit or limit does not fit. NF points are bound by site, equipment and UUID, because a
+display name can exist twice. A second profile with other names and a 600 s step runs in the tests, against a test
+double. That shows the code is not tied to one case; it is not a second building result.
 
 == Audit of normalframework/boptest-sdk
 
@@ -293,9 +378,14 @@ bounded waits, one advance at a time, model-time checks, and explicit release wi
 
 == Split-host bench
 
+BOPTEST needs an x86 computer and more memory than the Raspberry Pi has, so the two are on different machines. The
+Windows computer runs the BOPTEST containers. BOSSPI runs Normal Framework, the hook and the viewer, and reaches BOPTEST
+over one firewall rule for the local subnet. Lesson 10 does not write to the BACnet field controller. This is the design
+and its commands; the complete bench has not been run yet.
+
 #figure(
   image("../labs/tutorial10/images/bench_architecture.svg", width: 100%),
-  caption: [Lesson 10 bench topology: Windows BOPTEST host, LAN firewall, BOSSPI Normal Framework, BACnet JCI FEC and the engineer's browser.],
+  caption: [Lesson 10 bench topology: Windows BOPTEST host, LAN firewall, BOSSPI Normal Framework, BACnet JCI FEC and the engineer's browser. Not yet commissioned.],
 )
 
 ```powershell
@@ -318,18 +408,102 @@ python labs/tutorial10/fpt.py --boptest http://<WINDOWS_LAN_IP>:5000
 
 == Functional performance test
 
-`fpt.py` calls only the NF API. It checks session start, the CDL heating call below the setpoint band, a setpoint
-step response against a setback run, override and release back to the baseline controller, agreement between NF
-points and hook results, and finite KPIs with a clean stop. Through a local NF API test double driving the real Docker
-BOPTEST service, all six checks passed; for example, after 6 h the CDL run reached 21.11 °C while the setback run
-reached 19.05 °C. Acceptance on BOSSPI hardware with a real Normal Framework console remains to be done.
+`fpt.py` calls only the NF API. It runs three sessions from the same start: CDL for 6 h, a 16 °C setback for 6 h followed by
+a release for 6 h, and the native controller for 12 h. A check can pass, fail or be inconclusive, and one inconclusive
+check keeps the whole test from passing.
+
+#table(
+  columns: (auto, 1fr, 1.2fr),
+  table.header([*Check*], [*Question*], [*Evidence*]),
+  [1, 1b], [Did all runs start from the same state?], [scenario, model time, step and every first measurement],
+  [2], [Was every call and payload right?], [replay of each 15 min interval through the Python port],
+  [3], [Does the setpoint matter?], [CDL run more than 1 K warmer than the setback run],
+  [4a, 4b], [Was the override released?], [activation 0 sent and returned; overwrite block output equals the native run],
+  [4c], [Did the plant recover?], [floor heat returns and the gap to the native run at least halves],
+  [5], [Do NF points match the sample?], [separate read of UUID, value, quality and sample time],
+  [6, 7], [Are the KPIs finite and all sessions stopped?], [NaN, infinity and true/false values fail; stop is confirmed],
+)
+
+With the real Docker BOPTEST service and a local stand-in for the NF API, 10 of 10 checks passed. After 6 h the CDL zone
+was at 21.11 °C and the setback zone at 19.05 °C. After the release, the overwrite block output was 20.50 °C in both runs.
+The gap to the native run went from 2.14 K below to 0.50 K above in 6 h, and mean floor heat rose from 0 W to 8.6 kW.
+The 1 K limit belongs to this scenario and is not a general acceptance value.
+
+The runner stores the evidence with the result: `skipped`, `mocked`, `docker` or `live_nf`. Only a missing `NF_URL`
+counts as skipped; a refused login or an unreachable server is a failure. The next acceptance step is the same test on
+BOSSPI with a real Normal Framework.
+
+= Lesson 12: Offline field-comparison pilot
+
+== The data
+
+A trend log and a twin differ. The cause can be the controls, a sensor, the clock or the equipment. Lesson 12 shows how
+far a log can separate these. *The log is synthetic.* It is a four-day run of the public BOPTEST heat-pump house with a
+stand-in BAS thermostat, two operator overrides, sensor noise, a room sensor offset and a heat meter that reads low. It
+contains no building or client data. Names are generic and time counts from the start of the log. Log and twin use the same
+plant model, so a close match tests the method and says nothing about how well the twin would match a real house.
+
+== Two replays
+
+In the _control replay_ the compiled CDL FMU gets the logged room temperature. The generated JavaScript and the Python port
+give the same calls as the FMU in all 384 intervals. The BAS differs in 129 of the 356 intervals without an override, because it
+runs a $plus.minus 0.3$ K band instead of $plus.minus 0.5$ K. The logged temperature is itself a result of the BAS calls,
+so this shows different decisions and not saved energy.
+
+In the _plant replay_ the BOPTEST twin gets the setpoint that was in effect, overrides included, with the same weather.
+If a twin cannot take the logged command, the result is marked supervisory only.
+
+#figure(
+  image("../labs/tutorial12/images/field_replay.png", width: 92%),
+  caption: [Lesson 12: synthetic log and BOPTEST twin with the same setpoints. The bottom panel shows which 4 h windows can be judged, as logged and with each known fault.],
+)
+
+== Judge the data first
+
+Each 4 h window must have all values, matching clocks and weather, and a heat meter that agrees within 10% with
+$ dot(Q) = dot(m) thin c_p thin (T_"supply" - T_"return") $
+at steady flow. The first 12 h are left out, because the log does not say how much heat the floor held at the start. Of the
+24 windows, 18 are valid, 3 have too little steady flow to check and 3 are invalid.
+
+#table(
+  columns: (auto, auto, auto, auto, 1fr),
+  align: (left, right, right, right, left),
+  table.header([*Case*], [*Valid*], [*No load*], [*Invalid*], [*Result*]),
+  [As logged], [18], [3], [3], [usable],
+  [Clock 30 min late], [0], [0], [24], [not usable: measurements and commands do not line up],
+  [Flow missing for 6 h], [16], [3], [5], [usable without the two windows that have the gap],
+  [Supply sensor +1 K after hour 48], [7], [3], [14], [not usable: meter and flow balance disagree],
+)
+
+In the held-out period the log shows 205.2 kWh of heat against 213.5 kWh in the twin (-3.9%), and 73.2 kWh of compressor
+electricity against 73.1 kWh. A room temperature offset and a heat gain are fitted on hours 12 to 48 and tested on hours
+48 to 96. They come out at -0.15 K and 0.974; the errors put into the log were -0.15 K and 0.96. The room temperature error
+on the held-out days falls from 0.159 K to 0.028 K, the heat error from 272 W to 178 W. The correction is only proposed for
+review, the prior is kept, and it does not say whether a sensor, the meter or the equipment is the cause.
+
+== Capacity: inconclusive
+
+The log has two hours in a row at full compressor speed. It has no calibrated heat meter, no defrost or lockout status and
+no rated conditions. The report lists these and gives no capacity verdict.
+
+== Field work is separate
+
+The replay reads files and has no connection to a BAS. A live test needs written site authorization, named equipment,
+interlocks, commands that expire, a manual abort and a verified release. Lost communication, restarts and a second
+operator have been tested on simulators only. No setpoint is written and no loop is retuned because of a residual.
 
 = Conclusions
 
-The course shows one thermostat expressed in CDL, tested as an FMU, deployed as Niagara and Normal Framework
-logic, visualized in Unity, commissioned with a functional performance test, and finally benchmarked on BOPTEST.
-Keeping physics, control logic and platform separate lets the same sequence move between EnergyPlus, BOPTEST and
-a Normal Framework IoT application without rewriting the control intent.
+The course shows one thermostat written in CDL, tested as an FMU, translated to Niagara and Normal Framework examples,
+displayed in Unity and run against EnergyPlus and BOPTEST. A recorded FMU run keeps the copies equal. Keeping physics,
+control logic and platform separate lets the same control intent move between them.
+
+The more useful result is the habit of asking what a test really showed. A readback is not a response, a call is not
+compressor operation, a yearly match is not a monthly match, and a twin that disagrees with a log is not proof of a bad
+heat pump. When the data cannot decide, the tests say inconclusive.
+
+Still open: the test on BOSSPI with a real Normal Framework, a second real benchmark case, and an authorized log from a
+real site with a calibrated heat meter.
 
 = References
 
@@ -338,7 +512,7 @@ a Normal Framework IoT application without rewriting the control intent.
 + IBPSA Project 1 BOPTEST. https://github.com/ibpsa/project1-boptest
 + Wetter, M. et al. Spawn of EnergyPlus (SOEP). Lawrence Berkeley National Laboratory.
 + Normal Framework boptest-sdk. https://github.com/normalframework/boptest-sdk
-+ pybog, Niagara `.bog` generation. https://github.com/bbartling/pybog
++ pybog, Niagara `.bog` generation. https://github.com/[REDACTED]/pybog
 + Modelica Buildings Library, CDL package. Lawrence Berkeley National Laboratory.
 + Modelica Association, Functional Mock-up Interface (FMI).
 
@@ -346,8 +520,10 @@ a Normal Framework IoT application without rewriting the control intent.
 
 Lesson 11 asks which EnergyPlus points exist, which are read-only and which can be written. `inventory.py` runs six
 stock EnergyPlus example buildings, lists every point exposed by the Python API, sorts writable points into BAS-style
-buckets, and probes one actuator per system by writing, reading back and releasing it. Readback shows that the API
-accepted the override; an independent sensor shows whether the equipment responded.
+buckets, and probes one actuator per system on its design day against a matched run without the write. Each probe answers six
+separate questions: discovered, handle resolved, command echoed, response observed, target tracked and recovery
+observed. A failed run, a missing interval, a value that is not finite or the wrong operating condition makes the probe
+invalid, never "unchanged".
 
 #table(
   columns: (auto, 1fr),
@@ -361,5 +537,7 @@ accepted the override; an independent sensor shows whether the equipment respond
 )
 
 Most actuator handles are not HVAC controls: node setpoints and building, weather and surface actuators outnumber
-the HVAC points in every model. A written value is a request; the condenser pump accepted 5 kg/s but delivered
-about 1.4 kg/s. The full generated list is `labs/tutorial11/POINTS_LIST.md`.
+the HVAC points in every model. A written value is a request: the chilled-water pump in the tower example
+reads back 5 kg/s, but its maximum is 1.38 kg/s and that is what flows. All six current probes are valid. The two fan
+pressure probes have no reported tracking, and the large-office heating pump had not recovered four hours after release.
+The full generated list is `labs/tutorial11/POINTS_LIST.md`.

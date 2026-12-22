@@ -3,7 +3,7 @@
 <rect width='1280' height='760' fill='#ffffff'/>
 <text x='640.0' y='40' text-anchor='middle' font-size='22' font-weight='700' fill='#0f172a' font-family='Segoe UI, Helvetica, Arial, sans-serif'>Lesson 10 bench: Windows BOPTEST  -  LAN  -  BOSSPI Normal Framework  -  BACnet  -  JCI FEC</text>
 <rect x='40' y='90' width='380' height='300' rx='12' fill='#eff6ff' stroke='#2563eb' stroke-width='2.5'/>
-<text x='230.0' y='120' text-anchor='middle' font-size='19' font-weight='700' fill='#0f172a' font-family='Segoe UI, Helvetica, Arial, sans-serif'>Windows workstation (BENSSOFSOLUTLLC)</text>
+<text x='230.0' y='120' text-anchor='middle' font-size='19' font-weight='700' fill='#0f172a' font-family='Segoe UI, Helvetica, Arial, sans-serif'>Windows workstation</text>
 <text x='230.0' y='148' text-anchor='middle' font-size='14.5' fill='#1e293b' font-family='Segoe UI, Helvetica, Arial, sans-serif'>Docker Desktop or WSL2, linux/amd64</text>
 <text x='230.0' y='170' text-anchor='middle' font-size='14.5' fill='#1e293b' font-family='Segoe UI, Helvetica, Arial, sans-serif'>IBPSA BOPTEST 0.9.0 containers:</text>
 <text x='230.0' y='192' text-anchor='middle' font-size='14.5' fill='#1e293b' font-family='Segoe UI, Helvetica, Arial, sans-serif'>web (REST API, port 5000)</text>

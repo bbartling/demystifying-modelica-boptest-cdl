@@ -20,6 +20,7 @@ EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Sta
 | [labs/tutorial09](labs/tutorial09/README.md) | BOPTEST 0.9 Docker + Flask + Unity digital twin (`simulate.py`, `flask_app.py`); SKIP when BOPTEST is unreachable | `run_all.py` |
 | [labs/tutorial10](labs/tutorial10/README.md) | Normal Framework serves the Unity twin; NF hook drives BOPTEST; FPT (`fpt.py`); bench diagram | `run_all.py` |
 | [labs/tutorial11](labs/tutorial11/README.md) | Standalone EnergyPlus BAS points list (`inventory.py` writes `POINTS_LIST.md`) | run separately |
+| [labs/tutorial12](labs/tutorial12/README.md) | Offline field-comparison pilot (`replay.py`, synthetic log); `--publish` refreshes `REPORT.md` and the figure | `run_all.py` |
 
 ## Toolchain (Windows)
 
@@ -37,6 +38,7 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 - CDL: sensor/setpoint in, commands out — never heat-balance inputs.
 - Numbers from actual runs. One house file: `labs/house.json`.
 - Standalone Lesson 2 requires the FMU. Keep any Python shim explicit and separate from CDL evidence.
+- Name the evidence: test double, Docker BOPTEST, offline replay or live. Never commit site data. Offline comparisons do not write to a BAS.
 - Fail loudly. Generated outputs gitignored. Public repo: no secrets.
 - Unity (Lesson 5): do not edit `Viewer.unity` or `Assets/Materials/*.mat` unless required. Folder rename is lesson number only (`tutorial05`); project stays `UnityViewer/`.
 - Branches/PRs against `main`; owner merges. Do not merge cloud-agent PRs unless asked.
@@ -45,7 +47,8 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
-| 2026-12-22 | this change | Real Lesson 9 (BOPTEST Docker + Flask + Unity) and Lesson 10 (NF-served Unity, NF hook to BOPTEST, `boptest-sdk` audit, FPT, split-host bench diagram); EnergyPlus BAS points list moved to Lesson 11; Typst course paper in `paper/`. |
+| 2026-12-22 | PRs #41-#44 | Lesson 10 session integrity and three-state FPT results; versioned case profile and thermostat parity with a recorded FMU trace; staged EnergyPlus probes and separate heat, electricity and compressor runtime; Lesson 12 offline replay; paper and READMEs updated. |
+| 2026-12-22 | PR #40 | Real Lesson 9 (BOPTEST Docker + Flask + Unity) and Lesson 10 (NF-served Unity, NF hook to BOPTEST, `boptest-sdk` audit, FPT, split-host bench diagram); EnergyPlus BAS points list moved to Lesson 11; Typst course paper in `paper/`. |
 | 2026-12-20 | PR #39 | Add standalone Lesson 10 EnergyPlus BAS points list and separate Lesson 8 requests from delivery. |
 | 2026-12-08 … 2026-12-12 | (see git) | Earlier course history: EP calibration, OpenStudio, 1R1C/Modelica physics, CDL, Unity viewer. |
 | 2026-12-13 | a9ae095 (#25) | Drone audio (now Lesson 5 / `tutorial05`): runtime AudioListener, VCA21 waveforms, WebGL unlock. |

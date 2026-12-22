@@ -291,6 +291,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "Selectors accept a lesson number (2 or 02), tutorial02, tutorial2, or lesson2.\n"
             "--smoke runs Lessons 0-5.\n"
             "Lessons 9 and 10 report SKIP when BOPTEST or Normal Framework is not reachable.\n"
+            "Lesson 12 needs no service: it compares saved files.\n"
             "Lesson 5 Unity/WebGL extras are listed by --list and are not started here.\n"
         ),
     )

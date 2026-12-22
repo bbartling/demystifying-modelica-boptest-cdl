@@ -1,0 +1,68 @@
+{
+  "schema": "field-comparison/1",
+  "record_id": "SITE-A/HP-1/heating-01",
+  "origin": "synthetic: public BOPTEST benchmark with added sensor errors, no building and no client data",
+  "anonymization": "generic site and equipment names; time is hours since the start of the log",
+  "interval_s": 900,
+  "periods_h": {
+    "storage_unknown": [
+      0,
+      12
+    ],
+    "fit": [
+      12,
+      48
+    ],
+    "evaluate": [
+      48,
+      96
+    ]
+  },
+  "window_h": 4,
+  "control": {
+    "sequence": "labs/tutorial02/models/HeatingThermostat.mo",
+    "heat_setpoint_c": 21,
+    "cool_setpoint_c": 24,
+    "initial_heating": false,
+    "initial_cooling": false,
+    "fmu_guid": "{989b2ea9-ff26-4268-964a-9802a46c328e}",
+    "fmu_source_sha256": "e8efeb92d43216d5b6b21448f2ab88cab058602942e07159444ace4765b48c19",
+    "fmu_log_sha256": "f24a65cc4354fcc5691f1be8b7d09991a3b778a0987c11e5a184419f7f38ce66"
+  },
+  "columns": {
+    "bas_heat_call": "BAS heating call at the interval start",
+    "override": "1 while an operator holds the setpoint",
+    "setpoint_c": "zone setpoint in effect at the interval start",
+    "zone_c": "zone temperature at the interval start",
+    "outdoor_c": "interval mean",
+    "supply_c": "water leaving the heat pump, interval mean",
+    "return_c": "water entering the heat pump, interval mean",
+    "flow_kg_s": "interval mean",
+    "heat_w": "heat meter at the heat pump, interval mean, positive into the water",
+    "power_w": "compressor electricity only, interval mean",
+    "pump_w": "pump proof, interval mean",
+    "compressor_pct": "modulation signal, interval mean",
+    "floor_heat_w": "twin only: heat from the floor to the room, interval mean"
+  },
+  "fluid": {
+    "name": "water",
+    "glycol_pct": 0,
+    "cp_j_kgk": 4184
+  },
+  "twin": {
+    "model": "BOPTEST 0.9.0 bestest_hydronic_heat_pump",
+    "command": "oveTSet_u",
+    "setpoint_limits_c": [
+      5,
+      35
+    ],
+    "weather": "same benchmark weather file as the log",
+    "warmup_days": 4
+  },
+  "capacity_evidence": {
+    "heat_meter_calibration": false,
+    "defrost_status": false,
+    "lockout_status": false,
+    "rated_conditions": false
+  }
+}
