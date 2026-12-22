@@ -1,0 +1,91 @@
+{
+  "columns": [
+    "heat_sp_c",
+    "cool_sp_c",
+    "room_c",
+    "heating",
+    "cooling"
+  ],
+  "recorded_with": "compiled CDL FMU (FMI 2.0 co-simulation, FMPy, 600 s steps, inputs in kelvin)",
+  "revisions": {
+    "model": "e8efeb92d43216d5b6b21448f2ab88cab058602942e07159444ace4765b48c19",
+    "graph_source": "778e4125ed826c15a34d475d6314fef480f6c4f44eb4d17fd3ef60787042ce26",
+    "fmu_guid": "{989b2ea9-ff26-4268-964a-9802a46c328e}",
+    "fmu_generator": "OpenModelica Compiler OpenModelica 1.24.4",
+    "buildings": "13.0.1"
+  },
+  "interleaved": [
+    [
+      "zone_a",
+      "zone_b"
+    ]
+  ],
+  "cases": {
+    "heating_edges": [
+      [21, 24, 22.0, false, false],
+      [21, 24, 21.0, false, false],
+      [21, 24, 20.51, false, false],
+      [21, 24, 20.49, true, false],
+      [21, 24, 20.51, true, false],
+      [21, 24, 21.0, true, false],
+      [21, 24, 21.49, true, false],
+      [21, 24, 21.51, false, false],
+      [21, 24, 21.49, false, false],
+      [21, 24, 20.51, false, false],
+      [21, 24, 20.49, true, false]
+    ],
+    "cooling_edges": [
+      [21, 24, 23.0, false, false],
+      [21, 24, 24.0, false, false],
+      [21, 24, 24.49, false, false],
+      [21, 24, 24.51, false, true],
+      [21, 24, 24.49, false, true],
+      [21, 24, 24.0, false, true],
+      [21, 24, 23.51, false, true],
+      [21, 24, 23.49, false, false],
+      [21, 24, 23.51, false, false],
+      [21, 24, 24.49, false, false],
+      [21, 24, 24.51, false, true]
+    ],
+    "reversals_inside_band": [
+      [21, 24, 20.4, true, false],
+      [21, 24, 20.9, true, false],
+      [21, 24, 21.3, true, false],
+      [21, 24, 20.8, true, false],
+      [21, 24, 21.4, true, false],
+      [21, 24, 21.6, false, false],
+      [21, 24, 21.2, false, false],
+      [21, 24, 20.7, false, false],
+      [21, 24, 21.1, false, false],
+      [21, 24, 20.6, false, false]
+    ],
+    "setpoint_changes": [
+      [21, 24, 20.8, false, false],
+      [21.4, 24, 20.8, true, false],
+      [21, 24, 20.8, true, false],
+      [20.2, 24, 20.8, false, false],
+      [21, 24, 20.8, false, false],
+      [18, 20.2, 20.8, false, true],
+      [18, 21.2, 20.8, false, true],
+      [18, 21.4, 20.8, false, false]
+    ],
+    "after_reset": [
+      [21, 24, 21.0, false, false],
+      [21, 24, 24.0, false, false]
+    ],
+    "zone_a": [
+      [21, 24, 20.0, true, false],
+      [21, 24, 21.0, true, false],
+      [21, 24, 22.0, false, false],
+      [21, 24, 21.0, false, false],
+      [21, 24, 20.0, true, false]
+    ],
+    "zone_b": [
+      [20, 23, 24.0, false, true],
+      [20, 23, 23.0, false, true],
+      [20, 23, 19.0, true, false],
+      [20, 23, 20.0, true, false],
+      [20, 23, 21.0, false, false]
+    ]
+  }
+}

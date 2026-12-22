@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import os
 import shutil
@@ -22,7 +23,13 @@ APP_DIR = HERE / "nf_app"
 WEBGL = HERE.parent / "tutorial05" / "webgl"
 OUT = HERE / "results" / "nf_app"
 INJECT = ('<script>if ("serviceWorker" in navigator) navigator.serviceWorker.register("unity_bridge_sw.js");</script>\n'
-          '<script src="twin_bar.js" defer></script>\n</body>')
+          '<script src="twin_points.js" defer></script>\n<script src="twin_bar.js" defer></script>\n</body>')
+REVISION_LINE = "const HOOK_REVISION = 'source';"
+
+
+def hook_revision(source: str) -> str:
+    """SHA-256 of the tracked hook, with LF line ends so that Windows and Linux agree."""
+    return hashlib.sha256(source.replace("\r\n", "\n").encode("utf-8")).hexdigest()[:12]
 
 
 def package(out: Path = OUT) -> list[Path]:
@@ -33,7 +40,13 @@ def package(out: Path = OUT) -> list[Path]:
         shutil.rmtree(out)
     shutil.copytree(APP_DIR / "hooks", out / "hooks")
     shutil.copytree(WEBGL, out / "static")
-    for name in ("twin_bar.js", "unity_bridge_sw.js"):
+    hook = out / "hooks" / "boptest_twin.js"
+    source = hook.read_text(encoding="utf-8")
+    if source.count(REVISION_LINE) != 1:
+        raise SystemExit("FAIL: boptest_twin.js has no revision line to stamp")
+    hook.write_text(source.replace(REVISION_LINE, f"const HOOK_REVISION = 'sha256:{hook_revision(source)}';"),
+                    encoding="utf-8", newline="\n")
+    for name in ("twin_points.js", "twin_bar.js", "unity_bridge_sw.js"):
         shutil.copy2(APP_DIR / "static" / name, out / "static" / name)
     index = out / "static" / "index.html"
     html = (WEBGL / "index.html").read_text(encoding="utf-8")

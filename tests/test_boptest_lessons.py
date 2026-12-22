@@ -61,6 +61,12 @@ class CdlThermostatTests(unittest.TestCase):
         self.assertEqual(msg["names"], ["ZONE ONE"])
         self.assertIn(msg["cdlHeating"], ("ON", "OFF"))
         json.dumps(msg)
+        base = {"time": 1386900, "reaTZon_y": 294.0, "weaSta_reaWeaTDryBul_y": 273.15}
+        self.assertEqual(to_live_msg({**base, "reaQFloHea_y": -250.0}, sup)["heatW"], [-250.0])   # signed
+        unknown = to_live_msg(base, None)
+        self.assertEqual((unknown["hvacNames"], unknown["heatW"], unknown["cdlHeating"]), ([], [], ""))
+        with self.assertRaises(ValueError):
+            Supervisor(21.0, 24.0, mode="turbo")
 
 
 class BoptestClientTests(unittest.TestCase):
@@ -169,7 +175,7 @@ class Lesson10Tests(unittest.TestCase):
         done = subprocess.run([sys.executable, str(L10 / "fpt.py"), "--nf", f"http://127.0.0.1:{self.port}",
                                "--boptest", self.mock.url, "--poll", "0.05"], capture_output=True, text=True, timeout=300)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("9/9 checks passed", done.stdout)
+        self.assertIn("10/10 checks passed", done.stdout)
         self.assertIn("evidence tier mocked", done.stdout)
         self.assertTrue(self.mock.sessions and all(s.stopped for s in self.mock.sessions.values()))
 
@@ -184,12 +190,15 @@ class Lesson10Tests(unittest.TestCase):
         sys.path.insert(0, str(L10))
         import deploy_nf
         files = {p.relative_to(deploy_nf.OUT).as_posix() for p in deploy_nf.package()}
-        for rel in ("hooks/boptest_twin.js", "static/index.html", "static/twin_bar.js",
+        for rel in ("hooks/boptest_twin.js", "static/index.html", "static/twin_bar.js", "static/twin_points.js",
                     "static/unity_bridge_sw.js", "static/Build/webgl.wasm.gz", "app.json"):
             self.assertIn(rel, files)
         html = (deploy_nf.OUT / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn("unity_bridge_sw.js", html)
-        self.assertIn("twin_bar.js", html)
+        self.assertLess(html.index("twin_points.js"), html.index("twin_bar.js"))
+        tracked = (L10 / "nf_app" / "hooks" / "boptest_twin.js").read_text(encoding="utf-8")
+        packaged = (deploy_nf.OUT / "hooks" / "boptest_twin.js").read_text(encoding="utf-8")
+        self.assertIn(f"HOOK_REVISION = 'sha256:{deploy_nf.hook_revision(tracked)}'", packaged)
         manifest = json.loads((L10 / "nf_app" / "app.json").read_text(encoding="utf-8"))
         labels = {g["label"] for g in manifest["hooks"][0]["points"]["globalVariables"]}
         self.assertIn("bop_zone_temp_c", labels)

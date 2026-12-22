@@ -2,7 +2,7 @@
 
 [Course home](../../README.md) | [Previous: Lesson 9](../tutorial09/README.md) | [Next: Lesson 11](../tutorial11/README.md)
 
-**Files:** NF hook [`nf_app/hooks/boptest_twin.js`](nf_app/hooks/boptest_twin.js) · NF app manifest [`nf_app/app.json`](nf_app/app.json) · viewer control bar [`nf_app/static/twin_bar.js`](nf_app/static/twin_bar.js) · Unity bridge service worker [`nf_app/static/unity_bridge_sw.js`](nf_app/static/unity_bridge_sw.js) · packager/deployer [`deploy_nf.py`](deploy_nf.py) · functional performance test [`fpt.py`](fpt.py) · bench diagram [`make_bench_diagram.py`](make_bench_diagram.py).
+**Files:** NF hook [`nf_app/hooks/boptest_twin.js`](nf_app/hooks/boptest_twin.js) · NF app manifest [`nf_app/app.json`](nf_app/app.json) · viewer control bar [`nf_app/static/twin_bar.js`](nf_app/static/twin_bar.js) · Unity bridge service worker [`nf_app/static/unity_bridge_sw.js`](nf_app/static/unity_bridge_sw.js) · shared point binding [`nf_app/static/twin_points.js`](nf_app/static/twin_points.js) · versioned case profile [`profiles/bestest_hydronic_heat_pump.v1.json`](profiles/bestest_hydronic_heat_pump.v1.json) · packager/deployer [`deploy_nf.py`](deploy_nf.py) · functional performance test [`fpt.py`](fpt.py) · bench diagram [`make_bench_diagram.py`](make_bench_diagram.py).
 
 ## Purpose
 
@@ -91,6 +91,7 @@ $env:NF_URL = "http://<bosspi>:8090"
 | # | Check | Evidence |
 | --- | --- | --- |
 | 1 | NF hook starts a BOPTEST 0.9 session on the peak heating day | session id and first sample |
+| 1b | The three runs really start from the same state | scenario, model time, step, initialization and every initial measurement |
 | 2 | Every applied thermostat call and overwrite payload is right | replay of each 15 min interval through the Python port |
 | 3 | After 6 h the CDL run is more than 1 K warmer than a 16 °C setback run | zone temperature at the same model time |
 | 4a | Release is requested, then applied | next advance sent `oveTSet_activate = 0` and BOPTEST returned 0 |
@@ -102,7 +103,7 @@ $env:NF_URL = "http://<bosspi>:8090"
 
 Two things are easy to get wrong here. `reaTSetHea_y` is the native *schedule*, so comparing two copies of it proves nothing about a release; `oveTSet_u` is the output of the overwrite block and does change. The radiant floor is slow, so recovery is not judged before 4 h.
 
-**Measured on the real Docker BOPTEST 0.9.0, through a local NF API test double (evidence tier `docker`):** 9/9 PASS. After 6 h the CDL zone was 21.11 °C and the setback zone 19.05 °C. After release the overwrite block output was 20.50 °C in both runs, the zone gap went from 2.14 K below native to 0.50 K above it in 6 h, and mean floor heat went from 0 W to 8.6 kW. This has not yet been run on BOSSPI hardware or against a real Normal Framework; treat that as the next acceptance step.
+**Measured on the real Docker BOPTEST 0.9.0, through a local NF API test double (evidence tier `docker`):** 10/10 PASS. After 6 h the CDL zone was 21.11 °C and the setback zone 19.05 °C. After release the overwrite block output was 20.50 °C in both runs, the zone gap went from 2.14 K below native to 0.50 K above it in 6 h, and mean floor heat went from 0 W to 8.6 kW. This has not yet been run on BOSSPI hardware or against a real Normal Framework; treat that as the next acceptance step.
 
 ### What the hook promises
 
@@ -112,6 +113,27 @@ Two things are easy to get wrong here. `reaTSetHea_y` is the native *schedule*, 
 - If BOPTEST does not answer an advance, nobody knows whether the model moved. The hook then refuses to step; stop and start again.
 - The BOPTEST test id is kept until BOPTEST confirms the stop.
 - Every interval records the input temperature, earlier memory, applied call, actual payload, result and next decision. In baseline and setback modes the call is marked advisory.
+
+### Moving to another case or building
+
+Point names, limits, units, step length and scenarios live in one versioned [case profile](profiles/bestest_hydronic_heat_pump.v1.json), not in the control code. Before the first advance the hook asks BOPTEST for its inputs and measurements and stops if a point is missing, a unit differs or a limit is outside what the case allows. Pass another profile with `fpt.py --profile`. `tests/fixtures/mock_two_name_house.v1.json` is a small second case with other point names and a 600 s step; it is a test double, not a second building result.
+
+| Rule | Why |
+| --- | --- |
+| Points are bound by site, equipment and UUID | A display name can exist twice; an ambiguous match is refused |
+| One owner per session; a second owner needs an explicit `takeover` | Two browsers, or a browser and `fpt.py`, must not step the same model |
+| Model time, wall time and NF publish time are stored separately | A simulated January sample is not a January measurement |
+| Missing data shows as missing, with the age of the last good sample | A made-up 0 °C or 0 W looks like a real reading |
+| Cooling is reported `unsupported` for this case | It has no cooling equipment; the CDL cooling call is advisory |
+
+The thermostat runs by one of these routes, and each result names its route:
+
+| Route | Used by | Checked against the compiled FMU |
+| --- | --- | --- |
+| Compiled CDL FMU | Lessons 2, 3 and 8 | it is the reference |
+| Python port | Lesson 9, `fpt.py` | every step of [`thermostat_trace.json`](../tutorial02/models/thermostat_trace.json) |
+| Generated JavaScript | Lesson 4 | the same trace |
+| Hand-ported JavaScript | this NF hook | the same trace |
 
 ### D. BACnet FEC
 

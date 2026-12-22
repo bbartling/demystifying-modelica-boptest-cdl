@@ -4,7 +4,8 @@
 
 The script only calls Normal Framework (/api/v1/apps/boptest-twin/hooks/...). NF's hook calls BOPTEST.
 Each check is PASS, FAIL or INCONCLUSIVE (the evidence cannot support either answer):
-  1  NF hook starts a BOPTEST 0.9 session on the peak heating day
+  1  NF hook starts a BOPTEST session from the case profile (profiles/*.json)
+  1b the three compared runs start from the same state
   2  every applied thermostat call matches an independent replay, and the payload matches the call
   3  setpoint step: the CDL run ends warmer than a setback run at the same model time
   4a release: requested, then applied on the next successful advance with _activate = 0
@@ -38,12 +39,11 @@ RESULTS = HERE / "results"
 FINAL_STATES = ("STATE_SUCCESS", "STATE_FAILED", "STATE_ABORTED")
 PASS, FAIL, INCONCLUSIVE = "PASS", "FAIL", "INCONCLUSIVE"
 BATCH = 8                 # intervals per hook run; every interval is still recorded
-SETTLE_S = 4 * 3600.0     # radiant floor lag: do not judge recovery earlier than this
-MIN_GAP_K = 0.5           # setback must have moved the zone at least this far before recovery can be judged
+PROFILE = HERE / "profiles" / "bestest_hydronic_heat_pump.v1.json"  # case settings and acceptance limits
 REQUIRED_POINTS = ("bop_zone_temp_c", "bop_outdoor_temp_c", "bop_supply_water_c", "bop_hp_power_w",
                    "bop_floor_heat_w", "bop_setpoint_c", "bop_override_active", "bop_baseline_setpoint_c",
                    "bop_cdl_heating", "bop_cdl_cooling", "bop_next_heating", "bop_next_cooling",
-                   "bop_heat_setpoint_c", "bop_mode", "bop_sim_time_h", "bop_running")
+                   "bop_heat_setpoint_c", "bop_mode", "bop_sim_time_h", "bop_step_s", "bop_running")
 
 
 class HookFailed(RuntimeError):
@@ -69,6 +69,16 @@ def whole_steps(hours: float, step_s: float) -> int:
     if abs(steps - round(steps)) > 1e-6 or round(steps) < 1:
         raise ValueError(f"{hours} h is not a whole number of {step_s:g} s steps")
     return int(round(steps))
+
+
+def load_profile(path: Path | str = PROFILE) -> dict:
+    """Case settings as data. The hook checks them against BOPTEST before it sends any override."""
+    profile = json.loads(Path(path).read_text(encoding="utf-8"))
+    limits = profile.get("fpt") or {}
+    for key in ("hours", "recovery_hours", "settle_s", "min_response_k", "min_gap_k"):
+        if not finite_number(limits.get(key)) or limits[key] <= 0:
+            raise ValueError(f"{path}: fpt.{key} must be a number above zero")
+    return profile
 
 
 def parse_ts(text) -> float | None:
@@ -198,18 +208,29 @@ class Report:
 
 
 # --- Evidence rules (pure functions, unit tested without a plant) ---------------------------------
-def check_commands(intervals: list[dict]) -> tuple[str, str]:
+def check_same_start(starts: list[dict], step_s: float) -> tuple[str, str]:
+    """Runs are only comparable from the same state: same scenario, same single uncommanded step, same first sample."""
+    keys = ("bop_sim_time_h", "bop_zone_temp_c", "bop_outdoor_temp_c", "bop_floor_heat_w")
+    rows = [tuple(s["points"].get(k) for k in keys) for s in starts]
+    clean = all(s.get("steps") == 0 and s["points"].get("bop_override_active") == 0 and s.get("step_s") == step_s for s in starts)
+    same = clean and None not in rows[0] and all(r == rows[0] for r in rows)
+    return (PASS if same else FAIL), (f"{len(rows)} runs start at t={rows[0][0]} h, zone {rows[0][1]} C after one uncommanded {step_s:g} s step"
+                                      if same else f"first samples differ or are not native: {rows}")
+
+
+def check_commands(intervals: list[dict], profile: dict) -> tuple[str, str]:
     """Replay every interval through the independent Python port and compare call, payload and next decision."""
     if not intervals:
         return FAIL, "no intervals recorded"
-    stat = HeatingThermostat()
+    stat = HeatingThermostat(profile["band_k"])
+    out, setback = profile["overwrite"], profile["setpoints_c"]["setback"]
     problems, heating = [], 0
     for i, r in enumerate(intervals):
         heat, cool = stat.step(r["heat_sp_c"], r["cool_sp_c"], r["input_temp_k"] - 273.15)
         call = r["applied_call"]
         if (call["heating"], call["cooling"]) != (heat, cool):
             problems.append(f"interval {r['index']}: call {call} at {r['input_temp_c']} C, replay heating={heat} cooling={cool}")
-        want = {"oveTSet_u": round(273.15 + (r["heat_sp_c"] if heat else 16.0), 2), "oveTSet_activate": 1}
+        want = {out["value"]: round(273.15 + (r["heat_sp_c"] if heat else setback), 2), out["activate"]: 1}
         if r["mode"] != "cdl" or r["actual_override_payload"] != want:
             problems.append(f"interval {r['index']}: mode {r['mode']} payload {r['actual_override_payload']}, expected {want}")
         if i and intervals[i - 1]["next_call"]["heating"] != call["heating"]:
@@ -242,7 +263,7 @@ def align(run: list[dict], native: list[dict]) -> list[tuple[dict, dict]]:
 
 
 def check_effective_setpoint(released: list[dict], native: list[dict]) -> tuple[str, str]:
-    """Overwrite block output (oveTSet_u) against the native run; reaTSetHea_y is not used as evidence."""
+    """Overwrite block output (oveTSet_u) against the native run; the native schedule is not used as evidence."""
     pairs = align(released, native)
     values = [(a["result"].get("bop_setpoint_c"), b["result"].get("bop_setpoint_c")) for a, b in pairs]
     if not pairs or len(pairs) != len(released) or any(not finite_number(x) or not finite_number(y) for x, y in values):
@@ -252,7 +273,7 @@ def check_effective_setpoint(released: list[dict], native: list[dict]) -> tuple[
         f"{len(pairs)} matched intervals, last {values[-1][0]:.2f} C vs native {values[-1][1]:.2f} C, largest difference {worst:.2f} K"
 
 
-def check_recovery(held: list[dict], released: list[dict], native: list[dict], settle_s: float = SETTLE_S) -> tuple[str, str]:
+def check_recovery(held: list[dict], released: list[dict], native: list[dict], limits: dict) -> tuple[str, str]:
     """Did the plant recover? Uses floor heat and zone temperature against a native run at the same model times."""
     start = align(held[-1:], native)
     pairs = align(released, native)
@@ -269,10 +290,10 @@ def check_recovery(held: list[dict], released: list[dict], native: list[dict], s
     q0, q1 = heat(held), heat(released)
     detail = (f"zone was {gap0:.2f} K below native at release and {gap1:.2f} K after {hours:g} h; "
               f"mean floor heat {q0:.0f} W held, {q1:.0f} W released")
-    if gap0 < MIN_GAP_K:
+    if gap0 < limits["min_gap_k"]:
         return INCONCLUSIVE, detail + "; the setback did not move the zone enough"
-    if hours * 3600 < settle_s:
-        return INCONCLUSIVE, detail + f"; shorter than the {settle_s / 3600:g} h floor settling time"
+    if hours * 3600 < limits["settle_s"]:
+        return INCONCLUSIVE, detail + f"; shorter than the {limits['settle_s'] / 3600:g} h floor settling time"
     if q1 <= q0 + 100.0:
         return FAIL, detail + "; floor heat did not come back"
     if abs(gap1) <= 0.5 * gap0:
@@ -312,8 +333,8 @@ def verify_points(step: dict, nf_points: dict, required=REQUIRED_POINTS) -> dict
 class OwnedSessions:
     """BOPTEST sessions created by this test, and only those."""
 
-    def __init__(self, nf: NF, boptest_url: str):
-        self.nf, self.url = nf, boptest_url
+    def __init__(self, nf: NF, boptest_url: str, profile: dict):
+        self.nf, self.url, self.profile = nf, boptest_url, profile
         self.owner = "fpt-" + uuid.uuid4().hex[:12]
         self.testid = None
         self.instance = None
@@ -330,12 +351,13 @@ class OwnedSessions:
         if self.started:
             self.stop()
         self.started = True  # set first: a start that fails half way still needs cleanup
-        out = self.nf.hook({"action": "start", "boptest_url": self.url, "owner": self.owner, **args})
+        out = self.nf.hook({"action": "start", "boptest_url": self.url, "owner": self.owner,
+                            "profile": json.dumps(self.profile), **args})
         self.testid = out.get("testid")
         return self._same_instance(out)
 
     def do(self, action: str, **args) -> dict:
-        return self._same_instance(self.nf.hook({"action": action, **args}))
+        return self._same_instance(self.nf.hook({"action": action, "owner": self.owner, **args}))
 
     def steps(self, n: int) -> tuple[list[dict], dict]:
         """n intervals. A step whose outcome is unknown raises and is not repeated."""
@@ -366,15 +388,19 @@ class OwnedSessions:
         return out
 
 
-def fpt(nf: NF, boptest_url: str, hours: float = 6.0, recovery_hours: float = 6.0, trace: dict | None = None,
-        rep: Report | None = None) -> Report:
+def fpt(nf: NF, boptest_url: str, hours: float | None = None, recovery_hours: float | None = None,
+        trace: dict | None = None, rep: Report | None = None, profile: dict | None = None) -> Report:
     rep = Report() if rep is None else rep  # pass one in to keep the finished checks when this raises
     trace = {} if trace is None else trace
-    whole_steps(hours, 60), whole_steps(recovery_hours, 60)  # reject nonsense before a session exists
-    own = OwnedSessions(nf, boptest_url)
+    profile = profile or load_profile()
+    hours = profile["fpt"]["hours"] if hours is None else hours
+    recovery_hours = profile["fpt"]["recovery_hours"] if recovery_hours is None else recovery_hours
+    for h in (hours, recovery_hours):
+        whole_steps(h, profile["step_s"])  # reject nonsense before a session exists
+    own = OwnedSessions(nf, boptest_url, profile)
     failed = True
     try:
-        _checks(own, rep, hours, recovery_hours, trace)
+        _checks(own, rep, hours, recovery_hours, trace, profile)
         failed = False
     finally:
         problem = None
@@ -389,32 +415,34 @@ def fpt(nf: NF, boptest_url: str, hours: float = 6.0, recovery_hours: float = 6.
     return rep
 
 
-def _checks(own: OwnedSessions, rep: Report, hours: float, recovery_hours: float, trace: dict) -> None:
-    begin = own.start(mode="cdl", heat_sp_c=21)
+def _checks(own: OwnedSessions, rep: Report, hours: float, recovery_hours: float, trace: dict, profile: dict) -> None:
+    limits = profile["fpt"]
+    begin = own.start(mode="cdl")
     trace["test_double"] = bool(begin.get("test_double"))
-    trace["instance_id"] = begin.get("instance_id")
+    trace["revisions"] = {k: begin.get(k) for k in ("instance_id", "profile", "hook_revision", "thermostat")}
     steps, more = whole_steps(hours, begin["step_s"]), whole_steps(recovery_hours, begin["step_s"])
     rep.check("1 NF hook starts BOPTEST session", begin.get("status") == "running" and bool(begin.get("testid")),
               f"testid={begin.get('testid')} t0={begin['points']['bop_sim_time_h']} h zone={begin['points']['bop_zone_temp_c']} C")
     cdl, _ = own.steps(steps)
-    rep.check("2 applied CDL calls match independent replay", *check_commands(cdl))
+    rep.check("2 applied CDL calls match independent replay", *check_commands(cdl, profile))
 
-    own.start(mode="setback", heat_sp_c=21)
+    begin_setback = own.start(mode="setback")
     held, _ = own.steps(steps)
     same_time = cdl[-1]["end_time_s"] == held[-1]["end_time_s"]
     warm, cold = cdl[-1]["result"]["bop_zone_temp_c"], held[-1]["result"]["bop_zone_temp_c"]
-    rep.check("3 setpoint step response", same_time and warm > cold + 1.0,
-              f"after {hours:g} h at the same model time: CDL zone {warm:.2f} C vs setback zone {cold:.2f} C")
+    rep.check("3 setpoint step response", same_time and warm > cold + limits["min_response_k"],
+              f"needs {limits['min_response_k']:g} K; after {hours:g} h at the same model time: CDL zone {warm:.2f} C vs setback zone {cold:.2f} C")
     own.do("release")
     released, after = own.steps(more)
 
-    own.start(mode="baseline")
+    begin_native = own.start(mode="baseline")
     native, last = own.steps(steps + more)
     points = own.nf.points()  # read before any other hook call
     trace.update(cdl=cdl, held=held, released=released, native=native)
+    rep.check("1b all three runs start from the same state", *check_same_start([begin, begin_setback, begin_native], begin["step_s"]))
     rep.check("4a release requested and applied", *check_release(after.get("release")))
     rep.check("4b effective setpoint equals matched native run", *check_effective_setpoint(released, native))
-    rep.check("4c physical recovery towards native run", *check_recovery(held, released, native))
+    rep.check("4c physical recovery towards native run", *check_recovery(held, released, native, limits))
 
     problems = verify_points(last, points)
     rep.check("5 NF points match the sample (independent read)", not problems,
@@ -440,7 +468,7 @@ def write_report(rep: Report, nf: NF, trace: dict, error: str | None = None) -> 
         "evidence_tier": evidence_tier(nf.test_double, trace["test_double"]) if "test_double" in trace else "none",
         "normal_framework": "test double" if nf.test_double else "live",
         "boptest": {True: "test double", False: "BOPTEST service", None: "not reached"}[trace.get("test_double")],
-        "checks": rep.checks,
+        "revisions": trace.get("revisions"), "checks": rep.checks,
     }
     (RESULTS / "fpt_report.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
     (RESULTS / "fpt_trace.json").write_text(json.dumps(trace), encoding="utf-8")
@@ -452,17 +480,21 @@ def main() -> int:
     ap.add_argument("--nf", default=os.environ.get("NF_URL", "http://127.0.0.1:8090"))
     ap.add_argument("--boptest", default=os.environ.get("BOPTEST_URL", "http://127.0.0.1:5000"),
                     help="BOPTEST URL as reachable from Normal Framework")
-    ap.add_argument("--hours", type=float, default=6.0, help="length of the CDL and setback runs")
-    ap.add_argument("--recovery-hours", type=float, default=6.0, help="time watched after release")
+    ap.add_argument("--profile", default=str(PROFILE), help="case profile JSON")
+    ap.add_argument("--hours", type=float, help="length of the CDL and setback runs (default: profile)")
+    ap.add_argument("--recovery-hours", type=float, help="time watched after release (default: profile)")
     ap.add_argument("--poll", type=float, default=1.0, help="seconds between run history polls")
     args = ap.parse_args()
     try:
-        whole_steps(args.hours, 60), whole_steps(args.recovery_hours, 60)
-    except ValueError as exc:
+        profile = load_profile(args.profile)
+        for h in (args.hours, args.recovery_hours):
+            if h is not None:
+                whole_steps(h, profile["step_s"])
+    except (OSError, ValueError) as exc:
         ap.error(str(exc))
     nf, rep, trace = NF(args.nf, args.poll), Report(), {}
     try:
-        fpt(nf, args.boptest, args.hours, args.recovery_hours, trace, rep)
+        fpt(nf, args.boptest, args.hours, args.recovery_hours, trace, rep, profile)
     except BaseException as exc:
         write_report(rep, nf, trace, f"{type(exc).__name__}: {exc}")
         print(f"ERROR: Lesson 10 FPT stopped: {type(exc).__name__}: {exc}", flush=True)

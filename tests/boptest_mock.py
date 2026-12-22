@@ -18,14 +18,19 @@ INPUTS = {
 MEASUREMENTS = {k: {"Unit": u} for k, u in {
     "reaTZon_y": "K", "weaSta_reaWeaTDryBul_y": "K", "reaTSup_y": "K", "reaPHeaPum_y": "W",
     "reaQFloHea_y": "W", "reaTSetHea_y": "K", "oveTSet_y": "K"}.items()}
-PERIOD_START = {"peak_heat_day": 23 * 86400.0, "typical_heat_day": 115 * 86400.0}
+RENAMED = {  # second test case for the case-profile tests: same toy room, other point names
+    "reaTZon_y": "zonLiv_TAir_y", "weaSta_reaWeaTDryBul_y": "wea_TOut_y", "reaTSup_y": "loo_TSup_y",
+    "reaPHeaPum_y": "hp_PEle_y", "reaQFloHea_y": "flo_QHea_y", "reaTSetHea_y": "con_TSetSch_y",
+    "oveTSet_u": "con_TSetOve_u", "oveTSet_activate": "con_TSetOve_activate"}
+PERIOD_START = {"cold_week": 30 * 86400.0, "peak_heat_day": 23 * 86400.0, "typical_heat_day": 115 * 86400.0}
 
 
 NATIVE_K = 273.15 + 21.2  # native overwrite-block signal; not the same number as the schedule reaTSetHea_y
 
 
 class Session:
-    def __init__(self):
+    def __init__(self, testcase="bestest_hydronic_heat_pump"):
+        self.names = RENAMED if testcase == "mock_two_name_house" else {}
         self.time = 0.0
         self.step = 3600.0
         self.zone = 273.15 + 21.9  # warm start like the real case: the thermostat switches off, then on
@@ -36,17 +41,22 @@ class Session:
         self.pending = None
         self.heat = 0.0
 
+    def out(self, points):
+        return {self.names.get(k, k): v for k, v in points.items()}
+
     def sample(self):
         # Like BOPTEST, oveTSet_u returns the overwrite block output: the native signal while released.
         setpoint = self.override if self.override is not None else NATIVE_K
-        return {
+        return self.out({
             "time": self.time, "reaTZon_y": self.zone, "weaSta_reaWeaTDryBul_y": 273.15 - 2.0,
             "reaTSup_y": 273.15 + 35.0, "reaPHeaPum_y": self.heat / 3.0,
             "reaQFloHea_y": self.heat, "reaTSetHea_y": 273.15 + 21.0,
             "oveTSet_u": setpoint, "oveTSet_activate": 1 if self.override is not None else 0,
-        }
+        })
 
     def advance(self, signals):
+        back = {new: old for old, new in self.names.items()}
+        signals = {back.get(k, k): v for k, v in signals.items()}
         if "oveTSet_activate" in signals:
             self.override = float(signals.get("oveTSet_u", 294.15)) if float(signals["oveTSet_activate"]) >= 0.5 else None
         setpoint = self.override if self.override is not None else NATIVE_K
@@ -93,7 +103,7 @@ class MockBoptest:
                 if parts[0] == "testcases" and parts[-1] in ("select", "select-async") and method == "POST":
                     mock.counter += 1
                     tid = f"mock-{mock.counter}"
-                    mock.sessions[tid] = Session()
+                    mock.sessions[tid] = Session(parts[1])
                     return self._send(200, {"testid": tid})
                 if len(parts) != 2:
                     return self._send(404, {"status": 404, "message": "not found", "payload": None})
@@ -115,9 +125,9 @@ class MockBoptest:
                         s.step = float(body["step"])
                     return ok(s.step)
                 if route == "inputs":
-                    return ok(INPUTS)
+                    return ok(s.out(INPUTS))
                 if route == "measurements":
-                    return ok(MEASUREMENTS)
+                    return ok(s.out(MEASUREMENTS))
                 if route == "advance":
                     return ok(s.advance(body or {}))
                 if route == "kpi":

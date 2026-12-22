@@ -5,12 +5,14 @@
 //   node nf_mock.js <port> [token]     with a token, requests need "Authorization: Bearer <token>"
 'use strict';
 const http = require('http');
+const fs = require('fs');
 const path = require('path');
 const hookPath = path.resolve(__dirname, '..', 'labs', 'tutorial10', 'nf_app', 'hooks', 'boptest_twin.js');
 const hook = require(hookPath);
 const manifest = require('../labs/tutorial10/nf_app/app.json');
 const port = Number(process.argv[2] || 18090);
 const token = process.argv[3] || '';
+const packaged = path.resolve(__dirname, '..', 'labs', 'tutorial10', 'results', 'nf_app', 'static') + path.sep;
 const labels = new Set(manifest.hooks[0].points.globalVariables.map((g) => g.label));
 const points = new Map();
 const runs = [];
@@ -60,7 +62,13 @@ http.createServer((req, res) => {
       const all = [...points.entries()].map(([name, v]) => ({ name, uuid: 'uuid-' + name, latestValue: v }));
       return send(res, 200, { points: all.slice(offset, offset + size) });
     }
-    if (p.startsWith('/api/v1/apps/static/boptest-twin/')) return send(res, 200, 'static', 'text/plain');
+    if (p.startsWith('/api/v1/apps/static/boptest-twin/')) {
+      // The packaged viewer, when deploy_nf.py --package-only has built it: open this URL in a browser.
+      const file = path.join(packaged, path.normalize(p.slice('/api/v1/apps/static/boptest-twin/'.length)));
+      if (!file.startsWith(packaged) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return send(res, 404, 'not packaged', 'text/plain');
+      const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm' };
+      return send(res, 200, fs.readFileSync(file), types[path.extname(file)] || 'application/octet-stream');
+    }
     return send(res, 404, { error: 'not found ' + p });
   });
 }).listen(port, '127.0.0.1', () => console.log('nf mock on ' + port));

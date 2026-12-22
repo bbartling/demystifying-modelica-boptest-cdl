@@ -62,7 +62,7 @@ if (typeof document !== 'undefined') (function () {
     '<select id="tw-mode" style="' + btn + '"><option value="cdl">CDL thermostat</option><option value="baseline">BOPTEST baseline</option><option value="setback">Setback 16 C</option></select>',
     '<button id="tw-start" style="' + btn + 'background:#0369a1">Start peak heat day</button>',
     '<button id="tw-play" style="' + btn + '">Live play</button>',
-    '<button id="tw-step" style="' + btn + '">Step 15 min</button>',
+    '<button id="tw-step" style="' + btn + '">Step</button>',
     '<button id="tw-release" style="' + btn + '">Release to baseline</button>',
     '<button id="tw-stop" style="' + btn + '">Stop</button>',
     '<label style="font-size:12px">Heat SP <input id="tw-sp" type="number" step="0.5" value="21" style="width:56px"></label>',
@@ -72,6 +72,8 @@ if (typeof document !== 'undefined') (function () {
   document.body.appendChild(bar);
 
   let playing = false;
+  const owner = localStorage.getItem('twin_owner') || 'web-' + Math.random().toString(36).slice(2, 10);
+  localStorage.setItem('twin_owner', owner); // this browser owns the session it starts
   let queue = Promise.resolve(); // one action at a time; Stop waits for a step that is under way
 
   async function getJson(url) {
@@ -91,7 +93,8 @@ if (typeof document !== 'undefined') (function () {
     const wait = (ms) => new Promise((res) => setTimeout(res, ms));
     const job = queue.then(async () => {
       badge.textContent = args.action + '...';
-      const out = await runHookOnce(args, { post, getJson, wait });
+      const out = await runHookOnce({ ...args, owner }, { post, getJson, wait });
+      if (out.ok) remember(out.result);
       badge.textContent = out.ok ? ((out.result && out.result.status) || 'ok') : out.state;
       badge.title = out.ok ? '' : String(out.error || (typeof out.result === 'string' ? out.result : ''));
       return out;
@@ -100,26 +103,48 @@ if (typeof document !== 'undefined') (function () {
     return job;
   }
 
+  let binding = null;
+  let last = null;
+  try { binding = JSON.parse(localStorage.getItem('twin_binding') || 'null'); } catch (e) { /* start without one */ }
+
+  /** Keep the UUIDs that the hook wrote to, so that a point with the same name elsewhere is never shown here. */
+  function remember(result) {
+    const pub = result && result.publication;
+    if (!pub || !pub.complete || pub.kind !== 'sample' || pub.acknowledged.some((a) => !a.uuid)) return;
+    binding = { site: pub.site, equipment: pub.equipment, points: Object.fromEntries(pub.acknowledged.map((a) => [a.label, a.uuid])) };
+    localStorage.setItem('twin_binding', JSON.stringify(binding));
+  }
+
   async function refreshPoints() {
-    const pts = {};
-    const page = await (await fetch('/api/v1/point/points?layer=automation&page_size=200', { cache: 'no-store' })).json();
-    for (const p of page.points || []) {
-      const lv = p.latestValue || {};
-      const v = [lv.double, lv.real, lv.int, lv.value].find((x) => x !== undefined && x !== null);
-      if (String(p.name || '').startsWith('bop_')) pts[p.name] = v;
-    }
-    const f = (k, n = 1) => (pts[k] === undefined ? '--' : Number(pts[k]).toFixed(n));
-    document.getElementById('tw-readout').textContent =
-      `t ${f('bop_sim_time_h')} h | zone ${f('bop_zone_temp_c')} C | outdoor ${f('bop_outdoor_temp_c')} C | ` +
-      `HP ${pts.bop_hp_power_w === undefined ? '--' : (pts.bop_hp_power_w / 1000).toFixed(2)} kW | CDL heat ${pts.bop_cdl_heating ? 'ON' : 'OFF'}`;
+    const worker = navigator.serviceWorker && navigator.serviceWorker.controller;
+    if (worker && binding) worker.postMessage({ type: 'twin-binding', binding });
+    let selected = null;
+    try { selected = TwinPoints.select(await TwinPoints.readAll(getJson), binding); } catch (e) { /* view() reports the lost source */ }
+    const v = last = TwinPoints.view(selected, Date.now(), last);
+    const show = (label, scale, digits) => {
+      const s = v.signals[label];
+      if (!s || s.value === null) return 'unavailable';
+      return (s.value * scale).toFixed(digits) + (s.status === 'stale' ? ' (stale ' + s.age_s + ' s)' : '');
+    };
+    const heat = v.signals.bop_cdl_heating;
+    document.getElementById('tw-readout').textContent = v.status === 'unavailable' ? 'no data: ' + v.reason :
+      (v.status === 'stale' ? 'STALE, last good ' + v.age_s + ' s ago: ' + v.reason + ' | ' : 'simulated | ') +
+      't ' + show('bop_sim_time_h', 1, 2) + ' h | zone ' + show('bop_zone_temp_c', 1, 1) + ' C | outdoor ' + show('bop_outdoor_temp_c', 1, 1) +
+      ' C | HP ' + show('bop_hp_power_w', 0.001, 2) + ' kW | CDL heat ' + (heat && heat.value !== null ? (heat.value ? 'ON' : 'OFF') : 'unavailable') +
+      ' | cooling unsupported';
   }
 
   document.getElementById('tw-start').onclick = () => {
     const url = BOPTEST_URL || prompt('BOPTEST URL, e.g. http://192.168.1.50:5000', 'http://127.0.0.1:5000');
     if (!url) return;
     localStorage.setItem('boptest_url', url);
-    trigger({ action: 'start', boptest_url: url, mode: document.getElementById('tw-mode').value,
-      heat_sp_c: document.getElementById('tw-sp').value }).then(refreshPoints);
+    const args = { action: 'start', boptest_url: url, mode: document.getElementById('tw-mode').value,
+      heat_sp_c: document.getElementById('tw-sp').value };
+    trigger(args).then((out) => {
+      const busy = !out.ok && /another owner/.test(String(out.result || ''));
+      if (busy && confirm('Another user or test owns the running BOPTEST session. Stop it and start yours?')) return trigger({ ...args, takeover: true });
+      return out;
+    }).then(refreshPoints);
   };
   document.getElementById('tw-step').onclick = () => trigger({ action: 'step' }).then(refreshPoints);
   document.getElementById('tw-release').onclick = () => trigger({ action: 'release' }).then(refreshPoints);
@@ -136,6 +161,6 @@ if (typeof document !== 'undefined') (function () {
       await new Promise((r) => setTimeout(r, 500));
     }
   };
-  refreshPoints().catch(() => { document.getElementById('tw-badge').textContent = 'NF API unreachable'; });
+  refreshPoints().catch(() => {});
   setInterval(() => refreshPoints().catch(() => {}), 5000);
 })();

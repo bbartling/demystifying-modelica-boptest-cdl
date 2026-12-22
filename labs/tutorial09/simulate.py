@@ -76,8 +76,8 @@ def record(sample: dict, sup: Supervisor, mode: str) -> dict:
         "baseline_heat_setpoint_C": round(k_to_c(float(sample[BASELINE_SET_K])), 3) if sample.get(BASELINE_SET_K) is not None else "",
         "setpoint_overwrite_C": round(k_to_c(float(sample[SETPOINT_U])), 3) if sample.get(SETPOINT_U) is not None else "",
         "cdl_heating": int(sup.heating) if mode != "baseline" else "",
-        "hp_power_W": round(float(sample.get(HP_POWER_W) or 0.0), 1),
-        "floor_heat_W": round(float(sample.get(FLOOR_HEAT_W) or 0.0), 1),
+        "hp_power_W": round(float(sample[HP_POWER_W]), 1) if sample.get(HP_POWER_W) is not None else "",
+        "floor_heat_W": round(float(sample[FLOOR_HEAT_W]), 1) if sample.get(FLOOR_HEAT_W) is not None else "",
     }
 
 
@@ -98,7 +98,7 @@ def plot(path: Path, cases: list[dict]) -> None:
     for case in cases:
         hours = [(r["time_s"] - cases[0]["rows"][0]["time_s"]) / 3600 for r in case["rows"]]
         ax1.plot(hours, [r["zone_C"] for r in case["rows"]], label=f"{case['mode']} zone")
-        ax2.plot(hours, [r["hp_power_W"] / 1000 for r in case["rows"]], label=f"{case['mode']} heat pump kW")
+        ax2.plot(hours, [float("nan") if r["hp_power_W"] == "" else r["hp_power_W"] / 1000 for r in case["rows"]], label=f"{case['mode']} heat pump kW")
     ax1.plot(hours, [r["outdoor_C"] for r in cases[0]["rows"]], "k--", lw=0.8, label="outdoor")
     ax1.axhline(house_setpoints()[0], color="gray", lw=0.8, ls=":", label="heating setpoint")
     ax1.set_ylabel("Temperature (degC)")

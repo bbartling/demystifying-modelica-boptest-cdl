@@ -26,12 +26,12 @@ So the comparison is *same controller logic, different building and interface*, 
 
 | From earlier lessons | Owned by BOPTEST |
 | --- | --- |
-| Lesson 2 CDL thermostat logic: two hysteresis blocks, ±0.5 K band ([`HeatingThermostat.mo`](../tutorial02/models/HeatingThermostat.mo)), ported line for line to [`cdl_thermostat.py`](cdl_thermostat.py) | Test case selection, FMU simulation, weather, baseline controller |
+| Lesson 2 CDL thermostat logic: two hysteresis blocks, ±0.5 K band ([`HeatingThermostat.mo`](../tutorial02/models/HeatingThermostat.mo)), ported line for line to [`cdl_thermostat.py`](cdl_thermostat.py) and tested step by step against a trace of the compiled FMU | Test case selection, FMU simulation, weather, baseline controller |
 | `labs/house.json` setpoints 21 °C heating / 24 °C cooling | Scenario days (`peak_heat_day`, `typical_heat_day`), initialization |
 | Lesson 5 Flask server pattern, WebGL headers, `/api/live` JSON contract, prebuilt Unity viewer | KPI calculation and result storage |
 | Lesson 8 idea of forcing and releasing supervisory points | Overwrite semantics (`_activate` 1 = override, 0 = release) |
 
-The supervisor maps the CDL heating call onto BOPTEST's setpoint overwrite: heating ON writes 21 °C, heating OFF writes a 16 °C setback, both with `oveTSet_activate = 1`. `baseline` mode releases the overwrite (`oveTSet_activate = 0`). The CDL cooling call is computed and shown, but this test case has no cooling equipment.
+The supervisor maps the CDL heating call onto BOPTEST's setpoint overwrite: heating ON writes 21 °C, heating OFF writes a 16 °C setback, both with `oveTSet_activate = 1`. `baseline` mode releases the overwrite (`oveTSet_activate = 0`). The CDL cooling call is computed and shown, but this test case has no cooling equipment, so the bridge reports cooling as `unsupported`. A missing BOPTEST value stays missing in the CSV and the viewer; it is never replaced by 0.
 
 ## 1. Start BOPTEST in Docker (Windows + Docker Desktop / WSL2, or Linux)
 
