@@ -10,6 +10,7 @@ from cosim_config import (
     COMFORT_REPORT_LOW_C,
     DEMAND_OUTDOOR_ABOVE_C,
     DEMAND_OUTDOOR_BELOW_C,
+    EQUIPMENT_REPORTS,
     JOULES_PER_KWH,
     MIN_ACTUATOR_EFFECT_W,
     MIN_SUPPLY_FLOW_KG_S,
@@ -46,6 +47,40 @@ def verify_heat_pump_response(row, design_flow):
             raise CosimCheckError(f"{row['time']}: heating OFF but delivered {heat_w:.1f} W")
         if cool_w > OFF_COOL_TOLERANCE_W:
             raise CosimCheckError(f"{row['time']}: cooling OFF but delivered {cool_w:.1f} W")
+
+
+def equipment_summary(rows):
+    """Heat delivered, electricity used and compressor runtime: three quantities that must not stand in for each other.
+
+    A call that is ON for an hour is not an hour of compressor runtime, and kWh of heat is not kWh of electricity.
+    """
+    seconds = [_fnum(r, "t_end_s") - _fnum(r, "t_start_s") for r in rows]
+    for row in rows:
+        got = {key: _fnum(row, key) for key in EQUIPMENT_REPORTS}
+        for mode, call in (("heat", "heating"), ("cool", "cooling")):
+            runtime, watts = got[f"{mode}_compressor_runtime"], got[f"{mode}_compressor_W"]
+            if not -1e-6 <= runtime <= 1 + 1e-6 or watts < 0:
+                raise CosimCheckError(f"{row['time']}: impossible {mode} compressor runtime {runtime} or power {watts} W")
+            if not _flag(row, call) and runtime > 1e-6:
+                raise CosimCheckError(f"{row['time']}: {call} OFF but the compressor ran {runtime:.1%} of the interval")
+        parts = sum(got[k] for k in ("heat_compressor_W", "cool_compressor_W", "backup_heat_W", "fan_W"))
+        if got["unit_electric_W"] < parts - max(1.0, 0.01 * parts):
+            raise CosimCheckError(f"{row['time']}: unit power {got['unit_electric_W']:.1f} W is below its parts, {parts:.1f} W")
+    kwh = lambda key: sum(_fnum(r, key) * s for r, s in zip(rows, seconds)) / JOULES_PER_KWH
+    hours = lambda key: sum(_fnum(r, key) * s for r, s in zip(rows, seconds)) / 3600
+    return {
+        "heat_delivered_kWh": kwh("heat_mean_W"),
+        "cool_delivered_kWh": kwh("cool_mean_W"),
+        "unit_electric_kWh": kwh("unit_electric_W"),
+        "heat_compressor_electric_kWh": kwh("heat_compressor_W"),
+        "cool_compressor_electric_kWh": kwh("cool_compressor_W"),
+        "backup_heat_electric_kWh": kwh("backup_heat_W"),
+        "fan_electric_kWh": kwh("fan_W"),
+        "heat_compressor_runtime_h": hours("heat_compressor_runtime"),
+        "cool_compressor_runtime_h": hours("cool_compressor_runtime"),
+        "heating_call_h": sum(s for r, s in zip(rows, seconds) if _flag(r, "heating")) / 3600,
+        "cooling_call_h": sum(s for r, s in zip(rows, seconds) if _flag(r, "cooling")) / 3600,
+    }
 
 
 def period_day_count(periods: list[tuple[int, int, int, int]]) -> int:

@@ -8,6 +8,7 @@ from contextlib import closing
 from cosim_config import (
     COOL_ENERGY,
     COOL_RATE,
+    EQUIPMENT_REPORTS,
     HEAT_ENERGY,
     HEAT_RATE,
     JOULES_PER_KWH,
@@ -89,6 +90,10 @@ def read_zone_timestep_hvac(sql_path, zone=ZONE_NAME, *, supply_node=None):
                 supply[key] = _series(con, index)
                 if set(supply[key]) != set(heat):
                     raise CosimCheckError(f"Incomplete supply node series for {variable}")
+            for key, (variable, name, units) in EQUIPMENT_REPORTS.items():
+                supply[key] = _series(con, _dictionary_id(con, variable, name, units, "Avg"))
+                if set(supply[key]) != set(heat):
+                    raise CosimCheckError(f"Incomplete equipment series for {variable} ({name})")
     if set(heat) != set(heat_j):
         raise CosimCheckError("Heating rate and heating energy do not share TimeIndex values")
     if set(cool) != set(heat):
@@ -150,7 +155,7 @@ def merge_sql_hvac(rows, intervals):
             raise CosimCheckError(
                 f"SQL interval {sql['interval_s']} s does not match the co-sim step at {stamp}"
             )
-        for key in SUPPLY_REPORTS:
+        for key in (*SUPPLY_REPORTS, *EQUIPMENT_REPORTS):
             row[key] = sql[key]
         row["heat_mean_W"] = f"{sql['heat_mean_W']:.4f}"
         row["heat_energy_J"] = f"{sql['heat_energy_J']:.4f}"

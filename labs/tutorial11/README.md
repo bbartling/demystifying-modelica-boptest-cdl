@@ -31,7 +31,7 @@ python labs/tutorial11/inventory.py
 .\.venv\Scripts\python.exe labs\tutorial11\inventory.py
 ~~~
 
-The EnergyPlus folder is found in this order: `--root`, then the `ENERGYPLUS_DIR` environment variable, then common install folders such as `~/EnergyPlus`, `/usr/local`, `/opt` and `C:\`. The run takes about a minute and rewrites [`POINTS_LIST.md`](POINTS_LIST.md). The committed list was generated on EnergyPlus 24.2.0. Regenerate it on 26.1 with `--root /path/to/EnergyPlus-26-1-0` or `--root C:\EnergyPlusV26-1-0`.
+The EnergyPlus folder is found in this order: `--root`, then the `ENERGYPLUS_DIR` environment variable, then common install folders such as `~/EnergyPlus`, `/usr/local`, `/opt` and `C:\`. The run takes less than a minute and rewrites [`POINTS_LIST.md`](POINTS_LIST.md). The committed list was generated on EnergyPlus 26.1.0. To choose an install, use `--root /path/to/EnergyPlus-26-1-0` or `--root C:\EnergyPlusV26-1-0`.
 
 ## How to read the points list
 
@@ -46,12 +46,19 @@ Read points are output variables, internal variables and meters. A resolved actu
 
 ## Live actuator probe
 
-For each system the script runs the design day twice. The baseline run writes nothing. The override run writes one actuator for 6 zone timesteps and then calls `reset_actuator`. The probe table reports the actuator readback before the write, the value written, the readback while held, and the readback after reset, plus an independent sensor compared with the baseline.
+Each system runs its design day twice. The baseline run writes nothing. The override run writes one actuator for 60 minutes and calls `reset_actuator`. [POINTS_LIST.md](POINTS_LIST.md#live-actuator-probe) answers six separate questions:
 
-Readback shows that the API accepted the override. The sensor shows whether the equipment responded. `get_actuator_value` keeps returning the last written value after a reset, so judge the release by the sensor returning to its baseline.
+discovered → handle resolved → command echoed → response observed → target tracked → recovery observed
+
+They are kept apart because each can be true without the next. A readback is not equipment feedback. A sensor that moved is a response, but the pump may still be far from the commanded flow. Each signal has its own unit and tolerance, and each probe its own settling and recovery time.
+
+If a run fails, intervals are missing or differ, a value is not finite, the write does not read back or the equipment is not in the right operating condition, the probe is **invalid**. It is never reported as "unchanged", and the script exits with an error.
 
 ## Things to notice
 
-- Most actuator handles are not HVAC controls. Node setpoints and building, weather and surface actuators outnumber the HVAC points in every model.
-- A written value is a request. The condenser pump in `CoolingTower_VariableSpeed` accepts 5 kg/s but delivers about 1.4 kg/s.
-- Compressor speed control needs care. Writing speed level 1 to the multispeed heat pump on the heating design day stopped zone heating while it was held, and heating resumed after the reset.
+- **Most handles are not HVAC controls.** Node setpoints and building, weather and surface actuators outnumber the HVAC points in every model.
+- **A command has bounds.** The chilled-water pump `CW CIRC PUMP` in `CoolingTower_VariableSpeed` accepts 5 kg/s and reads it back, but its maximum is 1.38 kg/s and that is what flows. The baseline was about 0.23 kg/s, so the sensor "moved" without reaching the command. The probe now uses the condenser pump, `COND CIRC PUMP`, at 1 kg/s, which it can reach.
+- **Check that the equipment can run first.** An earlier version of this lesson wrote compressor speed 1 on the January design day and saw zone heating drop from 3,846 W to zero. That was not a compressor test. It is −17.3 °C outdoors, below the −8 °C limit in the model, so the compressor was already locked out and the gas backup coil carried the load; the write switched that off too. The probe now runs on the July design day while the compressor is cooling: stage 2 is tracked, compressor gas use falls from 9.6 to 5.9 kW, and the room warms because stage 4 was needed.
+- **Recovery takes time.** After the heating pump in the large office is released, it is still outside tolerance four hours later, because the building cooled during the hold and needs extra heat. That is reported as "no", not hidden by an average.
+
+These are probes of simulated equipment. They say which points are worth testing on a real site, not how that site will respond.

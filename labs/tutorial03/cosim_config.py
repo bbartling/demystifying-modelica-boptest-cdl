@@ -61,8 +61,19 @@ SUPPLY_REPORTS = {
     "supply_temp_C": ("System Node Temperature", "C"),
     "supply_humidity_kg_kg": ("System Node Humidity Ratio", "kgWater/kgDryAir"),
 }
+_UNIT = IDS.unit_name.replace(" ", "")
+# What the heat pump used and how long it ran. None of these is the heat it delivered to the room.
+EQUIPMENT_REPORTS = {
+    "unit_electric_W": ("Zone Packaged Terminal Heat Pump Electricity Rate", IDS.unit_name, "W"),
+    "heat_compressor_W": ("Heating Coil Electricity Rate", f"{_UNIT}DXHeatCoil", "W"),
+    "cool_compressor_W": ("Cooling Coil Electricity Rate", f"{_UNIT}CoolCoil", "W"),
+    "backup_heat_W": ("Heating Coil Electricity Rate", f"{_UNIT}SuppHeatCoil", "W"),
+    "fan_W": ("Fan Electricity Rate", f"{_UNIT}SupplyFan", "W"),
+    "heat_compressor_runtime": ("Heating Coil Runtime Fraction", f"{_UNIT}DXHeatCoil", ""),
+    "cool_compressor_runtime": ("Cooling Coil Runtime Fraction", f"{_UNIT}CoolCoil", ""),
+}
 CSV_FIELDS = (
-    "controller", *SUPPLY_REPORTS,
+    "controller", *SUPPLY_REPORTS, *EQUIPMENT_REPORTS,
     "t_start_s", "t_end_s", "time_s", "time",
     "month", "day", "hour", "minute",
     "T_in_C", "outdoor_C", "zone_C",
