@@ -19,7 +19,7 @@
 <rect x='670' y='90' width='360' height='330' rx='12' fill='#f0fdf4' stroke='#16a34a' stroke-width='2.5'/>
 <text x='850.0' y='120' text-anchor='middle' font-size='19' font-weight='700' fill='#0f172a' font-family='Segoe UI, Helvetica, Arial, sans-serif'>BOSSPI - Raspberry Pi (1 GB RAM)</text>
 <text x='850.0' y='148' text-anchor='middle' font-size='14.5' fill='#1e293b' font-family='Segoe UI, Helvetica, Arial, sans-serif'>Normal Framework</text>
-<text x='850.0' y='170' text-anchor='middle' font-size='14.5' fill='#1e293b' font-family='Segoe UI, Helvetica, Arial, sans-serif'>serves Unity WebGL digital twin</text>
+<text x='850.0' y='170' text-anchor='middle' font-size='14.5' fill='#1e293b' font-family='Segoe UI, Helvetica, Arial, sans-serif'>serves the browser twin</text>
 <text x='850.0' y='192' text-anchor='middle' font-size='14.5' fill='#1e293b' font-family='Segoe UI, Helvetica, Arial, sans-serif'>/api/v1/apps/static/boptest-twin/</text>
 <text x='850.0' y='214' text-anchor='middle' font-size='14.5' fill='#1e293b' font-family='Segoe UI, Helvetica, Arial, sans-serif'>boptest-twin hook calls BOPTEST REST</text>
 <text x='850.0' y='236' text-anchor='middle' font-size='14.5' fill='#1e293b' font-family='Segoe UI, Helvetica, Arial, sans-serif'>and writes NF virtual points bop_*</text>
@@ -35,7 +35,7 @@
 <text x='1172.5' y='294' text-anchor='middle' font-size='14.5' fill='#1e293b' font-family='Segoe UI, Helvetica, Arial, sans-serif'>BACnet/IP device</text>
 <rect x='670' y='500' width='360' height='150' rx='12' fill='#f8fafc' stroke='#475569' stroke-width='2.5'/>
 <text x='850.0' y='530' text-anchor='middle' font-size='19' font-weight='700' fill='#0f172a' font-family='Segoe UI, Helvetica, Arial, sans-serif'>Engineer's browser</text>
-<text x='850.0' y='558' text-anchor='middle' font-size='14.5' fill='#1e293b' font-family='Segoe UI, Helvetica, Arial, sans-serif'>Opens the Unity digital twin from NF</text>
+<text x='850.0' y='558' text-anchor='middle' font-size='14.5' fill='#1e293b' font-family='Segoe UI, Helvetica, Arial, sans-serif'>Opens the browser twin from NF</text>
 <text x='850.0' y='580' text-anchor='middle' font-size='14.5' fill='#1e293b' font-family='Segoe UI, Helvetica, Arial, sans-serif'>http://&lt;bosspi&gt;:8090/api/v1/apps/</text>
 <text x='850.0' y='602' text-anchor='middle' font-size='14.5' fill='#1e293b' font-family='Segoe UI, Helvetica, Arial, sans-serif'>static/boptest-twin/index.html</text>
 <text x='850.0' y='624' text-anchor='middle' font-size='14.5' fill='#1e293b' font-family='Segoe UI, Helvetica, Arial, sans-serif'>Reads bop_* points through the NF API</text>
@@ -54,6 +54,6 @@
 <text x='1057' y='280' text-anchor='middle' font-size='11' font-weight='500' fill='#0f172a' font-family='Segoe UI, Helvetica, Arial, sans-serif'>UDP 47808</text>
 <line x1='850' y1='420' x2='850' y2='500' stroke='#334155' stroke-width='2.5' marker-start='url(#arrow)' marker-end='url(#arrow)'/>
 <text x='866' y='455.0' text-anchor='start' font-size='13.5' font-weight='600' fill='#0f172a' font-family='Segoe UI, Helvetica, Arial, sans-serif'>HTTP 8090: static UI + /api/v1 points, hooks</text>
-<text x='40' y='720' text-anchor='start' font-size='14' font-weight='500' fill='#0f172a' font-family='Segoe UI, Helvetica, Arial, sans-serif'>BOPTEST is the virtual building. The JCI FEC is real hardware on the bench; Lesson 10 does not write BOPTEST values to the FEC.</text>
+<text x='40' y='720' text-anchor='start' font-size='14' font-weight='500' fill='#0f172a' font-family='Segoe UI, Helvetica, Arial, sans-serif'>BOPTEST is the virtual building. The JCI FEC is real hardware on the bench; once armed, the page lets the CDL call command two relays on it.</text>
 <text x='40' y='738' text-anchor='start' font-size='14' font-weight='500' fill='#0f172a' font-family='Segoe UI, Helvetica, Arial, sans-serif'>Optional: the boptest-sdk BACnet bridge can also expose a BOPTEST test case as a BACnet/IP device.</text>
 </svg>

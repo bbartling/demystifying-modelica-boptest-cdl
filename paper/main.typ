@@ -23,6 +23,8 @@
 #show heading.where(level: 1): it => { v(0.6em); text(fill: navy, size: 15pt, it); v(0.2em) }
 #show heading.where(level: 2): it => { v(0.3em); text(fill: navy, size: 12pt, it); v(0.1em) }
 #show raw.where(block: true): it => block(fill: rgb("#f1f5f9"), inset: 8pt, radius: 4pt, width: 100%, text(size: 8.6pt, it))
+#show figure.where(kind: table): set block(breakable: true)
+#show table.cell: set block(breakable: false)
 #show figure.caption: it => text(size: 9pt, it)
 #set table(stroke: 0.4pt + rgb("#94a3b8"), inset: 5pt)
 #show table: set text(size: 9pt)
@@ -32,7 +34,7 @@
 
 // ---------- Title block ----------
 #align(center)[
-  #v(1.2cm)
+  #v(0.3cm)
   #text(22pt, weight: "bold", fill: navy)[Demystifying Modelica, BOPTEST, and CDL for HVAC Controls]
   #v(0.2cm)
   #text(13pt, fill: rgb("#334155"))[Toward building digital twins: physics simulation, control sequences and BAS points that can be compared with a real building]
@@ -51,24 +53,22 @@
   #align(center, text(weight: "bold")[Abstract])
   #set text(size: 10pt)
   #par(justify: true)[
-  A building digital twin is a physics simulation that has been dialed in to a real building: its fuel use, its meters
-  and its building automation system (BAS) sensors. This paper compiles Lessons 0 to 12 of an open course that builds the parts
-  such a twin needs, with mostly open tools. EnergyPlus and IBPSA BOPTEST supply the physics. A thermostat written in the
-  ASHRAE Standard 231 Control Description Language (CDL) runs as a Functional Mock-up Unit (FMU) and is translated for
-  Niagara and Normal Framework. The paper lists the points that EnergyPlus exposes for six common HVAC systems, catalogs the
-  twelve test cases in BOPTEST 0.9.0, and explains what it takes to use your own building instead. It then drives one
-  VAV box with a hot-water reheat coil from its boundaries in both simulators: air temperature, airflow, valve and
-  hot-water temperature go in; leaving air and zone temperature come out. On a real box, the difference between those outputs and the
-  sensors can point to balancing problems, leaking valves, unmodeled losses or a bad sensor. The workflow is
-  a preliminary proof of concept for automated functional performance testing (AFPT) and model-based commissioning. All numbers come from recorded simulation runs. No real
-  building has been calibrated yet, the field log is synthetic, and no equipment in a building was commanded.
+  A building digital twin is a physics simulation dialed in to a real building: its fuel use, its meters and its building
+  automation system (BAS) sensors. This paper follows an open course that builds the parts with mostly open tools. EnergyPlus and
+  IBPSA BOPTEST supply the physics. A thermostat written in the ASHRAE Standard 231 Control Description Language (CDL) runs as
+  a Functional Mock-up Unit (FMU) and is translated for Niagara and Normal Framework. The paper lists the points that EnergyPlus
+  lets a script write and read, states what BOPTEST and Alfalfa cannot do, and drives one VAV reheat box from its boundaries in
+  both simulators. On a test bench, a setpoint changed in the browser twin makes the CDL thermostat call for heat, and
+  a relay on a real BACnet controller closes within about 6 s. The aim is automated functional performance testing (AFPT) and
+  model-based commissioning; this is a preliminary proof of concept. No real building has been calibrated, the field log
+  is synthetic, and no building equipment was commanded.
   ]
   #v(0.2cm)
-  *Keywords:* digital twin, calibration, EnergyPlus, BOPTEST, Modelica, Spawn of EnergyPlus, CDL, ASHRAE 231P, FMU, BAS points, VAV reheat, automated functional performance testing, commissioning.
+  *Keywords:* digital twin, calibration, EnergyPlus, BOPTEST, Modelica, Spawn of EnergyPlus, CDL, ASHRAE 231P, FMU, Alfalfa, BACnet, BAS points, VAV reheat, automated functional performance testing, commissioning.
 ]
 
 #v(0.4cm)
-#outline(title: [Contents], depth: 2, indent: 1em)
+#block[#set text(size: 9.5pt); #set par(leading: 0.5em); #outline(title: [Contents], depth: 1, indent: 1em)]
 
 = Introduction: from simulation to digital twin
 
@@ -89,10 +89,6 @@ the wrong reasons, and a sensor-level match is where wrong reasons start to show
   ),
   caption: [Four levels of dialing in a twin. The course practices them on simulated or synthetic data.],
 )
-
-Checking an actuator, a heat delivery or a control sequence is therefore a step and not the goal. The twin needs a list of
-points it can read and write, control logic that matches the building, physics that accepts the
-measured conditions, and tests that say how far the result can be trusted.
 
 The work is divided on purpose. EnergyPlus (with OpenStudio as its model builder) and the BOPTEST models own the physics.
 Modelica carries the CDL sequence and the BOPTEST plants. Python connects the pieces. Normal Framework is
@@ -120,11 +116,6 @@ the IoT platform that hosts hooks, points and the viewer.
   caption: [Course map. Lessons 9 to 11 connect the controls to benchmark physics and BAS-style points.],
 )
 
-#figure(
-  image("../labs/tutorial05/images/unity_dashboard.png", width: 85%),
-  caption: [Lesson 5 Unity viewer dashboard for the little house.],
-)
-
 == What was tested, and on what <evidence>
 
 A passing test is worth only as much as the thing it ran on. This paper uses five names for that.
@@ -138,7 +129,7 @@ A passing test is worth only as much as the thing it ran on. This paper uses fiv
     [Test double], [Small stand-ins for BOPTEST and Normal Framework; this is what continuous integration runs], [Plant behavior. It checks messages, errors and bookkeeping],
     [Docker BOPTEST], [The real BOPTEST 0.9.0 service: Lesson 9, the VAV bench in Lesson 11, and the plant behind Lesson 10], [A real building. The plants are benchmark models],
     [Offline replay], [Saved files only: Lesson 12], [A field result. The log is synthetic],
-    [Live Normal Framework], [Lesson 10 on a real Normal Framework server on a Raspberry Pi, with Docker BOPTEST as the plant (December 23, 2026)], [Field equipment. The plant is still a simulation, and nothing physical was commanded],
+    [Live Normal Framework], [Lesson 10 on a real Normal Framework server on a Raspberry Pi, with Docker BOPTEST as the plant (December 23, 2026)], [Field equipment. The plant is still a simulation. The only physical outputs commanded were two relays on a test bench],
   ),
   caption: [Evidence used in the course.],
 )
@@ -216,7 +207,7 @@ $ e_c = T_"room" - T_"set,cool", quad
 OpenModelica compiles the block to an FMU, which FMPy runs on the bench with scripted room temperatures.
 
 #figure(
-  image("../labs/tutorial02/images/thermostat_open_loop.png", width: 80%),
+  image("../labs/tutorial02/images/thermostat_open_loop.png", width: 66%),
   caption: [Lesson 2: scripted room temperatures through the exported FMU; bands come from the hysteresis parameters.],
 )
 
@@ -270,25 +261,20 @@ automation system. The real CXF export is optional.
 
 Unity displays the EnergyPlus results as a 3D digital twin of the house. The dashboard distinguishes saved hourly
 results, hourly replay and a live EnergyPlus stream. A browser cannot open UDP sockets, so the WebGL player polls a
-Flask server at `/api/live`, which relays the newest timestep. Lessons 9 and 10 first reused this viewer. They now open the React Three Fiber twin by default and keep Unity on legacy routes (see _Unity WebGL and React Three Fiber for the browser twin_ in Lesson 9).
+Flask server at `/api/live`, which relays the newest timestep. Lessons 9 and 10 now use a lighter web viewer and keep this one as an alternative (#link(<viewers>)[Lesson 9]).
 
 #figure(
   grid(columns: (1fr, 1fr), gutter: 8pt,
-    image("../labs/tutorial05/images/unity_trend.png"),
+    image("../labs/tutorial05/images/unity_dashboard.png"),
     image("../labs/tutorial05/images/cold_january_inside_surfaces.png")),
-  caption: [Lesson 5: comfort trend popup and cold-January interior surface temperatures.],
+  caption: [Lesson 5: the Unity dashboard and cold-January interior surface temperatures.],
 )
 
-= Lesson 6: Walk the generated deployment code
+= Lessons 6 and 7: Read the generated code, then scale it
 
-Lesson 6 lines up the CDL source with what Lesson 4 produced: graph JSONL, the Niagara wire sheet and the Normal
-Framework hook, port by port.
-
-= Lesson 7: Scale the same CDL
-
-Two rooms can read the same 21 °C and still need different actions if one just warmed up and the other just cooled
-down. Lesson 7 gives each room its own FMU instance with scripted sensors and checks that the instances keep
-separate histories. It also sketches the point mapping toward Brick and ASHRAE 223P for larger systems.
+Lesson 6 lines up the CDL source with the Lesson 4 output, port by port. Lesson 7 gives each room its own FMU instance:
+two rooms at the same 21 °C can need different actions if one just warmed up and the other just cooled down. The
+instances keep separate histories.
 
 = Lesson 8: Functional performance testing with EnergyPlus actuators
 
@@ -308,16 +294,11 @@ The test gives a verdict for each request and does not accept a setpoint readbac
   [July cooling], [compressor 1,599 W against 0 W and room cooling 3,610 W against 0 W in a matched run without the call], [proven],
 )
 
-These are verdicts on one simulated unit. They do not cover rated capacity or efficiency.
-
 #figure(
-  image("../labs/tutorial08/images/blast.png", width: 78%),
-  caption: [Lesson 8 in January: the actuator overrides, then the native thermostat. All heat comes from the backup coil.],
-)
-
-#figure(
-  image("../labs/tutorial08/images/blast_july.png", width: 78%),
-  caption: [Lesson 8 in July: the cooling call against the same day with the call withheld.],
+  grid(columns: (38%, 38%), gutter: 8pt,
+    image("../labs/tutorial08/images/blast.png"),
+    image("../labs/tutorial08/images/blast_july.png")),
+  caption: [Lesson 8. Left, January: the overrides, then the native thermostat; all heat comes from the backup coil. Right, July: the cooling call against the same day with the call withheld.],
 )
 
 = Lesson 9: BOPTEST Docker, Flask and the Unity digital twin
@@ -361,15 +342,10 @@ eleven are pure Modelica. Lessons 9, 10 and 12 use the heat-pump case.
 
 == Can you use your own building? <swap>
 
-*Changing between shipped cases is easy; changing the building inside a case is not.* Another case is another name in the
-select request, plus a new point map. The geometry, equipment sizes and weather file are compiled into the FMU, and the
-published inputs are control points. There is no input for the weather of last Tuesday, the insulation or the
-coil size. "Pick the closest case" is fine for testing a controller or a method, but such a case cannot be calibrated
-to a real building through the REST service. That takes your own model, and @swap-table lists the routes.
-
-If you have or can build an IDF, the direct EnergyPlus route is the shortest: the tools are free, and measured weather
-can go into the weather file. BOPTEST remains the better place to test controls and
-test methods on a plant that others can run too. This course uses both.
+*Changing between shipped cases is easy; changing the building inside a case is not.* The geometry, equipment sizes and weather
+file are compiled into the FMU, and the published inputs are control points. Such a case is fine for testing a
+controller or a method, but it cannot be calibrated to a real building. That takes your own model, and @swap-table lists the
+routes. If you have an IDF, the direct EnergyPlus route is the shortest.
 
 #figure(
   table(
@@ -385,6 +361,32 @@ test methods on a plant that others can run too. This course uses both.
   ),
   caption: [Ways to replace the building model.],
 ) <swap-table>
+
+== Limits of BOPTEST and Alfalfa <limits>
+
+Alfalfa is the usual answer to "but I want my own building": it serves an uploaded model through a REST interface much like
+BOPTEST's. Lesson 13 reviewed its source and ran it locally on December 23, 2026. @limits-table sets the limits of the two
+side by side. The BOPTEST column comes from running version 0.9.0 in Lessons 9 to 12.
+
+#figure(
+  table(
+    columns: (0.62fr, 1.5fr, 1.5fr),
+    align: left,
+    table.header([], [*BOPTEST 0.9.0*], [*Alfalfa* (`develop` at `6c76e0b`)]),
+    [*Your own building*], [Not through the service. Twelve compiled cases with fixed geometry, sizes and weather; an IDF cannot be loaded], [Yes, as an OpenStudio workflow or an FMU. A bare IDF is not accepted],
+    [*FMU*], [The parser takes JModelica, OCT and Dymola, not OpenModelica. Spawn FMUs run, but you compile them yourself], [The bundled FMU ran, but *every output read back as `null`*: `step_run.py` line 103 stores the whole output dictionary. Spawn (\#323) and OpenModelica FMUs (\#648) are open issues],
+    [*Points*], [Only the published overwrites. In the VAV cases airflow is set through the damper; hot water is fixed at 45 °C in `multizone_office_simple_air`; the heat-pump case only heats], [Only what an OpenStudio measure exposes],
+    [*Time*], [If an advance gets no answer, the model may or may not have moved, so repeating it is not safe], [Every step is one model minute],
+    [*Hosting*], [Docker, linux/amd64 only on the bench. One worker runs one test at a time], [Self-hosted only; five or six services, worker image 2.17 GB],
+    [*Data and protocol*], [REST only. BACnet needs the separate `boptest-sdk` bridge], [MongoDB, Redis and MinIO, no Postgres. Models cannot be deleted through the API; clients upload straight to the storage address],
+    [*Setup traps*], [A custom case also needs weather, price, occupancy and KPI data], [Release `v1.0.0` points to MinIO images that are no longer served. Bucket setup failed once and still printed success],
+    [*Good at*], [Comparing controllers on the same plant with common KPIs], [Stepping your own OpenStudio building from an external clock; an override released with `null` went back to its schedule],
+  ),
+  caption: [What the two services cannot do, from course runs and the Lesson 13 source review.],
+) <limits-table>
+
+Neither one calibrates a model. For a custom FMU, the case this course cares about most, neither gave a ready path: BOPTEST needs a
+commercial or retired compiler, and Alfalfa returned no readable outputs.
 
 == The heat-pump test case
 
@@ -410,17 +412,8 @@ with `oveTSet_activate = 0`. Flask advances the BOPTEST session and maps each
 sample into the `/api/live` JSON that the viewer polls. Flask serves the React Three Fiber twin at `/`
 and keeps the Lesson 5 Unity build at `/unity/`.
 
-```bash
-cd labs/tutorial09
-git clone --depth 1 --branch v0.9.0 https://github.com/ibpsa/project1-boptest.git boptest
-docker compose up -d --build
-docker compose --profile provision run --rm provision
-python simulate.py --plot
-python flask_app.py        # http://127.0.0.1:5009/
-```
-
 #figure(
-  image("../labs/tutorial09/images/boptest_cdl_vs_baseline.png", width: 88%),
+  image("../labs/tutorial09/images/boptest_cdl_vs_baseline.png", width: 70%),
   caption: [Lesson 9: BOPTEST `bestest_hydronic_heat_pump`, peak heating day, baseline controller versus the Lesson 2 CDL supervisor.],
 )
 
@@ -435,160 +428,133 @@ The CDL supervisor uses less energy but allows more discomfort because its on/of
 dip further than the modulating PI baseline. Both kept the zone between about 20.3 and 21.6 °C. This is one simulated day
 in one benchmark case, not a savings estimate. The plant only heats, so the CDL cooling call is advisory here.
 
-== One viewer for Lessons 9 and 10
+== The browser twin: Unity and React Three Fiber <viewers>
 
-Lessons 9 and 10 share one page overlay, `labs/tutorial09/twin_ui.js`: the same header, status chip, controls and five
-telemetry cards. The cards show the live bench sensor zone temperature, the BOPTEST digital twin zone temperature,
-their difference (bench minus twin, in kelvin), the heating setpoint, and the outdoor temperature with heat-pump power.
-Lesson 9 has no Normal Framework and no bench controller, so its bench card says that no live bench sensor is configured.
-The shared overlay runs in the Lesson 9 Flask app on the development computer. The panels drawn inside the Unity canvas
-are compiled into the WebGL build and still say EnergyPlus. Editing those labels could not be checked safely without
-Unity 6, so the build itself was left unchanged.
+The course began its 3D viewers in Unity. Since December 23, 2026 the default for Lessons 9 and 10 is a React Three Fiber viewer in
+`labs/twin_viewer/`. Unity stays available: Flask serves it at `/unity/` on the local computer, and Normal Framework at `static/unity/`.
 
-== Unity WebGL and React Three Fiber for the browser twin <viewers>
-
-The course started its 3D viewers in Unity. Lesson 5 built a Unity WebGL viewer (`labs/tutorial05/UnityViewer/`, Unity `6000.4.6f1`), and Lessons 9 and 10 first served that build. On December 23, 2026, pull request \#55 (merged at `ed4946b`) made a React Three Fiber viewer the default browser twin for Lessons 9 and 10. Unity is kept as part of the learning trail: the Unity project and its prebuilt WebGL files stay in `labs/tutorial05/`, Flask still serves Unity with the shared overlay at `/unity/`, and the Normal Framework package keeps it at `static/unity/`. Active browser twin development moves to `labs/twin_viewer/`: React 19, Vite, React Three Fiber (`@react-three/fiber` and `@react-three/drei`) and Three.js.
-
-#table(
-  columns: (1.05fr, 1.6fr, 1.6fr),
-  table.header([], [*Unity WebGL (Lesson 5 build)*], [*React Three Fiber (`labs/twin_viewer/`)*]),
-  [Built files for the browser],
-  [`Build/`: 16,549,229 bytes as committed (gzip). Unpacked: `webgl.wasm` 45,409,249 bytes, `webgl.data` 12,676,665 bytes, framework 441,458 bytes, loader 26,982 bytes; 58,554,354 bytes in all. Whole `webgl/` folder with `StreamingAssets` and template: 17,350,905 bytes],
-  [JavaScript and CSS: 1,219,970 bytes raw, 331,353 bytes gzipped. Whole `dist/`: 1,235,133 bytes without the copied `StreamingAssets`, 2,017,303 bytes with them (782,170 bytes, the same files Unity loads)],
-  [Build toolchain],
-  [Proprietary Unity `6000.4.6f1` editor with WebGL Build Support and license activation; the scene, prefabs and in-canvas UI are compiled into the WebGL binary],
-  [Plain `npm ci` and `npm run build` (TypeScript check, then Vite); on this check the build took about 1 s on Linux, so any Linux CI runner can rebuild it],
-  [Load on the browser and the Raspberry Pi (about 905 MiB RAM)],
-  [The browser must download and unpack the 45 MB WebAssembly module. On the Pi, available memory fell to 105 MB just after a browser loaded the Unity files],
-  [About 1.2 MB of JavaScript and CSS, about 0.33 MB over the wire when gzipped. Memory use of the new viewer on the Pi has not been measured yet],
-  [Headless verification],
-  [Headless Chromium timed out while capturing a screenshot of the Unity WebGL page on the bench check, so no live Pi Unity screenshot was saved],
-  [`scripts/headless-screenshots.mjs` renders the viewer in headless Chromium with SwiftShader WebGL and checks four distinct screenshots],
-  [Iteration by people and AI agents],
-  [Labels and panels drawn inside the canvas need a new Unity build, so they still say EnergyPlus; scene files are editor YAML and changes are hard to review as diffs],
-  [Small, readable TypeScript, React and CSS diffs; unit tests (Vitest) and a headless screenshot script; REST calls, point history and the comparison chart are ordinary web code],
-  [Where it is stronger],
-  [Richer shaders and lighting, very large scenes, VR and game-style walkthroughs, and asset-store tooling],
-  [A single-building twin with shaded surfaces, floating labels, focus views and charts],
+#figure(
+  table(
+    columns: (0.8fr, 1.5fr, 1.5fr),
+    align: left,
+    table.header([], [*Unity WebGL (Lesson 5)*], [*React Three Fiber*]),
+    [Browser files], [16.5 MB compressed, 58.6 MB unpacked], [1.2 MB, about 0.33 MB gzipped],
+    [Build], [Licensed Unity `6000.4.6f1` editor], [`npm ci` and `npm run build`; the Vite step takes under a second on the bench computer],
+    [Labels], [Compiled in, so its panels still say EnergyPlus], [Ordinary TypeScript and React],
+    [Automatic test], [Headless Chrome timed out on the screenshot], [Unit tests, and a headless run that clicks through the page and takes four screenshots],
+    [Better for], [Rich rendering, very large scenes, VR], [One building with labels, charts and controls],
+  ),
+  caption: [The two viewers. Sizes were measured at `ed4946b`; the web viewer has since gained the setpoint and relay controls.],
 )
-#align(center, text(9pt)[Unity WebGL and React Three Fiber for the Lessons 9 and 10 browser twin. Sizes were measured from the repository at `ed4946b`: the committed `labs/tutorial05/webgl/` files, and a fresh `npm ci && npm run build` of `labs/twin_viewer/` (its `dist/` is not committed). Gzipped sizes use `gzip -9`.])
 
-#v(0.3em)
-The React Three Fiber build is much lighter to download and unpack: its JavaScript and CSS are about 1.2 MB raw, against 16.5 MB of committed Unity build files and 58.6 MB once unpacked, and the WebAssembly module alone is 45.4 MB. It is also easier to rebuild and check without a licensed editor, which matters when coding agents make and verify changes. Unity is still the better tool for rich rendering, very large scenes or VR walkthroughs; for one house with temperature labels and a comparison chart, the web stack is enough.
+The first web version had visual faults, and these are fixed. The thermostat hangs on an inside wall, and its focus view
+frames a readable face with working − and + buttons. The temperature labels keep one size at any distance, the walls no longer
+flicker where two surfaces meet, and the overview works in °C and °F.
 
-*Open visual follow-ups.* The merged viewer still needs polish: the thermostat focus view needs better camera framing and a readable display on the thermostat face, the Imperial (°F) view should be captured from the overview, and the floating temperature labels should have a uniform size, because perspective makes the far labels much smaller than the zone label.
+#figure(
+  grid(columns: (1fr, 1fr), gutter: 8pt,
+    image("../labs/twin_viewer/images/twin_thermostat.png"),
+    image("../labs/twin_viewer/images/twin_overview_f.png")),
+  caption: [The web viewer in its automatic test: the thermostat face with adjustable setpoints, and the overview in °F.],
+)
 
-*Design credit.* The viewer borrows design ideas from Justin Scott's `kelva-bms` (https://github.com/jscott3201/kelva-bms, licensed MIT OR Apache-2.0): clean, minimal page chrome, labels that show only real live readings, and click-to-focus navigation that fades the building shell. Its workspace plans React Three Fiber 9 for 3D equipment views. The project was inspected on December 23, 2026 at `development` commit `47dff62`. It is early alpha and pre-release: there is no release yet, it reads one simulated BACnet/IP device, runs one fault rule, accepts commands only from its own machine, has no sign-in and no history reads yet, and its first real-building run is planned for `v0.12`. No `kelva-bms` source or assets are copied into this course.
-
-*Outlook: one functional-testing app on two backends.* A planned Lesson 15 notebook will sketch one functional-testing runner with a thin adapter for each backend. Normal Framework, as used by `normalframework/nf-hvac-functional-test`, hosts an installed app with scheduled and on-request hooks, a hosted static page and a historian. `kelva-bms` is built for outside apps that call its `/api/v0` API as clients, so the same test would run there as an external client. The notebook would compare the two honestly, including today's gaps on the `kelva-bms` side.
+*Design credit.* The clean page, live-only labels and click-to-focus navigation follow ideas from Justin Scott's `kelva-bms`
+(https://github.com/jscott3201/kelva-bms). No source or assets were copied.
 
 = Lesson 10: Normal Framework IoT application and the split-host bench
 
 == From Flask to Normal Framework
 
-Lesson 10 removes Flask. Normal Framework serves the default React Three Fiber twin from the app's static folder at
-`/api/v1/apps/static/boptest-twin/` (`static/index.html`) and keeps the Unity WebGL twin at `static/unity/`. An NF Node.js hook owns the BOPTEST session, applies the CDL supervisor and
-writes NF virtual points (`bop_zone_temp_c`, `bop_hp_power_w`, `bop_cdl_heating`, ...). An in-page bridge script
-answers Unity's `api/live` request from those points, so the browser talks only to the NF API. The bridge needs no
-service worker, so the viewer works over plain HTTP on the Pi's LAN address, with no reverse proxy, HTTPS front end
-or SSH tunnel. Unity loads its framework file with a `<script>` tag, which does not pass through `fetch`, so the
-package ships that file uncompressed (`Build/webgl.framework.js`). The larger `webgl.wasm.gz` and `webgl.data.gz`
-files stay compressed, and the bridge decompresses them in the page. Missing data is shown as
-missing, with the age of the last good sample, and never as 0 °C or 0 W. A stopped, paused or stale session is labeled as such.
+Lesson 10 removes Flask. Normal Framework serves the viewer from the app's static folder at
+`/api/v1/apps/static/boptest-twin/`. A Node.js hook owns the BOPTEST session, applies the CDL supervisor and writes virtual points
+(`bop_zone_temp_c`, `bop_hp_power_w`, `bop_cdl_heating`, ...). The browser talks only to the Normal Framework API, over plain
+HTTP on the local network. Missing data is shown as missing, never as 0 °C, and a stopped or paused session is labeled as such.
+The house on screen is the Lesson 1 model and is there for display; the numbers come from BOPTEST.
 
-Two details came out only on the real server. First, the Normal Framework runs API does not return a hook's return value, so
-the hook writes its answer to the run log and the page reads it from there. Second, this Unity build refuses plain HTTP
-addresses other than localhost. The package therefore gives Unity an HTTPS name for its own files, and the bridge turns each request
-back into plain HTTP. This adds no encryption, so it belongs on a trusted local network. The house on screen is the Lesson 1
-model and is there for display only; the numbers come from BOPTEST.
+The page can also read one bench zone temperature point, named in the page address. On December 23, 2026 the sensor
+`STAT ZN-T` read 20.67 °C while the twin was at 21.35 °C, a difference of -0.68 K.
 
-The Lesson 10 page uses the same overlay as Lesson 9. When the page is opened with the name of a bench zone
-temperature point, it reads that point from Normal Framework every 10 s and shows the live bench sensor next to the
-BOPTEST twin, with the bench minus twin difference in kelvin. The point name is chosen in the page address and is not
-stored in the repository; a point with no new timestamp for 5 minutes is marked stale.
+== Setpoints you can change, and a relay that answers <relay>
 
-On December 23, 2026 this bench readout ran on the live Normal Framework on BOSSPI, with the `boptest-twin` app built
-from `main` at `794b253`, in CDL mode with a 21 °C heating setpoint. The bench point `STAT ZN-T` is read from its
-`default` layer in °F and converted to °C. The cycle started at 2:32:37 PM CT (`bop_seq = 1`): twin 21.345 °C,
-`STAT ZN-T` 69.206 °F (20.670 °C), bench minus twin -0.675 K. By `bop_seq = 4` at 2:36:06 PM CT the twin was at
-21.191 °C and `STAT ZN-T` at 69.081 °F (20.601 °C), a difference of -0.590 K. The cycle was stopped cleanly at
-2:37:44 PM CT (`bop_running = 0`), and at 2:40 PM CT `STAT ZN-T` read 69.090 °F (20.606 °C). At 2:40:55 PM CT the Pi
-had 148 MB of memory available, above the 120 MB safety threshold and up from 110 MB before `nf-nf-1` was restarted;
-swap was 314 of 904 MB, `vcgencmd get_throttled` returned `0x80000`, and the containers used 468.9 of 576 MiB
-(`nf-nf-1`) and 17.27 of 128 MiB (`nf-redis-1`). One gap remains: no live screenshot of the Unity page on the Pi was
-saved, because headless Chrome timed out on the Unity WebGL page.
+The heating and cooling setpoints have − and + buttons in the page and on the thermostat. A change goes to the running session by itself, and the
+CDL thermostat decides again at once. If the page address names bench outputs, a second panel lets that decision command two
+relays on a JCI FEC2611, a field controller on the test bench.
+
+#figure(
+  table(
+    columns: (auto, auto, auto, 1fr, auto),
+    align: left,
+    table.header([*Object*], [*Name*], [*Description*], [*Found before the test*], [*Follows*]),
+    [`bo.10005`], [`RIBRELAY1- C`], [RIB relay 1 command], [Off, all 16 priority slots empty], [CDL heating call],
+    [`bo.10008`], [`RIBRELAY#2-C`], [RIB relay 2 command], [Off, all 16 priority slots empty], [CDL cooling call],
+  ),
+  caption: [The two relay outputs. Two analog outputs of the same controller were already held at priority 8 and were left alone.],
+) <relay-table>
+
+Because a relay is real, the rules are strict:
+
+- Nothing is written until someone presses *Arm*, and an output that is already held is refused.
+- A command is a lease of 120 s at priority 12. It is renewed while the page is open and the call lasts, and ends by itself otherwise.
+- The lamp shows what the controller reports, not what was sent.
+- Off means the command is deleted and the slot is empty. A zero is never written.
+- Stop, an error or closing the page releases both relays. So does a simulation with no new step for 2 minutes.
+
+#figure(
+  image("../labs/tutorial10/images/boptest_twin_relay.png", width: 86%),
+  caption: [The page served by the Raspberry Pi during the live test on December 23, 2026. Heat SP is 26 °C, the twin zone 21.3 °C, and relay 1 is on.],
+) <relay-live>
+
+#figure(
+  table(
+    columns: (1.5fr, 1.5fr, auto),
+    align: (left, left, right),
+    table.header([*Step*], [*Read from the controller*], [*After the change*]),
+    [Heat SP to 26 °C, zone at 21.3 °C], [Relay 1 on, slot 12 = 1; relay 2 off], [6.3 s],
+    [Play for 34 steps, past the first lease], [Relay 1 still on, slot 12 = 1], [held 2.5 min],
+    [Heat SP to 18 °C, zone at 23.0 °C], [Relay 1 off, slot empty], [2.7 s],
+    [Cool SP to 21 °C, zone at 23.0 °C], [Relay 2 on, slot 12 = 1; relay 1 off], [4.4 s],
+    [Stop], [Both off, both arrays empty, no command left], [under 4 s],
+  ),
+  caption: [Live relay test, read back through BACnet separately from the page. The priority 8 holds were the same before and after. Over five runs relay 1 took 4.4 to 6.3 s to close.],
+) <relay-results>
+
+The live test found four faults that the simulated tests had missed: a browser function that does not exist on plain HTTP, a
+readback made before the controller had taken the write (about 1.5 s), a relay dropped because of one lost read, and a pause
+that released the relay without saying so. All four are fixed and covered by tests.
+
+Two limits remain. The plant only heats, so the cooling call is a real CDL decision that changes nothing in the simulation. And the
+test stops at the relay output of a bench controller: it proves the path from setpoint to field output, not the control of a unit.
 
 == One session, one owner
 
-The hook runs one action at a time and has one owner per session. A status request only reads. If NF points cannot be
-written after an advance, the next action repeats the write and not the advance. If BOPTEST does not answer an advance,
-nobody knows whether the model moved, so the hook refuses to step until the session is stopped and started again. The
-session id is kept until BOPTEST confirms the stop. Every interval records the input temperature, the earlier memory,
-the applied call, the payload that was sent, the result and the next decision.
+The hook runs one action at a time and has one owner per session. If a write to Normal Framework fails after an advance, the next action
+repeats the write and not the advance. If BOPTEST does not answer an advance, the hook refuses to step until the session
+is stopped and started again. Every interval records its inputs, the applied call, the payload and the result.
 
 == A versioned case profile
 
-Point names, units, limits, step length, scenarios and setpoints are in one versioned file, not in the control code.
-Before the first advance the hook compares the profile with the inputs and measurements that BOPTEST offers, and stops
-if a point is missing or a unit or limit does not fit. NF points are bound by site, equipment and UUID, because a
-display name can exist twice. A second profile with other names and a 600 s step runs in the tests, against a test
-double. That shows the code is not tied to one case; it is not a second building result.
+Point names, units, limits, step length and setpoints are in one versioned file. Before the first advance the hook compares
+it with what BOPTEST offers and stops if a point is missing or a unit does not fit. A second profile with other names
+and a 600 s step runs against a test double.
 
-== Audit of normalframework/boptest-sdk
+== The client contract
 
-The SDK repository is not an installable package; it pins BOPTEST v0.9.0, provides a local bench, a BACnet/IP bridge
-and a documented client contract. Its architecture keeps upstream BOPTEST REST as the session owner. It supports
-linux/amd64 only, which is why a 1 GB Raspberry Pi should not run BOPTEST. Its bench publishes the API on localhost
-only, and one worker runs one test at a time. The Lesson 10 hook follows the contract: asynchronous selection,
-bounded waits, one advance at a time, model-time checks, and explicit release with `_activate = 0`.
+The hook follows the contract documented in `normalframework/boptest-sdk`: asynchronous selection, bounded waits, one advance at a time,
+model-time checks, and explicit release with `_activate = 0`. The SDK pins BOPTEST 0.9.0 and adds a BACnet/IP bridge.
 
 == Split-host bench
 
 BOPTEST needs an x86 computer and more memory than the Raspberry Pi has, so the two are on different machines. The
 Windows computer runs the BOPTEST containers. BOSSPI runs Normal Framework, the hook and the viewer, and reaches BOPTEST
-over one firewall rule for the local subnet. Lesson 10 does not write to the BACnet field controller.
+over one firewall rule for the local subnet. The hook writes only virtual points; the relays are commanded by the page.
 
-#table(
-  columns: (1fr, 1.4fr, 1.2fr),
-  [*Browser* $arrow.l.r$ *Normal Framework on BOSSPI*], [*Normal Framework hook* $arrow.l.r$ *BOPTEST*], [*Where the physics runs*],
-  [Browser twin (React Three Fiber by default, Unity legacy) and control bar, over plain HTTP `:8090`: no reverse proxy, no service worker, no SSH tunnel],
-  [`boptest-twin` hook calls the BOPTEST REST API on `:5000`],
-  [BOPTEST 0.9.0 Docker stack (web API, FMU worker, Redis, MinIO) on the desktop or WSL2, never on the Pi],
-)
-
-The `boptest-twin` app runs on the real Normal Framework of the 1 GB BOSSPI, next to the existing `cdl-fpt-demo` app and without a
-reverse proxy. On December 23, 2026 a headless Chrome browser on the Windows computer opened the page from the Pi. Unity
-loaded the house geometry and showed live BOPTEST samples that had passed through Normal Framework, and starting, playing and stopping the session
-worked. Memory is tight: mostly 120 to 180 MB were available, and 105 MB at the lowest, just after a browser loaded the
-viewer. That is enough for one viewer on a test bench and not for much more.
+Memory on the 1 GB Pi is tight. Around the relay test about 120 to 180 MB were available, and once 93 MB; new files are only
+installed above 120 MB. That is enough for one viewer on a test bench and not for much more.
 
 #figure(
-  image("../labs/tutorial10/images/boptest_twin_live.jpg", width: 92%),
-  caption: [The Lesson 10 page served by BOSSPI over plain HTTP, with live samples from BOPTEST. The panel inside the viewer still says EnergyPlus, a label left from Lesson 5; the line under the control bar gives the true source.],
-)
-
-#figure(
-  image("../labs/tutorial10/images/bench_architecture.svg", width: 100%),
+  image("../labs/tutorial10/images/bench_architecture.svg", width: 84%),
   caption: [Lesson 10 bench topology: Windows BOPTEST host, LAN firewall, BOSSPI Normal Framework, BACnet JCI FEC and the engineer's browser.],
 )
-
-```powershell
-# Windows PC: publish BOPTEST on the LAN, allow only the local subnet
-$env:BOPTEST_BIND = "0.0.0.0"
-docker compose up -d --build
-New-NetFirewallRule -DisplayName "BOPTEST REST 5000 from LAN" `
-  -Direction Inbound -Protocol TCP -LocalPort 5000 `
-  -RemoteAddress LocalSubnet -Profile Private -Action Allow
-
-# WSL2 without mirrored networking (use the WSL IP from: wsl hostname -I):
-# netsh interface portproxy add v4tov4 listenport=5000 `
-#   listenaddress=0.0.0.0 connectaddress=<WSL_IP> connectport=5000
-
-# Deploy the NF app to BOSSPI and run the FPT
-$env:NF_URL = "http://<bosspi>:8090"
-python labs/tutorial10/deploy_nf.py
-python labs/tutorial10/fpt.py --boptest http://<WINDOWS_LAN_IP>:5000
-```
 
 == Functional performance test
 
@@ -616,16 +582,14 @@ The 1 K limit belongs to this scenario and is not a general acceptance value.
 
 The runner stores the evidence with the result: `skipped`, `mocked`, `docker` or `live_nf`. Only a missing `NF_URL`
 counts as skipped; a refused login or an unreachable server is a failure. The BOSSPI run is stored as
-`live_nf` in `labs/tutorial10/evidence/fpt_live_nf_2026-12-23.json`. The plant was a simulation and no equipment was commanded.
+`live_nf` in `labs/tutorial10/evidence/fpt_live_nf_2026-12-23.json`. The plant was a simulation.
 
 = Lesson 11: The points a twin can read and write
 
 == Finding points without writing equations <points>
 
-A controls technician meets a new site by asking for the points list. EnergyPlus can answer the same question. You do
-not write a heat balance: EnergyPlus already solves it. The Python API returns the list of everything the
-loaded model exposes, `get_actuator_handle` finds a point by component, control type and name, `set_actuator_value`
-writes it, and `get_variable_value` reads a sensor.
+A controls technician meets a new site by asking for the points list. EnergyPlus can answer the same question: its Python API
+lists everything the loaded model exposes, so no heat balance has to be written.
 
 `labs/tutorial11/inventory.py` does this for six example buildings that come with EnergyPlus 26.1.0 and writes the
 result to *`labs/tutorial11/POINTS_LIST.md`*.
@@ -645,23 +609,6 @@ result to *`labs/tutorial11/POINTS_LIST.md`*.
   caption: [What the API reports for six stock systems. Building, weather and surface actuators (195 to 1008 per model) are not shown.],
 ) <inventory>
 
-#figure(
-  table(
-    columns: (auto, 1.45fr, 1.35fr, 1.2fr),
-    align: left,
-    table.header([*Equipment*], [*Write (count in the example)*], [*Read*], [*Notes*]),
-    [Zone], [Heating and cooling setpoint (5 + 5 in `5ZoneAirCooled`)], [Zone mean air temperature], [In every example],
-    [VAV box with reheat], [Coil on/off supervision (7 heating coils, 5 of them in boxes); node flow limits and schedules, see the next section], [Leaving air temperature and flow at the zone inlet node; coil heating rate; damper position], [No damper or valve position actuator in the list],
-    [Air handler], [Fan mass flow, pressure rise and efficiency; outdoor air mass flow; availability (1 each)], [Supply air temperature and flow; fan power; outdoor air flow; coil rates], [Supply air setpoint is a schedule here],
-    [Boiler plant], [Boiler on/off supervision (1); pump flow and pressure rise; loop on/off; hot-water temperature schedule], [Boiler heating rate; pump power; loop node temperatures], [No firing-rate actuator in the list],
-    [Chiller plant], [Chiller on/off supervision (1, or 2 in the large office); pump flow; chilled-water temperature schedule], [Chiller power; evaporator leaving temperature], [],
-    [Cooling tower], [Tower on/off supervision (2); condenser pump flow and pressure rise], [Tower fan power; pump flow and power], [Tower example],
-    [Heat pump], [Compressor speed (multispeed only); sensible and moisture load request (single speed only); terminal air mass flow (3)], [Heating and cooling coil rates; fan power], [Frost multipliers are also writable],
-    [Rooftop unit], [Fan mass flow and pressure rise (5 each); outdoor air (5); terminal air mass flow (5)], [Heating and cooling coil rates; fan power], [Small office: DX cooling, gas heat],
-  ),
-  caption: [Representative points by equipment. The generated file has every row with its exact name.],
-) <equipment-points>
-
 Most handles are not HVAC controls. Node setpoints outnumber HVAC points in every model, and a node setpoint drives equipment only
 when a controller uses that node. A written value is also only a request: the chilled-water pump in the tower example
 reads back 5 kg/s, but its maximum is 1.38 kg/s and that is what flows. The script therefore tests one actuator per system
@@ -669,12 +616,108 @@ against a run without the write and answers six separate questions: discovered, 
 seen, target reached and recovery seen. All six probes are valid. The two fan pressure probes have no reported tracking, and
 the large-office heating pump had not recovered four hours after release.
 
+== Points to write and read from Python <api-points>
+
+A handle is an integer that EnergyPlus gives for a name. Ask for it once in each run, after `api_data_fully_ready` is true; -1 means
+that the point does not exist.
+
+#figure(
+  table(
+    columns: (1.35fr, auto, 1.75fr),
+    align: left,
+    table.header([*Call*], [*Direction*], [*What it does*]),
+    [`get_actuator_handle(state, component type, control type, key)`], [lookup], [Returns the handle of a writable point],
+    [`set_actuator_value(state, handle, value)`], [write], [Overrides the point at every time step until it is reset],
+    [`get_actuator_value(state, handle)`], [read], [Returns the last command. It is an echo and *not* equipment feedback],
+    [`reset_actuator(state, handle)`], [release], [Gives the point back to the EnergyPlus schedule or controller],
+    [`get_variable_value(state, handle)`], [read], [Returns what happened. Call `request_variable` before the run, or the handle is -1],
+  ),
+  caption: [The calls. Units are SI: °C, kg/s, W.],
+) <api-calls>
+
+#[
+#show raw: set text(size: 6.9pt)
+#show table: set text(size: 8pt)
+#show figure: set block(breakable: true)
+#figure(
+  table(
+    columns: (1fr, 116pt, 1.1fr, 1.25fr, auto, auto, 1.1fr),
+    align: left, inset: 4pt,
+    table.header([*Point*], [*Component type*], [*Control type*], [*Key*], [*Units*], [*Dir.*], [*Notes*]),
+    table.cell(colspan: 7, fill: rgb("#f1f5f9"))[*Course heat-pump house, zone `ZONE ONE` (Lessons 3 and 8)*],
+    [Zone heating setpoint], [`Zone Temperature Control`], [`Heating Setpoint`], [`ZONE ONE`], [°C], [W, R echo], [Overrides the thermostat schedule],
+    [Zone cooling setpoint], [`Zone Temperature Control`], [`Cooling Setpoint`], [`ZONE ONE`], [°C], [W, R echo], [Overrides the thermostat schedule],
+    [Heat pump availability], [`Schedule:Constant`], [`Schedule Value`], [`CDLHeatPumpAvail`], [0 / 1], [W, R echo], [0 keeps the unit off],
+    table.cell(colspan: 7, fill: rgb("#f1f5f9"))[*VAV box with hot-water reheat, `5ZoneAirCooled` (Lesson 11)*],
+    [Zone heating setpoint], [`Zone Temperature Control`], [`Heating Setpoint`], [`SPACE1-1`], [°C], [W, R echo], [The key is the zone, not the box],
+    [Zone cooling setpoint], [`Zone Temperature Control`], [`Cooling Setpoint`], [`SPACE1-1`], [°C], [W, R echo], [The key is the zone],
+    [Airflow, upper limit], [`System Node Setpoint`], [`Mass Flow Rate Maximum Available Setpoint`], [`SPACE1-1 ATU IN NODE`], [kg/s], [W, R echo], [Stands in for the damper],
+    [Airflow, lower limit], [`System Node Setpoint`], [`Mass Flow Rate Minimum Available Setpoint`], [`SPACE1-1 ATU IN NODE`], [kg/s], [W, R echo], [Equal limits pin the airflow],
+    [Reheat water flow, upper limit], [`System Node Setpoint`], [`Mass Flow Rate Maximum Available Setpoint`], [`SPACE1-1 ZONE COIL WATER IN NODE`], [kg/s], [W, R echo], [Stands in for the valve],
+    [Reheat coil on/off], [`Plant Component Coil:Heating:Water`], [`On/Off Supervisory`], [`SPACE1-1 ZONE COIL`], [fraction], [W, R echo], [Supervisory only],
+    table.cell(colspan: 7, fill: rgb("#f1f5f9"))[*Air handler, `5ZoneAirCooled`*],
+    [Supply air temperature], [`Schedule:Compact`], [`Schedule Value`], [`SEASONAL RESET SUPPLY AIR TEMP SCH`], [°C], [W, R echo], [Preferred: feeds the setpoint manager],
+    [Supply fan airflow], [`Fan`], [`Fan Air Mass Flow Rate`], [`SUPPLY FAN 1`], [kg/s], [W, R echo], [Fan limits still apply],
+    [Supply fan pressure rise], [`Fan`], [`Fan Pressure Rise`], [`SUPPLY FAN 1`], [Pa], [W, R echo], [Used by the live probe],
+    [Outdoor airflow], [`Outdoor Air Controller`], [`Air Mass Flow Rate`], [`OA CONTROLLER 1`], [kg/s], [W, R echo], [Overrides the economizer],
+    [Air loop on/off], [`AirLoopHVAC`], [`Availability Status`], [`VAV SYS 1`], [status], [W, R echo], [Whole air loop],
+    table.cell(colspan: 7, fill: rgb("#f1f5f9"))[*Central plant, `5ZoneAirCooled`; tower, `CoolingTower_VariableSpeed`*],
+    [Hot-water temperature], [`Schedule:Compact`], [`Schedule Value`], [`HW LOOP TEMP SCHEDULE`], [°C], [W, R echo], [Moves every coil on the loop],
+    [Chilled-water temperature], [`Schedule:Compact`], [`Schedule Value`], [`CW LOOP TEMP SCHEDULE`], [°C], [W, R echo], [Moves every coil on the loop],
+    [Hot-water pump flow], [`Pump`], [`Pump Mass Flow Rate`], [`HW CIRC PUMP`], [kg/s], [W, R echo], [],
+    [Chilled-water pump flow], [`Pump`], [`Pump Mass Flow Rate`], [`CW CIRC PUMP`], [kg/s], [W, R echo], [Clipped at the pump maximum],
+    [Boiler on/off], [`Plant Component Boiler:HotWater`], [`On/Off Supervisory`], [`CENTRAL BOILER`], [fraction], [W, R echo], [No firing rate],
+    [Chiller on/off], [`Plant Component Chiller:Electric`], [`On/Off Supervisory`], [`CENTRAL CHILLER`], [fraction], [W, R echo], [Not a capacity command],
+    [Tower on/off], [`Plant Component CoolingTower:VariableSpeed`], [`On/Off Supervisory`], [`CENTRAL TOWER`], [fraction], [W, R echo], [No fan speed],
+    table.cell(colspan: 7, fill: rgb("#f1f5f9"))[*Heat pumps, `HeatPump` and `MultiSpeedHeatPump`*],
+    [Sensible load request], [`Unitary HVAC`], [`Sensible Load Request`], [`DXAC HEAT PUMP 1`], [W], [W, R echo], [Single speed only],
+    [Compressor speed], [`Coil Speed Control`], [`Unitary System DX Coil Speed Value`], [`DXAC HEAT PUMP 1`], [level], [W, R echo], [Multispeed only],
+  ),
+  caption: [Points for `set_actuator_value` (write), with `get_actuator_value` as the command echo (read). After `state`, the handle call takes the component type, control type and key as written here. W: write, R: read.],
+) <write-points>
+
+#figure(
+  table(
+    columns: (1.1fr, 1.5fr, auto, auto, auto, 1.2fr),
+    align: left, inset: 4pt,
+    table.header([*Feedback point*], [*Output variable*], [*Key*], [*Units*], [*Dir.*], [*Notes*]),
+    table.cell(colspan: 6, fill: rgb("#f1f5f9"))[*Course heat-pump house (Lessons 3 and 8)*],
+    [Zone air temperature], [`Zone Mean Air Temperature`], [`ZONE ONE`], [°C], [R], [Input of the CDL FMU],
+    [Outdoor air temperature], [`Site Outdoor Air Drybulb Temperature`], [`Environment`], [°C], [R], [The key is a fixed word],
+    [Supply air temperature], [`System Node Temperature`], [`LittleHousePTHPSupplyOutletNode`], [°C], [R], [Outlet of the unit],
+    [Supply airflow], [`System Node Mass Flow Rate`], [`LittleHousePTHPSupplyOutletNode`], [kg/s], [R], [],
+    [Heat delivered to the room], [`Zone Air System Sensible Heating Rate`], [`ZONE ONE`], [W], [R], [Evidence for a heating call],
+    [Unit power], [`Zone Packaged Terminal Heat Pump Electricity Rate`], [`Little House PTHP`], [W], [R], [],
+    [Backup heat power], [`Heating Coil Electricity Rate`], [`LittleHousePTHPSuppHeatCoil`], [W], [R], [Tells it from the compressor],
+    table.cell(colspan: 6, fill: rgb("#f1f5f9"))[*VAV box, `5ZoneAirCooled`*],
+    [Zone air temperature], [`Zone Mean Air Temperature`], [`SPACE1-1`], [°C], [R], [],
+    [Leaving air temperature], [`System Node Temperature`], [`SPACE1-1 IN NODE`], [°C], [R], [After the reheat coil],
+    [Airflow], [`System Node Mass Flow Rate`], [`SPACE1-1 IN NODE`], [kg/s], [R], [],
+    [Damper position], [`Zone Air Terminal VAV Damper Position`], [`SPACE1-1 VAV REHEAT`], [0 to 1], [R], [Read only],
+    [Reheat water flow], [`System Node Mass Flow Rate`], [`SPACE1-1 ZONE COIL WATER IN NODE`], [kg/s], [R], [There is no valve position output],
+    [Reheat coil heat], [`Heating Coil Heating Rate`], [`SPACE1-1 ZONE COIL`], [W], [R], [],
+    table.cell(colspan: 6, fill: rgb("#f1f5f9"))[*Air handler and plant, `5ZoneAirCooled`; heat pump, `HeatPump`*],
+    [Supply air temperature], [`System Node Temperature`], [`VAV SYS 1 OUTLET NODE`], [°C], [R], [],
+    [Outdoor airflow], [`Air System Outdoor Air Mass Flow Rate`], [`VAV SYS 1`], [kg/s], [R], [],
+    [Supply fan power], [`Fan Electricity Rate`], [`SUPPLY FAN 1`], [W], [R], [],
+    [Hot-water supply temperature], [`Plant Supply Side Outlet Temperature`], [`HOT WATER LOOP`], [°C], [R], [],
+    [Boiler heat], [`Boiler Heating Rate`], [`CENTRAL BOILER`], [W], [R], [],
+    [Chilled-water supply temperature], [`Chiller Evaporator Outlet Temperature`], [`CENTRAL CHILLER`], [°C], [R], [At the chiller],
+    [Chiller power], [`Chiller Electricity Rate`], [`CENTRAL CHILLER`], [W], [R], [],
+    [Compressor part load], [`Unitary System Compressor Part Load Ratio`], [`DXAC HEAT PUMP 1`], [0 to 1], [R], [],
+  ),
+  caption: [Points to read with `get_variable_value` after a write. These are the evidence that equipment responded.],
+) <read-points>
+]
+
+Three familiar BAS points have no direct actuator. VAV damper position and reheat valve position are driven through the flow limits
+at the inlet nodes, and a cooling tower fan offers only on/off supervision. The names belong to the example files; another
+model has other keys, and `get_api_data` lists them.
+
 == One matrix per system <matrices>
 
-The points list is also split into six pages, one per system type. Each page is a readable versus writable matrix: the
-BAS point, the Python API call, the EnergyPlus variable, meter, component type and control type, the key, the units and
-a note on safe writes. Every row was checked against real EnergyPlus 26.1.0 output from the example files named on the
-page.
+The tables above are a selection. Six pages in the repository, one per system type, hold every row, each checked against
+real EnergyPlus 26.1.0 output.
 
 #figure(
   table(
@@ -691,15 +734,6 @@ page.
   ),
   caption: [Rows on the six per-system pages in `labs/tutorial11/`. The counts are matrix rows, not every point in a model.],
 ) <system-matrices>
-
-Checking the rows against the live API turned up three details that a script has to respect:
-
-- The EnergyPlus 26.1 Python API has no `get_sensor_value`. A "sensor" is an output variable (`get_variable_value`), an
-  internal variable or a meter.
-- `get_variable_handle` returns -1 unless the output variable was requested with `request_variable` before
-  `run_energyplus`.
-- Some familiar BAS points have no direct actuator. The VAV damper and reheat valve are driven through inlet flow
-  limits instead, and a cooling tower fan offers only on/off supervision.
 
 == One VAV reheat box, driven from its boundaries <vav>
 
@@ -783,8 +817,8 @@ and changes one command against the base case.
 The command for warmer supply air was +4 K; the EnergyPlus supply air reached +3.5 K within the hour. The 34.3 °C zone in the last
 building occurs because holding the valve open bypasses the zone temperature loop, which would have closed it.
 
-Every available command moved the leaving air in the direction that physics expects. That shows the experiment can be run. It
-does not show that any of these boxes resembles a real one.
+Every available command moved the leaving air in the direction that physics expects. That does not show that any of these boxes
+resembles a real one.
 
 == The bench: from BMS point to residual <bench>
 
@@ -866,7 +900,7 @@ In the _plant replay_ the BOPTEST twin gets the setpoint that was in effect, ove
 If a twin cannot take the logged command, the result is marked supervisory only.
 
 #figure(
-  image("../labs/tutorial12/images/field_replay.png", width: 92%),
+  image("../labs/tutorial12/images/field_replay.png", width: 68%),
   caption: [Lesson 12: synthetic log and BOPTEST twin with the same setpoints. The bottom panel shows which 4 h windows can be judged, as logged and with each known fault.],
 )
 
@@ -888,10 +922,9 @@ at steady flow. The first 12 h are left out, because the log does not say how mu
 )
 
 In the held-out period the log shows 205.2 kWh of heat against 213.5 kWh in the twin (-3.9%), and 73.2 kWh of compressor
-electricity against 73.1 kWh. A room temperature offset and a heat gain are fitted on hours 12 to 48 and tested on hours
-48 to 96. They come out at -0.15 K and 0.974; the errors put into the log were -0.15 K and 0.96. The room temperature error
-on the held-out days falls from 0.159 K to 0.028 K, the heat error from 272 W to 178 W. The correction is only proposed for
-review, the prior is kept, and it does not say whether a sensor, the meter or the equipment is the cause.
+electricity against 73.1 kWh. A room temperature offset and a heat gain fitted on hours 12 to 48 came out at -0.15 K and 0.974; the
+errors put into the log were -0.15 K and 0.96. On hours 48 to 96 the room temperature error falls from 0.159 K to 0.028 K and the heat
+error from 272 W to 178 W. The result does not say whether a sensor, the meter or the equipment is the cause.
 
 == Capacity: inconclusive
 
@@ -911,12 +944,8 @@ whether one twin API can be wired to any engine, and answers yes if the API and 
 engine. Postgres is the durable system of record, and each engine or data source sits behind a small worker adapter.
 `engine` and `engine_version` are plain labels that route a job to a worker that offers the same pair.
 
-The folder has three parts. `schema.sql` is Postgres DDL for assets, models, point schemas, runs, a job queue with
-leases, idempotency keys, overrides, time series and events, plus a `residuals` view that pairs engine values with
-measured ones. `openapi.yaml` is an OpenAPI 3.1 description of the HTTP API. `adapter_contract.py` is a runnable
-standard-library contract with a small example adapter. Six example adapters show the range: EnergyPlus, BOPTEST,
-Modelica/FMU, CDL/pybog, CSV/Parquet replay and a live BAS or Normal Framework connector. No API server or worker is
-shipped, and no benchmark numbers are claimed.
+The folder holds the Postgres schema, an OpenAPI description and a runnable adapter contract with a small example. No API server
+or worker is shipped, and no benchmark numbers are claimed.
 
 The schema was applied to PostgreSQL 17 and exercised there: a second open job for the same run is rejected, a worker
 claims a job with `FOR UPDATE SKIP LOCKED`, a heartbeat from the wrong worker is refused, and a job whose lease expired
@@ -924,18 +953,12 @@ is queued again.
 
 = Conclusions and outlook
 
-*The goal is a building twin that has earned its trust.* That means a physics model dialed in to fuel use, then to meters,
-then to BAS sensors, with the leftover differences explained. The course now has the parts. EnergyPlus and
-BOPTEST supply the physics, CDL supplies control logic that stays the same across platforms, the points
-list shows what can be read and written, and the replay shows when data is good enough to judge.
+*The choice of simulator depends on the job.* BOPTEST is good for testing controls and methods on twelve fixed plants. A twin of a
+particular building needs its own model, and running an existing IDF through the EnergyPlus Python API is the most direct way today.
+Alfalfa has the right idea for custom buildings, but its FMU outputs were not readable.
 
-*The choice of simulator depends on the job.* BOPTEST 0.9.0 has twelve fixed cases, two of them with an air handler, VAV boxes
-and hot-water reheat. They are good for testing controls and methods. A twin of a particular building needs its own
-model, and running an existing IDF through the EnergyPlus Python API is the most direct way.
-
-*The VAV experiment is feasible.* Supply air temperature, airflow, reheat and hot-water temperature can be imposed on a
-simulated box and the leaving air and zone temperatures respond. The limits are known: airflow through a damper
-in BOPTEST, water flow in place of valve position in EnergyPlus, and hot-water temperature set for a whole plant.
+*The chain from decision to field output works.* The same CDL thermostat runs as an FMU, in Python and in JavaScript, and its call
+closed a real relay with a verified release.
 
 *Toward automated functional performance testing.* Point discovery, a twin driven from measured boundaries and an automated test
 form one loop: find the points, step the equipment, run the same step in the twin, and sort the
@@ -947,8 +970,7 @@ make it more than a concept:
 + known faults, such as a leaking valve or an offset sensor, found at a measured rate with false alarms counted;
 + a building model that matches bills, meters and sensors at the same time.
 
-Also open is an authorized log with a calibrated heat meter. The functional performance test on BOSSPI with a real Normal Framework passed 10 of 10 checks on December 23, 2026.
-The habit behind all of it stays the same. A readback is not a response, a yearly match is not a monthly match, and a
+Also open is an authorized log with a calibrated heat meter. The habit behind all of it stays the same. A readback is not a response, a yearly match is not a monthly match, and a
 twin that disagrees with a log is not proof of bad equipment. When the data cannot decide, the tests say inconclusive.
 
 = References

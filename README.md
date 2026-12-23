@@ -2,7 +2,7 @@
 
 Video series on YouTube: [Talk Shop With Ben](https://www.youtube.com/@TalkShopWithBen).
 
-**Read the whole course as a paper:** [paper/demystifying-modelica-boptest-cdl.pdf](paper/demystifying-modelica-boptest-cdl.pdf) (Lessons 0-12, with a BOPTEST 0.9.0 catalog and a VAV reheat bench design, plus short notes on the shared Lessons 9/10 viewer and the Lesson 14 design; rebuild with `python scripts/build_paper.py`). Lesson 13 is a repository note and is not in the paper.
+**Read the whole course as a paper:** [paper/demystifying-modelica-boptest-cdl.pdf](paper/demystifying-modelica-boptest-cdl.pdf) (Lessons 0-12, with a BOPTEST 0.9.0 catalog and a VAV reheat bench design, plus short notes on the shared Lessons 9/10 viewer and the Lesson 14 design; rebuild with `python scripts/build_paper.py`). The limits of BOPTEST and Alfalfa (Lesson 13) and the EnergyPlus `set_actuator` / `get_actuator` points tables are included.
 
 **The goal is a building digital twin:** a physics simulation dialed in to a real building's fuel use, meters and BAS sensors. The course builds the parts and tests each one. EnergyPlus models the house and you write the thermostat.
 
