@@ -426,7 +426,11 @@ in one benchmark case, not a savings estimate. The plant only heats, so the CDL 
 Lesson 10 removes Flask. Normal Framework serves the Unity WebGL twin from the app's static folder at
 `/api/v1/apps/static/boptest-twin/`. An NF Node.js hook owns the BOPTEST session, applies the CDL supervisor and
 writes NF virtual points (`bop_zone_temp_c`, `bop_hp_power_w`, `bop_cdl_heating`, ...). An in-page bridge script
-answers Unity's `api/live` request from those points, so the browser talks only to the NF API. Missing data is shown as
+answers Unity's `api/live` request from those points, so the browser talks only to the NF API. The bridge needs no
+service worker, so the viewer works over plain HTTP on the Pi's LAN address, with no reverse proxy, HTTPS front end
+or SSH tunnel. Unity loads its framework file with a `<script>` tag, which does not pass through `fetch`, so the
+package ships that file uncompressed (`Build/webgl.framework.js`). The larger `webgl.wasm.gz` and `webgl.data.gz`
+files stay compressed, and the bridge decompresses them in the page. Missing data is shown as
 missing, with the age of the last good sample, and never as 0 °C or 0 W.
 
 == One session, one owner
@@ -457,12 +461,25 @@ bounded waits, one advance at a time, model-time checks, and explicit release wi
 
 BOPTEST needs an x86 computer and more memory than the Raspberry Pi has, so the two are on different machines. The
 Windows computer runs the BOPTEST containers. BOSSPI runs Normal Framework, the hook and the viewer, and reaches BOPTEST
-over one firewall rule for the local subnet. Lesson 10 does not write to the BACnet field controller. This is the design
-and its commands; the complete bench has not been run yet.
+over one firewall rule for the local subnet. Lesson 10 does not write to the BACnet field controller.
+
+#table(
+  columns: (1fr, 1.4fr, 1.2fr),
+  [*Browser* $arrow.l.r$ *Normal Framework on BOSSPI*], [*Normal Framework hook* $arrow.l.r$ *BOPTEST*], [*Where the physics runs*],
+  [Unity WebGL twin and control bar, over plain HTTP `:8090`: no reverse proxy, no service worker, no SSH tunnel],
+  [`boptest-twin` hook calls the BOPTEST REST API on `:5000`],
+  [BOPTEST 0.9.0 Docker stack (web API, FMU worker, Redis, MinIO) on the desktop or WSL2, never on the Pi],
+)
+
+The `boptest-twin` app is deployed on the real Normal Framework of the 1 GB BOSSPI, next to the existing `cdl-fpt-demo`
+app and without a reverse proxy. The deployed static files, including the plain framework, return HTTP 200, and a
+status request to the hook returns HTTP 200 with `STATE_SUCCESS`. Available memory is tight: about 140 to 230 MB
+before deployment, briefly about 116 MB right after the upload, and about 133 to 187 MB afterwards. An end-to-end
+Unity session in a live browser and the functional performance test on BOSSPI are not yet confirmed.
 
 #figure(
   image("../labs/tutorial10/images/bench_architecture.svg", width: 100%),
-  caption: [Lesson 10 bench topology: Windows BOPTEST host, LAN firewall, BOSSPI Normal Framework, BACnet JCI FEC and the engineer's browser. Not yet commissioned.],
+  caption: [Lesson 10 bench topology: Windows BOPTEST host, LAN firewall, BOSSPI Normal Framework, BACnet JCI FEC and the engineer's browser.],
 )
 
 ```powershell
@@ -507,8 +524,8 @@ The gap to the native run went from 2.14 K below to 0.50 K above in 6 h, and mea
 The 1 K limit belongs to this scenario and is not a general acceptance value.
 
 The runner stores the evidence with the result: `skipped`, `mocked`, `docker` or `live_nf`. Only a missing `NF_URL`
-counts as skipped; a refused login or an unreachable server is a failure. The next acceptance step is the same test on
-BOSSPI with a real Normal Framework.
+counts as skipped; a refused login or an unreachable server is a failure. The app is deployed on BOSSPI with a real
+Normal Framework; the next acceptance step is the same test run there.
 
 = Lesson 11: The points a twin can read and write
 
@@ -786,7 +803,7 @@ make it more than a concept:
 + known faults, such as a leaking valve or an offset sensor, found at a measured rate with false alarms counted;
 + a building model that matches bills, meters and sensors at the same time.
 
-Also open are the test on BOSSPI with a real Normal Framework and an authorized log with a calibrated heat meter.
+Also open are the functional performance test on BOSSPI with a real Normal Framework and an authorized log with a calibrated heat meter.
 The habit behind all of it stays the same. A readback is not a response, a yearly match is not a monthly match, and a
 twin that disagrees with a log is not proof of bad equipment. When the data cannot decide, the tests say inconclusive.
 
