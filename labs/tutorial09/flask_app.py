@@ -4,7 +4,7 @@
   python flask_app.py --boptest https://api.boptest.net
 
 Routes (same contract the Unity viewer already uses in Lesson 5):
-  GET  /                      Lesson 5 prebuilt Unity WebGL viewer + the BOPTEST control bar (boptest_bar.js)
+  GET  /                      Lesson 5 prebuilt Unity WebGL viewer + the shared twin overlay (twin_ui.js) and BOPTEST control bar (boptest_bar.js)
   GET  /<asset>               Lesson 5 WebGL files with the Content-Encoding/Content-Type headers Unity needs
   GET  /api/live              {"status", "source", "seq", "msg"} newest BOPTEST sample mapped for Unity
   POST /api/live/start?mode=boptest
@@ -226,13 +226,19 @@ def bar():
     return send_from_directory(HERE, "boptest_bar.js", mimetype="application/javascript")
 
 
+@app.get("/twin_ui.js")
+def ui():
+    """Shared overlay (header, controls, bench / twin / delta cards), also packaged into the Lesson 10 app."""
+    return send_from_directory(HERE, "twin_ui.js", mimetype="application/javascript")
+
+
 @app.get("/")
 def index():
     root = find_build_root()
     if root is None:
         abort(404, description="Lesson 5 webgl/index.html missing")
     html = (root / "index.html").read_text(encoding="utf-8")
-    tag = '<script src="boptest_bar.js" defer></script>'
+    tag = '<script src="twin_ui.js" defer></script><script src="boptest_bar.js" defer></script>'
     if tag not in html and "</body>" in html:
         html = html.replace("</body>", tag + "</body>", 1)
     return Response(html, mimetype="text/html")

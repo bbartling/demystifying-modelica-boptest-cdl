@@ -1,4 +1,4 @@
-// Lesson 10 control bar: the browser talks only to the Normal Framework API (same origin as this page).
+// Lesson 10 control bar (look from twin_ui.js, shared with Lesson 9): the browser talks only to the Normal Framework API (same origin as this page).
 // Commands trigger the boptest-twin hook; NF's hook calls BOPTEST. Live playback steps the model on a timer.
 const TWIN_APP = 'boptest-twin';
 const TWIN_HOOK = `/api/v1/apps/${TWIN_APP}/hooks/${TWIN_APP}`;
@@ -79,26 +79,24 @@ if (typeof document !== 'undefined') (function () {
   const params = new URLSearchParams(location.search);
   const BOPTEST_URL = params.get('boptest') || localStorage.getItem('boptest_url') || '';
 
-  const bar = document.createElement('div');
-  bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9999;display:flex;flex-wrap:wrap;align-items:center;' +
-    'gap:8px;padding:8px 12px;background:rgba(15,23,42,0.92);color:#e2e8f0;font:13px/1.3 system-ui,sans-serif;border-bottom:1px solid #334155';
-  const btn = 'padding:4px 9px;border:1px solid #475569;border-radius:5px;background:#1e293b;color:#f8fafc;cursor:pointer;font-size:12px;';
-  bar.innerHTML = [
-    '<strong style="color:#38bdf8">NF + BOPTEST</strong>',
-    '<span id="tw-badge" style="padding:2px 7px;border-radius:999px;background:#334155;font-size:11px">idle</span>',
-    '<select id="tw-mode" style="' + btn + '"><option value="cdl">CDL thermostat</option><option value="baseline">BOPTEST baseline</option><option value="setback">Setback 16 C</option></select>',
-    '<button id="tw-start" style="' + btn + 'background:#0369a1">Start peak heat day</button>',
-    '<button id="tw-play" style="' + btn + '">Live play</button>',
-    '<button id="tw-step" style="' + btn + '">Step</button>',
-    '<button id="tw-release" style="' + btn + '">Release to baseline</button>',
-    '<button id="tw-stop" style="' + btn + '">Stop</button>',
-    '<label style="font-size:12px">Heat SP <input id="tw-sp" type="number" step="0.5" value="21" style="width:56px"></label>',
-    '<button id="tw-sp-write" style="' + btn + '">Write SP</button>',
-    '<span id="tw-readout" style="margin-left:auto;font-family:ui-monospace,monospace;font-size:12px;color:#cbd5e1"></span>',
-    '<span style="flex-basis:100%;font-size:11px;color:#fbbf24">Data: BOPTEST bestest_hydronic_heat_pump through Normal Framework, not EnergyPlus. ' +
-      'The house is the Lesson 1 geometry, for display only. Viewer panel in °F, this bar in °C.</span>',
-  ].join('');
-  document.body.appendChild(bar);
+  TwinUi.mount({
+    lesson: 'Lesson 10 · Normal Framework app on the Pi',
+    source: 'BOPTEST via Normal Framework',
+    pageTitle: 'BOPTEST digital twin · Lesson 10',
+    ids: { badge: 'tw-badge', readout: 'tw-readout' },
+    controls: [
+      '<select id="tw-mode"><option value="cdl">CDL thermostat</option><option value="baseline">BOPTEST baseline</option><option value="setback">Setback 16 C</option></select>',
+      '<button id="tw-start" class="primary">Start peak heat day</button>',
+      '<button id="tw-play">Live play</button>',
+      '<button id="tw-step">Step</button>',
+      '<button id="tw-release">Release to baseline</button>',
+      '<button id="tw-stop" class="danger">Stop</button>',
+      '<label>Heat SP <input id="tw-sp" type="number" step="0.5" value="21"></label>',
+      '<button id="tw-sp-write">Write SP</button>',
+    ].join(''),
+    note: 'Data: BOPTEST bestest_hydronic_heat_pump through Normal Framework, not EnergyPlus. The house is the Lesson 1 geometry, for display only. ' +
+      'Temperatures in °C (°F beside them); the Unity dashboard keeps its own °C/°F button.',
+  });
 
   let playing = false;
   const owner = localStorage.getItem('twin_owner') || 'web-' + Math.random().toString(36).slice(2, 10);
@@ -166,6 +164,22 @@ if (typeof document !== 'undefined') (function () {
       't ' + show('bop_sim_time_h', 1, 2) + ' h | zone ' + show('bop_zone_temp_c', 1, 1) + ' C | outdoor ' + show('bop_outdoor_temp_c', 1, 1) +
       ' C | HP ' + show('bop_hp_power_w', 0.001, 2) + ' kW | CDL heat ' + (heat && heat.value !== null ? (heat.value ? 'ON' : 'OFF') : 'unavailable') +
       ' | cooling unsupported';
+    const badge = document.getElementById('tw-badge');
+    if (!/\.\.\.$/.test(badge.textContent)) TwinUi.setBadge('tw-badge', badge.textContent,
+      { simulated: 'ok', paused: 'warn', stopped: '', stale: 'bad', unavailable: '' }[v.status] || '');
+    const num = (label) => { const x = v.signals[label]; return x && x.value !== null ? x.value : null; };
+    const zone = v.status === 'unavailable' ? null : num('bop_zone_temp_c');
+    const zsig = v.signals.bop_zone_temp_c;
+    twinNow = { c: zone, status: v.status };
+    TwinUi.setTwin({ c: zone, f: true, status: { simulated: 'ok', paused: 'warn', stopped: 'warn', stale: 'bad' }[v.status] || '',
+      detail: zone === null ? (v.reason || 'no sample') : v.status + (zsig && zsig.age_s !== null && zsig.age_s !== undefined ? ' · sample ' + zsig.age_s + ' s ago' : '') +
+        (num('bop_sim_time_h') !== null ? ' · t ' + num('bop_sim_time_h').toFixed(2) + ' h' : '') });
+    TwinUi.setSide(num('bop_heat_setpoint_c') !== null ? num('bop_heat_setpoint_c') : num('bop_setpoint_c'),
+      num('bop_mode') !== null ? 'mode ' + ({ 0: 'baseline', 1: 'CDL', 2: 'setback' }[num('bop_mode')] || num('bop_mode')) : '',
+      v.status === 'unavailable' ? null : num('bop_outdoor_temp_c'),
+      (num('bop_hp_power_w') !== null ? 'HP ' + (num('bop_hp_power_w') / 1000).toFixed(2) + ' kW · ' : '') +
+        'CDL heat ' + (heat && heat.value !== null ? (heat.value ? 'ON' : 'OFF') : 'n/a'));
+    showCompare();
   }
 
   document.getElementById('tw-start').onclick = () => {
@@ -195,6 +209,51 @@ if (typeof document !== 'undefined') (function () {
       await new Promise((r) => setTimeout(r, 500));
     }
   };
+
+  // ---- bench sensor (live zone temperature of the bench controller, read from the same Normal Framework API)
+  // Configured at run time only, so no site point name is stored in the repository:
+  //   ?bench=<point name>[&bench_unit=F|C][&bench_layer=default]   or   window.TWIN_BENCH = { name, unit, layer }
+  const benchCfg = (() => {
+    const cfg = (typeof window !== 'undefined' && window.TWIN_BENCH) || {};
+    const name = params.get('bench') || cfg.name || '';
+    return { name, unit: (params.get('bench_unit') || cfg.unit || '').toUpperCase(), layer: params.get('bench_layer') || cfg.layer || 'default' };
+  })();
+  const BENCH_STALE_S = 300; // the bench controller is polled about once a minute
+  let benchNow = { configured: Boolean(benchCfg.name), c: null };
+  let twinNow = { c: null, status: 'unavailable' };
+
+  function showCompare() {
+    const b = benchNow;
+    TwinUi.setBench(b);
+    const twinOk = twinNow.c !== null && twinNow.status !== 'stale';
+    TwinUi.setDelta(b.c, twinOk ? twinNow.c : null, !b.configured ? 'No live bench sensor configured'
+      : b.c === null ? 'bench sensor unavailable' : !twinOk ? 'twin sample not current' : 'bench minus twin');
+  }
+
+  async function refreshBench() {
+    if (!benchCfg.name) { benchNow = { configured: false, c: null }; return showCompare(); }
+    try {
+      const q = '/api/v1/point/points?page_size=500' + (benchCfg.layer ? '&layer=' + encodeURIComponent(benchCfg.layer) : '');
+      const pts = ((await getJson(q)).points || []).filter((p) => p.name === benchCfg.name);
+      if (pts.length !== 1) throw new Error(pts.length ? 'more than one point named ' + benchCfg.name : 'no point named ' + benchCfg.name);
+      const p = pts[0];
+      const lv = p.latestValue || {};
+      const raw = ['double', 'real', 'int', 'value'].map((k) => lv[k]).find((x) => x !== undefined && x !== null && x !== '');
+      const value = Number(raw);
+      const at = Date.parse(lv.ts);
+      if (raw === undefined || !Number.isFinite(value) || !Number.isFinite(at)) throw new Error('no value yet');
+      const unit = benchCfg.unit || (/FAHR/.test(String(p.units)) ? 'F' : 'C');
+      const age = Math.max(0, Math.round((TwinPoints.now() - at) / 1000));
+      const stale = age > BENCH_STALE_S;
+      benchNow = { configured: true, c: unit === 'F' ? TwinUi.fToC(value) : value, f: unit === 'F' ? value : TwinUi.cToF(value),
+        status: stale ? 'warn' : 'ok', detail: benchCfg.name + ' · ' + (stale ? 'stale, ' : 'updated ') + age + ' s ago' };
+    } catch (e) {
+      benchNow = { configured: true, c: null, detail: 'unavailable: ' + e.message };
+    }
+    showCompare();
+  }
   refreshPoints().catch(() => {});
   setInterval(() => refreshPoints(false).catch(() => {}), 5000);
+  refreshBench().catch(() => {});
+  setInterval(() => refreshBench().catch(() => {}), 10000);
 })();

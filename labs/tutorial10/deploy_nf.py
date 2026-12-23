@@ -27,12 +27,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 APP_DIR = HERE / "nf_app"
 WEBGL = HERE.parent / "tutorial05" / "webgl"
+SHARED_UI = HERE.parent / "tutorial09" / "twin_ui.js"  # overlay shared by Lesson 9 Flask and Lesson 10
 OUT = HERE / "results" / "nf_app"
 # The bridge must run before the inline script that starts loading webgl.loader.js, so it goes in <head>, not deferred.
 # {v} is a hash of the three scripts, so a browser never keeps an older one after a redeploy.
-PAGE_SCRIPTS = ("twin_points.js", "unity_bridge.js", "twin_bar.js")
+PAGE_SCRIPTS = ("twin_ui.js", "twin_points.js", "unity_bridge.js", "twin_bar.js")
 HEAD_INJECT = '<script src="twin_points.js?v={v}"></script>\n<script src="unity_bridge.js?v={v}"></script>\n</head>'
-INJECT = '<script src="twin_bar.js?v={v}" defer></script>\n</body>'
+INJECT = '<script src="twin_ui.js?v={v}" defer></script>\n<script src="twin_bar.js?v={v}" defer></script>\n</body>'
 MANIFEST = "static/deployed_files.json"  # file -> sha256 of the version on Normal Framework, written last
 # Files of the first Lesson 10 releases, which kept no list.
 LEFTOVERS = ("static/Build/webgl.framework.js.gz", "static/unity_bridge_sw.js")
@@ -73,7 +74,8 @@ def package(out: Path = OUT) -> list[Path]:
     hook.write_text(source.replace(REVISION_LINE, f"const HOOK_REVISION = 'sha256:{hook_revision(source)}';"),
                     encoding="utf-8", newline="\n")
     for name in PAGE_SCRIPTS:
-        shutil.copy2(APP_DIR / "static" / name, out / "static" / name)
+        source = SHARED_UI if name == "twin_ui.js" else APP_DIR / "static" / name
+        shutil.copy2(source, out / "static" / name)
     # The loader adds the framework with <script src=frameworkUrl>, which never goes through window.fetch,
     # so the in-page bridge cannot decompress it. Ship it uncompressed; .wasm.gz and .data.gz stay compressed
     # because the loader and framework fetch them, and the bridge decompresses those responses.

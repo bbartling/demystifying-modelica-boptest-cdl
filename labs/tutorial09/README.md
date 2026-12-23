@@ -84,6 +84,11 @@ Flask serves the prebuilt Lesson 5 Unity WebGL build with the headers Unity need
 
 REST calls used, all upstream BOPTEST 0.9: `GET /version`, `POST /testcases/{tc}/select-async`, `GET /status/{testid}`, `PUT /scenario/{testid}`, `PUT|GET /step/{testid}`, `GET /inputs/{testid}`, `GET /measurements/{testid}`, `POST /advance/{testid}`, `GET /kpi/{testid}`, `PUT /results/{testid}`, `PUT /stop/{testid}`.
 
+The viewer page uses the shared overlay [`twin_ui.js`](twin_ui.js), the same header, controls and telemetry cards as the
+Lesson 10 Normal Framework app. It shows the BOPTEST twin zone temperature, heating setpoint, outdoor temperature and
+heat-pump power. Lesson 9 has no Normal Framework or bench controller, so the bench sensor card says
+"No live bench sensor configured".
+
 ## Course runner
 
 `python labs/tutorial09/run_all.py` runs the baseline and CDL simulations when BOPTEST answers at `BOPTEST_URL` (default `http://127.0.0.1:5000`). Without BOPTEST it checks the lesson files and prints `SKIP`.

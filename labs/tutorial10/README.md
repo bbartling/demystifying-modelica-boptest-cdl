@@ -152,6 +152,27 @@ The thermostat runs by one of these routes, and each result names its route:
 
 BOSSPI's Normal Framework keeps its existing BACnet/IP connection to the Johnson Controls FEC on the bench (UDP 47808). Lesson 10 does not write BOPTEST values to the FEC. Optionally, the `boptest-sdk` BACnet bridge can expose a BOPTEST test case as a BACnet device.
 
+### E. Shared twin overlay and the live bench zone temperature
+
+Lessons 9 and 10 share one overlay, [`labs/tutorial09/twin_ui.js`](../tutorial09/twin_ui.js): the same header, status chip,
+controls and telemetry cards. `deploy_nf.py` packages it into this app, and the Lesson 9 Flask app serves the same file.
+
+The cards show the **bench sensor** (live zone temperature), the **BOPTEST digital twin** zone temperature and the
+**delta** (bench minus twin, in kelvin). The bench point is chosen when the page is opened, so no site point name is
+stored in the repository:
+
+```
+http://<bosspi>:8090/api/v1/apps/static/boptest-twin/index.html?boptest=http://<WINDOWS_LAN_IP>:5000&bench=<ZONE_TEMP_POINT>
+```
+
+`bench_unit=F` or `bench_unit=C` overrides the unit; otherwise the point's Normal Framework units decide, and °F is
+converted to °C. `bench_layer` defaults to `default`, where BACnet points discovered by Normal Framework live. The page
+reads the point from `/api/v1/point/points` every 10 s and marks it stale after 5 minutes without a new timestamp.
+Without `bench=`, the card says "No live bench sensor configured", as it always does in Lesson 9.
+
+The Unity WebGL build is unchanged. Its panels inside the canvas are compiled into the build, so labels there still say
+"EnergyPlus"; only the HTML page around the canvas (title, footer caption, background) is restyled by the overlay.
+
 ## Normal Framework hosting details
 
 - NF serves an app's `static/` folder at `/api/v1/apps/static/<app-id>/` on the console origin, with `cache-control: max-age=300`. `deploy_nf.py` adds `?v=<hash>` to every script address, so a changed script is fetched at once.
