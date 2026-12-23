@@ -15,9 +15,9 @@ function fakeNf() {
   const slots: Record<string, (number | null)[]> = { 'bo.1': Array(16).fill(null), 'bo.2': Array(16).fill(null) };
   const commands = new Map<string, { name: string; objects: string[] }>();
   const log: { method: string; path: string; body?: Record<string, unknown> }[] = [];
-  // The device takes a write or a release only a moment after Normal Framework has answered: here, two reads later.
+  // The device takes a write or a release only a moment after Normal Framework has answered: here, between two reads.
   const late: { reads: number; apply: () => void }[] = [];
-  const later = (apply: () => void) => late.push({ reads: 2, apply });
+  const later = (apply: () => void) => late.push({ reads: 3, apply });
   const tick = () => late.splice(0).forEach((x) => (x.reads-- > 0 ? late.push(x) : x.apply()));
   const nf = { slots, commands, log, nextId: 1, failWrite: false, failDelete: false, stuck: false, lostReads: 0 };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -28,10 +28,10 @@ function fakeNf() {
     if (method !== 'GET') log.push({ method, path: u.pathname, body });
     if (u.pathname.endsWith('/point/points')) return json({ points });
     if (u.pathname.endsWith('/readproperty')) {
+      tick();
       if (nf.lostReads-- > 0) return new Response('', { status: 503 });
       const s = slots[`bo.${u.searchParams.get('object_id.instance')}`];
       if (u.searchParams.get('property_id') === 'PROP_PRIORITY_ARRAY') {
-        tick();
         return json({ value: { array: s.map((v) => (v === null ? { null: true, array: [] } : { enumerated: v, array: [] })) } });
       }
       return json({ value: { enumerated: s.find((v) => v !== null) ?? 0, array: [] } });
@@ -111,6 +111,7 @@ describe('relay controller', () => {
   it('energizes with a short lease, reads back, and releases when the call ends', async () => {
     await relay.arm();
     await relay.sync(HEAT);
+    expect(relay.state().relays[0]).toMatchObject({ on: true, slot: 12 });
     expect(nf.log.map((l) => `${l.method} ${l.path}`)).toEqual(['POST /api/v2/command', 'POST /api/v2/command/write']);
     expect(nf.log[0].body).toEqual({ name: 'boptest-twin-heat-relay', duration: `${LEASE_S}s` });
     expect(nf.log[1].body).toEqual({

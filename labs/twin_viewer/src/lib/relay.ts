@@ -279,7 +279,7 @@ export class RelayController {
     if (!reply || reply.errors?.length || !reply.writes?.length) {
       throw new Error(`${item.point.name}: write failed (${reply?.errors?.[0]?.error?.message || `HTTP ${write.status}`})`);
     }
-    if (!(await this.settle(item, () => item.on === true))) throw new Error(`${item.point.name}: write accepted, but the output does not read back active`);
+    if (!(await this.settle(item, () => item.on === true && item.slot !== null))) throw new Error(`${item.point.name}: write accepted, but the output does not read back active`);
     this.say(`${item.role === 'heat' ? 'Heating' : 'Cooling'} call: ${item.point.name} energized.`);
   }
 
