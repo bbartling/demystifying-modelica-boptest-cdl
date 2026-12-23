@@ -2,7 +2,7 @@
 
 Video series on YouTube: [Talk Shop With Ben](https://www.youtube.com/@TalkShopWithBen).
 
-**Read the whole course as a paper:** [paper/demystifying-modelica-boptest-cdl.pdf](paper/demystifying-modelica-boptest-cdl.pdf) (Lessons 0-12, with a BOPTEST 0.9.0 catalog and a VAV reheat bench design; rebuild with `python scripts/build_paper.py`). Lessons 13 and 14 are repository notes and are not in the paper.
+**Read the whole course as a paper:** [paper/demystifying-modelica-boptest-cdl.pdf](paper/demystifying-modelica-boptest-cdl.pdf) (Lessons 0-12, with a BOPTEST 0.9.0 catalog and a VAV reheat bench design, plus short notes on the shared Lessons 9/10 viewer and the Lesson 14 design; rebuild with `python scripts/build_paper.py`). Lesson 13 is a repository note and is not in the paper.
 
 **The goal is a building digital twin:** a physics simulation dialed in to a real building's fuel use, meters and BAS sensors. The course builds the parts and tests each one. EnergyPlus models the house and you write the thermostat.
 
@@ -25,12 +25,12 @@ For a controls-first introduction, run `python run_all.py --only 2 3` after setu
 | [6](labs/tutorial06/README.md) | Generated code walkthrough |
 | [7](labs/tutorial07/README.md) | Test independent thermostat memory in two FMU instances |
 | [8](labs/tutorial08/README.md) | **CDL functional performance testing:** EnergyPlus `set_actuator`/`get_actuator` heat-pump blast + live Normal Framework hook |
-| [9](labs/tutorial09/README.md) | BOPTEST Docker + Flask + [R3F digital twin](labs/twin_viewer/README.md) (Unity legacy at `/unity/`), Lesson 2 CDL thermostat as supervisor |
-| [10](labs/tutorial10/README.md) | Normal Framework serves the Unity twin, BOPTEST through an NF hook, `boptest-sdk` audit, FPT checks, split-host bench |
-| [11](labs/tutorial11/README.md) | EnergyPlus BAS points list for six stock HVAC systems, and a [VAV reheat box](labs/tutorial11/VAV_REHEAT.md) driven from its boundaries in EnergyPlus and BOPTEST |
+| [9](labs/tutorial09/README.md) | BOPTEST Docker (`bestest_hydronic_heat_pump`) + Flask + default [R3F digital twin](labs/twin_viewer/README.md) (Unity legacy at `/unity/` with [`twin_ui.js`](labs/tutorial09/twin_ui.js)), Lesson 2 CDL thermostat as supervisor |
+| [10](labs/tutorial10/README.md) | Normal Framework serves the R3F twin (`static/index.html`) and legacy Unity at `static/unity/`, BOPTEST through an NF hook, `boptest-sdk` audit, FPT checks, split-host bench; optional live bench sensor vs BOPTEST twin delta |
+| [11](labs/tutorial11/README.md) | EnergyPlus BAS points list for six stock HVAC systems, six per-system readable/writable matrices verified on EnergyPlus 26.1.0 (155 readable, 78 writable rows), and a [VAV reheat box](labs/tutorial11/VAV_REHEAT.md) driven from its boundaries in EnergyPlus and BOPTEST |
 | [12](labs/tutorial12/README.md) | **Offline field-comparison pilot:** replay a synthetic, anonymized heating log against the CDL sequence and a BOPTEST twin |
 | [13](labs/tutorial13/README.md) | Upstream Alfalfa: what it does well and its hard limitations (reading lesson) |
-| [14](labs/tutorial14/README.md) | **Design:** a Postgres-native digital twin with a FastAPI control plane and EnergyPlus and FMU workers |
+| [14](labs/tutorial14/README.md) | **Design:** a generic, engine-agnostic Postgres digital-twin API (`schema.sql`, OpenAPI spec, stdlib adapter contract) that any engine plugs into through a worker adapter |
 
 ## What has been tested, and on what
 
