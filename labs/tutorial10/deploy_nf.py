@@ -127,7 +127,7 @@ def stop_session(call, app_id: str, wait_s: float = 90.0) -> str:
         while pid and time.monotonic() < deadline:
             runs = call("GET", path + "/runs?page_size=5").get("runs") or []
             state = next((r.get("state") for r in runs if str(r.get("pid")) == pid), "")
-            if state in ("STATE_SUCCESS", "STATE_FAILED", "STATE_ABORTED"):
+            if state and state not in ("STATE_ENQUEUED", "STATE_SCHEDULED", "STATE_RUNNING"):
                 return state
             time.sleep(1)
         return "no answer"
@@ -184,7 +184,7 @@ def deploy(base: str, token: str = "", basic: str = "") -> dict:
                 call("DELETE", f"/api/v1/apps/{app_id}/files/{rel}")
                 removed.append(rel)
             except urllib.error.HTTPError as exc:
-                if exc.code != 404:
+                if exc.code not in (400, 404):  # Normal Framework answers 400 for a file that is not there
                     print(f"note: could not delete the old file {rel}: HTTP {exc.code}")
     if changed:
         upload(MANIFEST, json.dumps(digest, indent=1).encode("utf-8"))

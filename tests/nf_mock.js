@@ -58,7 +58,7 @@ http.createServer((req, res) => {
       runs.unshift(run);
       hook({ sdk: sdkFor(run), globalVariables: gv, args }).then(
         () => Object.assign(run, { state: 'STATE_SUCCESS' }),
-        (e) => Object.assign(run, { state: 'STATE_FAILED', failure: String(e.message || e) }));
+        (e) => Object.assign(run, { state: 'STATE_ERROR', failure: String(e.message || e) }));
       return send(res, 200, { pid: run.pid });
     }
     if (p === '/api/v1/apps/boptest-twin/hooks/boptest-twin/runs') {

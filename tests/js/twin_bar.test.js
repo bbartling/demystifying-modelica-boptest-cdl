@@ -69,10 +69,10 @@ test('a success whose log never shows an answer is not reported as ok', async ()
 
 test('the error text is found in every shape, so the takeover question can be asked', async () => {
   const text = 'session T1 belongs to another owner (web-x)';
-  const failed = { pid: '7', state: 'STATE_FAILED' };
+  const failed = { pid: '7', state: 'STATE_ERROR' }; // what Normal Framework reports when a hook throws
   for (const run of [{ ...failed, results: text }, { ...failed, result: text }, { ...failed, error: text }, { ...failed, results: {}, message: text },
     { ...failed, results: { '': { returnValue: '', events: [], error: { message: text } } } },
-    nfRun({ ok: false, error: text }, { state: 'STATE_FAILED' })]) {
+    nfRun({ ok: false, error: text }, { state: 'STATE_ERROR' })]) {
     const { io } = server([run], { pid: '7' });
     const out = await runHookOnce({ action: 'start' }, io);
     assert.deepEqual([out.ok, out.result], [false, text], JSON.stringify(run));

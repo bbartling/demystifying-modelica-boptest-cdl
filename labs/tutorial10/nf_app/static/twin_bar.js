@@ -2,7 +2,9 @@
 // Commands trigger the boptest-twin hook; NF's hook calls BOPTEST. Live playback steps the model on a timer.
 const TWIN_APP = 'boptest-twin';
 const TWIN_HOOK = `/api/v1/apps/${TWIN_APP}/hooks/${TWIN_APP}`;
-const TWIN_FINAL = ['STATE_SUCCESS', 'STATE_FAILED', 'STATE_ABORTED'];
+// Everything else is an end: STATE_SUCCESS, STATE_ERROR when the hook threw, and so on.
+const TWIN_ACTIVE = ['STATE_ENQUEUED', 'STATE_SCHEDULED', 'STATE_RUNNING', 'STATE_UNSPECIFIED', 'STATE_UNKNOWN'];
+const isFinal = (run) => Boolean(run.state) && !TWIN_ACTIVE.includes(run.state);
 
 /** The run with this pid, or (when the trigger gave no pid) the run that carries our request id. Never just the newest. */
 async function findRun(getJson, pid, requestId, { pageSize = 5, maxPages = 8, results = false } = {}) {
@@ -61,7 +63,7 @@ async function runHookOnce(args, { post, getJson, wait, tries = 900 }) {
     const seen = await findRun(getJson, pid, requestId).catch(() => null);
     if (seen) failed = null;
     if (failed && i >= 4) return { ok: false, state: 'trigger failed', error: failed };
-    if (!seen || !TWIN_FINAL.includes(seen.state)) continue;
+    if (!seen || !isFinal(seen)) continue;
     const run = await findRun(getJson, pid, requestId, { results: true }).catch(() => null);
     const result = run && answerOf(run);
     if (!result && ++late < 5) continue; // log events can arrive a little after the final state

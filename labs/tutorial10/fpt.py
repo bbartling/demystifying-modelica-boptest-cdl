@@ -36,7 +36,8 @@ from cdl_thermostat import HeatingThermostat  # noqa: E402
 
 APP = "boptest-twin"
 RESULTS = HERE / "results"
-FINAL_STATES = ("STATE_SUCCESS", "STATE_FAILED", "STATE_ABORTED")
+# Any other state is an end: STATE_SUCCESS, STATE_ERROR when the hook threw, and so on.
+ACTIVE_STATES = (None, "", "STATE_ENQUEUED", "STATE_SCHEDULED", "STATE_RUNNING", "STATE_UNSPECIFIED", "STATE_UNKNOWN")
 PASS, FAIL, INCONCLUSIVE = "PASS", "FAIL", "INCONCLUSIVE"
 LOG_GRACE_S = 10.0       # how long to wait for the log events of a finished run
 BATCH = 8                 # intervals per hook run; every interval is still recorded
@@ -193,7 +194,7 @@ class NF:
                 run = self.find_run(pid, request_id)
             except (urllib.error.URLError, TimeoutError, OSError):
                 run = None
-            if run and run.get("state") in FINAL_STATES:
+            if run and run.get("state") not in ACTIVE_STATES:
                 result = run_answer(run)
                 final_since = final_since or time.monotonic()
                 if result is None and time.monotonic() - final_since < LOG_GRACE_S:
@@ -337,7 +338,8 @@ def check_recovery(held: list[dict], released: list[dict], native: list[dict], l
 
 
 def verify_points(step: dict, nf_points: dict, required=REQUIRED_POINTS) -> dict[str, str]:
-    """Compare one hook sample with an independent NF read. Returns the problems, keyed by label."""
+    """Compare one hook sample with an independent NF read. Returns the problems, keyed by label.
+    Normal Framework stores single precision, which the tolerance allows for."""
     pub = step.get("publication") or {}
     problems = {}
     if not pub.get("complete") or not pub.get("sample_id_written"):
@@ -355,7 +357,7 @@ def verify_points(step: dict, nf_points: dict, required=REQUIRED_POINTS) -> dict
             problems[label] = "no acknowledged UUID" if not unit else f"UUID {unit} not found in NF"
         elif got["name"] != label:
             problems[label] = f"UUID {unit} is named {got['name']}"
-        elif not finite_number(got["value"]) or not finite_number(value) or abs(got["value"] - value) > 1e-3:
+        elif not finite_number(got["value"]) or not finite_number(value) or abs(got["value"] - value) > max(1e-3, 1e-6 * abs(value)):
             problems[label] = f"hook {value}, NF {got['value']}"
         elif got["quality"] not in (None, "", "good", "GOOD", "QUALITY_GOOD"):
             problems[label] = f"quality {got['quality']}"
