@@ -86,6 +86,22 @@ const isLive = (method, path) => (method === 'GET' ? /\/api\/live$/ : method ===
 const GZ = /\/Build\/[^/]+\.gz$/;
 const pathOf = (url, base) => { try { return new URL(String(url), base).pathname; } catch (e) { return ''; } };
 
+// The Lesson 5 player was built with Unity's default "insecure HTTP not allowed", so on http://<LAN address> it
+// refuses its own requests before they reach the browser. The proper fix is a player setting and a new Unity build.
+// Until then the player is given https names for this one origin, and the fetch wrapper turns them back into the
+// page's own http address. Nothing is encrypted by this: the traffic is the same plain HTTP as the page itself.
+const isLoopback = (host) => host === 'localhost' || host === '[::1]' || host.startsWith('127.');
+function unityUrl(url, page) {
+  const p = new URL(page);
+  const u = new URL(String(url), page);
+  return p.protocol === 'http:' && !isLoopback(p.hostname) && u.origin === p.origin ? 'https:' + u.href.slice(5) : String(url);
+}
+function realUrl(url, page) {
+  const p = new URL(page);
+  const alias = 'https://' + p.host + '/';
+  return p.protocol === 'http:' && String(url).startsWith(alias) ? p.origin + '/' + String(url).slice(alias.length) : null;
+}
+
 async function gz(response, pathname) {
   if (!response.ok || response.headers.get('Content-Encoding')) return response;
   const bytes = new Uint8Array(await response.clone().arrayBuffer());
@@ -112,7 +128,8 @@ function installFetch(win, getJson, read) {
       return new Response(JSON.stringify(await livePoll(getJson, undefined, read)),
         { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
     }
-    const response = await nativeFetch(input, init);
+    const real = typeof input === 'string' || input instanceof URL ? realUrl(input, base()) : null;
+    const response = await nativeFetch(real || input, init);
     return method === 'GET' && GZ.test(path) ? gz(response, path) : response;
   };
   return nativeFetch;
@@ -165,9 +182,10 @@ if (typeof window !== 'undefined' && typeof window.fetch === 'function' && typeo
     if (!r.ok) throw new Error('NF points HTTP ' + r.status);
     return r.json();
   };
+  window.TwinUnityUrl = (url) => unityUrl(url, window.location.href); // used by the packaged index.html and framework
   installFetch(window, getJson, Points.readShared);
   installXhr(window, getJson, Points.readShared);
   dropOldWorker(window);
 }
 
-if (typeof module !== 'undefined') module.exports = { livePoll, liveMsg, bridge, binding, installFetch, installXhr, gz, dropOldWorker };
+if (typeof module !== 'undefined') module.exports = { livePoll, liveMsg, bridge, binding, installFetch, installXhr, gz, dropOldWorker, unityUrl, realUrl };

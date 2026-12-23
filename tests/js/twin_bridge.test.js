@@ -53,6 +53,20 @@ test('other requests pass straight through', async () => {
   assert.equal(await (await win.fetch('StreamingAssets/results_meta.json')).text(), 'plain StreamingAssets/results_meta.json');
 });
 
+test('on a plain http LAN address Unity gets https names of this origin only, and fetch turns them back', async () => {
+  const { win, bridge } = page();
+  const { unityUrl, realUrl } = bridge;
+  const alias = PAGE.replace('http:', 'https:');
+  assert.equal(unityUrl(PAGE, PAGE), alias);
+  assert.equal(realUrl(alias, PAGE), PAGE);
+  for (const other of ['http://localhost:18090/x/index.html', 'http://127.0.0.1:18090/x', 'https://nf.example/x']) assert.equal(unityUrl(other, other), other);
+  assert.equal(unityUrl('http://elsewhere.example/a', PAGE), 'http://elsewhere.example/a');
+  assert.equal(realUrl('https://elsewhere.example/a', PAGE), null);
+  const file = new URL('StreamingAssets/geometry.json', alias).href;
+  assert.equal(await (await win.fetch(file)).text(), 'plain ' + file.replace('https:', 'http:'));
+  assert.equal((await (await win.fetch(new URL('api/live', alias).href)).json()).source, 'boptest');
+});
+
 test('Build/*.gz without Content-Encoding is decompressed and typed', async () => {
   const { win } = page();
   const r = await win.fetch('Build/webgl.wasm.gz');

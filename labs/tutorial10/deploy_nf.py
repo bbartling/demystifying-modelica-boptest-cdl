@@ -39,6 +39,11 @@ LEFTOVERS = ("static/Build/webgl.framework.js.gz", "static/unity_bridge_sw.js")
 RETRIES = 3
 RETRY_S = 2.0
 FRAMEWORK_GZ = 'frameworkUrl: buildUrl + "/webgl.framework.js.gz"'
+# Unity asks the framework for the page address and refuses its own web requests when that is plain http on anything
+# but localhost ("Insecure connection not allowed", player setting insecureHttpOption). See unityUrl in unity_bridge.js.
+DOCUMENT_URL = "document.URL"
+UNITY_URL = "TwinUnityUrl(document.URL)"
+STREAMING = 'streamingAssetsUrl: "StreamingAssets"'
 REVISION_LINE = "const HOOK_REVISION = 'source';"
 
 
@@ -73,13 +78,19 @@ def package(out: Path = OUT) -> list[Path]:
     # so the in-page bridge cannot decompress it. Ship it uncompressed; .wasm.gz and .data.gz stay compressed
     # because the loader and framework fetch them, and the bridge decompresses those responses.
     framework_gz = out / "static" / "Build" / "webgl.framework.js.gz"
-    framework_gz.with_suffix("").write_bytes(gzip.decompress(framework_gz.read_bytes()))
+    framework = gzip.decompress(framework_gz.read_bytes()).decode("utf-8")
+    if framework.count(DOCUMENT_URL) != 2:
+        raise SystemExit("FAIL: the Unity framework does not read document.URL where expected; check a new Lesson 5 build")
+    framework_gz.with_suffix("").write_bytes(framework.replace(DOCUMENT_URL, UNITY_URL).encode("utf-8"))
     framework_gz.unlink()
     index = out / "static" / "index.html"
     html = (WEBGL / "index.html").read_text(encoding="utf-8")
     if html.count(FRAMEWORK_GZ) != 1:
         raise SystemExit(f"FAIL: Lesson 5 index.html does not set {FRAMEWORK_GZ} exactly once")
     html = html.replace(FRAMEWORK_GZ, 'frameworkUrl: buildUrl + "/webgl.framework.js"')
+    if html.count(STREAMING) != 1:
+        raise SystemExit(f"FAIL: Lesson 5 index.html does not set {STREAMING} exactly once")
+    html = html.replace(STREAMING, 'streamingAssetsUrl: TwinUnityUrl(new URL("StreamingAssets", document.URL).href)')
     if "</head>" not in html:
         raise SystemExit("FAIL: Lesson 5 index.html has no </head> for the bridge scripts")
     v = script_version(out / "static")
