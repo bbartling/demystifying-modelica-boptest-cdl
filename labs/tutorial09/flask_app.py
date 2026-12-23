@@ -28,7 +28,7 @@ HERE = Path(__file__).resolve().parent
 LESSON05 = HERE.parent / "tutorial05"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(LESSON05))
-from boptest_client import BoptestClient, BoptestError
+from boptest_client import BoptestClient
 from flask_app import find_build_root, sniff_encoding  # Lesson 5 WebGL helpers, reused unchanged
 from heat_pump_case import TESTCASE, Supervisor, house_setpoints, to_live_msg
 from simulate import DEFAULT_URL, record
@@ -120,9 +120,9 @@ class BoptestLoop:
             with self.lock:
                 if self.kpi is None and self.rows:
                     self.kpi = client.kpi()
-        except (BoptestError, KeyError, ValueError) as exc:
+        except Exception as exc:  # whatever ends the thread has to show in the bar
             with self.lock:
-                self.status, self.error = "failed", str(exc)
+                self.status, self.error = "failed", f"{type(exc).__name__}: {exc}"
         finally:
             client.stop(quiet=True)
 
@@ -192,7 +192,9 @@ def live_start():
     mode = request.args.get("mode", "boptest")
     if mode not in ("boptest", "nf"):
         abort(400, description="Lesson 9 streams BOPTEST only (mode=boptest)")
-    get_loop().start(request.args.get("controller", "cdl"))
+    # Unity posts this when its Live box is ticked. A session started from the bar keeps its mode and setpoint.
+    if get_loop().info()["status"] not in ("starting", "running", "paused"):
+        get_loop().start(request.args.get("controller", "cdl"))
     return jsonify(get_loop().snapshot())
 
 

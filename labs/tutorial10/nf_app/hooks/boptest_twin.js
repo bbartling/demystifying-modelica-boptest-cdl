@@ -100,6 +100,7 @@ const MODES = ['baseline', 'cdl', 'setback']; // bop_mode publishes the index
 const UNITS = { zone_temp: 'K', outdoor_temp: 'K', supply_water_temp: 'K', hp_power: 'W', floor_heat: 'W', schedule_setpoint: 'K' };
 const MAX_BATCH = 192;
 const STOP_TIMEOUT_MS = 60000;
+const ANSWER_CHARS = 6000; // one log event carries at most this much of the answer
 const INSTANCE_ID = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
 
 const session = {
@@ -655,4 +656,30 @@ async function runHook({ sdk, globalVariables, args } = {}) {
   }
 }
 
-module.exports = Object.assign(runHook, { session, thermostat, checkProfile, DEFAULT_PROFILE, THERMOSTAT, HOOK_REVISION, MODES, INSTANCE_ID });
+/**
+ * Log the answer of one run, in numbered parts. Normal Framework's runs API leaves returnValue empty, so the
+ * log events of the run are the only way back to the browser bar and to fpt.py.
+ */
+function logAnswer(sdk, requestId, answer) {
+  if (!sdk || typeof sdk.logEvent !== 'function') return;
+  const text = JSON.stringify(answer);
+  const parts = Math.max(1, Math.ceil(text.length / ANSWER_CHARS));
+  for (let i = 0; i < parts; i++) {
+    const data = text.slice(i * ANSWER_CHARS, (i + 1) * ANSWER_CHARS);
+    try { sdk.logEvent(JSON.stringify({ twin_answer: requestId, part: i + 1, parts, data })); } catch (e) { return; }
+  }
+}
+
+async function main(io = {}) {
+  const requestId = io.args && io.args.request_id ? String(io.args.request_id) : null;
+  try {
+    const answer = await runHook(io);
+    logAnswer(io.sdk, requestId, answer);
+    return answer;
+  } catch (e) {
+    logAnswer(io.sdk, requestId, { ok: false, request_id: requestId, error: message(e) });
+    throw e;
+  }
+}
+
+module.exports = Object.assign(main, { session, thermostat, checkProfile, DEFAULT_PROFILE, THERMOSTAT, HOOK_REVISION, MODES, INSTANCE_ID });

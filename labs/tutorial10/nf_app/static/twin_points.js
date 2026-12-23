@@ -3,9 +3,11 @@
 //
 // Every point of one sample is written with the same timestamp and bop_seq is written last. A value is
 //   simulated    it belongs to the newest complete sample
+//   stopped      it is the last sample of a session that was stopped
 //   stale        it is older than that sample, or the source stopped answering; value holds the last good number
 //   unavailable  there is no usable value: missing, duplicate name, or no timestamp
-// Nothing is filled in. A missing value is null.
+// Nothing is filled in. A missing value is null. The view as a whole can also be "paused": the session is open
+// but this page has not asked for a step for a while, so an old sample is normal and not a fault.
 'use strict';
 
 const TwinPoints = (() => {
@@ -14,7 +16,33 @@ const TwinPoints = (() => {
     'bop_setpoint_c', 'bop_override_active', 'bop_baseline_setpoint_c', 'bop_cdl_heating', 'bop_cdl_cooling',
     'bop_next_heating', 'bop_next_cooling', 'bop_sim_time_h', 'bop_step_s'];
   const CONTROL = ['bop_running', 'bop_mode', 'bop_heat_setpoint_c']; // also written between samples
-  const STALE_AFTER_S = 120; // a running model that gives no new sample for this long is called stale
+  const STALE_AFTER_S = 120; // no new sample for this long: stale while a step is outstanding, otherwise paused
+  const CACHE_MS = 1000; // the bar and Unity polls share one read of the points in this time
+
+  // The sample times come from the clock of the Normal Framework host, so ages are measured with that clock
+  // too: every answer has a Date header. Without one the browser clock is used.
+  let clockOffset = 0;
+  function noteDate(response) {
+    const at = Date.parse((response && response.headers && response.headers.get('Date')) || '');
+    if (Number.isFinite(at)) clockOffset = at - Date.now();
+  }
+  const now = () => Date.now() + clockOffset;
+
+  // The bar says when it asks for a step and when the answer is in.
+  let stepSince = null;
+  const stepRequested = () => { stepSince = Date.now(); };
+  const stepDone = () => { stepSince = null; };
+  const waitingS = () => (stepSince === null ? 0 : (Date.now() - stepSince) / 1000);
+
+  let cache = null;
+  /** readAll, but at most once per CACHE_MS. fresh skips the cache, for example right after a command. */
+  function readShared(getJson, fresh = false) {
+    if (fresh || !cache || Date.now() - cache.at >= CACHE_MS) {
+      const mine = cache = { at: Date.now(), points: readAll(getJson) };
+      mine.points.catch(() => { if (cache === mine) cache = null; });
+    }
+    return cache.points;
+  }
 
   /** All automation points, over every page. */
   async function readAll(getJson, size = 200, maxPages = 100) {
@@ -55,7 +83,7 @@ const TwinPoints = (() => {
   }
 
   /** Read state for display. last is the previous view, kept so that last good values survive a lost source. */
-  function view(selected, now, last = null) {
+  function view(selected, now, last = null, waiting = waitingS()) {
     const seq = selected && selected.bop_seq;
     if (selected && seq && SAMPLE.some((k) => selected[k] && selected[k].at > seq.at + 2)) {
       if (last) return { ...last, updating: true, ...ages(last, now) }; // the next sample is being written
@@ -63,15 +91,20 @@ const TwinPoints = (() => {
     if (!seq) return lost(last, now, selected ? 'no complete sample in Normal Framework' : 'Normal Framework is not answering');
     const age = Math.max(0, (now - seq.at) / 1000);
     const running = Boolean(selected.bop_running && selected.bop_running.value);
-    const old = running && age > STALE_AFTER_S;
+    const stopped = Boolean(selected.bop_running && selected.bop_running.value === 0);
+    const quiet = running && age > STALE_AFTER_S;
+    const old = quiet && waiting > STALE_AFTER_S;
+    const state = old ? 'stale' : stopped ? 'stopped' : 'simulated';
     const signals = {};
     for (const k of [...SAMPLE, ...CONTROL]) {
       const p = selected[k];
       const keep = last && last.signals[k] && last.signals[k].value !== null ? last.signals[k] : null;
       if (!p) signals[k] = keep ? { ...keep, status: 'stale' } : { value: null, status: 'unavailable', at: null };
-      else signals[k] = { value: p.value, status: old || (SAMPLE.includes(k) && Math.abs(p.at - seq.at) > 2) ? 'stale' : 'simulated', at: p.at };
+      else signals[k] = { value: p.value, status: SAMPLE.includes(k) && Math.abs(p.at - seq.at) > 2 ? 'stale' : state, at: p.at };
     }
-    const out = { status: old ? 'stale' : 'simulated', reason: old ? 'no new sample while the model is marked running' : '',
+    const reason = old ? 'a step was requested and no new sample came' : stopped ? 'the session was stopped'
+      : quiet ? 'no step requested' : '';
+    const out = { status: quiet && !old ? 'paused' : state, reason,
       running, sample_id: seq.value, at: seq.at, updating: false, signals };
     return { ...out, ...ages(out, now) };
   }
@@ -92,7 +125,7 @@ const TwinPoints = (() => {
 
   const usable = (v, label) => (v.signals[label] && v.signals[label].status === 'simulated' ? v.signals[label].value : null);
 
-  return { readAll, select, view, usable, SAMPLE, CONTROL, STALE_AFTER_S };
+  return { readAll, readShared, select, view, usable, noteDate, now, stepRequested, stepDone, SAMPLE, CONTROL, STALE_AFTER_S };
 })();
 
 if (typeof module !== 'undefined') module.exports = TwinPoints;

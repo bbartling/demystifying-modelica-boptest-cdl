@@ -13,7 +13,6 @@
   },
   "files": {
     "/hooks/boptest_twin.js": "hooks/boptest_twin.js",
-    "/static/index.html": "static/index.html",
     "/static/twin_points.js": "static/twin_points.js",
     "/static/twin_bar.js": "static/twin_bar.js",
     "/static/unity_bridge.js": "static/unity_bridge.js"

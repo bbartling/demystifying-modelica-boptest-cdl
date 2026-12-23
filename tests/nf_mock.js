@@ -19,14 +19,18 @@ const runs = [];
 let pid = 0;
 const files = new Map();
 
+// Like the real runs API: args are echoed, returnValue stays empty, and results and events only come on request.
+const asRun = (run, results, logs) => ({ ...run, results: results ? { '': { state: run.state, returnValue: '', events: logs ? run.events : [],
+  ...(run.failure ? { error: { message: run.failure } } : {}) } } : {}, events: undefined, failure: undefined });
+
 const store = (label, real, ts) => points.set(label, { real, ts });
 const gv = { byLabel: (label) => (labels.has(label)
   ? { uuid: 'uuid-' + label, write: async ({ real }) => store(label, real, new Date().toISOString()) } : undefined) };
-const sdk = { http: { post: async (p, body) => {
+const sdkFor = (run) => ({ logEvent: (message) => { run.events.push({ message: String(message) }); }, http: { post: async (p, body) => {
   if (p !== '/api/v1/point/data') throw new Error('unexpected ' + p);
   store(body.uuid.replace('uuid-', ''), body.values[0].real, body.values[0].ts);
   return { data: { success: true } };
-} } };
+} } });
 
 function send(res, code, body, type = 'application/json') {
   const raw = typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body);
@@ -50,15 +54,19 @@ http.createServer((req, res) => {
     }
     if (p === '/api/v1/apps/boptest-twin/hooks/boptest-twin' && req.method === 'POST') {
       const args = data ? JSON.parse(data) : {};
-      const run = { pid: String(++pid), state: 'STATE_RUNNING' };
+      const run = { pid: String(++pid), state: 'STATE_RUNNING', args, events: [] };
       runs.unshift(run);
-      hook({ sdk, globalVariables: gv, args }).then(
-        (results) => Object.assign(run, { state: 'STATE_SUCCESS', results }),
-        (e) => Object.assign(run, { state: 'STATE_FAILED', results: String(e.message || e) }));
+      hook({ sdk: sdkFor(run), globalVariables: gv, args }).then(
+        () => Object.assign(run, { state: 'STATE_SUCCESS' }),
+        (e) => Object.assign(run, { state: 'STATE_FAILED', failure: String(e.message || e) }));
       return send(res, 200, { pid: run.pid });
     }
-    if (p === '/api/v1/apps/boptest-twin/hooks/boptest-twin/runs') return send(res, 200, { runs: runs.slice(offset, offset + size) });
+    if (p === '/api/v1/apps/boptest-twin/hooks/boptest-twin/runs') {
+      const on = (k) => url.searchParams.get(k) === 'true';
+      return send(res, 200, { runs: runs.slice(offset, offset + size).map((r) => asRun(r, on('include_results'), on('include_logs'))) });
+    }
     if (p === '/api/v1/point/points') {
+      if (url.searchParams.get('layer') !== 'automation') return send(res, 200, { points: [] }); // variables live in that layer only
       const all = [...points.entries()].map(([name, v]) => ({ name, uuid: 'uuid-' + name, latestValue: v }));
       return send(res, 200, { points: all.slice(offset, offset + size) });
     }

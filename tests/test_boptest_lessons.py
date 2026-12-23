@@ -119,6 +119,9 @@ class FlaskBridgeTests(unittest.TestCase):
             self.skipTest("flask not installed")
         with MockBoptest() as mock:
             port = free_port()
+            bar = (L9 / "boptest_bar.js").read_text(encoding="utf-8")
+            self.assertEqual(bar.count("'start'"), 1)
+            self.assertNotIn("api/live/start", bar)  # a second start would replace the chosen mode
             env = {**__import__("os").environ, "BOPTEST_URL": mock.url, "BOPTEST_PACE_S": "0.05"}
             proc = subprocess.Popen([sys.executable, str(L9 / "flask_app.py"), "--port", str(port)], env=env,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -143,11 +146,31 @@ class FlaskBridgeTests(unittest.TestCase):
                 self.assertEqual(snap["msg"]["names"], ["ZONE ONE"])
                 info = get_json(base + "/api/boptest/command", {"action": "stop"})
                 self.assertEqual(info["status"], "idle")
+                # Start with another mode and setpoint, then tick Live in Unity, which posts api/live/start.
+                get_json(base + "/api/boptest/command", {"action": "start", "mode": "baseline", "heat_sp_c": 19})
+                get_json(base + "/api/live/start?mode=boptest", {})
+                info = get_json(base + "/api/boptest/status")
+                self.assertEqual((info["mode"], info["heat_sp_c"]), ("baseline", 19.0))
+                self.assertEqual(get_json(base + "/api/boptest/command", {"action": "stop"})["status"], "idle")
+                self.assertEqual(len(mock.sessions), 2)
             finally:
                 proc.terminate()
                 proc.wait(timeout=10)
             time.sleep(0.5)
-            self.assertEqual(mock.stopped_count(), 1)
+            self.assertEqual(mock.stopped_count(), 2)
+
+    def test_an_unexpected_error_in_the_loop_is_reported(self):
+        try:
+            import flask  # noqa: F401
+        except ImportError:
+            self.skipTest("flask not installed")
+        code = ("import sys, importlib.util as u; sys.path.insert(0, sys.argv[1]); "
+                "s = u.spec_from_file_location('l9', sys.argv[1] + '/flask_app.py'); f = u.module_from_spec(s); s.loader.exec_module(f); "
+                "f.BoptestClient.start = lambda *a, **k: {'reaTZon_y': None, 'time': 0}; "
+                "f.BoptestClient.stop = lambda *a, **k: None; "
+                "loop = f.BoptestLoop('http://127.0.0.1:9'); loop.start(); loop.thread.join(10); print(loop.info()['status'], loop.info()['error'])")
+        done = subprocess.run([sys.executable, "-c", code, str(L9)], capture_output=True, text=True, timeout=60)
+        self.assertIn("failed TypeError", done.stdout, done.stderr)
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
@@ -197,10 +220,13 @@ class Lesson10Tests(unittest.TestCase):
         self.assertNotIn("serviceWorker", html)
         self.assertNotIn("unity_bridge_sw.js", html)
         # the bridge wraps fetch before the loader starts fetching the .gz build files
-        self.assertLess(html.index('twin_points.js"></script>'), html.index("unity_bridge.js"))
+        self.assertLess(html.index("twin_points.js"), html.index("unity_bridge.js"))
         self.assertLess(html.index("unity_bridge.js"), html.index("</head>"))
         self.assertLess(html.index("unity_bridge.js"), html.index('webgl.loader.js"'))
         self.assertLess(html.index("twin_points.js"), html.index("twin_bar.js"))
+        v = deploy_nf.script_version(deploy_nf.OUT / "static")  # a changed script gets a new address
+        for name in deploy_nf.PAGE_SCRIPTS:
+            self.assertIn(f'src="{name}?v={v}"', html)
         # the framework is loaded by a <script> tag, which bypasses the fetch bridge, so it ships uncompressed
         build = deploy_nf.OUT / "static" / "Build"
         self.assertIn("static/Build/webgl.framework.js", files)

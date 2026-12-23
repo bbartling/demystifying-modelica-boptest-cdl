@@ -38,6 +38,7 @@ APP = "boptest-twin"
 RESULTS = HERE / "results"
 FINAL_STATES = ("STATE_SUCCESS", "STATE_FAILED", "STATE_ABORTED")
 PASS, FAIL, INCONCLUSIVE = "PASS", "FAIL", "INCONCLUSIVE"
+LOG_GRACE_S = 10.0       # how long to wait for the log events of a finished run
 BATCH = 8                 # intervals per hook run; every interval is still recorded
 PROFILE = HERE / "profiles" / "bestest_hydronic_heat_pump.v1.json"  # case settings and acceptance limits
 REQUIRED_POINTS = ("bop_zone_temp_c", "bop_outdoor_temp_c", "bop_supply_water_c", "bop_hp_power_w",
@@ -103,6 +104,34 @@ def auth_header() -> str:
     return ""
 
 
+def run_answer(run: dict):
+    """What the hook answered. Normal Framework keeps returnValue empty, so the hook logs its answer as numbered
+    events; see logAnswer in boptest_twin.js. Returns a dict, an error text, or None when nothing is there yet."""
+    results = run.get("results")
+    groups = [g for g in results.values() if isinstance(g, dict) and ("events" in g or "returnValue" in g)] \
+        if isinstance(results, dict) else []
+    parts = {}
+    for group in groups:
+        for event in group.get("events") or []:
+            try:
+                part = json.loads(event.get("message") or "")
+            except ValueError:
+                continue
+            if isinstance(part, dict) and "twin_answer" in part:
+                parts[part["part"]] = part
+    if parts and len(parts) == next(iter(parts.values()))["parts"]:
+        return json.loads("".join(parts[i]["data"] for i in sorted(parts)))
+    said = next((g.get("returnValue") or (g.get("error") or {}).get("message") for g in groups
+                 if g.get("returnValue") or g.get("error")), None)
+    said = said or (None if groups else results) or run.get("result") or run.get("error") or run.get("message") or None
+    if isinstance(said, str):
+        try:
+            return json.loads(said)
+        except ValueError:
+            return said
+    return said
+
+
 class NF:
     def __init__(self, url: str, poll_s: float = 1.0):
         self.url = url.rstrip("/")
@@ -136,11 +165,11 @@ class NF:
 
     def find_run(self, pid: str, request_id: str) -> dict | None:
         """The run this script started: same pid, or our request id inside its result. Never just the newest run."""
-        for run in self.pages(f"/api/v1/apps/{APP}/hooks/{APP}/runs?include_results=true", "runs", 25, limit=8):
+        for run in self.pages(f"/api/v1/apps/{APP}/hooks/{APP}/runs?include_results=true&include_logs=true", "runs", 5, limit=20):
             if pid:
                 if str(run.get("pid", "")) == pid:
                     return run
-            elif request_id in json.dumps([run.get("results"), run.get("result"), run.get("error")]):
+            elif request_id in json.dumps([run.get("args"), run.get("results"), run.get("result"), run.get("error")]):
                 return run
         return None
 
@@ -158,16 +187,22 @@ class NF:
             trig = {}
         pid = str((trig or {}).get("pid") or "")
         deadline = time.monotonic() + timeout_s
+        final_since = None
         while True:
             try:
                 run = self.find_run(pid, request_id)
             except (urllib.error.URLError, TimeoutError, OSError):
                 run = None
             if run and run.get("state") in FINAL_STATES:
-                result = run.get("results", run.get("result"))
+                result = run_answer(run)
+                final_since = final_since or time.monotonic()
+                if result is None and time.monotonic() - final_since < LOG_GRACE_S:
+                    time.sleep(self.poll_s)  # log events can arrive a little after the final state
+                    continue
                 if run["state"] != "STATE_SUCCESS":
-                    raise HookFailed(f"hook {args} {run['state']}: {result or run.get('error')}")
-                result = json.loads(result) if isinstance(result, str) else (result or {})
+                    raise HookFailed(f"hook {args} {run['state']}: {result.get('error') if isinstance(result, dict) else result}")
+                if not isinstance(result, dict):
+                    raise HookOutcomeUnknown(f"hook {args}: run {pid} finished but its log has no answer")
                 if result.get("request_id") not in (None, request_id):
                     raise HookOutcomeUnknown(f"hook {args}: run {pid} answered another request")
                 return result
