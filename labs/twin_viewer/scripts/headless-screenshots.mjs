@@ -134,6 +134,7 @@ page.on('console', (msg) => {
 
 await page.addInitScript(() => {
   window.__TWIN_TEST__ = true;
+  Crypto.prototype.randomUUID = undefined; // as on a plain-HTTP LAN address
   const setNf = () => document.querySelector('meta[name="twin-backend"]')?.setAttribute('content', 'nf');
   setNf();
   document.addEventListener('DOMContentLoaded', setNf);

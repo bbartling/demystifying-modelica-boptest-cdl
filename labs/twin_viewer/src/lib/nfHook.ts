@@ -54,7 +54,8 @@ async function findRun(pid: string, requestId: string, results = false): Promise
 }
 
 export async function runHookOnce(args: Record<string, string | boolean | number>): Promise<{ ok: boolean; result?: unknown; error?: string }> {
-  const requestId = crypto.randomUUID();
+  // randomUUID exists only on HTTPS and localhost; a Normal Framework box on the LAN is plain HTTP.
+  const requestId = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const text = Object.fromEntries(Object.entries({ ...args, request_id: requestId }).map(([k, v]) => [k, String(v)]));
   let pid = '';
   try {
