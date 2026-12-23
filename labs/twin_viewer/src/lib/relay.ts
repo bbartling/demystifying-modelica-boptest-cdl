@@ -28,6 +28,8 @@ export type RelayState = { armed: boolean; relays: RelayView[]; message: string;
 export const LEASE_S = 120;
 const RENEW_BELOW_S = 80;
 const REREAD_MS = 15000;
+const SETTLE_READS = 10;
+const SETTLE_MS = 700;
 const LAYER = 'default';
 
 type NfPoint = {
@@ -105,8 +107,15 @@ export class RelayController {
   private readonly wanted: Partial<Record<Role, string>>;
   private readonly onChange: (s: RelayState) => void;
   private readonly fetcher: Fetch;
+  private readonly pause: (ms: number) => Promise<unknown>;
 
-  constructor(wanted: Partial<Record<Role, string>>, onChange: (s: RelayState) => void, fetcher: Fetch = (u, i) => fetch(u, i)) {
+  constructor(
+    wanted: Partial<Record<Role, string>>,
+    onChange: (s: RelayState) => void,
+    fetcher: Fetch = (u, i) => fetch(u, i),
+    pause = (ms: number): Promise<unknown> => new Promise((r) => setTimeout(r, ms)),
+  ) {
+    this.pause = pause;
     this.wanted = wanted;
     this.onChange = onChange;
     this.fetcher = fetcher;
@@ -161,6 +170,16 @@ export class RelayController {
     const present = scalar(await this.property(item.point, 'PROP_PRESENT_VALUE'));
     item.slot = activeSlot(array)?.slot ?? null;
     item.on = present === null ? null : present === 1;
+  }
+
+  /** Normal Framework answers before the device has taken a write or a release, so read until it shows. */
+  private async settle(item: Item, done: () => boolean): Promise<boolean> {
+    for (let i = 0; i < SETTLE_READS; i++) {
+      if (i) await this.pause(SETTLE_MS);
+      await this.readBack(item);
+      if (done()) return true;
+    }
+    return false;
   }
 
   /** Find the outputs and show their present state. Reads only. */
@@ -249,8 +268,7 @@ export class RelayController {
     if (!reply || reply.errors?.length || !reply.writes?.length) {
       throw new Error(`${item.point.name}: write failed (${reply?.errors?.[0]?.error?.message || `HTTP ${write.status}`})`);
     }
-    await this.readBack(item);
-    if (!item.on) throw new Error(`${item.point.name}: write accepted, but the output does not read back active`);
+    if (!(await this.settle(item, () => item.on === true))) throw new Error(`${item.point.name}: write accepted, but the output does not read back active`);
     this.say(`${item.role === 'heat' ? 'Heating' : 'Cooling'} call: ${item.point.name} energized.`);
   }
 
@@ -267,8 +285,7 @@ export class RelayController {
     const r = await this.call('DELETE', `/api/v2/command/${item.commandId}`);
     if (!r.ok && r.status !== 404) throw new Error(`${item.point.name}: release failed (HTTP ${r.status}); the lease ends within ${LEASE_S} s`);
     item.commandId = null; // 404: the lease already ended
-    await this.readBack(item);
-    if (item.slot !== null) throw new Error(`${item.point.name} is still held at priority ${item.slot}`);
+    if (!(await this.settle(item, () => item.slot === null))) throw new Error(`${item.point.name} is still held at priority ${item.slot}`);
     this.say(`${item.point.name} released.`);
   }
 

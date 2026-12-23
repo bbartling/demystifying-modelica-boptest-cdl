@@ -15,6 +15,10 @@ function fakeNf() {
   const slots: Record<string, (number | null)[]> = { 'bo.1': Array(16).fill(null), 'bo.2': Array(16).fill(null) };
   const commands = new Map<string, { name: string; objects: string[] }>();
   const log: { method: string; path: string; body?: Record<string, unknown> }[] = [];
+  // The device takes a write or a release only a moment after Normal Framework has answered: here, two reads later.
+  const late: { reads: number; apply: () => void }[] = [];
+  const later = (apply: () => void) => late.push({ reads: 2, apply });
+  const tick = () => late.splice(0).forEach((x) => (x.reads-- > 0 ? late.push(x) : x.apply()));
   const nf = { slots, commands, log, nextId: 1, failWrite: false, failDelete: false, stuck: false };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
   const fetcher = async (url: string, init?: RequestInit) => {
@@ -26,6 +30,7 @@ function fakeNf() {
     if (u.pathname.endsWith('/readproperty')) {
       const s = slots[`bo.${u.searchParams.get('object_id.instance')}`];
       if (u.searchParams.get('property_id') === 'PROP_PRIORITY_ARRAY') {
+        tick();
         return json({ value: { array: s.map((v) => (v === null ? { null: true, array: [] } : { enumerated: v, array: [] })) } });
       }
       return json({ value: { enumerated: s.find((v) => v !== null) ?? 0, array: [] } });
@@ -39,7 +44,7 @@ function fakeNf() {
     if (method === 'POST' && u.pathname === '/api/v2/command/write') {
       if (nf.failWrite) return json({ writes: [], errors: [{ error: { message: 'device offline' } }] });
       const object = body.writes[0].point.uuid.replace('uuid-', '');
-      if (!nf.stuck) slots[object][11] = body.writes[0].value.real;
+      if (!nf.stuck) later(() => (slots[object][11] = body.writes[0].value.real));
       commands.get(body.command_id)!.objects.push(object);
       return json({ writes: body.writes, errors: [] });
     }
@@ -47,7 +52,7 @@ function fakeNf() {
     if (method === 'POST') return json({});
     if (nf.failDelete) return new Response('', { status: 503 });
     if (!commands.has(id)) return new Response('', { status: 404 });
-    commands.get(id)!.objects.forEach((o) => (slots[o][11] = null));
+    commands.get(id)!.objects.forEach((o) => later(() => (slots[o][11] = null)));
     commands.delete(id);
     return json({});
   };
@@ -93,7 +98,7 @@ describe('relay controller', () => {
   let relay: RelayController;
   beforeEach(async () => {
     nf = fakeNf();
-    relay = new RelayController({ heat: 'bo.1', cool: 'bo.2' }, () => undefined, nf.fetcher);
+    relay = new RelayController({ heat: 'bo.1', cool: 'bo.2' }, () => undefined, nf.fetcher, async () => undefined);
     await relay.load();
   });
 
@@ -180,6 +185,6 @@ describe('relay controller', () => {
     relay.abandon();
     await Promise.resolve();
     expect(nf.log.at(-1)).toMatchObject({ method: 'DELETE' });
-    expect(nf.slots['bo.1'][11]).toBeNull();
+    expect(nf.commands.size).toBe(0);
   });
 });
