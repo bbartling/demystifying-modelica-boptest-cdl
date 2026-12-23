@@ -303,8 +303,10 @@ export default function App() {
   // The hook's answer carries the decision at the new setpoints; the stored points get it with the next sample.
   const decided = fresh && fresh.seq === signals.seq ? { callHeat: fresh.heat, callCool: fresh.cool, cdlMode: fresh.cdl } : null;
   const calls = gateCalls({ ...signals, ...decided });
+  // The thermostat keeps showing its last decision while the simulation is paused; the relays do not act on it.
+  const shown = gateCalls({ ...signals, ...decided, status: active ? 'running' : signals.status });
   const anyCall = signals.callHeat ?? signals.heatOn;
-  const call = !active || anyCall === null ? null : backend === 'flask' ? (signals.heatOn ? 'heat' : 'none') : calls.heat ? 'heat' : calls.cool ? 'cool' : 'none';
+  const call = !active || anyCall === null ? null : backend === 'flask' ? (signals.heatOn ? 'heat' : 'none') : shown.heat ? 'heat' : shown.cool ? 'cool' : 'none';
 
   useEffect(() => {
     if (!relay) return;
@@ -398,7 +400,7 @@ export default function App() {
       </div>
       <Legend unit={unit} onToggle={() => setUnit((u) => (u === 'C' ? 'F' : 'C'))} />
       {relay && (
-        <RelayPanel state={relayState} calls={calls} onArm={() => void relay.arm().then(() => relay.sync(latestCalls.current))} onRelease={() => void relay.release()} />
+        <RelayPanel state={relayState} calls={calls} paused={signals.status === 'paused'} onArm={() => void relay.arm().then(() => relay.sync(latestCalls.current))} onRelease={() => void relay.release()} />
       )}
       <BenchPill
         name={benchCfg.name}
