@@ -7,7 +7,7 @@
 //
 // Trigger on demand:  POST /api/v1/apps/boptest-twin/hooks/boptest-twin   {"action": "step", ...}
 // Actions: start | step | pause | resume | release | setpoint | kpi | publish | stop | status
-// start takes: boptest_url, owner, mode, heat_sp_c, setback_c, period, profile (JSON), binding (JSON), takeover
+// start takes: boptest_url, owner, mode, heat_sp_c, cool_sp_c, setback_c, period, profile (JSON), binding (JSON), takeover
 //
 // Rules this hook keeps:
 //   - status only reads. It never writes points, clears an error or releases the guard.
@@ -287,7 +287,7 @@ async function startSession(args) {
   want(profile.modes.includes(mode), 'mode ' + mode + ' is not allowed');
   const heatSpC = num(args, 'heat_sp_c', profile.setpoints_c.heat);
   const setbackC = num(args, 'setback_c', profile.setpoints_c.setback);
-  const coolSpC = profile.setpoints_c.cool;
+  const coolSpC = num(args, 'cool_sp_c', profile.setpoints_c.cool); // CDL cooling call only, the plant never sees it
   checkSetpoints({ heat: heatSpC, cool: coolSpC, setback: setbackC });
   const waitS = num(args, 'wait_s', 600);
   await stopSession(); // throws, and starts nothing, while the previous test is not confirmed stopped
@@ -511,6 +511,7 @@ function snapshot() {
     testid: session.testid, owner: session.owner, mode: session.mode, period: session.period, step_s: session.stepS,
     site: session.binding ? session.binding.site : null, equipment: session.binding ? session.binding.equipment : null,
     profile: session.profile.profile + '.v' + session.profile.profile_version, hook_revision: HOOK_REVISION, thermostat: THERMOSTAT,
+    cool_sp_c: session.coolSpC,
     steps: session.steps, seq: session.seq, sample_id: session.sampleId, error: session.error, kpi: clone(session.kpi),
     boptest_url: session.url, test_double: session.testDouble, release: clone(session.release),
     publication_pending: session.pending.length > 0, publication: clone(session.publication), points: pointValues(),
@@ -586,12 +587,14 @@ async function perform(action, args, io) {
     if (session.status === 'paused') session.status = 'running';
   } else if (action === 'setpoint') {
     const heatSpC = num(args, 'heat_sp_c', session.heatSpC);
-    checkSetpoints({ heat: heatSpC, cool: session.coolSpC, setback: session.setbackC });
+    const coolSpC = num(args, 'cool_sp_c', session.coolSpC);
+    checkSetpoints({ heat: heatSpC, cool: coolSpC, setback: session.setbackC });
     const mode = modeArg(args, session.mode);
     want(session.profile.modes.includes(mode), 'mode ' + mode + ' is not allowed');
     if (session.limits) session.limits([heatSpC]);
     session.mode = mode;
     session.heatSpC = heatSpC;
+    session.coolSpC = coolSpC;
   } else if (action === 'release') {
     session.release = {
       requested: true, requested_at_s: session.sample ? session.sample.time : null,

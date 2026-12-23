@@ -16,6 +16,9 @@ const SAMPLE_KEYS = [
   'bop_setpoint_c',
   'bop_heat_setpoint_c',
   'bop_cdl_heating',
+  'bop_next_heating',
+  'bop_next_cooling',
+  'bop_mode',
   'bop_sim_time_h',
   'bop_step_s',
   'bop_running',
@@ -74,6 +77,7 @@ export function selectPoints(points: PointRow[], binding: Binding): Record<strin
 }
 
 const STALE_AFTER_S = 120;
+const flag = (s: Sample | undefined): boolean | null => (s ? Boolean(s.value) : null);
 
 export function viewFromSelected(selected: Record<string, Sample>, last: TwinSignals | null): TwinSignals {
   const seq = selected.bop_seq;
@@ -97,6 +101,10 @@ export function viewFromSelected(selected: Record<string, Sample>, last: TwinSig
     setpointC: sp,
     hpKw: hpW !== null && hpW !== undefined ? hpW / 1000 : null,
     heatOn: heatOn === undefined || heatOn === null ? null : Boolean(heatOn),
+    callHeat: flag(selected.bop_next_heating),
+    callCool: flag(selected.bop_next_cooling),
+    cdlMode: selected.bop_mode?.value === 1,
+    seq: seq.value,
     simHours: simH,
     stepLabel: simH !== null && simH !== undefined ? `t ${simH.toFixed(2)} h` : '—',
     status: stopped ? 'stopped' : (state as TwinSignals['status']),

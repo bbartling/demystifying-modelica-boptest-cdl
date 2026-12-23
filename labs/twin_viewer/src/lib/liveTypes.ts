@@ -24,6 +24,11 @@ export type TwinSignals = {
   setpointC: number | null;
   hpKw: number | null;
   heatOn: boolean | null;
+  /** CDL decision at the present setpoints (Normal Framework only). Relays follow this one, see relay.ts. */
+  callHeat: boolean | null;
+  callCool: boolean | null;
+  cdlMode: boolean;
+  seq: number | null;
   simHours: number | null;
   stepLabel: string;
   status: 'idle' | 'running' | 'paused' | 'stopped' | 'stale' | 'unavailable';
@@ -39,6 +44,10 @@ export function emptySignals(status: TwinSignals['status'] = 'unavailable'): Twi
     setpointC: null,
     hpKw: null,
     heatOn: null,
+    callHeat: null,
+    callCool: null,
+    cdlMode: false,
+    seq: null,
     simHours: null,
     stepLabel: '—',
     status,
@@ -67,6 +76,10 @@ export function fromLiveMsg(msg: LiveMsg | null, status: string): TwinSignals {
     setpointC: null,
     hpKw: heatW !== undefined && Number.isFinite(heatW) ? heatW / 1000 : null,
     heatOn: msg.cdlHeating === 'ON' ? true : msg.cdlHeating === 'OFF' ? false : null,
+    callHeat: null,
+    callCool: null,
+    cdlMode: false,
+    seq: null,
     simHours: null,
     stepLabel: hourPart,
     status: status as TwinSignals['status'],

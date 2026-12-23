@@ -1,4 +1,6 @@
 import type { TwinSignals } from '../lib/liveTypes';
+import type { UnitMode } from '../lib/units';
+import { SetpointStepper } from './SetpointStepper';
 
 export type Mode = 'cdl' | 'baseline' | 'setback';
 
@@ -6,17 +8,22 @@ type Props = {
   backend: 'flask' | 'nf';
   mode: Mode;
   heatSp: number;
+  coolSp: number | null;
+  unit: UnitMode;
+  /** The running session already uses the setpoints on screen. */
+  applied: boolean;
+  busy: boolean;
+  notice: { text: string; error: boolean } | null;
   playing: boolean;
   signals: TwinSignals;
   stepCount: number;
   onMode: (m: Mode) => void;
-  onHeatSp: (v: number) => void;
+  onSetpoint: (which: 'heat' | 'cool', c: number) => void;
   onStart: () => void;
   onPlayToggle: () => void;
   onStep: () => void;
   onRelease: () => void;
   onStop: () => void;
-  onWriteSp: () => void;
   onResetView: () => void;
   onFocusThermostat: () => void;
 };
@@ -58,7 +65,7 @@ export function ControlBar(props: Props) {
         <option value="baseline">Baseline</option>
         <option value="setback">Setback</option>
       </select>
-      <button type="button" style={btnPrimary} onClick={props.onStart}>
+      <button type="button" style={btnPrimary} disabled={props.busy} onClick={props.onStart}>
         Start
       </button>
       <button type="button" style={btn} onClick={props.onPlayToggle}>
@@ -68,26 +75,20 @@ export function ControlBar(props: Props) {
         Step
       </button>
       {props.backend === 'nf' && (
-        <button type="button" style={btn} onClick={props.onRelease}>
-          Release
+        <button type="button" style={btn} onClick={props.onRelease} title="Give the setpoint back to the BOPTEST baseline schedule">
+          Release SP
         </button>
       )}
       <button type="button" style={btnDanger} onClick={props.onStop}>
         Stop
       </button>
-      <label style={{ display: 'flex', alignItems: 'center', gap: 4, color: 'var(--muted)' }}>
-        Heat SP
-        <input
-          type="number"
-          step={0.5}
-          value={props.heatSp}
-          onChange={(e) => props.onHeatSp(Number(e.target.value))}
-          style={input}
-        />
-      </label>
-      <button type="button" style={btn} onClick={props.onWriteSp}>
-        SP
-      </button>
+      <SetpointStepper id="heat-sp" label="Heat SP" color="#ff8a4c" unit={props.unit} valueC={props.heatSp} onChange={(c) => props.onSetpoint('heat', c)} />
+      {props.coolSp !== null && (
+        <SetpointStepper id="cool-sp" label="Cool SP" color="#5bb8ff" unit={props.unit} valueC={props.coolSp} onChange={(c) => props.onSetpoint('cool', c)} />
+      )}
+      <span data-testid="sp-state" style={{ color: props.applied ? 'var(--ok)' : 'var(--warn)', fontSize: 11 }}>
+        {props.applied ? 'active' : 'not active yet'}
+      </span>
       <span style={{ color: 'var(--muted)', fontFamily: 'monospace', marginLeft: 4 }}>
         {(() => {
           const parts: string[] = [];
@@ -98,11 +99,14 @@ export function ControlBar(props: Props) {
           return parts.length ? parts.join(' · ') : s.status;
         })()}
       </span>
+      {props.notice && (
+        <span role="status" style={{ color: props.notice.error ? '#ff9a9a' : 'var(--muted)', fontSize: 11 }}>{props.notice.text}</span>
+      )}
       <button type="button" style={btn} data-testid="focus-thermostat" onClick={props.onFocusThermostat} title="Focus thermostat">
-        ⌕
+        Thermostat
       </button>
-      <button type="button" style={{ ...btn, marginLeft: 'auto' }} onClick={props.onResetView} title="Reset view">
-        ↺
+      <button type="button" data-testid="reset-view" style={{ ...btn, marginLeft: 'auto' }} onClick={props.onResetView} title="Reset view">
+        Overview
       </button>
     </header>
   );
@@ -118,4 +122,3 @@ const ctl: React.CSSProperties = {
 const btn: React.CSSProperties = { ...ctl, cursor: 'pointer' };
 const btnPrimary: React.CSSProperties = { ...btn, background: '#0369a1', borderColor: '#0284c7' };
 const btnDanger: React.CSSProperties = { ...btn, borderColor: '#7f1d1d' };
-const input: React.CSSProperties = { width: 48, ...ctl, padding: '3px 6px' };

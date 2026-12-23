@@ -81,6 +81,17 @@ test('setpoint changes keep to the profile and the input limits', async () => {
   assert.equal((await run({ action: 'setpoint', heat_sp_c: 22 })).points.bop_heat_setpoint_c, 22);
 });
 
+test('the cooling setpoint moves the CDL cooling call and never reaches the plant', async () => {
+  const { plant, run } = await started();
+  await assert.rejects(run({ action: 'setpoint', cool_sp_c: 20 }), /setback <= heat < cool/);
+  const zone = (await run({ action: 'status' })).points.bop_zone_temp_c;
+  const r = await run({ action: 'setpoint', heat_sp_c: Math.max(16, zone - 3), cool_sp_c: zone - 1 });
+  assert.deepEqual([r.cool_sp_c, r.points.bop_next_heating, r.points.bop_next_cooling], [zone - 1, 0, 1]);
+  const n = plant.advances.length;
+  await run({ action: 'step' });
+  assert.deepEqual(Object.keys(plant.advances[n]).sort(), ['oveTSet_activate', 'oveTSet_u'], 'heating setpoint only');
+});
+
 test('a second owner is refused until it takes over', async () => {
   const { plant, run } = await started({ owner: 'a' });
   const n = plant.advances.length;
