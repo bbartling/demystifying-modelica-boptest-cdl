@@ -1,24 +1,25 @@
 // Lesson 9 BOPTEST control bar for the Lesson 5 Unity WebGL viewer (served by flask_app.py).
+// The look comes from twin_ui.js, shared with the Lesson 10 bar on Normal Framework.
 (function () {
-  const bar = document.createElement('div');
-  bar.id = 'boptest-control-bar';
-  bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9999;display:flex;flex-wrap:wrap;align-items:center;' +
-    'gap:8px;padding:8px 12px;background:rgba(15,23,42,0.92);color:#e2e8f0;font:13px/1.3 system-ui,sans-serif;border-bottom:1px solid #334155';
-  const btn = 'padding:4px 9px;border:1px solid #475569;border-radius:5px;background:#1e293b;color:#f8fafc;cursor:pointer;font-size:12px;';
-  bar.innerHTML = [
-    '<strong style="color:#38bdf8">BOPTEST</strong>',
-    '<span id="bt-badge" style="padding:2px 7px;border-radius:999px;background:#334155;font-size:11px">idle</span>',
-    '<select id="bt-mode" style="' + btn + '"><option value="cdl">CDL thermostat</option><option value="baseline">BOPTEST baseline</option><option value="setback">Setback 16 C</option></select>',
-    '<button id="bt-start" style="' + btn + 'background:#0369a1">Start peak heat day</button>',
-    '<button id="bt-pause" style="' + btn + '">Pause / Resume</button>',
-    '<button id="bt-stop" style="' + btn + '">Stop</button>',
-    '<label style="font-size:12px">Heat SP <input id="bt-sp" type="number" step="0.5" value="21" style="width:56px"></label>',
-    '<button id="bt-sp-write" style="' + btn + '">Write SP</button>',
-    '<span id="bt-readout" style="margin-left:auto;font-family:ui-monospace,monospace;font-size:12px;color:#cbd5e1"></span>',
-    '<span style="flex-basis:100%;font-size:11px;color:#fbbf24">Data: BOPTEST bestest_hydronic_heat_pump through Flask, not EnergyPlus. ' +
-      'The house is the Lesson 1 geometry, for display only. Viewer panel in °F, this bar in °C.</span>',
-  ].join('');
-  document.body.appendChild(bar);
+  TwinUi.mount({
+    lesson: 'Lesson 9 · Flask bridge on this computer',
+    source: 'BOPTEST via Flask',
+    pageTitle: 'BOPTEST digital twin · Lesson 9',
+    ids: { badge: 'bt-badge', readout: 'bt-readout' },
+    controls: [
+      '<select id="bt-mode"><option value="cdl">CDL thermostat</option><option value="baseline">BOPTEST baseline</option><option value="setback">Setback 16 C</option></select>',
+      '<button id="bt-start" class="primary">Start peak heat day</button>',
+      '<button id="bt-pause">Pause / Resume</button>',
+      '<button id="bt-stop" class="danger">Stop</button>',
+      '<label>Heat SP <input id="bt-sp" type="number" step="0.5" value="21"></label>',
+      '<button id="bt-sp-write">Write SP</button>',
+    ].join(''),
+    note: 'Data: BOPTEST bestest_hydronic_heat_pump through Flask, not EnergyPlus. The house is the Lesson 1 geometry, for display only. ' +
+      'Temperatures in °C (°F beside them); the Unity dashboard keeps its own °C/°F button.',
+  });
+  // Lesson 9 has no Normal Framework and no bench controller, so the bench card stays "not configured".
+  TwinUi.setBench({ configured: false });
+  TwinUi.setDelta(null, null, 'No live bench sensor configured');
 
   const post = (body) => fetch('api/boptest/command', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -35,11 +36,17 @@
   async function refresh() {
     try {
       const d = await (await fetch('api/boptest/status', { cache: 'no-store' })).json();
-      const badge = document.getElementById('bt-badge');
-      badge.textContent = d.status + (d.mode ? ' / ' + d.mode : '');
-      badge.style.background = d.status === 'failed' ? '#991b1b' : (d.status === 'running' ? '#166534' : '#334155');
+      const tone = d.status === 'failed' ? 'bad' : d.status === 'running' ? 'ok' : d.status === 'paused' ? 'warn' : '';
+      TwinUi.setBadge('bt-badge', d.status + (d.mode ? ' / ' + d.mode : ''), tone);
       const r = d.latest;
       const kpi = d.kpi ? ' | energy ' + Number(d.kpi.ener_tot).toFixed(2) + ' kWh/m2, discomfort ' + Number(d.kpi.tdis_tot).toFixed(2) + ' Kh/zone' : '';
+      const zone = r ? Number(r.zone_C) : null;
+      TwinUi.setTwin({ c: r ? zone : null, f: true, status: d.status === 'running' ? 'ok' : d.status === 'failed' ? 'bad' : 'warn',
+        detail: r ? (d.status === 'running' ? 'live sample' : d.status + ', last sample') + ' · model time ' + r.clock : 'no sample yet' });
+      TwinUi.setDelta(null, null, 'No live bench sensor configured');
+      const heat = d.cdl_heating === null || d.cdl_heating === undefined ? 'CDL heat n/a' : 'CDL heat ' + (d.cdl_heating ? 'ON' : 'OFF');
+      TwinUi.setSide(d.heat_sp_c === null || d.heat_sp_c === undefined ? null : Number(d.heat_sp_c), d.mode ? 'mode ' + d.mode : '',
+        r ? Number(r.outdoor_C) : null, r ? 'HP ' + (Number(r.hp_power_W) / 1000).toFixed(2) + ' kW · ' + heat : heat);
       document.getElementById('bt-readout').textContent = d.error ? d.error : (r
         ? r.clock + ' | zone ' + r.zone_C.toFixed(1) + ' C | outdoor ' + r.outdoor_C.toFixed(1) + ' C | HP ' + (r.hp_power_W / 1000).toFixed(2) +
           ' kW | CDL heat ' + (d.cdl_heating ? 'ON' : 'OFF') + kpi
