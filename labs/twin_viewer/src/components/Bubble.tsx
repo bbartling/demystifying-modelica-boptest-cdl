@@ -9,9 +9,10 @@ type Props = {
   valueC: number | null;
   unit: UnitMode;
   muted?: boolean;
+  note?: string;
 };
 
-export function Bubble({ position, anchor, label, valueC, unit, muted }: Props) {
+export function Bubble({ position, anchor, label, valueC, unit, muted, note }: Props) {
   return (
     <group>
       <Line points={[anchor, position]} color="#5b9fd4" lineWidth={1} transparent opacity={0.55} />
@@ -30,6 +31,7 @@ export function Bubble({ position, anchor, label, valueC, unit, muted }: Props) 
         >
           <span style={{ color: '#8b9bb0', marginRight: 6 }}>{label}</span>
           <strong>{formatTemp(valueC, unit)}</strong>
+          {note ? <div style={{ fontSize: 9, color: '#6b7a8f', marginTop: 2 }}>{note}</div> : null}
         </div>
       </Html>
     </group>

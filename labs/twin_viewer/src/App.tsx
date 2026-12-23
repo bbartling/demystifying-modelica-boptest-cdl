@@ -17,6 +17,7 @@ import {
   saveBindingFromResult,
   findBenchPoint,
   fetchPointHistory,
+  BENCH_LAYER_DEFAULT,
   type HistoryPoint,
 } from './lib/nfApi';
 import { runHookOnce } from './lib/nfHook';
@@ -35,13 +36,13 @@ function benchConfig() {
   return {
     name,
     unit: (params.get('bench_unit') || cfg.unit || '').toUpperCase() as 'C' | 'F' | '',
-    layer: params.get('bench_layer') || cfg.layer || 'default',
+    layer: params.get('bench_layer') || cfg.layer || BENCH_LAYER_DEFAULT,
   };
 }
 
 export default function App() {
-  const backend = useMemo(() => backendFromMeta(), []);
-  const benchCfg = useMemo(() => benchConfig(), []);
+  const backend = backendFromMeta();
+  const benchCfg = benchConfig();
   const [geo, setGeo] = useState<GeometryJson | null>(null);
   const [ep, setEp] = useState<EpResults | null>(null);
   const [signals, setSignals] = useState<TwinSignals>(emptySignals());
@@ -55,6 +56,7 @@ export default function App() {
   const [benchC, setBenchC] = useState<number | null>(null);
   const [benchUuid, setBenchUuid] = useState<string | null>(null);
   const [benchHist, setBenchHist] = useState<HistoryPoint[]>([]);
+  const [benchUnit, setBenchUnit] = useState<'C' | 'F'>('C');
   const [simTrace, setSimTrace] = useState<SimPoint[]>([]);
   const owner = useMemo(() => localStorage.getItem('twin_owner') || `web-${Math.random().toString(36).slice(2, 10)}`, []);
 
@@ -113,8 +115,9 @@ export default function App() {
       setBenchC(null);
       return;
     }
-    const u = benchCfg.unit || (/FAHR/i.test(String(pt.units)) ? 'F' : 'C');
-    setBenchC(cFromRaw(val, u as 'C' | 'F'));
+    const u = (benchCfg.unit || (/FAHR/i.test(String(pt.units)) ? 'F' : 'C')) as 'C' | 'F';
+    setBenchUnit(u);
+    setBenchC(cFromRaw(val, u));
   }, [benchCfg, backend]);
 
   useEffect(() => {
@@ -127,9 +130,9 @@ export default function App() {
     if (!benchUuid || backend !== 'nf') return;
     const to = new Date();
     const from = new Date(to.getTime() - 7 * 86400000);
-    const hist = await fetchPointHistory(benchUuid, from.toISOString(), to.toISOString());
+    const hist = await fetchPointHistory(benchUuid, from.toISOString(), to.toISOString(), benchUnit);
     setBenchHist(hist);
-  }, [benchUuid, backend]);
+  }, [benchUuid, backend, benchUnit]);
 
   useEffect(() => {
     loadBenchHistory();
@@ -222,6 +225,7 @@ export default function App() {
         onStop={onStop}
         onWriteSp={onWriteSp}
         onResetView={() => setFocus('overview')}
+        onFocusThermostat={() => setFocus('thermostat')}
       />
       <div style={{ position: 'fixed', top: 44, left: 0, right: 0, bottom: 24 }}>
         {geo ? (
@@ -232,7 +236,8 @@ export default function App() {
             unit={unit}
             focus={focus}
             epOverlay={epOverlay}
-            onFocusThermostat={() => setFocus((f) => (f === 'overview' ? 'thermostat' : 'overview'))}
+            onBackgroundClick={() => setFocus('overview')}
+            onThermostatClick={() => setFocus('thermostat')}
           />
         ) : (
           <div style={{ padding: 24, color: 'var(--muted)' }}>Loading house…</div>

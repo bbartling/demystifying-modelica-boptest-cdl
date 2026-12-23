@@ -118,7 +118,12 @@ export async function findBenchPoint(name: string, layer: string): Promise<Point
 export type HistoryPoint = { t: number; c: number };
 
 /** GET /api/v1/point/data — returns empty array on failure (no fabricated points). */
-export async function fetchPointHistory(uuid: string, fromIso: string, toIso: string): Promise<HistoryPoint[]> {
+export async function fetchPointHistory(
+  uuid: string,
+  fromIso: string,
+  toIso: string,
+  unit: 'C' | 'F' = 'C',
+): Promise<HistoryPoint[]> {
   const q = new URLSearchParams({
     uuids: uuid,
     from: fromIso,
@@ -132,12 +137,17 @@ export async function fetchPointHistory(uuid: string, fromIso: string, toIso: st
   const vec = (body.data || []).find((d: { uuid: string }) => d.uuid === uuid) || body.data?.[0];
   if (!vec?.values?.length) return [];
   return vec.values
-    .map((v: { real?: number; ts?: string }) => ({
-      t: Date.parse(v.ts || ''),
-      c: Number(v.real),
-    }))
+    .map((v: { real?: number; ts?: string }) => {
+      const raw = Number(v.real);
+      const t = Date.parse(v.ts || '');
+      const c = unit === 'F' ? ((raw - 32) * 5) / 9 : raw;
+      return { t, c };
+    })
     .filter((p: HistoryPoint) => Number.isFinite(p.t) && Number.isFinite(p.c));
 }
+
+/** Match twin_bar.js: bench points live on the `default` BACnet layer unless overridden. */
+export const BENCH_LAYER_DEFAULT = 'default';
 
 export function loadBinding(): Binding {
   try {

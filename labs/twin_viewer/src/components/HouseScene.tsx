@@ -1,16 +1,22 @@
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, type ComponentRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
+import { Grid, Html, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { Bubble } from './Bubble';
-import { normName, type GeometryJson, type SurfaceJson } from '../lib/geometry';
+import {
+  houseBounds,
+  normName,
+  surfaceCenter,
+  type GeometryJson,
+  type SurfaceJson,
+  type HouseBounds,
+} from '../lib/geometry';
 import { tempColorC } from '../lib/colors';
 import type { EpResults } from '../lib/epResults';
 import { epValue, simHourToEpIndex } from '../lib/epResults';
 import type { TwinSignals } from '../lib/liveTypes';
 import type { UnitMode } from '../lib/units';
 import { formatTemp } from '../lib/units';
-import { Html } from '@react-three/drei';
 
 type Focus = 'overview' | 'thermostat';
 
@@ -59,20 +65,28 @@ function tempForSurface(
   return null;
 }
 
+function shellFade(surface: SurfaceJson, zoneFocus: boolean): number {
+  if (!zoneFocus) return 1;
+  if (surface.type === 'Roof' || surface.type === 'Ceiling') return 0.12;
+  if (surface.boundary === 'Outdoors' && surface.type === 'Wall') return 0.2;
+  return 0.55;
+}
+
 function Shell({
   meshes,
   signals,
   ep,
   epHour,
-  shellOpacity,
+  focus,
 }: {
   meshes: MeshSurf[];
   signals: TwinSignals;
   ep: EpResults | null;
   epHour: number;
-  shellOpacity: number;
+  focus: Focus;
 }) {
   const group = useRef<THREE.Group>(null);
+  const zoneFocus = focus === 'thermostat';
   useFrame(() => {
     if (!group.current) return;
     group.current.children.forEach((child, i) => {
@@ -80,13 +94,14 @@ function Shell({
       if (!mesh) return;
       const t = tempForSurface(mesh.surface, mesh.zoneName, signals, ep, epHour);
       const mat = (child as THREE.Mesh).material as THREE.MeshStandardMaterial;
+      const fade = shellFade(mesh.surface, zoneFocus);
       if (t === null) {
         mat.color.set('#3a4555');
-        mat.opacity = 0.35;
+        mat.opacity = 0.35 * fade;
       } else {
         mat.color.copy(tempColorC(t));
         const glass = mesh.surface.type === 'Window';
-        mat.opacity = glass ? 0.35 * shellOpacity + 0.15 : 0.55 * shellOpacity + 0.25;
+        mat.opacity = (glass ? 0.35 : 0.55) * fade + (glass ? 0.12 : 0.18);
       }
     });
   });
@@ -106,32 +121,49 @@ function Shell({
   );
 }
 
-function Thermostat({ signals, unit, visible }: { signals: TwinSignals; unit: UnitMode; visible: boolean }) {
-  if (!visible) return null;
-  const pos: [number, number, number] = [5, 1.4, 4];
+function Thermostat({
+  position,
+  signals,
+  unit,
+  emphasized,
+}: {
+  position: [number, number, number];
+  signals: TwinSignals;
+  unit: UnitMode;
+  emphasized: boolean;
+}) {
   return (
-    <group position={pos}>
+    <group position={position}>
       <mesh>
-        <boxGeometry args={[0.5, 0.35, 0.06]} />
-        <meshStandardMaterial color="#1a2634" metalness={0.2} roughness={0.6} />
+        <boxGeometry args={[0.55, 0.38, 0.07]} />
+        <meshStandardMaterial
+          color="#1a2634"
+          emissive={emphasized ? '#3dba9d' : '#000000'}
+          emissiveIntensity={emphasized ? 0.35 : 0}
+          metalness={0.2}
+          roughness={0.55}
+        />
       </mesh>
-      <Html center distanceFactor={10} position={[0, 0, 0.05]}>
+      <Html center distanceFactor={emphasized ? 8 : 11} position={[0, 0, 0.06]} zIndexRange={[100, 0]}>
         <div
+          data-testid="thermostat-card"
           style={{
-            width: 90,
+            width: 96,
             background: '#0d3d2c',
-            borderRadius: 6,
-            padding: 6,
-            fontSize: 10,
+            borderRadius: 8,
+            padding: 8,
+            fontSize: 11,
             textAlign: 'center',
-            border: '1px solid #3dba9d',
+            border: '2px solid #3dba9d',
+            boxShadow: '0 8px 24px rgba(0,0,0,.5)',
+            pointerEvents: 'none',
           }}
         >
-          <div style={{ color: '#8b9bb0' }}>Setpt</div>
-          <div style={{ color: '#8b9bb0', fontSize: 9 }}>Zone Air</div>
-          <div style={{ fontSize: 16, fontWeight: 700 }}>{formatTemp(signals.zoneC, unit)}</div>
-          <div style={{ marginTop: 4, color: '#a7f3d0' }}>{formatTemp(signals.setpointC, unit)}</div>
-          <div style={{ fontSize: 9, color: '#8b9bb0' }}>
+          <div style={{ color: '#8b9bb0', fontSize: 9 }}>Setpt</div>
+          <div style={{ fontSize: 18, fontWeight: 700 }}>{formatTemp(signals.setpointC ?? signals.zoneC, unit)}</div>
+          <div style={{ color: '#8b9bb0', fontSize: 9, marginTop: 4 }}>Zone Air</div>
+          <div style={{ fontSize: 15, fontWeight: 600 }}>{formatTemp(signals.zoneC, unit)}</div>
+          <div style={{ fontSize: 9, color: '#a7f3d0', marginTop: 4 }}>
             {signals.heatOn === null ? '—' : signals.heatOn ? 'Heat ON' : 'Heat OFF'}
           </div>
         </div>
@@ -140,16 +172,67 @@ function Thermostat({ signals, unit, visible }: { signals: TwinSignals; unit: Un
   );
 }
 
-function CameraRig({ focus }: { focus: Focus }) {
+function CameraRig({ focus, bounds }: { focus: Focus; bounds: HouseBounds }) {
   const { camera } = useThree();
-  const target = useMemo(() => new THREE.Vector3(5, 2, 4), []);
+  const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null);
+  const animating = useRef(false);
+  const prevFocus = useRef<Focus>(focus);
+  const overview = useMemo(() => {
+    const [cx, cy, cz] = bounds.center;
+    const [sx, sy, sz] = bounds.size;
+    const r = Math.max(sx, sz, sy) * 1.45;
+    return {
+      pos: new THREE.Vector3(cx + r, cy + sy * 0.85 + 2, cz + r * 0.85),
+      look: new THREE.Vector3(cx, cy + sy * 0.35, cz),
+    };
+  }, [bounds]);
+  const close = useMemo(() => {
+    const [cx, cy, cz] = bounds.center;
+    const [sx] = bounds.size;
+    const thermoY = cy + 1.25;
+    return {
+      pos: new THREE.Vector3(cx + sx * 0.32, thermoY + 0.35, cz + sx * 0.22),
+      look: new THREE.Vector3(cx - sx * 0.12, thermoY, cz),
+    };
+  }, [bounds]);
+
+  useEffect(() => {
+    if (prevFocus.current !== focus) {
+      animating.current = true;
+      prevFocus.current = focus;
+    }
+  }, [focus]);
+
   useFrame((_, dt) => {
-    const want = focus === 'thermostat' ? new THREE.Vector3(5.8, 2.2, 5.2) : new THREE.Vector3(16, 9, 16);
-    const look = focus === 'thermostat' ? target : new THREE.Vector3(5, 2, 4);
-    camera.position.lerp(want, 1 - Math.pow(0.001, dt));
-    camera.lookAt(look);
+    if (!animating.current) {
+      if ((window as unknown as { __TWIN_TEST__?: boolean }).__TWIN_TEST__) {
+        (window as unknown as { __twinCam?: number[] }).__twinCam = camera.position.toArray();
+      }
+      return;
+    }
+    const goal = focus === 'thermostat' ? close : overview;
+    camera.position.lerp(goal.pos, 1 - Math.pow(0.0008, dt));
+    const ctl = controlsRef.current;
+    if (ctl) ctl.target.lerp(goal.look, 1 - Math.pow(0.001, dt));
+    else camera.lookAt(goal.look);
+    ctl?.update();
+    if (camera.position.distanceTo(goal.pos) < 0.08) animating.current = false;
   });
-  return <OrbitControls target={[5, 2, 4]} enablePan maxPolarAngle={Math.PI * 0.48} minDistance={3} maxDistance={35} />;
+
+  const [tcx, tcy, tcz] = bounds.center;
+  return (
+    <OrbitControls
+      ref={controlsRef}
+      target={[tcx, tcy + bounds.size[1] * 0.35, tcz]}
+      enablePan
+      maxPolarAngle={Math.PI * 0.48}
+      minDistance={2}
+      maxDistance={60}
+      onStart={() => {
+        animating.current = false;
+      }}
+    />
+  );
 }
 
 export function HouseScene({
@@ -158,7 +241,8 @@ export function HouseScene({
   signals,
   unit,
   focus,
-  onFocusThermostat,
+  onBackgroundClick,
+  onThermostatClick,
   epOverlay,
 }: {
   geometry: GeometryJson;
@@ -166,10 +250,15 @@ export function HouseScene({
   signals: TwinSignals;
   unit: UnitMode;
   focus: Focus;
-  onFocusThermostat: () => void;
+  onBackgroundClick: () => void;
+  onThermostatClick: () => void;
   epOverlay: boolean;
 }) {
   const meshes = useMemo(() => buildMeshes(geometry), [geometry]);
+  const bounds = useMemo(() => houseBounds(geometry), [geometry]);
+  const [cx, cy, cz] = bounds.center;
+  const [sx, sy, sz] = bounds.size;
+
   const epHour = useMemo(() => {
     if (epOverlay && ep && signals.simHours !== null) return simHourToEpIndex(signals.simHours, ep.meta.hours);
     if (epOverlay && ep && signals.epOverlayHour !== null) return signals.epOverlayHour;
@@ -177,56 +266,109 @@ export function HouseScene({
     return 0;
   }, [ep, epOverlay, signals]);
 
-  const shellOpacity = focus === 'thermostat' ? 0.25 : 1;
-
   const floor = meshes.find((m) => m.surface.type === 'Floor' && normName(m.zoneName) === 'ZONEONE');
   const south = meshes.find((m) => normName(m.surface.name) === 'SOUTHWALL');
-  const groundC =
+  const north = meshes.find((m) => normName(m.surface.name) === 'NORTHWALL');
+
+  const floorInsideC =
     floor && ep?.surfTemps
       ? epValue(ep.surfTemps, ep.surfIndex.get(normName(floor.surface.name)) ?? -1, epHour, ep.meta.hours)
       : null;
-  const insideC =
+  const insideSouthC =
     south && ep?.surfTemps
       ? epValue(ep.surfTemps, ep.surfIndex.get(normName(south.surface.name)) ?? -1, epHour, ep.meta.hours)
       : signals.zoneC;
-  const outsideC = signals.outdoorC;
+  const thermoPos: [number, number, number] = [cx - sx * 0.35, cy + Math.min(1.35, sy * 0.42), cz];
+  const gridSize = Math.max(sx, sz) * 1.6;
+
+  const overviewCam = useMemo(() => {
+    const r = Math.max(sx, sz, sy) * 1.45;
+    return [cx + r, cy + sy * 0.85 + 2, cz + r * 0.85] as [number, number, number];
+  }, [bounds, cx, cy, cz, sx, sy, sz]);
 
   return (
     <Canvas
-      camera={{ position: [16, 9, 16], fov: 45, near: 0.1, far: 200 }}
+      camera={{ position: overviewCam, fov: 45, near: 0.1, far: 200 }}
       gl={{ antialias: true, alpha: false }}
-      onPointerMissed={() => onFocusThermostat()}
+      onPointerMissed={() => onBackgroundClick()}
       style={{ width: '100%', height: '100%' }}
     >
       <color attach="background" args={['#0f1419']} />
-      <ambientLight intensity={0.45} />
-      <directionalLight position={[12, 18, 8]} intensity={1.1} castShadow />
-      <Shell meshes={meshes} signals={signals} ep={ep} epHour={epHour} shellOpacity={shellOpacity} />
-      <Thermostat signals={signals} unit={unit} visible />
+      <ambientLight intensity={0.5} />
+      <directionalLight position={[cx + 8, cy + sy + 6, cz + 6]} intensity={1.15} castShadow />
+      <Grid
+        position={[cx, bounds.minY - 0.02, cz]}
+        args={[gridSize, gridSize]}
+        cellSize={1}
+        cellThickness={0.45}
+        sectionSize={5}
+        sectionThickness={0.9}
+        fadeDistance={gridSize * 1.2}
+        infiniteGrid={false}
+        cellColor="#2a3544"
+        sectionColor="#3d4a5c"
+      />
+      <Shell meshes={meshes} signals={signals} ep={ep} epHour={epHour} focus={focus} />
+      <Thermostat position={thermoPos} signals={signals} unit={unit} emphasized={focus === 'thermostat'} />
       <group
+        data-testid="thermostat-focus"
         onClick={(e) => {
           e.stopPropagation();
-          onFocusThermostat();
+          onThermostatClick();
         }}
       >
-        <mesh position={[5, 1.4, 4.1]}>
-          <boxGeometry args={[0.55, 0.4, 0.02]} />
+        <mesh position={[thermoPos[0], thermoPos[1], thermoPos[2] + 0.08]}>
+          <boxGeometry args={[0.7, 0.55, 0.12]} />
           <meshBasicMaterial transparent opacity={0} />
         </mesh>
       </group>
-      <Bubble position={[11.5, 2.5, 4]} anchor={[10, 1.5, 4]} label="Inside Wall" valueC={insideC} unit={unit} muted={insideC === null} />
-      <Bubble position={[-0.8, 2.5, 4]} anchor={[0, 1.5, 4]} label="Outside Wall" valueC={null} unit={unit} muted />
-      <Bubble position={[5, -0.4, 4]} anchor={[5, 0, 4]} label="Ground" valueC={groundC} unit={unit} muted={groundC === null} />
+      {south && (
+        <Bubble
+          position={[bounds.center[0] + sx * 0.55, cy + sy * 0.35, cz]}
+          anchor={surfaceCenter(south.surface.v)}
+          label="Inside Wall"
+          valueC={insideSouthC}
+          unit={unit}
+          muted={insideSouthC === null}
+        />
+      )}
+      {north && (
+        <Bubble
+          position={[bounds.center[0] - sx * 0.55, cy + sy * 0.35, cz]}
+          anchor={surfaceCenter(north.surface.v)}
+          label="Outside Wall"
+          valueC={null}
+          unit={unit}
+          muted
+          note="outside face not in EP export"
+        />
+      )}
       <Bubble
-        position={[5, 6.5, 4]}
-        anchor={[5, 5, 4]}
-        label="Outdoor Air"
-        valueC={outsideC}
+        position={[cx, bounds.minY - 0.35, cz + sz * 0.55]}
+        anchor={[cx, bounds.minY, cz]}
+        label="Floor"
+        valueC={floorInsideC}
         unit={unit}
-        muted={outsideC === null}
+        muted={floorInsideC === null}
+        note={floorInsideC !== null ? 'inside face' : undefined}
       />
-      <Bubble position={[2, 4.5, 0.5]} anchor={[5, 3, 1]} label="Zone Air" valueC={signals.zoneC} unit={unit} muted={signals.zoneC === null} />
-      <CameraRig focus={focus} />
+      <Bubble
+        position={[cx + sx * 0.65, cy + sy + 0.6, cz - sz * 0.55]}
+        anchor={[cx + sx * 0.5, cy + sy, cz - sz * 0.5]}
+        label="Outdoor Air"
+        valueC={signals.outdoorC}
+        unit={unit}
+        muted={signals.outdoorC === null}
+      />
+      <Bubble
+        position={[cx - sx * 0.5, cy + sy * 0.55, cz + sz * 0.72]}
+        anchor={[cx, cy + sy * 0.35, cz]}
+        label="Zone Air"
+        valueC={signals.zoneC}
+        unit={unit}
+        muted={signals.zoneC === null}
+      />
+      <CameraRig focus={focus} bounds={bounds} />
     </Canvas>
   );
 }

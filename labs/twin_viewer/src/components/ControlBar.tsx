@@ -18,6 +18,7 @@ type Props = {
   onStop: () => void;
   onWriteSp: () => void;
   onResetView: () => void;
+  onFocusThermostat: () => void;
 };
 
 const dotColor = { ok: 'var(--ok)', warn: 'var(--warn)', bad: 'var(--bad)', off: 'var(--muted)' };
@@ -88,8 +89,18 @@ export function ControlBar(props: Props) {
         SP
       </button>
       <span style={{ color: 'var(--muted)', fontFamily: 'monospace', marginLeft: 4 }}>
-        {s.stepLabel} · {s.hpKw !== null ? `${s.hpKw.toFixed(2)} kW` : '—'} · #{props.stepCount}
+        {(() => {
+          const parts: string[] = [];
+          if (s.status === 'idle' && s.zoneC === null && props.stepCount === 0) return 'idle';
+          if (s.stepLabel && s.stepLabel !== '—') parts.push(s.stepLabel);
+          if (s.hpKw !== null && Number.isFinite(s.hpKw)) parts.push(`${s.hpKw.toFixed(2)} kW`);
+          if (props.stepCount > 0) parts.push(`#${props.stepCount}`);
+          return parts.length ? parts.join(' · ') : s.status;
+        })()}
       </span>
+      <button type="button" style={btn} data-testid="focus-thermostat" onClick={props.onFocusThermostat} title="Focus thermostat">
+        ⌕
+      </button>
       <button type="button" style={{ ...btn, marginLeft: 'auto' }} onClick={props.onResetView} title="Reset view">
         ↺
       </button>
