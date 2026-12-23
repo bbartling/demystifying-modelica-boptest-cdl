@@ -2,9 +2,9 @@
 
 Video series on YouTube: [Talk Shop With Ben](https://www.youtube.com/@TalkShopWithBen).
 
-**Read the whole course as a paper:** [paper/demystifying-modelica-boptest-cdl.pdf](paper/demystifying-modelica-boptest-cdl.pdf) (Lessons 0-10 and 12, Lesson 11 appendix; rebuild with `python scripts/build_paper.py`).
+**Read the whole course as a paper:** [paper/demystifying-modelica-boptest-cdl.pdf](paper/demystifying-modelica-boptest-cdl.pdf) (Lessons 0-12, with a BOPTEST 0.9.0 catalog and a VAV reheat bench design; rebuild with `python scripts/build_paper.py`).
 
-**EnergyPlus models the house. You write the thermostat.** Start with a question. When the thermostat calls for heat, how do you know the room actually received it?
+**The goal is a building digital twin:** a physics simulation dialed in to a real building's fuel use, meters and BAS sensors. The course builds the parts and tests each one. EnergyPlus models the house and you write the thermostat.
 
 1. [Read the thermostat](labs/tutorial02/README.md). ASHRAE Control Description Language (CDL) describes how control blocks connect. OpenModelica packages the sequence as a [Functional Mock-up Unit (FMU)](labs/tutorial02/FMU.md).
 2. [Run it against the house](labs/tutorial03/README.md). Python passes EnergyPlus sensor readings to the FMU and applies its calls to a simulated air supply. Check what EnergyPlus delivered.
@@ -27,7 +27,7 @@ For a controls-first introduction, run `python run_all.py --only 2 3` after setu
 | [8](labs/tutorial08/README.md) | **CDL functional performance testing:** EnergyPlus `set_actuator`/`get_actuator` heat-pump blast + live Normal Framework hook |
 | [9](labs/tutorial09/README.md) | BOPTEST Docker (`bestest_hydronic_heat_pump`) + Flask + Unity digital twin, Lesson 2 CDL thermostat as supervisor |
 | [10](labs/tutorial10/README.md) | Normal Framework serves the Unity twin, BOPTEST through an NF hook, `boptest-sdk` audit, FPT checks, split-host bench |
-| [11](labs/tutorial11/README.md) | EnergyPlus BAS points list: readable and writable points across six stock HVAC systems, with a live actuator probe |
+| [11](labs/tutorial11/README.md) | EnergyPlus BAS points list for six stock HVAC systems, and a [VAV reheat box](labs/tutorial11/VAV_REHEAT.md) driven from its boundaries in EnergyPlus and BOPTEST |
 | [12](labs/tutorial12/README.md) | **Offline field-comparison pilot:** replay a synthetic, anonymized heating log against the CDL sequence and a BOPTEST twin |
 
 ## What has been tested, and on what
@@ -36,7 +36,7 @@ For a controls-first introduction, run `python run_all.py --only 2 3` after setu
 | --- | --- | --- |
 | EnergyPlus runs with a compiled CDL FMU | 3, 8 | A real house. The bills in Lesson 0 are synthetic |
 | EnergyPlus design-day probes | 11 | How equipment on a site will respond |
-| Real BOPTEST 0.9.0 in Docker | 9, and 10 through a stand-in for the Normal Framework API | Lesson 10 on a real Normal Framework or on the BOSSPI |
+| Real BOPTEST 0.9.0 in Docker | 9, the VAV box in 11, and 10 through a stand-in for the Normal Framework API | Lesson 10 on a real Normal Framework or on the BOSSPI |
 | Test doubles for BOPTEST and Normal Framework (what CI runs) | 9, 10 | Plant behavior |
 | Offline replay of saved files | 12 | A field result. The log is synthetic and uses the same plant model as the twin |
 
@@ -74,7 +74,7 @@ No lesson has commanded equipment in a building.
 ## Quick start (Windows)
 
 ~~~powershell
-git clone https://github.com/[REDACTED]/demystifying-modelica-boptest-cdl.git
+git clone https://github.com/bbartling/demystifying-modelica-boptest-cdl.git
 cd demystifying-modelica-boptest-cdl
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt FMPy
@@ -89,7 +89,7 @@ omc .\labs\tutorial02\install.mos
 ## Quick start (Linux / macOS)
 
 ~~~bash
-git clone https://github.com/[REDACTED]/demystifying-modelica-boptest-cdl.git
+git clone https://github.com/bbartling/demystifying-modelica-boptest-cdl.git
 cd demystifying-modelica-boptest-cdl
 python3 -m venv .venv
 ./.venv/bin/pip install -r requirements.txt FMPy
@@ -107,7 +107,7 @@ omc labs/tutorial02/install.mos
 powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1
 ~~~
 
-Installs anything missing (EnergyPlus 26.1, OpenStudio 3.11, OpenModelica, Buildings 13.0.1, modelica-json, and a Python 3.12 `.venv` with pybog from PyPI), then smoke-tests every lesson and prints PASS, FAIL or SKIP per lesson. The exit code is nonzero if a lesson fails. OpenModelica may show a Windows [REDACTED] prompt.
+Installs anything missing (EnergyPlus 26.1, OpenStudio 3.11, OpenModelica, Buildings 13.0.1, modelica-json, and a Python 3.12 `.venv` with pybog from PyPI), then smoke-tests every lesson and prints PASS, FAIL or SKIP per lesson. The exit code is nonzero if a lesson fails. OpenModelica may show a Windows admin prompt.
 
 | Flag | Effect |
 | --- | --- |
