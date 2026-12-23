@@ -521,6 +521,9 @@ def points_list(results, probes, ver):
         others = Counter(category(r[2], r[3]) for r in rows_ if r[0] == "W")
         out += [f"Other writable points: {others[SCHEDULES]} schedule, {others[NODES]} system node setpoint, "
                 f"{others[OTHER]} building/weather/surface/other.", "", "### Representative read points", ""]
+        if name == "5ZoneAirCooled":
+            out += ["Leaving air temperature of a VAV box is `System Node Temperature` at the zone inlet node, for example "
+                    "`SPACE1-1 IN NODE`. [`vav_reheat.py`](vav_reheat.py) drives this box; see [VAV_REHEAT.md](VAV_REHEAT.md).", ""]
         reads = []
         for comp, ctrl, u, n, k in group(rows_, "R"):
             if comp in READ_POINTS:

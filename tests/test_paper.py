@@ -14,6 +14,11 @@ class PaperTests(unittest.TestCase):
         self.assertTrue((ROOT / "paper" / "demystifying-modelica-boptest-cdl.pdf").is_file())
         self.assertIn("paper/demystifying-modelica-boptest-cdl.pdf", (ROOT / "README.md").read_text(encoding="utf-8"))
 
+    def test_no_masked_text_was_saved(self):
+        mask = "[" + "REDACTED" + "]"
+        for name in ("README.md", "paper/main.typ"):
+            self.assertNotIn(mask, (ROOT / name).read_text(encoding="utf-8"), name)
+
     @unittest.skipUnless(importlib.util.find_spec("typst"), "typst not installed")
     def test_paper_compiles_without_warnings(self):
         done = subprocess.run([sys.executable, str(ROOT / "scripts" / "build_paper.py")], capture_output=True,

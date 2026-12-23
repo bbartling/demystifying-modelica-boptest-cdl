@@ -54,6 +54,25 @@ They are kept apart because each can be true without the next. A readback is not
 
 If a run fails, intervals are missing or differ, a value is not finite, the write does not read back or the equipment is not in the right operating condition, the probe is **invalid**. It is never reported as "unchanged", and the script exits with an error.
 
+## One VAV reheat box as a twin
+
+[`vav_reheat.py`](vav_reheat.py) sets the four conditions around a VAV box (supply air temperature, airflow, reheat and hot-water temperature) and reads leaving air and zone temperature. It runs in EnergyPlus `5ZoneAirCooled` and in the two BOPTEST 0.9.0 cases with VAV reheat. [VAV_REHEAT.md](VAV_REHEAT.md) has the results.
+
+~~~bash
+python labs/tutorial11/vav_reheat.py --root /path/to/EnergyPlus-26-1-0 --boptest http://127.0.0.1:5000
+~~~
+
+It needs EnergyPlus 26.1 and the BOPTEST service of [Lesson 9](../tutorial09/README.md), and takes a few minutes.
+
+| Limit | Where |
+| --- | --- |
+| Water flow is set, not a valve position | EnergyPlus |
+| Airflow follows the damper and is not set directly | Both BOPTEST cases |
+| Hot-water temperature is fixed at 45 °C | `multizone_office_simple_air` |
+| Hot-water temperature is set for the whole plant | EnergyPlus, `multizone_office_complex_air` |
+
+On a real box, the difference between these outputs and the sensors is the residual. The [paper](../../paper/demystifying-modelica-boptest-cdl.pdf) has the bench plan and a table of what each residual pattern can mean. No real box has been compared yet.
+
 ## Things to notice
 
 - **Most handles are not HVAC controls.** Node setpoints and building, weather and surface actuators outnumber the HVAC points in every model.

@@ -4,7 +4,7 @@
 #let navy = rgb("#1e3a5f")
 #let accent = rgb("#2563eb")
 
-#set document(title: "Demystifying Modelica, BOPTEST, and CDL for HVAC Controls", author: "Ben Bartling", date: datetime(year: 2026, month: 12, day: 22))
+#set document(title: "Demystifying Modelica, BOPTEST, and CDL for HVAC Controls", author: "Ben Bartling", date: datetime(year: 2026, month: 12, day: 23))
 #set page(
   paper: "us-letter",
   margin: (x: 2.2cm, top: 2.2cm, bottom: 2.2cm),
@@ -26,6 +26,7 @@
 #show figure.caption: it => text(size: 9pt, it)
 #set table(stroke: 0.4pt + rgb("#94a3b8"), inset: 5pt)
 #show table: set text(size: 9pt)
+#show table: set par(justify: false)
 
 #let codefile(path, lang: "python") = raw(read("../" + path), lang: lang, block: true)
 
@@ -34,13 +35,13 @@
   #v(1.2cm)
   #text(22pt, weight: "bold", fill: navy)[Demystifying Modelica, BOPTEST, and CDL for HVAC Controls]
   #v(0.2cm)
-  #text(13pt, fill: rgb("#334155"))[A controls-first course: EnergyPlus physics, ASHRAE 231 CDL thermostats, Unity digital twins, and an IBPSA BOPTEST capstone]
+  #text(13pt, fill: rgb("#334155"))[Toward building digital twins: physics simulation, control sequences and BAS points that can be compared with a real building]
   #v(0.6cm)
   #text(12pt, weight: "semibold")[Ben Bartling]
   #linebreak()
   #text(10.5pt)[Bens Software Solutions LLC]
   #linebreak()
-  #text(9.5pt, fill: rgb("#475569"))[YouTube series: Talk Shop With Ben \u{00b7} Course repository: github.com/[REDACTED]/demystifying-modelica-boptest-cdl]
+  #text(9.5pt, fill: rgb("#475569"))[YouTube series: Talk Shop With Ben \u{00b7} Course repository: github.com/bbartling/demystifying-modelica-boptest-cdl]
   #v(0.2cm)
   #text(9.5pt, fill: rgb("#475569"))[December 2026]
 ]
@@ -50,32 +51,52 @@
   #align(center, text(weight: "bold")[Abstract])
   #set text(size: 10pt)
   #par(justify: true)[
-  Building automation technicians are often asked to trust a control sequence without seeing what the equipment
-  actually delivered. This paper compiles a thirteen-lesson course that works on that question with mostly open tools.
-  EnergyPlus solves the building heat balance of one small all-electric house with a packaged terminal heat pump.
-  The thermostat is written in the ASHRAE Standard 231 Control Description Language (CDL), exported as a
-  Functional Mock-up Unit (FMU) with OpenModelica and the Modelica Buildings library, and translated into a
-  Niagara (pybog) example and a Normal Framework JavaScript hook. A Unity WebGL viewer turns simulation results
-  into a digital twin display. The capstone moves the same CDL thermostat logic onto the IBPSA BOPTEST benchmark
-  service: first behind a small Flask bridge, then as a Normal Framework IoT application that serves the Unity
-  twin itself, runs a functional performance test (FPT), and is designed for a Windows BOPTEST host next to a Raspberry Pi
-  Normal Framework node. A last lesson replays a heating log offline against the design sequence and a BOPTEST twin.
-  All numbers quoted come from recorded simulation runs. That log is synthetic, the split-host bench has not yet been
-  commissioned, and no equipment in a building was commanded.
+  A building digital twin is a physics simulation that has been dialed in to a real building: its fuel use, its meters
+  and its building automation system (BAS) sensors. This paper compiles a thirteen-lesson course that builds the parts
+  such a twin needs, with mostly open tools. EnergyPlus and IBPSA BOPTEST supply the physics. A thermostat written in the
+  ASHRAE Standard 231 Control Description Language (CDL) runs as a Functional Mock-up Unit (FMU) and is translated for
+  Niagara and Normal Framework. The paper lists the points that EnergyPlus exposes for six common HVAC systems, catalogs the
+  twelve test cases in BOPTEST 0.9.0, and explains what it takes to use your own building instead. It then drives one
+  VAV box with a hot-water reheat coil from its boundaries in both simulators: air temperature, airflow, valve and
+  hot-water temperature go in; leaving air and zone temperature come out. On a real box, the difference between those outputs and the
+  sensors can point to balancing problems, leaking valves, unmodeled losses or a bad sensor. The workflow is
+  a preliminary proof of concept for automated functional performance testing (AFPT) and model-based commissioning. All numbers come from recorded simulation runs. No real
+  building has been calibrated yet, the field log is synthetic, and no equipment in a building was commanded.
   ]
   #v(0.2cm)
-  *Keywords:* CDL, ASHRAE 231P, Modelica, FMU, EnergyPlus, BOPTEST, Spawn of EnergyPlus, Normal Framework, digital twin, functional performance testing, offline replay.
+  *Keywords:* digital twin, calibration, EnergyPlus, BOPTEST, Modelica, Spawn of EnergyPlus, CDL, ASHRAE 231P, FMU, BAS points, VAV reheat, automated functional performance testing, commissioning.
 ]
 
 #v(0.4cm)
 #outline(title: [Contents], depth: 2, indent: 1em)
 
-= Introduction and course architecture
+= Introduction: from simulation to digital twin
 
-The course keeps one question in view: _when the thermostat calls for heat, how do you know the room actually received it?_
-The division of responsibility is deliberate. EnergyPlus (and OpenStudio as its model builder) owns the building physics.
-Modelica is used for the CDL sequence and its bench tests, and as the language of the BOPTEST benchmark models.
-Python glues the pieces together, and Normal Framework is the IoT platform that hosts hooks, points and the viewer.
+A simulation describes _a_ building. A digital twin has to describe _this_ building. The difference is calibration: the model is
+adjusted until it agrees with the fuel bills, then with the interval meters, then with the BAS sensors, and it is checked on
+data that was not used for the adjustment. Each level is harder than the one before. A model can match a yearly bill for
+the wrong reasons, and a sensor-level match is where wrong reasons start to show.
+
+#figure(
+  table(
+    columns: (auto, 1.1fr, 1.2fr, auto),
+    align: left,
+    table.header([*Level*], [*Compare with*], [*What it can reveal*], [*In this paper*]),
+    [1. Fuel use], [Monthly gas and electricity bills], [Envelope, air leakage, internal loads, schedules], [Lesson 0],
+    [2. Meters], [Interval electricity, heat and flow meters], [Operating hours, part-load behavior, meter errors], [Lesson 12],
+    [3. BAS sensors], [Zone, supply air, leaving air and water temperatures], [Single coils, valves, dampers and sensors], [Lessons 11, 12],
+    [4. Response], [What happens after a command], [Whether equipment does what it is told], [Lessons 8, 10, 11],
+  ),
+  caption: [Four levels of dialing in a twin. The course practices them on simulated or synthetic data.],
+)
+
+Checking an actuator, a heat delivery or a control sequence is therefore a step and not the goal. The twin needs a list of
+points it can read and write, control logic that matches the building, physics that accepts the
+measured conditions, and tests that say how far the result can be trusted.
+
+The work is divided on purpose. EnergyPlus (with OpenStudio as its model builder) and the BOPTEST models own the physics.
+Modelica carries the CDL sequence and the BOPTEST plants. Python connects the pieces. Normal Framework is
+the IoT platform that hosts hooks, points and the viewer.
 
 #figure(
   table(
@@ -93,10 +114,10 @@ Python glues the pieces together, and Normal Framework is the IoT platform that 
     [8], [Functional performance testing with EnergyPlus actuators], [EnergyPlus API, NF hook],
     [9], [BOPTEST Docker + Flask + Unity digital twin], [BOPTEST 0.9, Flask],
     [10], [Normal Framework IoT app, FPT, split-host bench], [NF, boptest-sdk patterns],
-    [11], [Appendix: EnergyPlus BAS points list], [EnergyPlus API],
+    [11], [EnergyPlus BAS points list and VAV reheat bench], [EnergyPlus API, BOPTEST 0.9],
     [12], [Offline field-comparison pilot], [NumPy, saved BOPTEST runs],
   ),
-  caption: [Course map. Lessons 9 and 10 are the BOPTEST capstone.],
+  caption: [Course map. Lessons 9 to 11 connect the controls to benchmark physics and BAS-style points.],
 )
 
 #figure(
@@ -115,7 +136,7 @@ A passing test is worth only as much as the thing it ran on. This paper uses fiv
     table.header([*Evidence*], [*What ran*], [*What it cannot show*]),
     [EnergyPlus run], [Lessons 0, 1, 3, 8 and 11; compiled CDL FMUs drive Lessons 3 and 8], [How a real house or unit behaves. The bills in Lesson 0 are synthetic],
     [Test double], [Small stand-ins for BOPTEST and Normal Framework; this is what continuous integration runs], [Plant behavior. It checks messages, errors and bookkeeping],
-    [Docker BOPTEST], [The real BOPTEST 0.9.0 service: Lesson 9, and Lesson 10 through a stand-in for the Normal Framework API], [Lesson 10 on a real Normal Framework],
+    [Docker BOPTEST], [The real BOPTEST 0.9.0 service: Lesson 9, the VAV bench in Lesson 11, and Lesson 10 through a stand-in for the Normal Framework API], [Lesson 10 on a real Normal Framework],
     [Offline replay], [Saved files only: Lesson 12], [A field result. The log is synthetic],
     [Live], [Nothing in this paper], [],
   ),
@@ -124,7 +145,7 @@ A passing test is worth only as much as the thing it ran on. This paper uses fiv
 
 = Lesson 0: EnergyPlus does the heat balance
 
-Lesson 0 calibrates a one-zone EnergyPlus box to synthetic monthly bills. It varies air leakage and lighting, then
+Calibration starts with fuel use. Lesson 0 calibrates a one-zone EnergyPlus box to synthetic monthly bills. It varies air leakage and lighting, then
 tests pairs of constant heating and cooling setpoints. EnergyPlus calculates temperatures and meter readings.
 The fit is judged with ASHRAE Guideline 14 monthly metrics: the normalized mean bias error (NMBE) and the
 coefficient of variation of the root mean square error (CV(RMSE)),
@@ -288,15 +309,71 @@ These are verdicts on one simulated unit. They do not cover rated capacity or ef
 
 == What BOPTEST is
 
-IBPSA Project 1 BOPTEST provides benchmark buildings as compiled FMUs behind a Docker REST service. Small
-single-zone cases are Modelica models (IDEAS or Buildings library). Some larger multi-zone cases use Spawn of
-EnergyPlus, where EnergyPlus computes the envelope and loads while Modelica handles HVAC and controls. BOPTEST
-therefore does not discard EnergyPlus; it packages the model, exposes standardized overwrite inputs and
-measurements, and scores controllers with common KPIs.
+IBPSA Project 1 BOPTEST provides benchmark buildings as compiled FMUs behind a Docker REST service. Each test case
+offers named overwrite inputs (`<name>_u` with `<name>_activate`) and measurements, and scores controllers with
+common KPIs. It was made to compare controllers on the same building. A digital twin asks for something
+else, the same controller on _your_ building, so it matters what is in the box.
+
+== What BOPTEST 0.9.0 ships <catalog>
+
+Version 0.9.0 (November 2025) contains twelve test cases: nine buildings and three small development prototypes. All
+twelve run as FMI 2.0 FMUs. @boptest-cases lists them.
+
+Only `multizone_office_complex_air` contains an EnergyPlus model. It uses Spawn: EnergyPlus 9.6 computes the
+envelope from an IDF inside the FMU, and Modelica computes the air handlers, boxes, plant and controls. The other
+eleven are pure Modelica. Lessons 9, 10 and 12 use the heat-pump case.
+
+#figure(
+  table(
+    columns: (auto, 1.55fr, 0.8fr, auto, auto),
+    align: (left, left, left, right, left),
+    table.header([*Test case*], [*Building and HVAC*], [*Climate*], [*In / out*], [*Library*]),
+    text(7.6pt)[`bestest_air`], [One room (BESTEST 900), idealized four-pipe fan coil], [Denver], [4 / 31], [B],
+    text(7.6pt)[`bestest_hydronic`], [One room, gas boiler and radiator], [Brussels], [4 / 27], [I],
+    text(7.6pt)[`bestest_hydronic_heat_pump`], [One zone, air-source heat pump, floor heating], [Brussels], [4 / 36], [I],
+    text(7.6pt)[`twozone_apartment_hydronic`], [Two-zone apartment, heat pump, floor heating; heating only], [Milan], [6 / 47], [B, I],
+    text(7.6pt)[`multizone_residential_hydronic`], [Eight-zone house, gas boiler, radiators, ideal cooling], [Bordeaux], [27 / 56], [B],
+    text(7.6pt)[`singlezone_commercial_hydronic`], [University building as one zone, district heat, radiator, AHU with heat recovery], [Copenhagen], [9 / 38], [B],
+    text(7.6pt)[`multizone_office_simple_hydronic`], [Two-zone office, fan coils, ventilation AHUs, air-to-water heat pump, air-cooled chiller], [Brussels], [40 / 79], [B, I],
+    table.cell(fill: rgb("#dbeafe"), text(7.6pt)[`multizone_office_simple_air`]), table.cell(fill: rgb("#dbeafe"))[*Five-zone office floor, one VAV AHU with hot-water reheat*, air-to-water heat pump, air-cooled chiller], table.cell(fill: rgb("#dbeafe"))[Chicago], table.cell(fill: rgb("#dbeafe"))[29 / 66], table.cell(fill: rgb("#dbeafe"))[B],
+    table.cell(fill: rgb("#dbeafe"), text(7.6pt)[`multizone_office_complex_air`]), table.cell(fill: rgb("#dbeafe"))[*15-zone large office, three VAV AHUs with hot-water reheat*, gas boilers, water-cooled chillers; Spawn], table.cell(fill: rgb("#dbeafe"))[Chicago], table.cell(fill: rgb("#dbeafe"))[91 / 204], table.cell(fill: rgb("#dbeafe"))[B],
+    text(7.6pt)[`testcase1`], [Prototype: one simplified zone and a heater], [sine wave], [1 / 3], [B],
+    text(7.6pt)[`testcase2`], [Prototype: single-zone AHU], [cold, dry file], [2 / 6], [B],
+    text(7.6pt)[`testcase3`], [Prototype: two simplified zones with heaters], [sine wave], [2 / 6], [B],
+  ),
+  caption: [All BOPTEST 0.9.0 test cases. In / out: overwrite inputs and measurements. B: Modelica Buildings library, I: IDEAS. Shaded: AHU, VAV and hot-water reheat.],
+) <boptest-cases>
+
+== Can you use your own building? <swap>
+
+*Changing between shipped cases is easy; changing the building inside a case is not.* Another case is another name in the
+select request, plus a new point map. The geometry, equipment sizes and weather file are compiled into the FMU, and the
+published inputs are control points. There is no input for the weather of last Tuesday, the insulation or the
+coil size. "Pick the closest case" is fine for testing a controller or a method, but such a case cannot be calibrated
+to a real building through the REST service. That takes your own model, and @swap-table lists the routes.
+
+If you have or can build an IDF, the direct EnergyPlus route is the shortest: the tools are free, and measured weather
+can go into the weather file. BOPTEST remains the better place to test controls and
+test methods on a plant that others can run too. This course uses both.
+
+#figure(
+  table(
+    columns: (1fr, 1.5fr, 1.5fr),
+    align: left,
+    table.header([*Route*], [*What you do*], [*The catch*]),
+    [Custom Modelica model in BOPTEST], [Add `Overwrite` and `Read` blocks, export with BOPTEST's `parser.py`, add weather, price, occupancy and KPI data, place `wrapped.fmu` in `testcases/<name>/models/` and provision it], [The 0.9.0 parser accepts JModelica, OCT (Optimica) and Dymola, *not OpenModelica*. OCT and Dymola are commercial. JModelica's developer ended its open-source distribution in December 2019],
+    [Your EnergyPlus IDF in BOPTEST], [Not possible directly. BOPTEST loads FMUs and not IDF files], [Use Spawn or one of the last two rows],
+    [Spawn of EnergyPlus], [Keep the IDF for the envelope; build the HVAC in Modelica; then follow row one], [Spawn removes the EnergyPlus HVAC objects from the IDF, so an existing VAV system must be rebuilt. BOPTEST runs Spawn FMUs but leaves compiling them to you],
+    [Own BOPTEST service], [Run the Docker service yourself and upload a private case], [Solves hosting, not modeling: the FMU is still needed],
+    [EnergyPlus Python API], [Run your IDF and weather file as they are; read and write points at each time step (Lessons 3, 8, 11)], [Free and open source. No REST service, sessions or KPIs: you write the loop],
+    [Alfalfa], [Serve an OpenStudio model, or an FMU, through REST], [OpenStudio models need a workflow file and a measure that exposes the points],
+  ),
+  caption: [Ways to replace the building model.],
+) <swap-table>
 
 == The heat-pump test case
 
-BOPTEST ships fixed benchmark buildings. The closest published match to the course heat-pump house is
+The closest published match to the course heat-pump house is
 `bestest_hydronic_heat_pump`: a single-zone BESTEST 900 dwelling with an air-source heat pump and radiant floor
 heating, in Brussels weather, with a PI baseline controller on the zone operative temperature setpoint. The
 comparison is therefore the same controller logic on a different building and interface.
@@ -433,6 +510,198 @@ The runner stores the evidence with the result: `skipped`, `mocked`, `docker` or
 counts as skipped; a refused login or an unreachable server is a failure. The next acceptance step is the same test on
 BOSSPI with a real Normal Framework.
 
+= Lesson 11: The points a twin can read and write
+
+== Finding points without writing equations <points>
+
+A controls technician meets a new site by asking for the points list. EnergyPlus can answer the same question. You do
+not write a heat balance: EnergyPlus already solves it. The Python API returns the list of everything the
+loaded model exposes, `get_actuator_handle` finds a point by component, control type and name, `set_actuator_value`
+writes it, and `get_variable_value` reads a sensor.
+
+`labs/tutorial11/inventory.py` does this for six example buildings that come with EnergyPlus 26.1.0 and writes the
+result to *`labs/tutorial11/POINTS_LIST.md`*.
+
+#figure(
+  table(
+    columns: (1.5fr, 1.75fr, auto, auto, auto, auto, auto),
+    align: (left, left, right, right, right, right, right),
+    table.header([*System*], [*Example file*], [*HVAC writable*], [*Schedules*], [*Node setpoints*], [*Output variables*], [*Meters*]),
+    [Heat pump, single speed], text(7.6pt)[`HeatPump`], [14], [14], [198], [139], [81],
+    [Heat pump, multispeed], text(7.6pt)[`MultiSpeedHeatPump`], [13], [14], [207], [144], [76],
+    [Packaged rooftop units (5)], text(7.6pt)[`RefBldgSmallOffice`#linebreak()`New2004_Chicago`], [61], [22], [774], [464], [179],
+    [VAV AHU with reheat, boiler, air-cooled chiller], text(7.6pt)[`5ZoneAirCooled`], [71], [22], [765], [391], [118],
+    [Large office: 4 air loops, boiler, 2 chillers, tower], text(7.6pt)[`RefBldgLargeOffice`#linebreak()`New2004_Chicago`], [186], [26], [2151], [1117], [316],
+    [Cooling tower and condenser pump], text(7.6pt)[`CoolingTower_`#linebreak()`VariableSpeed`], [90], [22], [873], [444], [138],
+  ),
+  caption: [What the API reports for six stock systems. Building, weather and surface actuators (195 to 1008 per model) are not shown.],
+) <inventory>
+
+#figure(
+  table(
+    columns: (auto, 1.45fr, 1.35fr, 1.2fr),
+    align: left,
+    table.header([*Equipment*], [*Write (count in the example)*], [*Read*], [*Notes*]),
+    [Zone], [Heating and cooling setpoint (5 + 5 in `5ZoneAirCooled`)], [Zone mean air temperature], [In every example],
+    [VAV box with reheat], [Coil on/off supervision (7 heating coils, 5 of them in boxes); node flow limits and schedules, see the next section], [Leaving air temperature and flow at the zone inlet node; coil heating rate; damper position], [No damper or valve position actuator in the list],
+    [Air handler], [Fan mass flow, pressure rise and efficiency; outdoor air mass flow; availability (1 each)], [Supply air temperature and flow; fan power; outdoor air flow; coil rates], [Supply air setpoint is a schedule here],
+    [Boiler plant], [Boiler on/off supervision (1); pump flow and pressure rise; loop on/off; hot-water temperature schedule], [Boiler heating rate; pump power; loop node temperatures], [No firing-rate actuator in the list],
+    [Chiller plant], [Chiller on/off supervision (1, or 2 in the large office); pump flow; chilled-water temperature schedule], [Chiller power; evaporator leaving temperature], [],
+    [Cooling tower], [Tower on/off supervision (2); condenser pump flow and pressure rise], [Tower fan power; pump flow and power], [Tower example],
+    [Heat pump], [Compressor speed (multispeed only); sensible and moisture load request (single speed only); terminal air mass flow (3)], [Heating and cooling coil rates; fan power], [Frost multipliers are also writable],
+    [Rooftop unit], [Fan mass flow and pressure rise (5 each); outdoor air (5); terminal air mass flow (5)], [Heating and cooling coil rates; fan power], [Small office: DX cooling, gas heat],
+  ),
+  caption: [Representative points by equipment. The generated file has every row with its exact name.],
+) <equipment-points>
+
+Most handles are not HVAC controls. Node setpoints outnumber HVAC points in every model, and a node setpoint drives equipment only
+when a controller uses that node. A written value is also only a request: the chilled-water pump in the tower example
+reads back 5 kg/s, but its maximum is 1.38 kg/s and that is what flows. The script therefore tests one actuator per system
+against a run without the write and answers six separate questions: discovered, handle found, command echoed, response
+seen, target reached and recovery seen. All six probes are valid. The two fan pressure probes have no reported tracking, and
+the large-office heating pump had not recovered four hours after release.
+
+== One VAV reheat box, driven from its boundaries <vav>
+
+Now the twin question on one piece of equipment. A VAV box receives air from the air handler and hot water from the
+plant. Take these four conditions from the real BAS, put them into the simulated box, and compare the
+temperatures that come out.
+
+#figure(
+  {
+    set text(size: 9pt)
+    set par(justify: false)
+    let cell(title, body, fill) = block(width: 100%, height: 3.5cm, fill: fill, inset: 8pt, radius: 4pt, stroke: 0.6pt + rgb("#94a3b8"), align(left)[*#title* \ #v(1pt) #body])
+    grid(
+      columns: (1.25fr, auto, 1fr, auto, 1.05fr, auto, 1.15fr), align: horizon, gutter: 5pt,
+      cell("Real BMS values in", [Supply air temperature \ Airflow \ Reheat valve position \ Hot-water temperature], rgb("#eff6ff")),
+      text(14pt, sym.arrow.r),
+      cell("Simulated box", [EnergyPlus or BOPTEST solves coil and zone], rgb("#f1f5f9")),
+      text(14pt, sym.arrow.r),
+      cell("Simulated values out", [Leaving air temperature \ Zone temperature], rgb("#eff6ff")),
+      text(14pt, sym.minus),
+      cell("Real sensors", [Same two points \ #v(2pt) *Difference = residual*], rgb("#fef3c7")),
+    )
+  },
+  caption: [The boundary-driven twin of one VAV reheat box.],
+)
+
+*Can it be done? Yes, in both simulators, with limits.* @vav-feasible gives the answer point by point.
+
+#figure(
+  {
+  show raw: set text(size: 7.6pt)
+  table(
+    columns: (0.95fr, 1.15fr, 1.5fr, 1.5fr),
+    align: left,
+    table.header([*Point*], [*EnergyPlus* \ `5ZoneAirCooled`], [*BOPTEST* \ `multizone_office_simple_air`], [*BOPTEST* \ `multizone_office_complex_air`]),
+    [Set supply air temperature], [Yes, by schedule, for the whole air handler], [Yes: \ `hvac_oveAhu_TSupSet_u`], [Yes, per floor: \ `floor1_TSupAirSet_u`],
+    [Set airflow into the box], [Yes: minimum and maximum available flow at the box inlet node], [Indirectly, through the damper: \ `hvac_oveZonActSou_yDam_u`], [Indirectly, through the damper: \ `..._yDam_u`],
+    [Set the reheat valve], [As a water flow in kg/s and not as a position], [Yes: \ `hvac_oveZonActSou_yReaHea_u`], [Yes: \ `..._yReaHea_u`],
+    [Set hot-water temperature], [Yes, by schedule, for the whole plant], [*No.* Fixed at 45 °C in the model], [Yes, for the whole plant: \ `oveHotWatSys_TWSet_u`],
+    [Read leaving air], [Yes: node `SPACE1-1 IN NODE`], [Yes: \ `hvac_reaZonSou_TSup_y`], [Yes: \ `floor1_reaZonSou_TSup_y`],
+    [Read zone temperature], [Yes: zone mean air temperature], [Yes: \ `hvac_reaZonSou_TZon_y`], [Yes: \ `floor1_reaZonSou_TZon_y`],
+    [Not available], [Damper and valve actuators], [Water flow and temperature at the box], [Water flow and temperature at the box],
+  )
+  },
+  caption: [Feasibility for a south or perimeter zone. In the last column, `...` stands for `floor1_fivZonVAV_vAV2_oveZonLoc`.],
+) <vav-feasible>
+
+EnergyPlus needs one detail that is easy to miss. The two flows must be written at the calling point
+`callback_inside_system_iteration_loop`. Written earlier in the time step, they are overwritten by the box model and nothing
+happens.
+
+`labs/tutorial11/vav_reheat.py` runs the experiment. Every case starts from the same state, holds its commands for one hour
+and changes one command against the base case.
+
+#figure(
+  table(
+    columns: (1.4fr, auto, auto, auto, auto, auto, auto),
+    align: (left, right, right, right, right, right, right),
+    table.header([*Case*], [*Supply air °C*], [*Airflow*], [*Valve or water flow*], [*Hot water °C*], [*Leaving air °C*], [*Zone °C*]),
+    table.cell(colspan: 7, fill: rgb("#f1f5f9"))[*EnergyPlus `5ZoneAirCooled`, SPACE1-1* (air and water flow in kg/s)],
+    [Base], [18.0], [0.150], [0.020], [60.0], [*28.1*], [18.7],
+    [Warmer supply air], [21.5], [0.150], [0.020], [60.0], [*30.8*], [19.1],
+    [More airflow], [18.0], [0.250], [0.020], [60.0], [*24.7*], [18.7],
+    [More water flow], [18.0], [0.150], [0.040], [60.0], [*33.2*], [19.5],
+    [Hotter water], [18.0], [0.150], [0.020], [80.0], [*33.9*], [19.7],
+    table.cell(colspan: 7, fill: rgb("#f1f5f9"))[*BOPTEST `multizone_office_simple_air`, south zone* (airflow in m³/s, valve 0 to 1)],
+    [Base], [13.8], [0.476], [0.50], [45.0], [*24.5*], [20.0],
+    [Warmer supply air], [18.1], [0.476], [0.50], [45.0], [*27.4*], [20.5],
+    [More airflow], [14.3], [0.764], [0.50], [45.0], [*21.7*], [19.6],
+    [Valve open], [13.7], [0.476], [1.00], [45.0], [*33.9*], [21.2],
+    table.cell(colspan: 7, fill: rgb("#f1f5f9"))[*BOPTEST `multizone_office_complex_air`, floor 1 south zone* (airflow in m³/s, valve 0 to 1)],
+    [Base], [14.6], [2.460], [0.50], [60.0], [*24.6*], [22.1],
+    [Warmer supply air], [17.4], [2.460], [0.50], [60.0], [*26.7*], [23.2],
+    [More airflow], [14.6], [7.883], [0.50], [60.0], [*17.8*], [18.1],
+    [Valve open], [14.6], [2.460], [1.00], [60.0], [*50.9*], [34.3],
+    [Hotter water], [14.6], [2.460], [0.50], [80.0], [*28.9*], [24.2],
+  ),
+  caption: [Simulated VAV reheat box after one hour. The three buildings differ in size and are not meant to agree with each other.],
+) <vav-results>
+
+Every available command moved the leaving air in the direction that physics expects. That shows the experiment can be run. It
+does not show that any of these boxes resembles a real one.
+
+== The bench: from BMS point to residual <bench>
+
+The next step uses a real box with its trend log. @bench-map is the point map. Zone temperature also depends on sun, people,
+neighboring rooms and weather, so the coil is calibrated first, on leaving air alone.
+
+#figure(
+  table(
+    columns: (1.05fr, 1.35fr, 1.35fr, 1.35fr),
+    align: left,
+    table.header([*Real BMS point*], [*EnergyPlus*], [*BOPTEST complex case*], [*Use*]),
+    [AHU supply air temperature, better at the box inlet], [Supply air temperature schedule], [`floor1_TSupAirSet_u`], [Boundary. Check `floor1_reaAHU_TSup_y`],
+    [Box airflow], [Flow limits at `SPACE1-1 ATU IN NODE`, volume converted to mass flow], [Adjust `..._yDam_u` until `floor1_reaZonSou_V_flow_y` matches], [Boundary],
+    [Reheat valve position], [Water flow at `SPACE1-1 ZONE COIL WATER IN NODE`, from a valve curve], [`..._yReaHea_u`], [Boundary. Fit the valve curve],
+    [Entering hot-water temperature], [`HW LOOP TEMP SCHEDULE`], [`oveHotWatSys_TWSet_u`], [Boundary. Check `reaHotWatSys_THWSup_y`],
+    [Leaving air temperature], [`SPACE1-1 IN NODE`], [`floor1_reaZonSou_TSup_y`], [*Residual 1.* Fit coil capacity],
+    [Zone temperature], [`SPACE1-1` zone mean air temperature], [`floor1_reaZonSou_TZon_y`], [*Residual 2.* Fit loads and losses after residual 1],
+  ),
+  caption: [Bench point map. The EnergyPlus column applies to any IDF of this type; coil size can be changed only there or in your own Modelica model.],
+) <bench-map>
+
+#block(sticky: true)[The order of work is:]
+
++ *Zero check.* Close the valve with the fan running and wait. Leaving air should equal entering air, apart from duct and sensor
+  effects.
++ *Steps.* Hold valve positions of 0, 25, 50, 75 and 100% at constant airflow until the leaving air is steady, then repeat at a second
+  airflow. Record all six points with one clock.
++ *Fit.* Put the four boundaries into the twin. Fit the coil capacity and valve curve on some of the steps.
++ *Judge.* Test on the steps that were not used. Report mean error and RMSE for leaving air first, and then for zone temperature.
+
+The heat added to the air is $dot(Q) = dot(m)_"air" thin c_p thin (T_"leaving" - T_"entering")$. If a portable meter gives the water flow and
+return temperature, the water side must give the same heat. That is the best test of whether the airflow reading is right.
+Commands on a real box need site approval, limits, an abort and a verified release, as in Lesson 12.
+
+== What the residual can tell you <residuals>
+
+An idealized model has clean valves, perfect sensors and no leaks. That is why the difference is useful: it holds what the
+model leaves out. The pattern matters more than the size.
+
+#figure(
+  table(
+    columns: (1.35fr, 1.3fr, 1.45fr),
+    align: left,
+    table.header([*Pattern (real minus twin)*], [*Possible causes*], [*Next check*]),
+    [Leaving air warm with the valve closed], [Valve leaks; duct heat gain; sensor offset], [Isolate the hot water. If the difference stays, suspect a sensor or the duct and not the valve],
+    [Same offset in every step], [Leaving or entering air sensor error], [Compare both with one reference thermometer],
+    [Leaving air low, more so with an open valve], [Low water flow, air in the coil, fouling, water balancing], [Measure water flow and return temperature],
+    [Leaving air wrong, and the error changes with airflow], [Airflow station error; air balancing], [Measure airflow with a hood; compare air-side and water-side heat],
+    [Good at 0% and 100%, wrong between], [Valve curve, authority or linkage; position is a command and not feedback], [Step the valve and watch its real position],
+    [Different when opening than when closing], [Sticking valve or slack linkage], [Repeat the steps in both directions],
+    [Leaving air good, zone temperature wrong], [Loads, solar gain, infiltration, neighboring rooms, duct leakage after the sensor, sensor location], [Look at nights and empty hours; check the zone sensor],
+    [Wrong only while things change], [Clock error; missing thermal mass; actuator travel time], [Align clocks; judge steady periods only],
+  ),
+  caption: [Reading the residuals of a VAV reheat box. A pattern is a reason to look and not a diagnosis.],
+) <residual-table>
+
+The simulated steps give a feeling for the size. In the EnergyPlus box, water that is 20 K hotter raises the leaving air by
+5.8 K, so a hot-water temperature that is wrong by 3 K looks like a leaving air error of about 0.9 K. The airflow case lowers it by 3.4 K. Several causes can
+give the same single number, which is why the bench uses several steps and measures the boundaries first.
+
 = Lesson 12: Offline field-comparison pilot
 
 == The data
@@ -492,52 +761,45 @@ The replay reads files and has no connection to a BAS. A live test needs written
 interlocks, commands that expire, a manual abort and a verified release. Lost communication, restarts and a second
 operator have been tested on simulators only. No setpoint is written and no loop is retuned because of a residual.
 
-= Conclusions
+= Conclusions and outlook
 
-The course shows one thermostat written in CDL, tested as an FMU, translated to Niagara and Normal Framework examples,
-displayed in Unity and run against EnergyPlus and BOPTEST. A recorded FMU run keeps the copies equal. Keeping physics,
-control logic and platform separate lets the same control intent move between them.
+*The goal is a building twin that has earned its trust.* That means a physics model dialed in to fuel use, then to meters,
+then to BAS sensors, with the leftover differences explained. The course now has the parts. EnergyPlus and
+BOPTEST supply the physics, CDL supplies control logic that stays the same across platforms, the points
+list shows what can be read and written, and the replay shows when data is good enough to judge.
 
-The more useful result is the habit of asking what a test really showed. A readback is not a response, a call is not
-compressor operation, a yearly match is not a monthly match, and a twin that disagrees with a log is not proof of a bad
-heat pump. When the data cannot decide, the tests say inconclusive.
+*The choice of simulator depends on the job.* BOPTEST 0.9.0 has twelve fixed cases, two of them with an air handler, VAV boxes
+and hot-water reheat. They are good for testing controls and methods. A twin of a particular building needs its own
+model, and running an existing IDF through the EnergyPlus Python API is the most direct way.
 
-Still open: the test on BOSSPI with a real Normal Framework, a second real benchmark case, and an authorized log from a
-real site with a calibrated heat meter.
+*The VAV experiment is feasible.* Supply air temperature, airflow, reheat and hot-water temperature can be imposed on a
+simulated box and the leaving air and zone temperatures respond. The limits are known: airflow through a damper
+in BOPTEST, water flow in place of valve position in EnergyPlus, and hot-water temperature set for a whole plant.
+
+*Toward automated functional performance testing.* Point discovery, a twin driven from measured boundaries and an automated test
+form one loop: find the points, step the equipment, run the same step in the twin, and sort the
+residual into pass, fail or inconclusive with a suggested check. This is a preliminary proof of concept for AFPT and for
+model-based commissioning and retro-commissioning. It still needs a person to approve commands and to confirm the cause. Three results would
+make it more than a concept:
+
++ one real VAV box, stepped with approval and compared with the twin on steps that were not used for fitting;
++ known faults, such as a leaking valve or an offset sensor, found at a measured rate with false alarms counted;
++ a building model that matches bills, meters and sensors at the same time.
+
+Also open are the test on BOSSPI with a real Normal Framework and an authorized log with a calibrated heat meter.
+The habit behind all of it stays the same. A readback is not a response, a yearly match is not a monthly match, and a
+twin that disagrees with a log is not proof of bad equipment. When the data cannot decide, the tests say inconclusive.
 
 = References
 
 + ASHRAE Standard 231P, _Control Description Language (CDL)_. https://data.ashrae.org/standard231/
 + ASHRAE Guideline 14, _Measurement of Energy, Demand, and Water Savings_.
-+ IBPSA Project 1 BOPTEST. https://github.com/ibpsa/project1-boptest
-+ Wetter, M. et al. Spawn of EnergyPlus (SOEP). Lawrence Berkeley National Laboratory.
++ IBPSA Project 1 BOPTEST, release v0.9.0: test cases, `parsing/parser.py` and release notes. https://github.com/ibpsa/project1-boptest/tree/v0.9.0
++ Spawn of EnergyPlus and the `EnergyPlus_24_2_0` user guide, Modelica Buildings Library. Lawrence Berkeley National Laboratory. https://simulationresearch.lbl.gov/modelica/
++ EnergyPlus 26.1.0, Python API and example files. https://energyplus.net
++ Alfalfa. https://github.com/NatLabRockies/alfalfa
++ JModelica.org, notice of December 18, 2019 on the end of its open-source distribution. https://jmodelica.org
 + Normal Framework boptest-sdk. https://github.com/normalframework/boptest-sdk
-+ pybog, Niagara `.bog` generation. https://github.com/[REDACTED]/pybog
++ pybog, Niagara `.bog` generation. https://github.com/bbartling/pybog
 + Modelica Buildings Library, CDL package. Lawrence Berkeley National Laboratory.
 + Modelica Association, Functional Mock-up Interface (FMI).
-
-= Appendix A: Lesson 11, EnergyPlus BAS points list
-
-Lesson 11 asks which EnergyPlus points exist, which are read-only and which can be written. `inventory.py` runs six
-stock EnergyPlus example buildings, lists every point exposed by the Python API, sorts writable points into BAS-style
-buckets, and probes one actuator per system on its design day against a matched run without the write. Each probe answers six
-separate questions: discovered, handle resolved, command echoed, response observed, target tracked and recovery
-observed. A failed run, a missing interval, a value that is not finite or the wrong operating condition makes the probe
-invalid, never "unchanged".
-
-#table(
-  columns: (auto, 1fr),
-  table.header([*Example*], [*System*]),
-  [`HeatPump`], [Single-speed air-to-air heat pump],
-  [`MultiSpeedHeatPump`], [Multispeed heat pump with compressor speed control],
-  [`RefBldgSmallOfficeNew2004_Chicago`], [Small office with packaged single-zone RTUs],
-  [`5ZoneAirCooled`], [VAV AHU with reheat, air-cooled chiller and boiler],
-  [`RefBldgLargeOfficeNew2004_Chicago`], [Large office with VAV AHUs, chillers, boiler and cooling tower],
-  [`CoolingTower_VariableSpeed`], [Variable-speed cooling tower and condenser pump],
-)
-
-Most actuator handles are not HVAC controls: node setpoints and building, weather and surface actuators outnumber
-the HVAC points in every model. A written value is a request: the chilled-water pump in the tower example
-reads back 5 kg/s, but its maximum is 1.38 kg/s and that is what flows. All six current probes are valid. The two fan
-pressure probes have no reported tracking, and the large-office heating pump had not recovered four hours after release.
-The full generated list is `labs/tutorial11/POINTS_LIST.md`.
