@@ -1,5 +1,5 @@
 // Lesson 10: read the boptest-twin points from Normal Framework and say how good each value is.
-// Used by the control bar (page) and by the service worker, so that both show the same thing.
+// Used by the control bar and by the in-page Unity bridge, so that both show the same thing.
 //
 // Every point of one sample is written with the same timestamp and bop_seq is written last. A value is
 //   simulated    it belongs to the newest complete sample

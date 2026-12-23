@@ -48,10 +48,6 @@ if (typeof document !== 'undefined') (function () {
   const params = new URLSearchParams(location.search);
   const BOPTEST_URL = params.get('boptest') || localStorage.getItem('boptest_url') || '';
 
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('unity_bridge_sw.js').catch((e) => console.warn('service worker', e));
-  }
-
   const bar = document.createElement('div');
   bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9999;display:flex;flex-wrap:wrap;align-items:center;' +
     'gap:8px;padding:8px 12px;background:rgba(15,23,42,0.92);color:#e2e8f0;font:13px/1.3 system-ui,sans-serif;border-bottom:1px solid #334155';
@@ -116,8 +112,7 @@ if (typeof document !== 'undefined') (function () {
   }
 
   async function refreshPoints() {
-    const worker = navigator.serviceWorker && navigator.serviceWorker.controller;
-    if (worker && binding) worker.postMessage({ type: 'twin-binding', binding });
+    if (binding) window.TwinBinding = binding; // the in-page bridge reads this (or localStorage twin_binding)
     let selected = null;
     try { selected = TwinPoints.select(await TwinPoints.readAll(getJson), binding); } catch (e) { /* view() reports the lost source */ }
     const v = last = TwinPoints.view(selected, Date.now(), last);

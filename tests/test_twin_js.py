@@ -1,4 +1,4 @@
-"""Run the Node tests in tests/js (Lesson 10 hook, browser bar and service worker) from unittest."""
+"""Run the Node tests in tests/js (Lesson 10 hook, browser bar and in-page Unity bridge) from unittest."""
 import shutil
 import subprocess
 import unittest

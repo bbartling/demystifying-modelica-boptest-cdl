@@ -191,11 +191,19 @@ class Lesson10Tests(unittest.TestCase):
         import deploy_nf
         files = {p.relative_to(deploy_nf.OUT).as_posix() for p in deploy_nf.package()}
         for rel in ("hooks/boptest_twin.js", "static/index.html", "static/twin_bar.js", "static/twin_points.js",
-                    "static/unity_bridge_sw.js", "static/Build/webgl.wasm.gz", "app.json"):
+                    "static/unity_bridge.js", "static/Build/webgl.wasm.gz", "app.json"):
             self.assertIn(rel, files)
         html = (deploy_nf.OUT / "static" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("unity_bridge_sw.js", html)
+        self.assertNotIn("serviceWorker", html)
+        self.assertNotIn("unity_bridge_sw.js", html)
+        # the bridge wraps fetch before the loader starts fetching the .gz build files
+        self.assertLess(html.index('twin_points.js"></script>'), html.index("unity_bridge.js"))
+        self.assertLess(html.index("unity_bridge.js"), html.index("</head>"))
+        self.assertLess(html.index("unity_bridge.js"), html.index('webgl.loader.js"'))
         self.assertLess(html.index("twin_points.js"), html.index("twin_bar.js"))
+        manifest_files = json.loads((L10 / "nf_app" / "app.json").read_text(encoding="utf-8"))["files"]
+        self.assertIn("/static/unity_bridge.js", manifest_files)
+        self.assertNotIn("/static/unity_bridge_sw.js", manifest_files)
         tracked = (L10 / "nf_app" / "hooks" / "boptest_twin.js").read_text(encoding="utf-8")
         packaged = (deploy_nf.OUT / "hooks" / "boptest_twin.js").read_text(encoding="utf-8")
         self.assertIn(f"HOOK_REVISION = 'sha256:{deploy_nf.hook_revision(tracked)}'", packaged)

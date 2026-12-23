@@ -66,7 +66,7 @@ def report_tier() -> str:
 
 def main(argv: list[str] | None = None) -> int:
     files = deploy_nf.package()
-    print(f"Lesson 10: packaged {len(files)} NF app files (hook, static Unity viewer, bridge service worker)")
+    print(f"Lesson 10: packaged {len(files)} NF app files (hook, static Unity viewer, in-page Unity bridge)")
     nf = os.environ.get("NF_URL", "")
     state, detail = preflight(nf)
     if state == "unconfigured":
