@@ -28,6 +28,7 @@ export type RelayState = { armed: boolean; relays: RelayView[]; message: string;
 export const LEASE_S = 120;
 const RENEW_BELOW_S = 80;
 const REREAD_MS = 15000;
+const READ_TRIES = 3;
 const SETTLE_READS = 10;
 const SETTLE_MS = 700;
 const LAYER = 'default';
@@ -150,15 +151,25 @@ export class RelayController {
       cache: 'no-store',
       headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(path.includes('/readproperty') ? 8000 : 20000),
     });
   }
 
   private async property(point: RelayPoint, property: string): Promise<BacnetValue & { array?: BacnetValue[] }> {
-    const r = await this.call('GET', `/api/v1/bacnet/readproperty?${point.query}&property_id=${property}`);
-    const body = r.ok ? await r.json() : null;
-    if (!body?.value) throw new Error(`${point.name}: read failed`);
-    return body.value;
+    // A busy MS/TP trunk loses a read now and then. That is no reason to drop a relay; three in a row are.
+    let why = '';
+    for (let i = 0; i < READ_TRIES; i++) {
+      if (i) await this.pause(SETTLE_MS);
+      try {
+        const r = await this.call('GET', `/api/v1/bacnet/readproperty?${point.query}&property_id=${property}`);
+        const body = r.ok ? await r.json() : null;
+        if (body?.value) return body.value;
+        why = r.ok ? 'no value' : `HTTP ${r.status}`;
+      } catch (e) {
+        why = String(e instanceof Error ? e.message : e);
+      }
+    }
+    throw new Error(`${point.name}: read failed ${READ_TRIES} times (${why})`);
   }
 
   private async readBack(item: Item): Promise<void> {

@@ -19,7 +19,7 @@ function fakeNf() {
   const late: { reads: number; apply: () => void }[] = [];
   const later = (apply: () => void) => late.push({ reads: 2, apply });
   const tick = () => late.splice(0).forEach((x) => (x.reads-- > 0 ? late.push(x) : x.apply()));
-  const nf = { slots, commands, log, nextId: 1, failWrite: false, failDelete: false, stuck: false };
+  const nf = { slots, commands, log, nextId: 1, failWrite: false, failDelete: false, stuck: false, lostReads: 0 };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
   const fetcher = async (url: string, init?: RequestInit) => {
     const u = new URL(url, 'http://nf');
@@ -28,6 +28,7 @@ function fakeNf() {
     if (method !== 'GET') log.push({ method, path: u.pathname, body });
     if (u.pathname.endsWith('/point/points')) return json({ points });
     if (u.pathname.endsWith('/readproperty')) {
+      if (nf.lostReads-- > 0) return new Response('', { status: 503 });
       const s = slots[`bo.${u.searchParams.get('object_id.instance')}`];
       if (u.searchParams.get('property_id') === 'PROP_PRIORITY_ARRAY') {
         tick();
@@ -161,6 +162,18 @@ describe('relay controller', () => {
       expect(nf.commands.size).toBe(0);
       nf[fault] = false;
     }
+  });
+  it('survives a lost read, but not three in a row', async () => {
+    await relay.arm();
+    nf.lostReads = 2;
+    await relay.sync(HEAT);
+    expect(relay.state()).toMatchObject({ armed: true, error: false });
+    expect(nf.slots['bo.1'][11]).toBe(1);
+    await relay.sync(OFF);
+    nf.lostReads = 3;
+    await relay.sync(HEAT);
+    expect(relay.state()).toMatchObject({ armed: false, error: true });
+    expect(nf.commands.size).toBe(0);
   });
   it('retries a release that failed', async () => {
     await relay.arm();
