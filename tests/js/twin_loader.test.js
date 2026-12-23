@@ -61,6 +61,9 @@ test('index.html loads the bridge before the loader and points frameworkUrl at t
   const html = fs.readFileSync(path.join(OUT, 'index.html'), 'utf8');
   assert.match(html, /frameworkUrl: buildUrl \+ "\/webgl\.framework\.js"/);
   assert.doesNotMatch(html, /webgl\.framework\.js\.gz/);
+  assert.match(html, /streamingAssetsUrl: TwinUnityUrl\(/);
+  const framework = fs.readFileSync(path.join(OUT, 'Build', 'webgl.framework.js'), 'utf8');
+  assert.equal(framework.split('TwinUnityUrl(document.URL)').length - 1, 2);
   assert.ok(html.indexOf('unity_bridge.js') < html.indexOf('</head>'));
   assert.ok(html.indexOf('unity_bridge.js') < html.indexOf('webgl.loader.js"'));
 });

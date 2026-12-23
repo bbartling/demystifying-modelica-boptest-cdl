@@ -10,6 +10,8 @@ const SAMPLE = { bop_zone_temp_c: 20.5, bop_outdoor_temp_c: 1.6, bop_supply_wate
   bop_setpoint_c: 21, bop_override_active: 1, bop_baseline_setpoint_c: 21, bop_cdl_heating: 1, bop_cdl_cooling: 0, bop_next_heating: 1,
   bop_next_cooling: 0, bop_sim_time_h: 385, bop_step_s: 900, bop_running: 1, bop_mode: 1, bop_heat_setpoint_c: 21 };
 
+const TP = require(path.resolve(path.dirname(SW), 'twin_points.js'));
+
 function source() {
   delete require.cache[require.resolve(SW)];
   const sw = require(SW);
@@ -102,13 +104,45 @@ test('a half-written sample is not shown', async () => {
   assert.deepEqual([during.seq, during.msg.temps, during.msg.outdoor], [before.seq, [20.5], 1.6]);
 });
 
-test('a model that stops producing samples is stale; a stopped one is idle', async () => {
+test('an old sample is stale while a step is outstanding and paused when nobody asked for one', async (t) => {
   const s = source();
   s.write(SAMPLE, T0, 1);
-  const r = await s.poll(T0 + 300000);
-  assert.deepEqual([r.status, r.msg, r.telemetry.last_good_age_s], ['stale', null, 300]);
-  s.write({ bop_running: 0 }, T0 + 301000);
-  assert.equal((await s.poll(T0 + 302000)).status, 'idle');
+  const paused = await s.poll(T0 + 300000);
+  assert.deepEqual([paused.status, paused.telemetry.status, paused.msg.temps, paused.telemetry.last_good_age_s], ['running', 'paused', [20.5], 300]);
+  t.mock.timers.enable({ apis: ['Date'], now: 1e12 });
+  TP.stepRequested();
+  assert.equal((await s.poll(T0 + 300000)).telemetry.status, 'paused', 'the step has just been asked for');
+  t.mock.timers.tick(121000);
+  const r = await s.poll(T0 + 421000);
+  TP.stepDone();
+  assert.deepEqual([r.status, r.msg, r.telemetry.last_good_age_s], ['stale', null, 421]);
+});
+
+test('after Stop the last sample is shown as stopped with its age and Unity gets no message', async () => {
+  const s = source();
+  s.write(SAMPLE, T0, 1);
+  await s.poll(T0 + 1000);
+  s.write({ bop_running: 0 }, T0 + 5000);
+  const r = await s.poll(T0 + 97000);
+  assert.deepEqual([r.status, r.msg, r.telemetry.status, r.telemetry.last_good_age_s], ['idle', null, 'stopped', 97]);
+  assert.deepEqual([r.telemetry.signals.bop_zone_temp_c.value, r.telemetry.signals.bop_zone_temp_c.status], [20.5, 'stopped']);
+  s.write({ ...SAMPLE, bop_running: 1 }, T0 + 100000, 2); // the next session
+  assert.deepEqual((await s.poll(T0 + 101000)).telemetry.status, 'simulated');
+});
+
+test('ages use the clock of the Normal Framework host, not the browser clock', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: T0 });
+  const answer = (date) => ({ headers: new Headers(date ? { Date: new Date(date).toUTCString() } : {}) });
+  for (const skewS of [121, -600]) { // the browser is ahead of, or behind, the host
+    t.mock.timers.setTime(T0 + skewS * 1000);
+    TP.noteDate(answer(T0 + 10000));
+    assert.equal(TP.now(), T0 + 10000);
+    TP.noteDate(answer(null)); // an answer without the header changes nothing
+    const s = source();
+    s.write(SAMPLE, T0, 1);
+    assert.equal((await s.poll()).telemetry.last_good_age_s, 10);
+  }
+  TP.noteDate(answer(Date.now()));
 });
 
 test('values without a timestamp or with a duplicate name are unavailable', async () => {

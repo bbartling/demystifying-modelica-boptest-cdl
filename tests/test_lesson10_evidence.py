@@ -187,6 +187,21 @@ class RunIdentityTests(unittest.TestCase):
         nf = self.nf(lambda rid: [{"pid": "4", "state": "STATE_SUCCESS", "results": {"request_id": rid, "x": 1}}])
         self.assertEqual(nf.hook({"action": "step"})["x"], 1)
 
+    def test_answer_in_the_log_events_of_the_run(self):
+        def run(answer, state, **group):
+            text = json.dumps(answer)
+            events = [{"message": json.dumps({"twin_answer": "r", "part": i + 1, "parts": 2, "data": d})}
+                      for i, d in enumerate((text[:9], text[9:]))]
+            return {"pid": "5", "state": state, "results": {"": {"returnValue": "", "events": events[::-1], **group}}}
+        self.assertEqual(self.nf([run({"status": "running", "x": 2}, "STATE_SUCCESS")], pid="5").hook({"action": "step"})["x"], 2)
+        with self.assertRaisesRegex(fpt.HookFailed, "still running"):
+            self.nf([run({"ok": False, "error": "still running"}, "STATE_ERROR")], pid="5").hook({"action": "stop"})
+        thrown = {"pid": "5", "state": "STATE_ERROR", "results": {"": {"returnValue": "", "events": [], "error": {"message": "boom"}}}}
+        self.assertEqual(fpt.run_answer(thrown), "boom")
+        silent = {"pid": "5", "state": "STATE_SUCCESS", "results": {"": {"returnValue": "", "events": []}}}
+        with mock.patch.object(fpt, "LOG_GRACE_S", 0), self.assertRaisesRegex(fpt.HookOutcomeUnknown, "no answer"):
+            self.nf([silent], pid="5").hook({"action": "step"})
+
     def test_run_on_a_later_page(self):
         noise = [{"pid": f"n{i}", "state": "STATE_SUCCESS", "results": {}} for i in range(60)]
         nf = self.nf(noise + [{"pid": "77", "state": "STATE_FAILED", "results": "boom"}], pid="77")
@@ -399,6 +414,21 @@ class RunnerTests(unittest.TestCase):
             nf.terminate()
             nf.wait(timeout=10)
             nf.stdout.close()
+
+
+class CommittedLiveReport(unittest.TestCase):
+    def test_live_report_passed_and_names_no_private_address(self):
+        import json
+        import re
+        from pathlib import Path
+        paths = list((Path(__file__).resolve().parents[1] / "labs" / "tutorial10" / "evidence").glob("*.json"))
+        self.assertTrue(paths)
+        for path in paths:
+            text = path.read_text(encoding="utf-8")
+            report = json.loads(text)
+            self.assertEqual((report["verdict"], report["evidence_tier"]), ("PASS", "live_nf"), path.name)
+            self.assertEqual({c["result"] for c in report["checks"]}, {"PASS"}, path.name)
+            self.assertIsNone(re.search(r"\d+\.\d+\.\d+\.\d+|testid|instance_id", text), path.name)
 
 
 if __name__ == "__main__":

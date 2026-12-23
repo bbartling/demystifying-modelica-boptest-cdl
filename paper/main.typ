@@ -52,7 +52,7 @@
   #set text(size: 10pt)
   #par(justify: true)[
   A building digital twin is a physics simulation that has been dialed in to a real building: its fuel use, its meters
-  and its building automation system (BAS) sensors. This paper compiles a thirteen-lesson course that builds the parts
+  and its building automation system (BAS) sensors. This paper compiles Lessons 0 to 12 of an open course that builds the parts
   such a twin needs, with mostly open tools. EnergyPlus and IBPSA BOPTEST supply the physics. A thermostat written in the
   ASHRAE Standard 231 Control Description Language (CDL) runs as a Functional Mock-up Unit (FMU) and is translated for
   Niagara and Normal Framework. The paper lists the points that EnergyPlus exposes for six common HVAC systems, catalogs the
@@ -136,9 +136,9 @@ A passing test is worth only as much as the thing it ran on. This paper uses fiv
     table.header([*Evidence*], [*What ran*], [*What it cannot show*]),
     [EnergyPlus run], [Lessons 0, 1, 3, 8 and 11; compiled CDL FMUs drive Lessons 3 and 8], [How a real house or unit behaves. The bills in Lesson 0 are synthetic],
     [Test double], [Small stand-ins for BOPTEST and Normal Framework; this is what continuous integration runs], [Plant behavior. It checks messages, errors and bookkeeping],
-    [Docker BOPTEST], [The real BOPTEST 0.9.0 service: Lesson 9, the VAV bench in Lesson 11, and Lesson 10 through a stand-in for the Normal Framework API], [Lesson 10 on a real Normal Framework],
+    [Docker BOPTEST], [The real BOPTEST 0.9.0 service: Lesson 9, the VAV bench in Lesson 11, and the plant behind Lesson 10], [A real building. The plants are benchmark models],
     [Offline replay], [Saved files only: Lesson 12], [A field result. The log is synthetic],
-    [Live], [Nothing in this paper], [],
+    [Live Normal Framework], [Lesson 10 on a real Normal Framework server on a Raspberry Pi, with Docker BOPTEST as the plant (December 23, 2026)], [Field equipment. The plant is still a simulation, and nothing physical was commanded],
   ),
   caption: [Evidence used in the course.],
 )
@@ -154,7 +154,7 @@ $ "NMBE" = (sum_i (m_i - s_i)) / ((n - p) thin overline(m)) times 100%, quad
   "CV(RMSE)" = 1/overline(m) sqrt((sum_i (m_i - s_i)^2)/(n - p)) times 100% $
 
 where $m_i$ are the bill values, $s_i$ the simulated values, $n$ the number of months and $p$ the number of fitted
-parameters. Passing these checks on synthetic bills shows how to compare simulated and target data; it does not
+parameters (the course uses $p = 1$). Passing these checks on synthetic bills shows how to compare simulated and target data; it does not
 validate a real building. The setpoint search is a separate exercise with a limited budget.
 
 #figure(
@@ -163,6 +163,21 @@ validate a real building. The setpoint search is a separate exercise with a limi
     image("../labs/tutorial00/images/grid_vs_scipy.png")),
   caption: [Lesson 0: modeled monthly energy against the synthetic bills, and grid search against SciPy optimization.],
 )
+
+#figure(
+  table(
+    columns: (1.5fr, auto, auto, auto, auto, auto, auto),
+    align: (left, right, right, right, right, right, left),
+    table.header([*Model*], [*Runs*], [*Air changes per hour*], [*Lighting W/m²*], [*NMBE %*], [*CV(RMSE) %*], [*Monthly limits*]),
+    [Before calibration], [1], [1.20], [14.0], [-57.99], [60.52], [not met],
+    [Best of the grid], [6], [0.40], [8.00], [-0.20], [2.79], [met],
+    [SciPy Nelder-Mead], [30], [0.389], [8.05], [+0.07], [2.76], [met],
+  ),
+  caption: [Lesson 0 on Windows with EnergyPlus 26.1.0, December 23, 2026. The limits are 5% for NMBE and 15% for CV(RMSE).],
+) <lesson0-results>
+
+SciPy wins by 0.03 points (@lesson0-results), which is too little to matter. It used 30 runs and 156 s, against 6 runs and 35 s
+for the grid. The grid contains the values that created the bills, so a real building would not be this easy.
 
 = Lesson 1: Build the house with OpenStudio
 
@@ -319,7 +334,7 @@ else, the same controller on _your_ building, so it matters what is in the box.
 Version 0.9.0 (November 2025) contains twelve test cases: nine buildings and three small development prototypes. All
 twelve run as FMI 2.0 FMUs. @boptest-cases lists them.
 
-Only `multizone_office_complex_air` contains an EnergyPlus model. It uses Spawn: EnergyPlus 9.6 computes the
+Only `multizone_office_complex_air` contains an EnergyPlus model. It uses Spawn: EnergyPlus 9.6, the version built into this test case, computes the
 envelope from an IDF inside the FMU, and Modelica computes the air handlers, boxes, plant and controls. The other
 eleven are pure Modelica. Lessons 9, 10 and 12 use the heat-pump case.
 
@@ -431,7 +446,13 @@ service worker, so the viewer works over plain HTTP on the Pi's LAN address, wit
 or SSH tunnel. Unity loads its framework file with a `<script>` tag, which does not pass through `fetch`, so the
 package ships that file uncompressed (`Build/webgl.framework.js`). The larger `webgl.wasm.gz` and `webgl.data.gz`
 files stay compressed, and the bridge decompresses them in the page. Missing data is shown as
-missing, with the age of the last good sample, and never as 0 °C or 0 W.
+missing, with the age of the last good sample, and never as 0 °C or 0 W. A stopped, paused or stale session is labeled as such.
+
+Two details came out only on the real server. First, the Normal Framework runs API does not return a hook's return value, so
+the hook writes its answer to the run log and the page reads it from there. Second, this Unity build refuses plain HTTP
+addresses other than localhost. The package therefore gives Unity an HTTPS name for its own files, and the bridge turns each request
+back into plain HTTP. This adds no encryption, so it belongs on a trusted local network. The house on screen is the Lesson 1
+model and is there for display only; the numbers come from BOPTEST.
 
 == One session, one owner
 
@@ -471,11 +492,16 @@ over one firewall rule for the local subnet. Lesson 10 does not write to the BAC
   [BOPTEST 0.9.0 Docker stack (web API, FMU worker, Redis, MinIO) on the desktop or WSL2, never on the Pi],
 )
 
-The `boptest-twin` app is deployed on the real Normal Framework of the 1 GB BOSSPI, next to the existing `cdl-fpt-demo`
-app and without a reverse proxy. The deployed static files, including the plain framework, return HTTP 200, and a
-status request to the hook returns HTTP 200 with `STATE_SUCCESS`. Available memory is tight: about 140 to 230 MB
-before deployment, briefly about 116 MB right after the upload, and about 133 to 187 MB afterwards. An end-to-end
-Unity session in a live browser and the functional performance test on BOSSPI are not yet confirmed.
+The `boptest-twin` app runs on the real Normal Framework of the 1 GB BOSSPI, next to the existing `cdl-fpt-demo` app and without a
+reverse proxy. On December 23, 2026 a headless Chrome browser on the Windows computer opened the page from the Pi. Unity
+loaded the house geometry and showed live BOPTEST samples that had passed through Normal Framework, and starting, playing and stopping the session
+worked. Memory is tight: mostly 120 to 180 MB were available, and 105 MB at the lowest, just after a browser loaded the
+viewer. That is enough for one viewer on a test bench and not for much more.
+
+#figure(
+  image("../labs/tutorial10/images/boptest_twin_live.jpg", width: 92%),
+  caption: [The Lesson 10 page served by BOSSPI over plain HTTP, with live samples from BOPTEST. The panel inside the viewer still says EnergyPlus, a label left from Lesson 5; the line under the control bar gives the true source.],
+)
 
 #figure(
   image("../labs/tutorial10/images/bench_architecture.svg", width: 100%),
@@ -518,14 +544,15 @@ check keeps the whole test from passing.
   [6, 7], [Are the KPIs finite and all sessions stopped?], [NaN, infinity and true/false values fail; stop is confirmed],
 )
 
-With the real Docker BOPTEST service and a local stand-in for the NF API, 10 of 10 checks passed. After 6 h the CDL zone
+On December 23, 2026 the test ran against the real Normal Framework on BOSSPI, with the real Docker BOPTEST service as the
+plant. It took 58 s and 10 of 10 checks passed. After 6 h the CDL zone
 was at 21.11 °C and the setback zone at 19.05 °C. After the release, the overwrite block output was 20.50 °C in both runs.
 The gap to the native run went from 2.14 K below to 0.50 K above in 6 h, and mean floor heat rose from 0 W to 8.6 kW.
 The 1 K limit belongs to this scenario and is not a general acceptance value.
 
 The runner stores the evidence with the result: `skipped`, `mocked`, `docker` or `live_nf`. Only a missing `NF_URL`
-counts as skipped; a refused login or an unreachable server is a failure. The app is deployed on BOSSPI with a real
-Normal Framework; the next acceptance step is the same test run there.
+counts as skipped; a refused login or an unreachable server is a failure. The BOSSPI run is stored as
+`live_nf` in `labs/tutorial10/evidence/fpt_live_nf_2026-12-23.json`. The plant was a simulation and no equipment was commanded.
 
 = Lesson 11: The points a twin can read and write
 
@@ -656,6 +683,9 @@ and changes one command against the base case.
   ),
   caption: [Simulated VAV reheat box after one hour. The three buildings differ in size and are not meant to agree with each other.],
 ) <vav-results>
+
+The command for warmer supply air was +4 K; the EnergyPlus supply air reached +3.5 K within the hour. The 34.3 °C zone in the last
+building occurs because holding the valve open bypasses the zone temperature loop, which would have closed it.
 
 Every available command moved the leaving air in the direction that physics expects. That shows the experiment can be run. It
 does not show that any of these boxes resembles a real one.

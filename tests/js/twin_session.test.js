@@ -36,6 +36,19 @@ test('status polls during a delayed advance and a delayed write change nothing',
   assert.equal(points.values.get('bop_zone_temp_c').real, done.points.bop_zone_temp_c);
 });
 
+test('every run logs its answer in parts, because the runs API returns no return value', async () => {
+  const { hook, points } = await started();
+  const log = [];
+  const sdk = { ...points.io.sdk, logEvent: (m) => { log.push(JSON.parse(m)); } };
+  const joined = () => JSON.parse(log.map((p) => p.data).join(''));
+  const answer = await hook({ ...points.io, sdk, args: { action: 'step', steps: 8, request_id: 'r1' } });
+  assert.ok(log.length > 1 && log.every((p, i) => p.twin_answer === 'r1' && p.part === i + 1 && p.parts === log.length && p.data.length <= 6000));
+  assert.deepEqual(joined(), JSON.parse(JSON.stringify(answer)));
+  log.length = 0;
+  await assert.rejects(hook({ ...points.io, sdk, args: { action: 'dance', request_id: 'r2' } }), /unknown action/);
+  assert.deepEqual([joined().ok, joined().request_id, /unknown action/.test(joined().error)], [false, 'r2', true]);
+});
+
 test('status keeps an error visible and reports no writes', async () => {
   const { plant, points, run } = await started();
   plant.on.advance = async () => ({ code: 400, body: 'bad input' });

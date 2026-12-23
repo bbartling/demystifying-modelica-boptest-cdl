@@ -66,7 +66,7 @@
       readout.textContent =
         'Zone ' + fmt(pts, 'fpt_zone_temp_c') + 'C | Supply ' + fmt(pts, 'fpt_supply_temp_c') +
         'C | SP ' + fmt(pts, 'fpt_heat_setpoint_c') + '/' + fmt(pts, 'fpt_cool_setpoint_c') +
-        'C | Heat=' + fmt(pts, 'fpt_heating') + ' Cool=' + fmt(pts, 'fpt_cooling');
+        'C | Heat=' + fmt(pts, 'fpt_heating') + ' Cool=' + fmt(pts, 'fpt_cooling') + ' | preview rule, not EnergyPlus';
     } catch (e) {
       badge.textContent = 'Bridge err';
       badge.style.background = '#991b1b';

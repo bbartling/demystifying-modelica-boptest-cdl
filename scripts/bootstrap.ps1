@@ -260,7 +260,9 @@ if (Test-Path (Join-Path $Repo "labs\tutorial08\blast.py")) {
 } else {
     Add-Result "8 CDL FPT" "SKIP" "optional lesson"
 }
-Add-Result "9 BOPTEST + nf-boptest-sdk" "SKIP" "final placeholder lesson; no BOPTEST code yet"
+Invoke-Lesson "9 BOPTEST digital twin" @("labs/tutorial09/run_all.py")
+Invoke-Lesson "10 Normal Framework twin" @("labs/tutorial10/run_all.py")
+Invoke-Lesson "12 offline field comparison" @("labs/tutorial12/run_all.py")
 
 if ($WithWorkbench) {
     $wb = Get-ChildItem "C:\Niagara" -Directory -ErrorAction SilentlyContinue | Select-Object -First 1

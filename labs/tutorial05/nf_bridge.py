@@ -1,7 +1,7 @@
 """Optional Normal Framework (NF) read/write bridge for the Lesson 5 Unity viewer.
 
 Configured strictly via environment variables (no hardcoded credentials):
-  NF_URL            e.g. http://127.0.0.1:18090 (SSH tunnel) or http://192.168.204.12:8090
+  NF_URL            e.g. http://127.0.0.1:18090 (SSH tunnel) or http://<nf-host>:8090
   NF_TOKEN          optional Bearer token
   NF_USER / NF_PASS optional HTTP Basic credentials
   NF_APP_ID         default: cdl-fpt-demo

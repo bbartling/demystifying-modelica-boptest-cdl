@@ -38,7 +38,8 @@ For a controls-first introduction, run `python run_all.py --only 2 3` after setu
 | --- | --- | --- |
 | EnergyPlus runs with a compiled CDL FMU | 3, 8 | A real house. The bills in Lesson 0 are synthetic |
 | EnergyPlus design-day probes | 11 | How equipment on a site will respond |
-| Real BOPTEST 0.9.0 in Docker | 9, the VAV box in 11, and 10 through a stand-in for the Normal Framework API. Lesson 10 `boptest-twin` is deployed on a real Normal Framework on the 1 GB BOSSPI Raspberry Pi over plain HTTP: the static files, including plain `Build/webgl.framework.js`, return 200, and `POST {"action":"status"}` to the hook returns 200 with `STATE_SUCCESS`. Available RAM is tight, about 116–187 MB | An end-to-end Unity session in a live browser on BOSSPI, and a live `fpt.py` run on BOSSPI |
+| Real BOPTEST 0.9.0 in Docker | 9, the VAV box in 11, and the plant behind 10 | A real building |
+| Live Normal Framework on a 1 GB Raspberry Pi, with Docker BOPTEST as the plant | 10: the functional test passed [10 of 10 checks](labs/tutorial10/evidence/fpt_live_nf_2026-12-23.json) on 2026-12-23, and the Unity viewer showed live samples in a browser. RAM is tight: 105 MB available at the lowest | Field equipment, long runs or several viewers at once |
 | Test doubles for BOPTEST and Normal Framework (what CI runs) | 9, 10 | Plant behavior |
 | Offline replay of saved files | 12 | A field result. The log is synthetic and uses the same plant model as the twin |
 
@@ -65,11 +66,13 @@ No lesson has commanded equipment in a building.
 | --- | --- |
 | Windows, PowerShell, or Linux/macOS shell, Git | All |
 | Python 3.10+ (`.venv`, `requirements.txt`) | All |
-| EnergyPlus 26.1 (`ENERGYPLUS_DIR`, Chicago EPW in install `WeatherData`) | 0, 1, 3, 5 |
-| OpenStudio SDK 3.11 (`OPENSTUDIO_DIR`) | 1, 3, 5, 8 |
+| EnergyPlus 26.1 (`ENERGYPLUS_DIR`, Chicago EPW in install `WeatherData`) | 0, 1, 3, 5, 11 |
+| OpenStudio SDK 3.11 (`OPENSTUDIO_DIR`; it brings its own EnergyPlus 25.2, which runs the OpenStudio models) | 1, 3, 5, 8 |
 | OpenModelica + Buildings 13.0.1 | 2 (CDL / FMU), 8 |
 | FMPy | 2, 3, 7, 8; optional FMU comparison in 4 |
-| Node.js | 4, 8 |
+| Node.js | 4, 8; hook and viewer tests for 10 and 12 |
+| Docker with about 10 GB free (BOPTEST 0.9.0, x86 only) | 9, 10, the VAV box in 11; optional |
+| A Normal Framework server | 10; optional live step in 8 |
 | modelica-json + pybog (optional) | 4 primary `.bog` path — see Lesson 4 |
 | Unity 6 | 5 optional |
 
@@ -131,7 +134,7 @@ Lesson 4 targets Normal Framework JavaScript hooks by default.
 ./.venv/bin/python run_all.py --smoke
 ~~~
 
-`--smoke` runs Lessons 0–5. [Lesson 8](labs/tutorial08/README.md) is optional (EnergyPlus + FMU + Node + Normal Framework hook); the root runner executes it when tools are present and skips cleanly when they are not. [Lesson 9](labs/tutorial09/README.md) runs BOPTEST when the Docker service is reachable and otherwise reports **SKIP**; [Lesson 10](labs/tutorial10/README.md) packages the Normal Framework app and runs its FPT when `NF_URL` is set (otherwise **SKIP**). [Lesson 12](labs/tutorial12/README.md) needs no service and always runs. [Lesson 13](labs/tutorial13/README.md) and [Lesson 14](labs/tutorial14/README.md) are reading lessons with no runner. Lesson 5 Unity/WebGL extras are listed by `--list` but not started by the root runner.
+`--smoke` runs Lessons 0–5. For Lessons 9–11, first start BOPTEST as shown in [Lesson 9](labs/tutorial09/README.md). [Lesson 8](labs/tutorial08/README.md) is optional (EnergyPlus + FMU + Node + Normal Framework hook); the root runner executes it when tools are present and skips cleanly when they are not. [Lesson 9](labs/tutorial09/README.md) runs BOPTEST when the Docker service is reachable and otherwise reports **SKIP**; [Lesson 10](labs/tutorial10/README.md) packages the Normal Framework app and runs its FPT when `NF_URL` is set (otherwise **SKIP**). [Lesson 12](labs/tutorial12/README.md) needs no service and always runs. [Lesson 13](labs/tutorial13/README.md) and [Lesson 14](labs/tutorial14/README.md) are reading lessons with no runner. Lesson 5 Unity/WebGL extras are listed by `--list` but not started by the root runner.
 
 Unit tests (no EnergyPlus):
 

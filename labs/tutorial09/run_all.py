@@ -37,8 +37,10 @@ def main() -> int:
         mark("SKIP")
         return 0
     print(f"Lesson 9: BOPTEST {version} at {url}", flush=True)
-    mark("PASS")
-    return subprocess.run([sys.executable, str(HERE / "simulate.py"), "--url", url, "--plot"], cwd=HERE).returncode
+    mark("RUNNING")
+    code = subprocess.run([sys.executable, str(HERE / "simulate.py"), "--url", url, "--plot"], cwd=HERE).returncode
+    mark("PASS" if code == 0 else "FAIL")
+    return code
 
 
 if __name__ == "__main__":

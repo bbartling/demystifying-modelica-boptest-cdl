@@ -5,6 +5,10 @@
 
 Normal Framework serves an app's static/ folder at /api/v1/apps/static/<app-id>/ on the console origin.
 Credentials come from NF_TOKEN or NF_USER / NF_PASS; nothing is stored in the repository.
+
+A redeploy first stops the BOPTEST session of the running hook, then uploads only the files that changed. Short
+Normal Framework errors are retried, every uploaded static file is checked by size, and files that an earlier
+version left behind are deleted.
 """
 from __future__ import annotations
 
@@ -16,6 +20,7 @@ import json
 import os
 import shutil
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -24,15 +29,33 @@ APP_DIR = HERE / "nf_app"
 WEBGL = HERE.parent / "tutorial05" / "webgl"
 OUT = HERE / "results" / "nf_app"
 # The bridge must run before the inline script that starts loading webgl.loader.js, so it goes in <head>, not deferred.
-HEAD_INJECT = '<script src="twin_points.js"></script>\n<script src="unity_bridge.js"></script>\n</head>'
-INJECT = '<script src="twin_bar.js" defer></script>\n</body>'
+# {v} is a hash of the three scripts, so a browser never keeps an older one after a redeploy.
+PAGE_SCRIPTS = ("twin_points.js", "unity_bridge.js", "twin_bar.js")
+HEAD_INJECT = '<script src="twin_points.js?v={v}"></script>\n<script src="unity_bridge.js?v={v}"></script>\n</head>'
+INJECT = '<script src="twin_bar.js?v={v}" defer></script>\n</body>'
+MANIFEST = "static/deployed_files.json"  # file -> sha256 of the version on Normal Framework, written last
+# Files of the first Lesson 10 releases, which kept no list.
+LEFTOVERS = ("static/Build/webgl.framework.js.gz", "static/unity_bridge_sw.js")
+RETRIES = 3
+RETRY_S = 2.0
 FRAMEWORK_GZ = 'frameworkUrl: buildUrl + "/webgl.framework.js.gz"'
+# Unity asks the framework for the page address and refuses its own web requests when that is plain http on anything
+# but localhost ("Insecure connection not allowed", player setting insecureHttpOption). See unityUrl in unity_bridge.js.
+DOCUMENT_URL = "document.URL"
+UNITY_URL = "TwinUnityUrl(document.URL)"
+STREAMING = 'streamingAssetsUrl: "StreamingAssets"'
 REVISION_LINE = "const HOOK_REVISION = 'source';"
 
 
 def hook_revision(source: str) -> str:
     """SHA-256 of the tracked hook, with LF line ends so that Windows and Linux agree."""
     return hashlib.sha256(source.replace("\r\n", "\n").encode("utf-8")).hexdigest()[:12]
+
+
+def script_version(static: Path) -> str:
+    """Hash of the control scripts of the page, for the ?v= part of their addresses."""
+    text = "".join((static / name).read_text(encoding="utf-8") for name in PAGE_SCRIPTS)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
 def package(out: Path = OUT) -> list[Path]:
@@ -49,28 +72,36 @@ def package(out: Path = OUT) -> list[Path]:
         raise SystemExit("FAIL: boptest_twin.js has no revision line to stamp")
     hook.write_text(source.replace(REVISION_LINE, f"const HOOK_REVISION = 'sha256:{hook_revision(source)}';"),
                     encoding="utf-8", newline="\n")
-    for name in ("twin_points.js", "twin_bar.js", "unity_bridge.js"):
+    for name in PAGE_SCRIPTS:
         shutil.copy2(APP_DIR / "static" / name, out / "static" / name)
     # The loader adds the framework with <script src=frameworkUrl>, which never goes through window.fetch,
     # so the in-page bridge cannot decompress it. Ship it uncompressed; .wasm.gz and .data.gz stay compressed
     # because the loader and framework fetch them, and the bridge decompresses those responses.
     framework_gz = out / "static" / "Build" / "webgl.framework.js.gz"
-    framework_gz.with_suffix("").write_bytes(gzip.decompress(framework_gz.read_bytes()))
+    framework = gzip.decompress(framework_gz.read_bytes()).decode("utf-8")
+    if framework.count(DOCUMENT_URL) != 2:
+        raise SystemExit("FAIL: the Unity framework does not read document.URL where expected; check a new Lesson 5 build")
+    framework_gz.with_suffix("").write_bytes(framework.replace(DOCUMENT_URL, UNITY_URL).encode("utf-8"))
     framework_gz.unlink()
     index = out / "static" / "index.html"
     html = (WEBGL / "index.html").read_text(encoding="utf-8")
     if html.count(FRAMEWORK_GZ) != 1:
         raise SystemExit(f"FAIL: Lesson 5 index.html does not set {FRAMEWORK_GZ} exactly once")
     html = html.replace(FRAMEWORK_GZ, 'frameworkUrl: buildUrl + "/webgl.framework.js"')
+    if html.count(STREAMING) != 1:
+        raise SystemExit(f"FAIL: Lesson 5 index.html does not set {STREAMING} exactly once")
+    html = html.replace(STREAMING, 'streamingAssetsUrl: TwinUnityUrl(new URL("StreamingAssets", document.URL).href)')
     if "</head>" not in html:
         raise SystemExit("FAIL: Lesson 5 index.html has no </head> for the bridge scripts")
-    index.write_text(html.replace("</head>", HEAD_INJECT, 1).replace("</body>", INJECT, 1), encoding="utf-8")
+    v = script_version(out / "static")
+    index.write_text(html.replace("</head>", HEAD_INJECT.format(v=v), 1).replace("</body>", INJECT.format(v=v), 1), encoding="utf-8")
     shutil.copy2(APP_DIR / "app.json", out / "app.json")
     return sorted(p for p in out.rglob("*") if p.is_file())
 
 
-def api(base: str, method: str, path: str, body=None, token: str = "", basic: str = ""):
-    headers = {"Accept": "application/json"}
+def request(base: str, method: str, path: str, body=None, token: str = "", basic: str = "", tries: int = RETRIES):
+    """One API call as (headers, bytes). 403, 5xx and connection errors are retried; every call here can be repeated."""
+    headers = {"Accept": "*/*"}
     data = None
     if body is not None:
         headers["Content-Type"] = "application/json"
@@ -79,10 +110,40 @@ def api(base: str, method: str, path: str, body=None, token: str = "", basic: st
         headers["Authorization"] = "Bearer " + token
     elif basic:
         headers["Authorization"] = "Basic " + base64.b64encode(basic.encode()).decode()
-    req = urllib.request.Request(base.rstrip("/") + path, data=data, headers=headers, method=method)
-    with urllib.request.urlopen(req, timeout=120) as resp:
-        raw = resp.read().decode("utf-8")
-        return json.loads(raw) if raw.strip() else {}
+    for n in range(1, tries + 1):
+        req = urllib.request.Request(base.rstrip("/") + path, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                return resp.headers, resp.read()
+        except urllib.error.HTTPError as exc:
+            if n == tries or (exc.code != 403 and exc.code < 500):
+                raise
+        except OSError:
+            if n == tries:
+                raise
+        time.sleep(RETRY_S * n)
+
+
+def api(base: str, method: str, path: str, body=None, token: str = "", basic: str = "", tries: int = RETRIES):
+    raw = request(base, method, path, body, token, basic, tries)[1].decode("utf-8")
+    return json.loads(raw) if raw.strip() else {}
+
+
+def stop_session(call, app_id: str, wait_s: float = 90.0) -> str:
+    """Ask the running hook to stop its BOPTEST session, which a restart would leave on the only worker. Best effort."""
+    path = f"/api/v1/apps/{app_id}/hooks/{app_id}"
+    try:
+        pid = str(call("POST", path, {"action": "stop", "takeover": "true"}).get("pid") or "")
+        deadline = time.monotonic() + wait_s
+        while pid and time.monotonic() < deadline:
+            runs = call("GET", path + "/runs?page_size=5").get("runs") or []
+            state = next((r.get("state") for r in runs if str(r.get("pid")) == pid), "")
+            if state and state not in ("STATE_ENQUEUED", "STATE_SCHEDULED", "STATE_RUNNING"):
+                return state
+            time.sleep(1)
+        return "no answer"
+    except (OSError, ValueError) as exc:
+        return f"not stopped ({exc})"
 
 
 def deploy(base: str, token: str = "", basic: str = "") -> dict:
@@ -90,26 +151,59 @@ def deploy(base: str, token: str = "", basic: str = "") -> dict:
     manifest = json.loads((OUT / "app.json").read_text(encoding="utf-8"))
     app_id = manifest["id"]
     call = lambda m, p, b=None: api(base, m, p, b, token, basic)
+    static = f"/api/v1/apps/static/{app_id}/"
+
+    def upload(rel: str, content: bytes) -> None:
+        call("POST", f"/api/v1/apps/{app_id}/files/{rel}", base64.b64encode(content).decode("ascii"))
+
+    def served_size(rel: str) -> int:
+        """Size of a static file as Normal Framework serves it."""
+        length = request(base, "HEAD", static + rel, None, token, basic)[0].get("Content-Length")
+        return int(length) if length is not None else len(request(base, "GET", static + rel, None, token, basic)[1])
+
     apps = call("GET", "/api/v1/apps").get("applications", [])
-    if not any(a.get("id") == app_id for a in apps):
+    stopped, before = "new app", {}
+    if any(a.get("id") == app_id for a in apps):
+        stopped = stop_session(call, app_id)
+        try:
+            before = json.loads(request(base, "GET", static + MANIFEST.removeprefix("static/"), None, token, basic)[1])
+        except (OSError, ValueError):
+            pass  # deployed by an earlier version of this script: upload everything
+    else:
         call("POST", "/api/v1/apps", {k: manifest[k] for k in ("id", "name", "description", "runtime", "auth")})
         for _ in range(30):
             apps = call("GET", "/api/v1/apps").get("applications", [])
             if any(a.get("id") == app_id and a.get("status") == "STATUS_INSTALLED" for a in apps):
                 break
             time.sleep(2)
-    uploaded = 0
-    for path in files:
-        rel = path.relative_to(OUT).as_posix()
-        if rel == "app.json":
-            continue
-        body = base64.b64encode(path.read_bytes()).decode("ascii")
-        call("POST", f"/api/v1/apps/{app_id}/files/{rel}", body)
-        uploaded += 1
+    local = {p.relative_to(OUT).as_posix(): p for p in files if p.name != "app.json"}
+    digest = {rel: hashlib.sha256(p.read_bytes()).hexdigest() for rel, p in local.items()}
+    changed = [rel for rel in local if before.get(rel) != digest[rel]]
+    if changed:
+        upload(MANIFEST, b"{}")  # an interrupted deploy must not leave a list that claims more than is there
+    for rel in changed:
+        upload(rel, local[rel].read_bytes())
+    for rel in local:
+        if rel.startswith("static/"):
+            size, want = served_size(rel.removeprefix("static/")), local[rel].stat().st_size
+            if size != want:
+                raise SystemExit(f"FAIL: Normal Framework serves {rel} with {size} bytes, expected {want}; run deploy_nf.py again")
+    removed = []
+    for rel in sorted(set(before) | set(LEFTOVERS)):
+        if rel not in local:
+            try:
+                call("DELETE", f"/api/v1/apps/{app_id}/files/{rel}")
+                removed.append(rel)
+            except urllib.error.HTTPError as exc:
+                if exc.code not in (400, 404):  # Normal Framework answers 400 for a file that is not there
+                    print(f"note: could not delete the old file {rel}: HTTP {exc.code}")
+    if changed:
+        upload(MANIFEST, json.dumps(digest, indent=1).encode("utf-8"))
     for hook in manifest["hooks"]:
         call("POST", f"/api/v1/apps/{app_id}/hooks", hook)
     call("PATCH", f"/api/v1/apps/{app_id}/restart", {})
-    return {"app_id": app_id, "files_uploaded": uploaded,
+    return {"app_id": app_id, "session_stop": stopped, "files_uploaded": len(changed), "files_unchanged": len(local) - len(changed),
+            "old_files_removed": removed,
             "viewer": f"{base.rstrip('/')}/api/v1/apps/static/{app_id}/index.html"}
 
 

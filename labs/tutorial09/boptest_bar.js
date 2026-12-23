@@ -15,16 +15,16 @@
     '<label style="font-size:12px">Heat SP <input id="bt-sp" type="number" step="0.5" value="21" style="width:56px"></label>',
     '<button id="bt-sp-write" style="' + btn + '">Write SP</button>',
     '<span id="bt-readout" style="margin-left:auto;font-family:ui-monospace,monospace;font-size:12px;color:#cbd5e1"></span>',
+    '<span style="flex-basis:100%;font-size:11px;color:#fbbf24">Data: BOPTEST bestest_hydronic_heat_pump through Flask, not EnergyPlus. ' +
+      'The house is the Lesson 1 geometry, for display only. Viewer panel in °F, this bar in °C.</span>',
   ].join('');
   document.body.appendChild(bar);
 
   const post = (body) => fetch('api/boptest/command', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   }).then(refresh);
-  document.getElementById('bt-start').onclick = () => {
-    post({ action: 'start', mode: document.getElementById('bt-mode').value, heat_sp_c: Number(document.getElementById('bt-sp').value) })
-      .then(() => fetch('api/live/start?mode=boptest', { method: 'POST' }));
-  };
+  document.getElementById('bt-start').onclick = () => post({ action: 'start', mode: document.getElementById('bt-mode').value,
+    heat_sp_c: Number(document.getElementById('bt-sp').value) });
   document.getElementById('bt-pause').onclick = async () => {
     const s = await (await fetch('api/boptest/status')).json();
     post({ action: s.status === 'paused' ? 'resume' : 'pause' });

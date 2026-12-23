@@ -170,12 +170,13 @@ def report(ep: list[dict], simple: list[dict], complex_: list[dict]) -> str:
         "Commands: two schedules (supply air and hot water temperature) and the minimum and maximum available flow at the two inlet nodes "
         "(air and coil water), written at `callback_inside_system_iteration_loop`. There is no damper or valve actuator. The thermostat is raised so "
         "that the pinned water flow, and not the room, limits the heat. The base supply air is 18 °C because this air handler has no economizer: "
-        "asked for 14 °C in this January hour, it reached only 16.6 °C.", "",
+        "asked for 14 °C in this January hour, it reached only 16.6 °C. The \"+4 K\" is the command: the supply air here reached +3.5 K in the hour.", "",
         f"## BOPTEST 0.9.0, `{SIMPLE['case']}`, south zone", "", *table(simple, "m³/s", "Valve", 2), "",
         f"Commands: {code(SIMPLE)}. The hot-water temperature is fixed at 45 °C in the model and is not an input.", "",
         f"## BOPTEST 0.9.0, `{COMPLEX['case']}`, floor 1 south zone", "", *table(complex_, "m³/s", "Valve", 2), "",
         f"Commands: {code(COMPLEX)}. The hot-water setpoint belongs to the boiler plant and changes every coil in the building. "
-        "It is measured at the plant and not at the box.", "",
+        "It is measured at the plant and not at the box. With the valve held open the zone reaches 34.3 °C because the override bypasses the zone "
+        "temperature loop, which would have closed the valve.", "",
         "In both BOPTEST cases the damper position is the command and the airflow is the result. "
         "The entering air is read at the air handler, because there is no sensor at the box inlet.", ""])
 

@@ -37,7 +37,8 @@ class TwinNotesTests(unittest.TestCase):
 
     def test_schema_sketch_keys_and_residuals(self):
         blocks = sql_blocks(NOTES[1].read_text(encoding="utf-8"))
-        self.assertEqual(len(blocks), 3)
+        self.assertEqual(len(blocks), 4)
+        self.assertIn("lease_expires_at < now()", blocks[2])  # a dead worker's job is queued again
         db = sqlite3.connect(":memory:")
         db.execute("PRAGMA foreign_keys = ON")
         # SQLite accepts the sketch except Postgres-only bigserial.
@@ -58,7 +59,7 @@ class TwinNotesTests(unittest.TestCase):
         db.execute("INSERT INTO residuals (run_id, point_name, sim_time, sim_value, meas_value) "
                    "VALUES ('r1', 'zone_t', '2019-01-02 00:01', 21.5, 21.0)")
         self.assertAlmostEqual(db.execute("SELECT residual FROM residuals").fetchone()[0], 0.5)
-        rows = db.execute(blocks[2].replace("$1", "?"), ("r1",)).fetchall()
+        rows = db.execute(blocks[3].replace("$1", "?"), ("r1",)).fetchall()
         self.assertEqual(rows[0][0:2], ("zone_t", 1))
         self.assertAlmostEqual(rows[0][3], 0.5)
         self.assertIn("FOR UPDATE SKIP LOCKED", blocks[1])

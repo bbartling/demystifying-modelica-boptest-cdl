@@ -19,7 +19,6 @@ const Points = typeof TwinPoints !== 'undefined' ? TwinPoints : require('./twin_
 
 const bridge = { seq: 0, shown: null, last: null, binding: null };
 
-
 function clock(hours) {
   const s = Math.round(hours * 3600);
   let day = Math.floor(s / 86400) % 365;
@@ -48,16 +47,19 @@ function liveMsg(v) {
   };
 }
 
-async function livePoll(getJson, now = Date.now()) {
+async function livePoll(getJson, at, read = Points.readAll) {
   let selected = null;
   let error = null;
-  try { selected = Points.select(await Points.readAll(getJson), binding()); } catch (e) { error = String(e && e.message ? e.message : e); }
+  try { selected = Points.select(await read(getJson), binding()); } catch (e) { error = String(e && e.message ? e.message : e); }
+  const now = at === undefined ? Points.now() : at; // after the read, which carries the host clock
   const v = Points.view(selected, now, bridge.last);
   bridge.last = v;
   const msg = liveMsg(v);
   if (msg && bridge.shown !== v.at) { bridge.seq += 1; bridge.shown = v.at; }
   return {
-    status: error ? 'failed' : v.status !== 'simulated' ? v.status : v.running ? 'running' : 'idle',
+    // The player knows idle, running, finished and failed; a paused session is still running for it.
+    status: error ? 'failed' : v.status === 'paused' ? 'running' : v.status === 'stopped' ? 'idle'
+      : v.status !== 'simulated' ? v.status : v.running ? 'running' : 'idle',
     source: 'boptest', seq: bridge.seq, msg, error,
     telemetry: {
       status: v.status, reason: v.reason, sample_id: v.sample_id, last_good_age_s: v.age_s,
@@ -78,45 +80,69 @@ function binding() {
   }
 }
 
-const LIVE = /\/api\/live(\/start|\/stop)?$/;
+// The player GETs api/live and, when its Live box is ticked or cleared, POSTs api/live/start or /stop. Both
+// answer with the current state only: the session is started and stopped with the buttons of the bar.
+const isLive = (method, path) => (method === 'GET' ? /\/api\/live$/ : method === 'POST' ? /\/api\/live\/(start|stop)$/ : /$^/).test(path);
 const GZ = /\/Build\/[^/]+\.gz$/;
 const pathOf = (url, base) => { try { return new URL(String(url), base).pathname; } catch (e) { return ''; } };
+
+// The Lesson 5 player was built with Unity's default "insecure HTTP not allowed", so on http://<LAN address> it
+// refuses its own requests before they reach the browser. The proper fix is a player setting and a new Unity build.
+// Until then the player is given https names for this one origin, and the fetch wrapper turns them back into the
+// page's own http address. Nothing is encrypted by this: the traffic is the same plain HTTP as the page itself.
+const isLoopback = (host) => host === 'localhost' || host === '[::1]' || host.startsWith('127.');
+function unityUrl(url, page) {
+  const p = new URL(page);
+  const u = new URL(String(url), page);
+  return p.protocol === 'http:' && !isLoopback(p.hostname) && u.origin === p.origin ? 'https:' + u.href.slice(5) : String(url);
+}
+function realUrl(url, page) {
+  const p = new URL(page);
+  const alias = 'https://' + p.host + '/';
+  return p.protocol === 'http:' && String(url).startsWith(alias) ? p.origin + '/' + String(url).slice(alias.length) : null;
+}
 
 async function gz(response, pathname) {
   if (!response.ok || response.headers.get('Content-Encoding')) return response;
   const bytes = new Uint8Array(await response.clone().arrayBuffer());
   if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return response; // already decompressed by the server or browser
-  const plain = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  let plain;
+  try {
+    plain = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  } catch (e) {
+    throw new Error(pathname + ' is damaged or incomplete (' + bytes.length + ' bytes); run deploy_nf.py again');
+  }
   const type = pathname.endsWith('.wasm.gz') ? 'application/wasm' : pathname.endsWith('.js.gz') ? 'application/javascript' : 'application/octet-stream';
   return new Response(plain, { headers: { 'Content-Type': type } });
 }
 
 /** Wrap window.fetch: answer api/live from the NF points, decompress Build/*.gz when needed, pass the rest on. */
-function installFetch(win, getJson) {
+function installFetch(win, getJson, read) {
   const nativeFetch = win.fetch.bind(win);
   const base = () => (win.location && win.location.href) || 'http://localhost/';
   win.fetch = async function (input, init) {
     const url = typeof input === 'string' || input instanceof URL ? input : input && input.url;
     const path = pathOf(url, base());
     const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
-    if (method === 'GET' && LIVE.test(path)) {
-      return new Response(JSON.stringify(await livePoll(getJson)),
+    if (isLive(method, path)) {
+      return new Response(JSON.stringify(await livePoll(getJson, undefined, read)),
         { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
     }
-    const response = await nativeFetch(input, init);
+    const real = typeof input === 'string' || input instanceof URL ? realUrl(input, base()) : null;
+    const response = await nativeFetch(real || input, init);
     return method === 'GET' && GZ.test(path) ? gz(response, path) : response;
   };
   return nativeFetch;
 }
 
 /** Small XMLHttpRequest guard for api/live, in case a Unity build calls it through XHR instead of fetch. */
-function installXhr(win, getJson) {
+function installXhr(win, getJson, read) {
   const XHR = win.XMLHttpRequest;
   if (!XHR) return;
   const open = XHR.prototype.open;
   const send = XHR.prototype.send;
   XHR.prototype.open = function (method, url, ...rest) {
-    this.__twinLive = String(method).toUpperCase() === 'GET' && LIVE.test(pathOf(url, win.location.href));
+    this.__twinLive = isLive(String(method).toUpperCase(), pathOf(url, win.location.href));
     this.__twinType = rest.length ? rest[0] : true;
     return this.__twinLive && this.__twinType === false ? open.call(this, method, url, true, ...rest.slice(1))
       : open.call(this, method, url, ...rest);
@@ -124,7 +150,7 @@ function installXhr(win, getJson) {
   XHR.prototype.send = function (body) {
     if (!this.__twinLive) return send.call(this, body);
     const xhr = this;
-    livePoll(getJson).then((payload) => {
+    livePoll(getJson, undefined, read).then((payload) => {
       const text = JSON.stringify(payload);
       const type = xhr.responseType || '';
       const value = type === 'json' ? payload : type === 'arraybuffer' ? new TextEncoder().encode(text).buffer
@@ -152,12 +178,14 @@ function dropOldWorker(win) {
 if (typeof window !== 'undefined' && typeof window.fetch === 'function' && typeof document !== 'undefined') {
   const getJson = async (url) => {
     const r = await window.fetch(url, { cache: 'no-store' }); // our own /api/v1 calls pass straight through
+    Points.noteDate(r);
     if (!r.ok) throw new Error('NF points HTTP ' + r.status);
     return r.json();
   };
-  installFetch(window, getJson);
-  installXhr(window, getJson);
+  window.TwinUnityUrl = (url) => unityUrl(url, window.location.href); // used by the packaged index.html and framework
+  installFetch(window, getJson, Points.readShared);
+  installXhr(window, getJson, Points.readShared);
   dropOldWorker(window);
 }
 
-if (typeof module !== 'undefined') module.exports = { livePoll, liveMsg, bridge, binding, installFetch, installXhr, gz };
+if (typeof module !== 'undefined') module.exports = { livePoll, liveMsg, bridge, binding, installFetch, installXhr, gz, dropOldWorker, unityUrl, realUrl };
