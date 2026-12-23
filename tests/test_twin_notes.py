@@ -37,7 +37,8 @@ class TwinNotesTests(unittest.TestCase):
 
     def test_schema_sketch_keys_and_residuals(self):
         blocks = sql_blocks(NOTES[1].read_text(encoding="utf-8"))
-        self.assertEqual(len(blocks), 3)
+        self.assertEqual(len(blocks), 4)
+        self.assertIn("lease_expires_at < now()", blocks[2])  # a dead worker's job is queued again
         db = sqlite3.connect(":memory:")
         db.execute("PRAGMA foreign_keys = ON")
         # SQLite accepts the sketch except Postgres-only bigserial.

@@ -213,6 +213,18 @@ WHERE job_id = (
 RETURNING job_id, run_id, kind;
 ~~~
 
+If a worker dies, its lease runs out. A periodic query puts the job back in the queue:
+
+~~~sql
+UPDATE run_jobs
+SET state = 'queued', claimed_by = NULL, lease_expires_at = NULL
+WHERE state = 'claimed' AND lease_expires_at < now();
+~~~
+
+Requeue only `start` and `stop` this way. A lost `advance` may already have moved the model, so the worker must compare the model time with `runs.sim_time` before it steps again.
+
+Points, values and jobs are keyed by `run_id`. The building and the model come from the `runs` row, so two buildings with the same point names stay separate.
+
 Residuals per point are plain SQL:
 
 ~~~sql

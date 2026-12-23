@@ -10,6 +10,14 @@
 
 ![Split-host bench: Windows BOPTEST, LAN firewall, BOSSPI Normal Framework, BACnet JCI FEC, browser](images/bench_architecture.png)
 
+**What you see in the browser.** The temperatures and power come from BOPTEST and pass through Normal Framework. The house on screen is the Lesson 1 house and is there for display only: BOPTEST simulates a different building, and EnergyPlus does not run in this lesson. The bar above the viewer says so. The panels inside the Unity viewer still carry some "EnergyPlus" labels from Lesson 5, because changing them needs a new Unity build.
+
+![The Lesson 10 page served from BOSSPI with live BOPTEST samples](images/boptest_twin_live.jpg)
+
+**Evidence: `live_nf`.** On 2026-12-23 the functional performance test passed 10 of 10 checks on a real Normal Framework server on the Pi, with the real BOPTEST 0.9.0 service as the plant. The [report](evidence/fpt_live_nf_2026-12-23.json) is in the repository. The plant is a simulation; no equipment was commanded.
+
+Two names used below: **Caddy** is a reverse proxy, a web server that sits in front of another one, often to add HTTPS. **Open-FDD** is a separate open-source fault-detection project.
+
 ## Split-host architecture at a glance
 
 ```mermaid
@@ -35,8 +43,8 @@ Browser  <-- plain HTTP :8090 -->  Normal Framework on BOSSPI  <-- REST :5000 --
 - **Browser to BOSSPI.** The browser opens `http://<bosspi>:8090/api/v1/apps/static/boptest-twin/index.html` over plain HTTP. Normal Framework serves the Unity files, and the in-page bridge `unity_bridge.js` answers Unity's `api/live` from the `bop_*` points. No reverse proxy, service worker or tunnel is needed.
 - **BOSSPI to the desktop.** The `boptest-twin` hook calls the BOPTEST REST API at `http://<desktop-ip>:5000`. The heavy simulation (Modelica/FMU worker, Redis, MinIO) stays on the x86 desktop or WSL2, because BOPTEST 0.9.0 is linux/amd64 only.
 - **Path through the course.** [Lesson 9](../tutorial09/README.md) is the single-host setup: Flask serves Unity and talks to BOPTEST on one computer. Lesson 10 is this split-host setup with Normal Framework on BOSSPI. [Lesson 14](../tutorial14/README.md) outlines a later design that replaces the single-host BOPTEST service with a custom FastAPI control plane and Postgres.
-- **Bench facts on the 1 GB Pi.** `cdl-fpt-demo` and `boptest-twin` are installed together on BOSSPI, and Normal Framework serves the LAN directly without Caddy. An earlier Open-FDD app was removed to free RAM. Available RAM was about 140–230 MB before deploying `boptest-twin`, dipped briefly to about 116 MB right after the upload, and settled around 133–187 MB, with the `nf-nf-1` container at about 360–470 MiB. So the setup fits, but tightly, on a 1 GB Pi.
-- **What is verified on BOSSPI.** The deployed static files, including the plain `Build/webgl.framework.js`, return HTTP 200, and `POST {"action":"status"}` to the hook returns HTTP 200 with `STATE_SUCCESS`. An end-to-end Unity session in a live browser and a live `fpt.py` run on BOSSPI are not yet confirmed.
+- **Memory on the 1 GB Pi.** `cdl-fpt-demo` and `boptest-twin` run together on BOSSPI. An earlier Open-FDD app was removed to free RAM. Available RAM was mostly 120–180 MB. It fell to 105 MB just after a browser loaded the Unity files and took several minutes to recover. This works for one viewer at a time on a test bench; use a larger machine for anything more.
+- **What was checked on BOSSPI (2026-12-23).** The functional test passed 10 of 10 checks in 58 s. In headless Chrome on the Windows PC, the Unity viewer loaded the house geometry, showed live BOPTEST samples with **Live** ticked, and Start, Live play and Stop worked.
 
 ## Lesson 9 vs Lesson 10
 
@@ -49,32 +57,6 @@ Browser  <-- plain HTTP :8090 -->  Normal Framework on BOSSPI  <-- REST :5000 --
 | Commands | Flask `/api/boptest/command` | `POST /api/v1/apps/boptest-twin/hooks/boptest-twin` |
 | Verification | CSV + KPI summary | `fpt.py` PASS/FAIL checks through the NF API |
 | Platform features | none | NF point history, auth, BACnet to the bench FEC, remote access |
-
-## Audit of `normalframework/boptest-sdk`
-
-Read at commit `32ae540` ("Document independent standalone thermostat trial for Claude Code"). Findings:
-
-1. **It is not an installable SDK.** There is no Python or npm package, no `nf-boptest-sdk` module to import. It is a repository with a pinned BOPTEST submodule (v0.9.0, `9b1610b`), Docker bench compose files, a BACnet/IP bridge (`boptest_bridge/`, `app.py`), a graph binding helper (`project_model/graph.py`) and examples. Lesson 10 therefore follows its documented client contract instead of importing it.
-2. **Its own architecture says BOPTEST REST stays the session owner.** `docs/BOPTEST_NF_ARCHITECTURE.md` places the NF adapter in the NF repository as a thin binding over upstream endpoints and warns against a second session API. The Lesson 10 hook does exactly that.
-3. **`docs/CLIENT_CONTRACT.md` rules used here:** async select plus status polling, bounded timeouts, one advance at a time, check that model time advances by exactly one step, treat missing/non-finite observations as faults, `_activate = 1` for an active command and `_activate = 0` to release, stop the session you own, and accept plain-text answers from stop.
-4. **linux/amd64 only.** The README states arm64 is unsupported because the worker image and FMUs ship x86_64 binaries. A Raspberry Pi BOSSPI cannot run BOPTEST itself; this is the reason for the split-host bench.
-5. **MinIO images.** The SDK notes public `minio/minio` images could not be pulled (2026-12-01) and uses the `ghcr.io/natlabrockies/alfalfa` mirror. We confirmed upstream v0.9.0 `docker-compose.yml` fails with "pull access denied for minio/mc"; the Lesson 9 compose file uses the same mirror.
-6. **Bench API is localhost-only.** `docker-compose.bench.yml` publishes the REST API on `127.0.0.1:18080`. That is right for a single host but blocks BOSSPI from reaching it over the LAN; bind `0.0.0.0` (Lesson 9 compose: `BOPTEST_BIND=0.0.0.0`) and scope the firewall.
-7. **One worker, one test at a time.** A session that is never stopped holds the worker until `BOPTEST_TIMEOUT` (900 s) and later selects queue behind it. Always stop sessions.
-8. **Default test case differs.** The SDK single-zone example uses `bestest_air`; the BACnet bridge default is also `bestest_air`. Lesson 10 uses the heat-pump case `bestest_hydronic_heat_pump`.
-9. **Status and stop responses are not enveloped.** `GET /status/{testid}` is a JSON string and `PUT /stop/{testid}` may be plain text. The clients accept both.
-10. **Bridge fixes worth knowing:** the SDK BACnet bridge documents that the previous bridge published the prior advance response (one interval lag), ignored `AUTO_ADVANCE=false`, and had no HTTP timeouts. If you expose BOPTEST as a BACnet device, use the SDK bridge, not the older upstream proxy.
-11. **Not a Python client library for NF hooks:** NF hooks are JavaScript, so the Lesson 10 hook re-implements the small REST subset in `fetch`.
-
-## Normal Framework hosting details
-
-- NF serves an app's `static/` folder at `/api/v1/apps/static/<app-id>/` on the console origin, with `cache-control: max-age=300`; reload with `?v=N` after redeploying.
-- The Unity player polls `api/live` relative to its own folder. NF has no such route, so the in-page bridge [`unity_bridge.js`](nf_app/static/unity_bridge.js) wraps `window.fetch` (and `XMLHttpRequest` as a guard) and answers those requests from the `bop_*` NF points. It needs no service worker, so it works on plain `http://<bosspi-ip>:8090/...` as well as on `localhost` or HTTPS, with no SSH tunnel, HTTPS front end or browser flags.
-- `deploy_nf.py` loads `twin_points.js` and `unity_bridge.js` in `<head>`, before the inline script that starts `webgl.loader.js`, so the bridge is in place before Unity fetches its `.gz` build files.
-- The bridge also decompresses Unity's `.gz` build files if the static server sends them without `Content-Encoding: gzip` (`DecompressionStream` works on plain HTTP). If the server already sends `Content-Encoding: gzip`, the browser decompresses them and the bridge leaves them alone.
-- That covers `webgl.wasm.gz` and `webgl.data.gz`, which Unity loads with `fetch`. The loader adds `webgl.framework.js.gz` with a `<script>` tag instead, which never goes through `fetch`, so `deploy_nf.py` unpacks it and ships plain `Build/webgl.framework.js` (about 0.44 MB) with `frameworkUrl` pointing at it. Otherwise a server that omits `Content-Encoding: gzip`, such as Normal Framework, makes the browser report `Unable to parse Build/webgl.framework.js.gz`.
-- A browser that opened an earlier Lesson 10 build may still have the old `unity_bridge_sw.js` service worker registered. The bridge unregisters it when the page loads.
-- The hook keeps the BOPTEST session id in hook memory; `minInstances: 1` keeps that instance warm. If NF restarts the hook, start a new session.
 
 ## Run on the split-host bench
 
@@ -134,7 +116,7 @@ $env:NF_URL = "http://<bosspi>:8090"
 
 Two things are easy to get wrong here. `reaTSetHea_y` is the native *schedule*, so comparing two copies of it proves nothing about a release; `oveTSet_u` is the output of the overwrite block and does change. The radiant floor is slow, so recovery is not judged before 4 h.
 
-**Measured on the real Docker BOPTEST 0.9.0, through a local NF API test double (evidence tier `docker`):** 10/10 PASS. After 6 h the CDL zone was 21.11 °C and the setback zone 19.05 °C. After release the overwrite block output was 20.50 °C in both runs, the zone gap went from 2.14 K below native to 0.50 K above it in 6 h, and mean floor heat went from 0 W to 8.6 kW. This has not yet been run on BOSSPI hardware or against a real Normal Framework; treat that as the next acceptance step.
+**Measured on BOSSPI, 2026-12-23 (evidence tier `live_nf`):** 10/10 PASS with a real Normal Framework and the real Docker BOPTEST 0.9.0. After 6 h the CDL zone was 21.11 °C and the setback zone 19.05 °C. After release the overwrite block output was 20.50 °C in both runs, the zone gap went from 2.14 K below native to 0.50 K above it in 6 h, and mean floor heat went from 0 W to 8.6 kW. An earlier run through a local stand-in for the NF API (tier `docker`) gave the same numbers, as it should: the plant and the start are the same.
 
 ### What the hook promises
 
@@ -169,6 +151,36 @@ The thermostat runs by one of these routes, and each result names its route:
 ### D. BACnet FEC
 
 BOSSPI's Normal Framework keeps its existing BACnet/IP connection to the Johnson Controls FEC on the bench (UDP 47808). Lesson 10 does not write BOPTEST values to the FEC. Optionally, the `boptest-sdk` BACnet bridge can expose a BOPTEST test case as a BACnet device.
+
+## Normal Framework hosting details
+
+- NF serves an app's `static/` folder at `/api/v1/apps/static/<app-id>/` on the console origin, with `cache-control: max-age=300`. `deploy_nf.py` adds `?v=<hash>` to every script address, so a changed script is fetched at once.
+- The Unity player polls `api/live` relative to its own folder. NF has no such route, so the in-page bridge [`unity_bridge.js`](nf_app/static/unity_bridge.js) wraps `window.fetch` (and `XMLHttpRequest` as a guard) and answers those requests from the `bop_*` NF points. It needs no service worker, so it works on plain `http://<bosspi-ip>:8090/...` as well as on `localhost` or HTTPS, with no SSH tunnel, HTTPS front end or browser flags.
+- `deploy_nf.py` loads `twin_points.js` and `unity_bridge.js` in `<head>`, before the inline script that starts `webgl.loader.js`, so the bridge is in place before Unity fetches its `.gz` build files.
+- The bridge also decompresses Unity's `.gz` build files if the static server sends them without `Content-Encoding: gzip` (`DecompressionStream` works on plain HTTP). If the server already sends `Content-Encoding: gzip`, the browser decompresses them and the bridge leaves them alone.
+- That covers `webgl.wasm.gz` and `webgl.data.gz`, which Unity loads with `fetch`. The loader adds `webgl.framework.js.gz` with a `<script>` tag instead, which never goes through `fetch`, so `deploy_nf.py` unpacks it and ships plain `Build/webgl.framework.js` (about 0.44 MB) with `frameworkUrl` pointing at it. Otherwise a server that omits `Content-Encoding: gzip`, such as Normal Framework, makes the browser report `Unable to parse Build/webgl.framework.js.gz`.
+- Unity refuses plain `http://` addresses other than localhost ("Insecure connection not allowed"), which kept the house from loading from the Pi. This viewer build cannot change that setting, so the package gives Unity an `https://` name for its own files and the bridge turns each request back into plain HTTP. **Nothing is encrypted by this.** Use it on a trusted LAN only. The clean fix is a Unity build that allows HTTP.
+- The Normal Framework runs API does not return a hook's return value. The hook therefore writes each answer to the run log as numbered `twin_answer` events, and the control bar and `fpt.py` put them back together.
+- `deploy_nf.py` stops a running session first, uploads only files that changed, deletes files that no longer belong to the app and compares the size of each static file on the server.
+- The page starts and stops live play with `POST api/live/start` and `POST api/live/stop`; `GET` only reads. The bar shows **simulated**, **paused**, **stopped**, **STALE** or **unavailable**, with the age of the last sample.
+- A browser that opened an earlier Lesson 10 build may still have the old `unity_bridge_sw.js` service worker registered. The bridge unregisters it when the page loads.
+- The hook keeps the BOPTEST session id in hook memory; `minInstances: 1` keeps that instance warm. If NF restarts the hook, start a new session.
+
+## Audit of `normalframework/boptest-sdk`
+
+Read at commit `32ae540` ("Document independent standalone thermostat trial for Claude Code"). Findings:
+
+1. **It is not an installable SDK.** There is no Python or npm package, no `nf-boptest-sdk` module to import. It is a repository with a pinned BOPTEST submodule (v0.9.0, `9b1610b`), Docker bench compose files, a BACnet/IP bridge (`boptest_bridge/`, `app.py`), a graph binding helper (`project_model/graph.py`) and examples. Lesson 10 therefore follows its documented client contract instead of importing it.
+2. **Its own architecture says BOPTEST REST stays the session owner.** `docs/BOPTEST_NF_ARCHITECTURE.md` places the NF adapter in the NF repository as a thin binding over upstream endpoints and warns against a second session API. The Lesson 10 hook does exactly that.
+3. **`docs/CLIENT_CONTRACT.md` rules used here:** async select plus status polling, bounded timeouts, one advance at a time, check that model time advances by exactly one step, treat missing/non-finite observations as faults, `_activate = 1` for an active command and `_activate = 0` to release, stop the session you own, and accept plain-text answers from stop.
+4. **linux/amd64 only.** The README states arm64 is unsupported because the worker image and FMUs ship x86_64 binaries. A Raspberry Pi BOSSPI cannot run BOPTEST itself; this is the reason for the split-host bench.
+5. **MinIO images.** The SDK notes public `minio/minio` images could not be pulled (2026-12-01) and uses the `ghcr.io/natlabrockies/alfalfa` mirror. We confirmed upstream v0.9.0 `docker-compose.yml` fails with "pull access denied for minio/mc"; the Lesson 9 compose file uses the same mirror.
+6. **Bench API is localhost-only.** `docker-compose.bench.yml` publishes the REST API on `127.0.0.1:18080`. That is right for a single host but blocks BOSSPI from reaching it over the LAN; bind `0.0.0.0` (Lesson 9 compose: `BOPTEST_BIND=0.0.0.0`) and scope the firewall.
+7. **One worker, one test at a time.** A session that is never stopped holds the worker until `BOPTEST_TIMEOUT` (900 s) and later selects queue behind it. Always stop sessions.
+8. **Default test case differs.** The SDK single-zone example uses `bestest_air`; the BACnet bridge default is also `bestest_air`. Lesson 10 uses the heat-pump case `bestest_hydronic_heat_pump`.
+9. **Status and stop responses are not enveloped.** `GET /status/{testid}` is a JSON string and `PUT /stop/{testid}` may be plain text. The clients accept both.
+10. **Bridge fixes worth knowing:** the SDK BACnet bridge documents that the previous bridge published the prior advance response (one interval lag), ignored `AUTO_ADVANCE=false`, and had no HTTP timeouts. If you expose BOPTEST as a BACnet device, use the SDK bridge, not the older upstream proxy.
+11. **Not a Python client library for NF hooks:** NF hooks are JavaScript, so the Lesson 10 hook re-implements the small REST subset in `fetch`.
 
 ## Course runner
 

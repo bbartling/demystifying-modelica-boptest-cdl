@@ -2,7 +2,8 @@
 
   python -m pip install typst
   python scripts/build_paper.py          # writes paper/demystifying-modelica-boptest-cdl.pdf
-  python scripts/build_paper.py --check  # also fail if the committed PDF is missing
+  python scripts/build_paper.py --check  # fail instead of skip when typst is not installed
+  python scripts/build_paper.py --output other.pdf  # leave the committed PDF alone
 """
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ def image_paths() -> list[Path]:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--output", type=Path, default=PDF)
     args = ap.parse_args()
     missing = [str(p) for p in image_paths() if not p.resolve().is_file()]
     if missing:
@@ -39,8 +41,8 @@ def main() -> int:
     if warnings:
         print(f"FAIL: Typst reported {len(warnings)} warning(s)")
         return 1
-    PDF.write_bytes(pdf)
-    print(f"PASS: wrote {PDF.relative_to(ROOT)} ({len(pdf) / 1e6:.1f} MB)")
+    args.output.write_bytes(pdf)
+    print(f"PASS: wrote {args.output.name} ({len(pdf) / 1e6:.1f} MB)")
     return 0
 
 

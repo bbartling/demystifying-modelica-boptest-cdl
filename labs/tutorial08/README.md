@@ -124,13 +124,16 @@ Open [`normal_hook.js`](normal_hook.js) (identical to [`nf_app/hooks/fpt_blast.j
 Deploy the self-contained `cdl-fpt-demo` package from your workstation (never run builds on a Pi) using environment variables (no hardcoded credentials):
 
 ```powershell
-# Example over an SSH tunnel to a Normal Framework console (e.g. BOSSPI 192.168.204.12):
-ssh -N -L 18090:127.0.0.1:8090 ben@192.168.204.12
+# On the same LAN no tunnel is needed: set NF_URL to http://<nf-host>:8090 and skip this command.
+# From elsewhere, over an SSH tunnel:
+ssh -N -L 18090:127.0.0.1:8090 <pi-user>@<pi-ip>
 
 # In another terminal on your PC:
 $env:NF_URL = "http://127.0.0.1:18090"
 .\.venv\Scripts\python.exe labs\tutorial08\nf_app\deploy_nf.py --test
 ```
+
+**What the hook's temperatures are.** The hook cannot run EnergyPlus. `fpt_zone_temp_c` and `fpt_supply_temp_c` come from a simple preview rule: each heating call raises the room by up to 1.2 °C, and the supply air is fixed at 32.0 °C for heating and 14.5 °C for cooling. Use them to check commands and wiring. For EnergyPlus results, run `blast.py`.
 
 Once deployed, open the Normal Framework console (`http://<nf-host>:8090/apps/cdl-fpt-demo`) to inspect `/hooks/fpt_blast.js` and its live virtual points directly inside Normal Framework.
 

@@ -21,6 +21,8 @@ EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Sta
 | [labs/tutorial10](labs/tutorial10/README.md) | Normal Framework serves the Unity twin; NF hook drives BOPTEST; FPT (`fpt.py`); bench diagram | `run_all.py` |
 | [labs/tutorial11](labs/tutorial11/README.md) | Standalone EnergyPlus BAS points list (`inventory.py` writes `POINTS_LIST.md`) | run separately |
 | [labs/tutorial12](labs/tutorial12/README.md) | Offline field-comparison pilot (`replay.py`, synthetic log); `--publish` refreshes `REPORT.md` and the figure | `run_all.py` |
+| [labs/tutorial13](labs/tutorial13/README.md) | Upstream Alfalfa: strengths and limits (reading) | none |
+| [labs/tutorial14](labs/tutorial14/README.md) | Design for a Postgres-native twin (reading) | none |
 
 ## Toolchain (Windows)
 
@@ -47,6 +49,8 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-23 | this change | Critique fixes: Lesson 10 answers travel as run-log events because NF drops return values; viewer loads from the Pi over plain HTTP; honest stopped, paused and stale states; first `live_nf` test, 10/10; Lesson 0 rerun; Lesson 9 live start no longer restarts a session; docs and paper updated. |
+| 2026-12-22 | PRs #45-#49 | Paper reframed around digital twins with a BOPTEST catalog and VAV bench; Lessons 13 and 14; Lesson 10 bridge moved into the page, plain framework file, split-host docs. |
 | 2026-12-22 | PRs #41-#44 | Lesson 10 session integrity and three-state FPT results; versioned case profile and thermostat parity with a recorded FMU trace; staged EnergyPlus probes and separate heat, electricity and compressor runtime; Lesson 12 offline replay; paper and READMEs updated. |
 | 2026-12-22 | PR #40 | Real Lesson 9 (BOPTEST Docker + Flask + Unity) and Lesson 10 (NF-served Unity, NF hook to BOPTEST, `boptest-sdk` audit, FPT, split-host bench diagram); EnergyPlus BAS points list moved to Lesson 11; Typst course paper in `paper/`. |
 | 2026-12-20 | PR #39 | Add standalone Lesson 10 EnergyPlus BAS points list and separate Lesson 8 requests from delivery. |
@@ -78,6 +82,5 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 
 ## Planned
 
-- Custom CDL functional performance testing + live Normal Framework hook & Unity bridge (Lesson 8).
-- Run Lesson 10 on BOSSPI with a real Normal Framework console and the Windows BOPTEST host.
+- Rebuild the Lesson 5 Unity viewer with HTTP allowed and source-neutral panel labels, then drop the https-name step in `deploy_nf.py`.
 - Fuller Guideline 36 CDL slices beyond the zone thermostat.

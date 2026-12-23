@@ -2,6 +2,7 @@
 import importlib.util
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -21,8 +22,9 @@ class PaperTests(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("typst"), "typst not installed")
     def test_paper_compiles_without_warnings(self):
-        done = subprocess.run([sys.executable, str(ROOT / "scripts" / "build_paper.py")], capture_output=True,
-                              text=True, timeout=300)
+        with tempfile.TemporaryDirectory() as tmp:
+            done = subprocess.run([sys.executable, str(ROOT / "scripts" / "build_paper.py"), "--output", str(Path(tmp) / "paper.pdf")],
+                                  capture_output=True, text=True, timeout=300)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("PASS", done.stdout)
         self.assertNotIn("WARNING", done.stdout)

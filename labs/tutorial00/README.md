@@ -39,10 +39,13 @@ Same synthetic bills, same monthly Guideline 14 limits. The grid tries six fixed
 
 | Method | Runs | Wall time | Best ACH | Best W/m² | Elec CV(RMSE) | GL14 pass | Winner |
 | --- | ---: | --- | ---: | ---: | ---: | --- | --- |
-| Grid search (best of 6) | 6 | ~24 s | 0.40 | 8.00 | 6.66 | yes | **\*** |
-| SciPy Nelder-Mead (best trial) | 30 | ~87 s | 0.397 | 7.76 | 6.82 | yes | |
+| Baseline (not calibrated) | 1 | | 1.20 | 14.0 | 60.52 | no | |
+| Grid search (best of 6) | 6 | ~35 s | 0.40 | 8.00 | 2.79 | yes | |
+| SciPy Nelder-Mead (best trial) | 30 | ~156 s | 0.389 | 8.05 | 2.76 | yes | **\*** |
 
-Selection rule: monthly Guideline 14 pass on **both** fuels first, then lowest combined CV(RMSE). On this reference machine the grid winner is written to `results/best_model.json`.
+Run on 2026-12-23. NMBE was -0.20% for the grid and +0.07% for SciPy.
+
+Selection rule: a monthly Guideline 14 pass on electricity first (the house is all-electric), then the lowest CV(RMSE). SciPy wins here by 0.03 points, which is too small to matter: it needed five times as many runs to find almost the same model. `results/best_model.json` holds the winner, here the SciPy fit, and Lesson 1 reads it.
 
 Charts (regenerated under `results/` on each run; tracked copies for GitHub):
 
@@ -50,11 +53,11 @@ Charts (regenerated under `results/` on each run; tracked copies for GitHub):
 
 *Best grid-search model vs the synthetic electricity bills used as targets.*
 
-![Grid search vs SciPy — monthly CV(RMSE) by fuel](images/grid_vs_scipy.png)
+![Grid search vs SciPy — monthly electricity CV(RMSE)](images/grid_vs_scipy.png)
 
-*Same Guideline 14 gate: both methods pass; the grid winner has slightly lower combined CV(RMSE) on the reference machine.*
+*Same Guideline 14 gate: both methods pass, and SciPy is ahead by a hair on the reference machine.*
 
-![Monthly fuel comparison for the SciPy best trial](images/monthly_fuel_comparison.png)
+![Monthly electricity comparison for the SciPy best trial](images/monthly_fuel_comparison.png)
 
 Table: `results/grid_vs_scipy.csv`.
 

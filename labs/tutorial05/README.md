@@ -64,7 +64,7 @@ Import-Csv labs\tutorial03\energyplus\cosim\cosim.csv |
 
 `flask_app.py` includes an optional Normal Framework bridge (`nf_bridge.py` + `nf_bar.js`) configured strictly via environment variables (no hardcoded credentials):
 
-- `NF_URL` — Normal Framework console base URL (for example `http://127.0.0.1:18090` over an SSH tunnel to BOSSPI, or a local Docker NF instance).
+- `NF_URL` — Normal Framework console base URL (for example `http://<nf-host>:8090` on the same LAN, or `http://127.0.0.1:18090` through an optional SSH tunnel). [Lesson 10](../tutorial10/README.md) shows the viewer served by Normal Framework itself.
 - `NF_TOKEN` (or `NF_USER` / `NF_PASS`) — optional auth if connecting over LAN.
 - `NF_APP_ID` (default `cdl-fpt-demo`) and `NF_HOOK_ID` (default `fpt-blast`).
 
@@ -76,4 +76,4 @@ Routes added to `flask_app.py`:
 | `POST /api/nf/write` | Trigger `fpt-blast` (`mode`: `heat`, `cool`, `off`, `release`, `schedule` + optional setpoints) and push the updated reading into `/api/live` |
 | `POST /api/live/start?mode=nf` | Poll live NF points and stream them directly to the Unity WebGL canvas |
 
-Launch with `$env:NF_URL = "http://127.0.0.1:18090"; python labs/tutorial05/flask_app.py --live nf` and open `http://127.0.0.1:5005/` to use the top **NF Bridge** control bar above the 3D house.
+Launch with `$env:NF_URL = "http://127.0.0.1:18090"; python labs/tutorial05/flask_app.py --live nf` and open `http://127.0.0.1:5005/` to use the top **NF Bridge** control bar above the 3D house. The temperatures in that bar come from the hook's simple preview rule, not from EnergyPlus.

@@ -416,5 +416,20 @@ class RunnerTests(unittest.TestCase):
             nf.stdout.close()
 
 
+class CommittedLiveReport(unittest.TestCase):
+    def test_live_report_passed_and_names_no_private_address(self):
+        import json
+        import re
+        from pathlib import Path
+        paths = list((Path(__file__).resolve().parents[1] / "labs" / "tutorial10" / "evidence").glob("*.json"))
+        self.assertTrue(paths)
+        for path in paths:
+            text = path.read_text(encoding="utf-8")
+            report = json.loads(text)
+            self.assertEqual((report["verdict"], report["evidence_tier"]), ("PASS", "live_nf"), path.name)
+            self.assertEqual({c["result"] for c in report["checks"]}, {"PASS"}, path.name)
+            self.assertIsNone(re.search(r"\d+\.\d+\.\d+\.\d+|testid|instance_id", text), path.name)
+
+
 if __name__ == "__main__":
     unittest.main()
