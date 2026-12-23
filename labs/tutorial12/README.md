@@ -1,6 +1,6 @@
 # Lesson 12 · Offline field-comparison pilot
 
-[Course home](../../README.md) | [Previous: Lesson 11](../tutorial11/README.md)
+[Course home](../../README.md) | [Previous: Lesson 11](../tutorial11/README.md) | [Next: Lesson 13](../tutorial13/README.md)
 
 **Files:** [`replay.py`](replay.py) compares · [`REPORT.md`](REPORT.md) is its result · [`data/manifest.json`](data/manifest.json) names every column, period and model · [`record_benchmark.py`](record_benchmark.py) made the data.
 
