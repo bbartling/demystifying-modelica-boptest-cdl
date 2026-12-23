@@ -6,7 +6,7 @@
 
 ## Purpose
 
-[Lesson 9](../tutorial09/README.md) put a Flask app between BOPTEST and the Unity viewer. Lesson 10 removes Flask: **Normal Framework itself serves the Unity WebGL digital twin**, stores the BOPTEST values as NF virtual points, runs the commands, and hosts the functional performance test checks. The same BOPTEST Docker service and the same Lesson 2 CDL thermostat are reused.
+[Lesson 9](../tutorial09/README.md) put a Flask app between BOPTEST and a browser twin. Lesson 10 removes Flask: **Normal Framework serves the default [React Three Fiber twin](../twin_viewer/README.md)** at `static/index.html`, stores BOPTEST values as NF virtual points, runs commands through the hook, and hosts functional performance test checks. The original **Unity WebGL** viewer remains under `static/unity/` (with `twin_ui.js` / `unity_bridge.js`) so the Unity lesson path stays documented. The same BOPTEST Docker service and Lesson 2 CDL thermostat are reused.
 
 ![Split-host bench: Windows BOPTEST, LAN firewall, BOSSPI Normal Framework, BACnet JCI FEC, browser](images/bench_architecture.png)
 

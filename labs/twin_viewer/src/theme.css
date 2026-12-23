@@ -1,0 +1,29 @@
+/* Calm dark slate palette inspired by kelva-bms workspace-theme (see ATTRIBUTION.md). */
+:root {
+  --bg: #0f1419;
+  --panel: #151c26;
+  --line: #2a3544;
+  --text: #e8eef4;
+  --muted: #8b9bb0;
+  --accent: #5b9fd4;
+  --accent-2: #3dba9d;
+  --warn: #e5a84b;
+  --bad: #e05c5c;
+  --ok: #4ade80;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+}

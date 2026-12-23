@@ -26,6 +26,7 @@ from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 HERE = Path(__file__).resolve().parent
 LESSON05 = HERE.parent / "tutorial05"
+TWIN_DIST = HERE.parent / "twin_viewer" / "dist"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(LESSON05))
 from boptest_client import BoptestClient
@@ -148,8 +149,20 @@ class BoptestLoop:
                     self.signals = self.supervisor.command(self.sample)
             elif action == "stop":
                 pass
-            elif action not in ("pause", "resume", "setpoint"):
-                raise ValueError("action must be start, pause, resume, setpoint or stop")
+            elif action == "step":
+                if self.client is None or self.status not in ("running", "paused"):
+                    raise ValueError("no active session")
+                client, signals = self.client, dict(self.signals)
+                sample = self.sample
+            elif action not in ("pause", "resume", "setpoint", "step"):
+                raise ValueError("action must be start, pause, resume, setpoint, step or stop")
+        if action == "step":
+            new_sample = client.advance(signals)
+            with self.lock:
+                self.sample = new_sample
+                self._publish(new_sample)
+                if self.mode != "baseline" and self.supervisor is not None:
+                    self.signals = self.supervisor.command(new_sample)
         if action == "stop":
             self.stop()
 
@@ -167,6 +180,10 @@ app = Flask(__name__)
 loop: BoptestLoop | None = None
 
 
+def find_twin_dist() -> Path | None:
+    return TWIN_DIST if (TWIN_DIST / "index.html").is_file() else None
+
+
 def get_loop() -> BoptestLoop:
     global loop
     if loop is None:
@@ -177,7 +194,7 @@ def get_loop() -> BoptestLoop:
 
 @app.get("/api/health")
 def health():
-    return jsonify(ok=True, webgl=find_build_root() is not None, boptest=get_loop().url)
+    return jsonify(ok=True, twin=find_twin_dist() is not None, webgl=find_build_root() is not None, boptest=get_loop().url)
 
 
 @app.get("/api/live")
@@ -232,23 +249,32 @@ def ui():
     return send_from_directory(HERE, "twin_ui.js", mimetype="application/javascript")
 
 
-@app.get("/")
-def index():
+def _unity_index_html() -> str:
     root = find_build_root()
     if root is None:
         abort(404, description="Lesson 5 webgl/index.html missing")
     html = (root / "index.html").read_text(encoding="utf-8")
-    tag = '<script src="twin_ui.js" defer></script><script src="boptest_bar.js" defer></script>'
+    tag = '<script src="/twin_ui.js" defer></script><script src="/boptest_bar.js" defer></script>'
     if tag not in html and "</body>" in html:
         html = html.replace("</body>", tag + "</body>", 1)
-    return Response(html, mimetype="text/html")
+    return html
 
 
-@app.get("/<path:asset_path>")
-def assets(asset_path: str):
-    root = find_build_root()
-    if root is None:
-        abort(404)
+@app.get("/")
+def index():
+    twin = find_twin_dist()
+    if twin is not None:
+        return Response((twin / "index.html").read_text(encoding="utf-8"), mimetype="text/html")
+    return Response(_unity_index_html(), mimetype="text/html")
+
+
+@app.get("/unity/")
+@app.get("/unity")
+def unity_viewer():
+    return Response(_unity_index_html(), mimetype="text/html")
+
+
+def _send_build_file(root: Path, asset_path: str):
     target = (root / asset_path).resolve()
     if not target.is_relative_to(root.resolve()) or not target.is_file():
         abort(404)
@@ -267,6 +293,25 @@ def assets(asset_path: str):
     elif inner.endswith(".data"):
         response.headers["Content-Type"] = "application/octet-stream"
     return response
+
+
+@app.get("/unity/<path:asset_path>")
+def unity_assets(asset_path: str):
+    root = find_build_root()
+    if root is None:
+        abort(404)
+    return _send_build_file(root, asset_path)
+
+
+@app.get("/<path:asset_path>")
+def assets(asset_path: str):
+    twin = find_twin_dist()
+    if twin is not None and (twin / asset_path).is_file():
+        return _send_build_file(twin, asset_path)
+    root = find_build_root()
+    if root is None:
+        abort(404)
+    return _send_build_file(root, asset_path)
 
 
 def main() -> None:

@@ -49,7 +49,9 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-23 | this change | Replace the default Lesson 9/10 browser twin with `labs/twin_viewer` (React 19 + Vite + R3F): minimal HUD, heat-shaded Lesson 1 geometry, optional EP wall overlay, NF bench chart via `GET /api/v1/point/data`; Unity WebGL kept at `/unity/` (Flask) and `static/unity/` (NF). Attribution in `labs/twin_viewer/ATTRIBUTION.md`. |
 | 2026-12-23 | this change | Lesson 14 described as a generic engine-agnostic Postgres twin API; Lesson 11 per-system matrices and Lessons 9/10 shared `twin_ui.js` overlay noted; paper rebuilt with these updates. |
+| 2026-12-23 | this change | R3F twin (PR #55): camera animation only on focus transition; overview vs thermostat focus; honest Floor/outside-wall labels; NF `STAT ZN-T` on `default` layer with `DEG_F`→°C; distinct headless screenshots + orbit drag check. |
 | 2026-12-23 | this change | Critique fixes: Lesson 10 answers travel as run-log events because NF drops return values; viewer loads from the Pi over plain HTTP; honest stopped, paused and stale states; first `live_nf` test, 10/10; Lesson 0 rerun; Lesson 9 live start no longer restarts a session; docs and paper updated. |
 | 2026-12-22 | PRs #45-#49 | Paper reframed around digital twins with a BOPTEST catalog and VAV bench; Lessons 13 and 14; Lesson 10 bridge moved into the page, plain framework file, split-host docs. |
 | 2026-12-22 | PRs #41-#44 | Lesson 10 session integrity and three-state FPT results; versioned case profile and thermostat parity with a recorded FMU trace; staged EnergyPlus probes and separate heat, electricity and compressor runtime; Lesson 12 offline replay; paper and READMEs updated. |
