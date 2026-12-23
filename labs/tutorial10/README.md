@@ -152,7 +152,7 @@ The thermostat runs by one of these routes, and each result names its route:
 
 ### D. BACnet FEC
 
-BOSSPI's Normal Framework keeps its existing BACnet/IP connection to the Johnson Controls FEC on the bench (UDP 47808). Lesson 10 does not write BOPTEST values to the FEC. Optionally, the `boptest-sdk` BACnet bridge can expose a BOPTEST test case as a BACnet device.
+BOSSPI's Normal Framework keeps its existing BACnet/IP connection to the Johnson Controls FEC on the bench (UDP 47808). The hook does not write to the FEC. The page can: once armed, it lets the CDL call command two relay outputs, as described in the [twin viewer README](../twin_viewer/README.md). Optionally, the `boptest-sdk` BACnet bridge can expose a BOPTEST test case as a BACnet device.
 
 ### E. Shared twin overlay and the live bench zone temperature
 

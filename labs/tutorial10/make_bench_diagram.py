@@ -58,7 +58,7 @@ def build() -> str:
         # BOSSPI
         box(670, 90, 360, 330, "BOSSPI - Raspberry Pi (1 GB RAM)", [
             "Normal Framework",
-            "serves Unity WebGL digital twin",
+            "serves the browser twin",
             "/api/v1/apps/static/boptest-twin/",
             "boptest-twin hook calls BOPTEST REST",
             "and writes NF virtual points bop_*",
@@ -76,7 +76,7 @@ def build() -> str:
         ], "#faf5ff", "#9333ea"),
         # Browser
         box(670, 500, 360, 150, "Engineer's browser", [
-            "Opens the Unity digital twin from NF",
+            "Opens the browser twin from NF",
             "http://<bosspi>:8090/api/v1/apps/",
             "static/boptest-twin/index.html",
             "Reads bop_* points through the NF API",
@@ -93,7 +93,7 @@ def build() -> str:
     # browser -> bosspi
     parts.append(arrow(850, 420, 850, 500))
     parts.append(label(866, 455, ["HTTP 8090: static UI + /api/v1 points, hooks"], size=13.5, anchor="start"))
-    parts.append(label(40, 720, ["BOPTEST is the virtual building. The JCI FEC is real hardware on the bench; Lesson 10 does not write BOPTEST values to the FEC.",
+    parts.append(label(40, 720, ["BOPTEST is the virtual building. The JCI FEC is real hardware on the bench; once armed, the page lets the CDL call command two relays on it.",
                                  "Optional: the boptest-sdk BACnet bridge can also expose a BOPTEST test case as a BACnet/IP device."], size=14, anchor="start", weight="500"))
     parts.append("</svg>")
     return "\n".join(parts)
