@@ -270,7 +270,7 @@ automation system. The real CXF export is optional.
 
 Unity displays the EnergyPlus results as a 3D digital twin of the house. The dashboard distinguishes saved hourly
 results, hourly replay and a live EnergyPlus stream. A browser cannot open UDP sockets, so the WebGL player polls a
-Flask server at `/api/live`, which relays the newest timestep. Lessons 9 and 10 reuse this viewer.
+Flask server at `/api/live`, which relays the newest timestep. Lessons 9 and 10 first reused this viewer. They now open the React Three Fiber twin by default and keep Unity on legacy routes (see _Unity WebGL and React Three Fiber for the browser twin_ in Lesson 9).
 
 #figure(
   grid(columns: (1fr, 1fr), gutter: 8pt,
@@ -406,8 +406,9 @@ comparison is therefore the same controller logic on a different building and in
 
 The Lesson 2 CDL thermostat is ported line for line to Python (`cdl_thermostat.py`). It supervises BOPTEST through
 `oveTSet_u`: heating ON writes 21 °C, heating OFF writes a 16 °C setback, and baseline mode releases the overwrite
-with `oveTSet_activate = 0`. Flask serves the Lesson 5 Unity build, advances the BOPTEST session, and maps each
-sample into the `/api/live` JSON that Unity already polls.
+with `oveTSet_activate = 0`. Flask advances the BOPTEST session and maps each
+sample into the `/api/live` JSON that the viewer polls. Flask serves the React Three Fiber twin at `/`
+and keeps the Lesson 5 Unity build at `/unity/`.
 
 ```bash
 cd labs/tutorial09
@@ -444,12 +445,49 @@ The shared overlay runs in the Lesson 9 Flask app on the development computer. T
 are compiled into the WebGL build and still say EnergyPlus. Editing those labels could not be checked safely without
 Unity 6, so the build itself was left unchanged.
 
+== Unity WebGL and React Three Fiber for the browser twin <viewers>
+
+The course started its 3D viewers in Unity. Lesson 5 built a Unity WebGL viewer (`labs/tutorial05/UnityViewer/`, Unity `6000.4.6f1`), and Lessons 9 and 10 first served that build. On December 23, 2026, pull request \#55 (merged at `ed4946b`) made a React Three Fiber viewer the default browser twin for Lessons 9 and 10. Unity is kept as part of the learning trail: the Unity project and its prebuilt WebGL files stay in `labs/tutorial05/`, Flask still serves Unity with the shared overlay at `/unity/`, and the Normal Framework package keeps it at `static/unity/`. Active browser twin development moves to `labs/twin_viewer/`: React 19, Vite, React Three Fiber (`@react-three/fiber` and `@react-three/drei`) and Three.js.
+
+#table(
+  columns: (1.05fr, 1.6fr, 1.6fr),
+  table.header([], [*Unity WebGL (Lesson 5 build)*], [*React Three Fiber (`labs/twin_viewer/`)*]),
+  [Built files for the browser],
+  [`Build/`: 16,549,229 bytes as committed (gzip). Unpacked: `webgl.wasm` 45,409,249 bytes, `webgl.data` 12,676,665 bytes, framework 441,458 bytes, loader 26,982 bytes; 58,554,354 bytes in all. Whole `webgl/` folder with `StreamingAssets` and template: 17,350,905 bytes],
+  [JavaScript and CSS: 1,219,970 bytes raw, 331,353 bytes gzipped. Whole `dist/`: 1,235,133 bytes without the copied `StreamingAssets`, 2,017,303 bytes with them (782,170 bytes, the same files Unity loads)],
+  [Build toolchain],
+  [Proprietary Unity `6000.4.6f1` editor with WebGL Build Support and license activation; the scene, prefabs and in-canvas UI are compiled into the WebGL binary],
+  [Plain `npm ci` and `npm run build` (TypeScript check, then Vite); on this check the build took about 1 s on Linux, so any Linux CI runner can rebuild it],
+  [Load on the browser and the Raspberry Pi (about 905 MiB RAM)],
+  [The browser must download and unpack the 45 MB WebAssembly module. On the Pi, available memory fell to 105 MB just after a browser loaded the Unity files],
+  [About 1.2 MB of JavaScript and CSS, about 0.33 MB over the wire when gzipped. Memory use of the new viewer on the Pi has not been measured yet],
+  [Headless verification],
+  [Headless Chromium timed out while capturing a screenshot of the Unity WebGL page on the bench check, so no live Pi Unity screenshot was saved],
+  [`scripts/headless-screenshots.mjs` renders the viewer in headless Chromium with SwiftShader WebGL and checks four distinct screenshots],
+  [Iteration by people and AI agents],
+  [Labels and panels drawn inside the canvas need a new Unity build, so they still say EnergyPlus; scene files are editor YAML and changes are hard to review as diffs],
+  [Small, readable TypeScript, React and CSS diffs; unit tests (Vitest) and a headless screenshot script; REST calls, point history and the comparison chart are ordinary web code],
+  [Where it is stronger],
+  [Richer shaders and lighting, very large scenes, VR and game-style walkthroughs, and asset-store tooling],
+  [A single-building twin with shaded surfaces, floating labels, focus views and charts],
+)
+#align(center, text(9pt)[Unity WebGL and React Three Fiber for the Lessons 9 and 10 browser twin. Sizes were measured from the repository at `ed4946b`: the committed `labs/tutorial05/webgl/` files, and a fresh `npm ci && npm run build` of `labs/twin_viewer/` (its `dist/` is not committed). Gzipped sizes use `gzip -9`.])
+
+#v(0.3em)
+The React Three Fiber build is much lighter to download and unpack: its JavaScript and CSS are about 1.2 MB raw, against 16.5 MB of committed Unity build files and 58.6 MB once unpacked, and the WebAssembly module alone is 45.4 MB. It is also easier to rebuild and check without a licensed editor, which matters when coding agents make and verify changes. Unity is still the better tool for rich rendering, very large scenes or VR walkthroughs; for one house with temperature labels and a comparison chart, the web stack is enough.
+
+*Open visual follow-ups.* The merged viewer still needs polish: the thermostat focus view needs better camera framing and a readable display on the thermostat face, the Imperial (°F) view should be captured from the overview, and the floating temperature labels should have a uniform size, because perspective makes the far labels much smaller than the zone label.
+
+*Design credit.* The viewer borrows design ideas from Justin Scott's `kelva-bms` (https://github.com/jscott3201/kelva-bms, licensed MIT OR Apache-2.0): clean, minimal page chrome, labels that show only real live readings, and click-to-focus navigation that fades the building shell. Its workspace plans React Three Fiber 9 for 3D equipment views. The project was inspected on December 23, 2026 at `development` commit `47dff62`. It is early alpha and pre-release: there is no release yet, it reads one simulated BACnet/IP device, runs one fault rule, accepts commands only from its own machine, has no sign-in and no history reads yet, and its first real-building run is planned for `v0.12`. No `kelva-bms` source or assets are copied into this course.
+
+*Outlook: one functional-testing app on two backends.* A planned Lesson 15 notebook will sketch one functional-testing runner with a thin adapter for each backend. Normal Framework, as used by `normalframework/nf-hvac-functional-test`, hosts an installed app with scheduled and on-request hooks, a hosted static page and a historian. `kelva-bms` is built for outside apps that call its `/api/v0` API as clients, so the same test would run there as an external client. The notebook would compare the two honestly, including today's gaps on the `kelva-bms` side.
+
 = Lesson 10: Normal Framework IoT application and the split-host bench
 
 == From Flask to Normal Framework
 
-Lesson 10 removes Flask. Normal Framework serves the Unity WebGL twin from the app's static folder at
-`/api/v1/apps/static/boptest-twin/`. An NF Node.js hook owns the BOPTEST session, applies the CDL supervisor and
+Lesson 10 removes Flask. Normal Framework serves the default React Three Fiber twin from the app's static folder at
+`/api/v1/apps/static/boptest-twin/` (`static/index.html`) and keeps the Unity WebGL twin at `static/unity/`. An NF Node.js hook owns the BOPTEST session, applies the CDL supervisor and
 writes NF virtual points (`bop_zone_temp_c`, `bop_hp_power_w`, `bop_cdl_heating`, ...). An in-page bridge script
 answers Unity's `api/live` request from those points, so the browser talks only to the NF API. The bridge needs no
 service worker, so the viewer works over plain HTTP on the Pi's LAN address, with no reverse proxy, HTTPS front end
@@ -467,9 +505,18 @@ model and is there for display only; the numbers come from BOPTEST.
 The Lesson 10 page uses the same overlay as Lesson 9. When the page is opened with the name of a bench zone
 temperature point, it reads that point from Normal Framework every 10 s and shows the live bench sensor next to the
 BOPTEST twin, with the bench minus twin difference in kelvin. The point name is chosen in the page address and is not
-stored in the repository; a point with no new timestamp for 5 minutes is marked stale. This bench readout is not on
-BOSSPI yet. The Pi had about 106 to 120 MB of memory available, at the safety floor used before a deploy, so the
-redeploy waits for a decision by the owner.
+stored in the repository; a point with no new timestamp for 5 minutes is marked stale.
+
+On December 23, 2026 this bench readout ran on the live Normal Framework on BOSSPI, with the `boptest-twin` app built
+from `main` at `794b253`, in CDL mode with a 21 °C heating setpoint. The bench point `STAT ZN-T` is read from its
+`default` layer in °F and converted to °C. The cycle started at 2:32:37 PM CT (`bop_seq = 1`): twin 21.345 °C,
+`STAT ZN-T` 69.206 °F (20.670 °C), bench minus twin -0.675 K. By `bop_seq = 4` at 2:36:06 PM CT the twin was at
+21.191 °C and `STAT ZN-T` at 69.081 °F (20.601 °C), a difference of -0.590 K. The cycle was stopped cleanly at
+2:37:44 PM CT (`bop_running = 0`), and at 2:40 PM CT `STAT ZN-T` read 69.090 °F (20.606 °C). At 2:40:55 PM CT the Pi
+had 148 MB of memory available, above the 120 MB safety threshold and up from 110 MB before `nf-nf-1` was restarted;
+swap was 314 of 904 MB, `vcgencmd get_throttled` returned `0x80000`, and the containers used 468.9 of 576 MiB
+(`nf-nf-1`) and 17.27 of 128 MiB (`nf-redis-1`). One gap remains: no live screenshot of the Unity page on the Pi was
+saved, because headless Chrome timed out on the Unity WebGL page.
 
 == One session, one owner
 
@@ -504,7 +551,7 @@ over one firewall rule for the local subnet. Lesson 10 does not write to the BAC
 #table(
   columns: (1fr, 1.4fr, 1.2fr),
   [*Browser* $arrow.l.r$ *Normal Framework on BOSSPI*], [*Normal Framework hook* $arrow.l.r$ *BOPTEST*], [*Where the physics runs*],
-  [Unity WebGL twin and control bar, over plain HTTP `:8090`: no reverse proxy, no service worker, no SSH tunnel],
+  [Browser twin (React Three Fiber by default, Unity legacy) and control bar, over plain HTTP `:8090`: no reverse proxy, no service worker, no SSH tunnel],
   [`boptest-twin` hook calls the BOPTEST REST API on `:5000`],
   [BOPTEST 0.9.0 Docker stack (web API, FMU worker, Redis, MinIO) on the desktop or WSL2, never on the Pi],
 )
