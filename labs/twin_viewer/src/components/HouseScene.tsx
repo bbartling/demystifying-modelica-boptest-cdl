@@ -172,7 +172,15 @@ function Thermostat({
   );
 }
 
-function CameraRig({ focus, bounds }: { focus: Focus; bounds: HouseBounds }) {
+function CameraRig({
+  focus,
+  bounds,
+  thermoPos,
+}: {
+  focus: Focus;
+  bounds: HouseBounds;
+  thermoPos: [number, number, number];
+}) {
   const { camera } = useThree();
   const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null);
   const animating = useRef(false);
@@ -187,14 +195,12 @@ function CameraRig({ focus, bounds }: { focus: Focus; bounds: HouseBounds }) {
     };
   }, [bounds]);
   const close = useMemo(() => {
-    const [cx, cy, cz] = bounds.center;
-    const [sx] = bounds.size;
-    const thermoY = cy + 1.25;
+    const [tx, ty, tz] = thermoPos;
     return {
-      pos: new THREE.Vector3(cx + sx * 0.32, thermoY + 0.35, cz + sx * 0.22),
-      look: new THREE.Vector3(cx - sx * 0.12, thermoY, cz),
+      pos: new THREE.Vector3(tx + 0.95, ty + 0.22, tz + 0.85),
+      look: new THREE.Vector3(tx, ty, tz),
     };
-  }, [bounds]);
+  }, [thermoPos]);
 
   useEffect(() => {
     if (prevFocus.current !== focus) {
@@ -322,7 +328,7 @@ export function HouseScene({
           <meshBasicMaterial transparent opacity={0} />
         </mesh>
       </group>
-      {south && (
+      {focus === 'overview' && south && (
         <Bubble
           position={[bounds.center[0] + sx * 0.55, cy + sy * 0.35, cz]}
           anchor={surfaceCenter(south.surface.v)}
@@ -332,7 +338,7 @@ export function HouseScene({
           muted={insideSouthC === null}
         />
       )}
-      {north && (
+      {focus === 'overview' && north && (
         <Bubble
           position={[bounds.center[0] - sx * 0.55, cy + sy * 0.35, cz]}
           anchor={surfaceCenter(north.surface.v)}
@@ -343,6 +349,7 @@ export function HouseScene({
           note="outside face not in EP export"
         />
       )}
+      {focus === 'overview' && (
       <Bubble
         position={[cx, bounds.minY - 0.35, cz + sz * 0.55]}
         anchor={[cx, bounds.minY, cz]}
@@ -352,6 +359,8 @@ export function HouseScene({
         muted={floorInsideC === null}
         note={floorInsideC !== null ? 'inside face' : undefined}
       />
+      )}
+      {focus === 'overview' && (
       <Bubble
         position={[cx + sx * 0.65, cy + sy + 0.6, cz - sz * 0.55]}
         anchor={[cx + sx * 0.5, cy + sy, cz - sz * 0.5]}
@@ -360,6 +369,8 @@ export function HouseScene({
         unit={unit}
         muted={signals.outdoorC === null}
       />
+      )}
+      {focus === 'overview' && (
       <Bubble
         position={[cx - sx * 0.5, cy + sy * 0.55, cz + sz * 0.72]}
         anchor={[cx, cy + sy * 0.35, cz]}
@@ -368,7 +379,8 @@ export function HouseScene({
         unit={unit}
         muted={signals.zoneC === null}
       />
-      <CameraRig focus={focus} bounds={bounds} />
+      )}
+      <CameraRig focus={focus} bounds={bounds} thermoPos={thermoPos} />
     </Canvas>
   );
 }

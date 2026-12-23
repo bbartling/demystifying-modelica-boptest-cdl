@@ -14,3 +14,8 @@ export function formatPowerKw(w: number | null | undefined, digits = 2): string 
 export function cFromRaw(value: number, unit: 'C' | 'F'): number {
   return unit === 'F' ? ((value - 32) * 5) / 9 : value;
 }
+
+/** BACnet / NF unit strings for Fahrenheit (matches twin_bar.js plus common DEG_F). */
+export function isFahrenheitUnits(units: string | undefined | null): boolean {
+  return /FAHR|DEG[-_]?F/i.test(String(units ?? ''));
+}

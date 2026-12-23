@@ -21,7 +21,7 @@ import {
   type HistoryPoint,
 } from './lib/nfApi';
 import { runHookOnce } from './lib/nfHook';
-import { cFromRaw, type UnitMode } from './lib/units';
+import { cFromRaw, isFahrenheitUnits, type UnitMode } from './lib/units';
 
 function backendFromMeta(): 'flask' | 'nf' {
   const m = document.querySelector('meta[name="twin-backend"]')?.getAttribute('content');
@@ -59,6 +59,12 @@ export default function App() {
   const [benchUnit, setBenchUnit] = useState<'C' | 'F'>('C');
   const [simTrace, setSimTrace] = useState<SimPoint[]>([]);
   const owner = useMemo(() => localStorage.getItem('twin_owner') || `web-${Math.random().toString(36).slice(2, 10)}`, []);
+
+  useEffect(() => {
+    if ((window as unknown as { __TWIN_TEST__?: boolean }).__TWIN_TEST__) {
+      (window as unknown as { __twinFocus?: string }).__twinFocus = focus;
+    }
+  }, [focus]);
 
   useEffect(() => {
     localStorage.setItem('twin_owner', owner);
@@ -115,7 +121,7 @@ export default function App() {
       setBenchC(null);
       return;
     }
-    const u = (benchCfg.unit || (/FAHR/i.test(String(pt.units)) ? 'F' : 'C')) as 'C' | 'F';
+    const u = (benchCfg.unit || (isFahrenheitUnits(pt.units) ? 'F' : 'C')) as 'C' | 'F';
     setBenchUnit(u);
     setBenchC(cFromRaw(val, u));
   }, [benchCfg, backend]);

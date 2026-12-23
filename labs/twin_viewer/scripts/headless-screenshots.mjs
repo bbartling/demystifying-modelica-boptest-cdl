@@ -129,7 +129,15 @@ const overviewPath = path.join(outDir, 'twin_overview_c.png');
 await page.screenshot({ path: overviewPath, fullPage: false });
 
 await page.click('[data-testid="focus-thermostat"]');
-await page.waitForTimeout(2800);
+await page.waitForFunction(() => window.__twinFocus === 'thermostat', { timeout: 10000 });
+let camFocus;
+for (let i = 0; i < 40; i++) {
+  await page.waitForTimeout(100);
+  const cam = await page.evaluate(() => window.__twinCam?.slice());
+  if (camFocus && cam && Math.hypot(cam[0] - camFocus[0], cam[1] - camFocus[1], cam[2] - camFocus[2]) < 0.12) break;
+  camFocus = cam;
+}
+await page.waitForTimeout(400);
 const focusPath = path.join(outDir, 'twin_focus_thermostat.png');
 await page.screenshot({ path: focusPath, fullPage: false });
 
@@ -147,6 +155,13 @@ await page.waitForFunction(
   { timeout: 25000 },
 );
 await page.waitForTimeout(2500);
+const benchBody = await page.innerText('body');
+if (/STAT ZN-T[\s\S]{0,24}70\.2°C/.test(benchBody)) {
+  errors.push('STAT ZN-T bench pill was not converted from °F (shows 70.2°C)');
+}
+if (!/STAT ZN-T[\s\S]{0,40}21\.\d°C/.test(benchBody)) {
+  errors.push('STAT ZN-T bench pill did not show converted Celsius near zone temp');
+}
 const benchPath = path.join(outDir, 'twin_bench_chart_mock.png');
 await page.screenshot({ path: benchPath, fullPage: false });
 
