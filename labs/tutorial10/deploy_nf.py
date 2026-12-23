@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import gzip
 import hashlib
 import json
 import os
@@ -25,6 +26,7 @@ OUT = HERE / "results" / "nf_app"
 # The bridge must run before the inline script that starts loading webgl.loader.js, so it goes in <head>, not deferred.
 HEAD_INJECT = '<script src="twin_points.js"></script>\n<script src="unity_bridge.js"></script>\n</head>'
 INJECT = '<script src="twin_bar.js" defer></script>\n</body>'
+FRAMEWORK_GZ = 'frameworkUrl: buildUrl + "/webgl.framework.js.gz"'
 REVISION_LINE = "const HOOK_REVISION = 'source';"
 
 
@@ -49,8 +51,17 @@ def package(out: Path = OUT) -> list[Path]:
                     encoding="utf-8", newline="\n")
     for name in ("twin_points.js", "twin_bar.js", "unity_bridge.js"):
         shutil.copy2(APP_DIR / "static" / name, out / "static" / name)
+    # The loader adds the framework with <script src=frameworkUrl>, which never goes through window.fetch,
+    # so the in-page bridge cannot decompress it. Ship it uncompressed; .wasm.gz and .data.gz stay compressed
+    # because the loader and framework fetch them, and the bridge decompresses those responses.
+    framework_gz = out / "static" / "Build" / "webgl.framework.js.gz"
+    framework_gz.with_suffix("").write_bytes(gzip.decompress(framework_gz.read_bytes()))
+    framework_gz.unlink()
     index = out / "static" / "index.html"
     html = (WEBGL / "index.html").read_text(encoding="utf-8")
+    if html.count(FRAMEWORK_GZ) != 1:
+        raise SystemExit(f"FAIL: Lesson 5 index.html does not set {FRAMEWORK_GZ} exactly once")
+    html = html.replace(FRAMEWORK_GZ, 'frameworkUrl: buildUrl + "/webgl.framework.js"')
     if "</head>" not in html:
         raise SystemExit("FAIL: Lesson 5 index.html has no </head> for the bridge scripts")
     index.write_text(html.replace("</head>", HEAD_INJECT, 1).replace("</body>", INJECT, 1), encoding="utf-8")

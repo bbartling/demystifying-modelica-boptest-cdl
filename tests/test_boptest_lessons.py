@@ -201,6 +201,15 @@ class Lesson10Tests(unittest.TestCase):
         self.assertLess(html.index("unity_bridge.js"), html.index("</head>"))
         self.assertLess(html.index("unity_bridge.js"), html.index('webgl.loader.js"'))
         self.assertLess(html.index("twin_points.js"), html.index("twin_bar.js"))
+        # the framework is loaded by a <script> tag, which bypasses the fetch bridge, so it ships uncompressed
+        build = deploy_nf.OUT / "static" / "Build"
+        self.assertIn("static/Build/webgl.framework.js", files)
+        self.assertNotIn("static/Build/webgl.framework.js.gz", files)
+        self.assertNotEqual((build / "webgl.framework.js").read_bytes()[:2], b"\x1f\x8b")
+        self.assertIn('frameworkUrl: buildUrl + "/webgl.framework.js"', html)
+        self.assertNotIn("webgl.framework.js.gz", html)
+        for name in ("webgl.wasm.gz", "webgl.data.gz"):  # fetched by Unity, decompressed by the bridge
+            self.assertEqual((build / name).read_bytes()[:2], b"\x1f\x8b")
         manifest_files = json.loads((L10 / "nf_app" / "app.json").read_text(encoding="utf-8"))["files"]
         self.assertIn("/static/unity_bridge.js", manifest_files)
         self.assertNotIn("/static/unity_bridge_sw.js", manifest_files)
