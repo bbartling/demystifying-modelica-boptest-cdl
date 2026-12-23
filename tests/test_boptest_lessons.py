@@ -213,28 +213,37 @@ class Lesson10Tests(unittest.TestCase):
         sys.path.insert(0, str(L10))
         import deploy_nf
         files = {p.relative_to(deploy_nf.OUT).as_posix() for p in deploy_nf.package()}
-        for rel in ("hooks/boptest_twin.js", "static/index.html", "static/twin_bar.js", "static/twin_points.js",
-                    "static/unity_bridge.js", "static/Build/webgl.wasm.gz", "app.json"):
+        u = deploy_nf.UNITY_DIR
+        for rel in (
+            "hooks/boptest_twin.js",
+            "static/index.html",
+            f"static/{u}/index.html",
+            f"static/{u}/twin_bar.js",
+            f"static/{u}/twin_points.js",
+            f"static/{u}/unity_bridge.js",
+            f"static/{u}/Build/webgl.wasm.gz",
+            "app.json",
+        ):
             self.assertIn(rel, files)
-        html = (deploy_nf.OUT / "static" / "index.html").read_text(encoding="utf-8")
+        main = (deploy_nf.OUT / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('name="twin-backend" content="nf"', main)
+        html = (deploy_nf.OUT / "static" / u / "index.html").read_text(encoding="utf-8")
         self.assertNotIn("serviceWorker", html)
         self.assertNotIn("unity_bridge_sw.js", html)
-        # the bridge wraps fetch before the loader starts fetching the .gz build files
         self.assertLess(html.index("twin_points.js"), html.index("unity_bridge.js"))
         self.assertLess(html.index("unity_bridge.js"), html.index("</head>"))
         self.assertLess(html.index("unity_bridge.js"), html.index('webgl.loader.js"'))
         self.assertLess(html.index("twin_points.js"), html.index("twin_bar.js"))
-        v = deploy_nf.script_version(deploy_nf.OUT / "static")  # a changed script gets a new address
+        v = deploy_nf.script_version(deploy_nf.OUT / "static" / u)
         for name in deploy_nf.PAGE_SCRIPTS:
             self.assertIn(f'src="{name}?v={v}"', html)
-        # the framework is loaded by a <script> tag, which bypasses the fetch bridge, so it ships uncompressed
-        build = deploy_nf.OUT / "static" / "Build"
-        self.assertIn("static/Build/webgl.framework.js", files)
-        self.assertNotIn("static/Build/webgl.framework.js.gz", files)
+        build = deploy_nf.OUT / "static" / u / "Build"
+        self.assertIn(f"static/{u}/Build/webgl.framework.js", files)
+        self.assertNotIn(f"static/{u}/Build/webgl.framework.js.gz", files)
         self.assertNotEqual((build / "webgl.framework.js").read_bytes()[:2], b"\x1f\x8b")
         self.assertIn('frameworkUrl: buildUrl + "/webgl.framework.js"', html)
         self.assertNotIn("webgl.framework.js.gz", html)
-        for name in ("webgl.wasm.gz", "webgl.data.gz"):  # fetched by Unity, decompressed by the bridge
+        for name in ("webgl.wasm.gz", "webgl.data.gz"):
             self.assertEqual((build / name).read_bytes()[:2], b"\x1f\x8b")
         manifest_files = json.loads((L10 / "nf_app" / "app.json").read_text(encoding="utf-8"))["files"]
         self.assertIn("/static/unity_bridge.js", manifest_files)

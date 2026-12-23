@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const BRIDGE = path.resolve(__dirname, '../../labs/tutorial10/nf_app/static/unity_bridge.js');
-const PAGE = 'http://192.0.2.10:8090/api/v1/apps/static/boptest-twin/index.html';
+const PAGE = 'http://192.0.2.10:8090/api/v1/apps/static/boptest-twin/unity/index.html';
 const T0 = new Date().toISOString();
 
 function page({ encoding = '', stored = null, damaged = false, read } = {}) {

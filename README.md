@@ -25,7 +25,7 @@ For a controls-first introduction, run `python run_all.py --only 2 3` after setu
 | [6](labs/tutorial06/README.md) | Generated code walkthrough |
 | [7](labs/tutorial07/README.md) | Test independent thermostat memory in two FMU instances |
 | [8](labs/tutorial08/README.md) | **CDL functional performance testing:** EnergyPlus `set_actuator`/`get_actuator` heat-pump blast + live Normal Framework hook |
-| [9](labs/tutorial09/README.md) | BOPTEST Docker (`bestest_hydronic_heat_pump`) + Flask + Unity digital twin, Lesson 2 CDL thermostat as supervisor |
+| [9](labs/tutorial09/README.md) | BOPTEST Docker + Flask + [R3F digital twin](labs/twin_viewer/README.md) (Unity legacy at `/unity/`), Lesson 2 CDL thermostat as supervisor |
 | [10](labs/tutorial10/README.md) | Normal Framework serves the Unity twin, BOPTEST through an NF hook, `boptest-sdk` audit, FPT checks, split-host bench |
 | [11](labs/tutorial11/README.md) | EnergyPlus BAS points list for six stock HVAC systems, and a [VAV reheat box](labs/tutorial11/VAV_REHEAT.md) driven from its boundaries in EnergyPlus and BOPTEST |
 | [12](labs/tutorial12/README.md) | **Offline field-comparison pilot:** replay a synthetic, anonymized heating log against the CDL sequence and a BOPTEST twin |

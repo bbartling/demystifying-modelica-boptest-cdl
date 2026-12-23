@@ -16,6 +16,7 @@ const L10 = path.join(ROOT, 'labs', 'tutorial10');
 const OUT = path.join(L10, 'results', 'nf_app', 'static');
 const BRIDGE = path.join(L10, 'nf_app', 'static', 'unity_bridge.js');
 const PREFIX = '/api/v1/apps/static/boptest-twin/';
+const UNITY = 'unity/';
 
 function python() {
   for (const exe of [process.env.PYTHON, 'python3', 'python'].filter(Boolean)) {
@@ -51,31 +52,35 @@ test.after(() => server.close());
 function pageWindow() {
   delete require.cache[require.resolve(BRIDGE)];
   const bridge = require(BRIDGE);
-  const win = { location: { href: base }, fetch: (input, init) => fetch(typeof input === 'string' ? new URL(input, base) : input, init) };
+  const unityBase = base + UNITY;
+  const win = { location: { href: unityBase }, fetch: (input, init) => fetch(typeof input === 'string' ? new URL(input, unityBase) : input, init) };
   const getJson = async (url) => (await win.fetch(url)).json();
   bridge.installFetch(win, getJson);
   return win;
 }
 
-test('index.html loads the bridge before the loader and points frameworkUrl at the plain framework', () => {
-  const html = fs.readFileSync(path.join(OUT, 'index.html'), 'utf8');
+test('the main index is the R3F twin; legacy Unity lives under unity/', () => {
+  const main = fs.readFileSync(path.join(OUT, 'index.html'), 'utf8');
+  assert.match(main, /name="twin-backend" content="nf"/);
+  assert.doesNotMatch(main, /webgl\.loader\.js/);
+  const html = fs.readFileSync(path.join(OUT, UNITY, 'index.html'), 'utf8');
   assert.match(html, /frameworkUrl: buildUrl \+ "\/webgl\.framework\.js"/);
   assert.doesNotMatch(html, /webgl\.framework\.js\.gz/);
   assert.match(html, /streamingAssetsUrl: TwinUnityUrl\(/);
-  const framework = fs.readFileSync(path.join(OUT, 'Build', 'webgl.framework.js'), 'utf8');
+  const framework = fs.readFileSync(path.join(OUT, UNITY, 'Build', 'webgl.framework.js'), 'utf8');
   assert.equal(framework.split('TwinUnityUrl(document.URL)').length - 1, 2);
   assert.ok(html.indexOf('unity_bridge.js') < html.indexOf('</head>'));
   assert.ok(html.indexOf('unity_bridge.js') < html.indexOf('webgl.loader.js"'));
 });
 
 test('the loader loads frameworkUrl with a <script> tag, so fetch interception cannot help it', () => {
-  const loader = fs.readFileSync(path.join(OUT, 'Build', 'webgl.loader.js'), 'utf8');
+  const loader = fs.readFileSync(path.join(OUT, UNITY, 'Build', 'webgl.loader.js'), 'utf8');
   assert.match(loader, /document\.createElement\("script"\);\w+\.src=\w+\.frameworkUrl/);
 });
 
 test('frameworkUrl is plain JavaScript that parses, even though NF sends no Content-Encoding', async () => {
-  assert.ok(!fs.existsSync(path.join(OUT, 'Build', 'webgl.framework.js.gz')));
-  const r = await fetch(base + 'Build/webgl.framework.js');
+  assert.ok(!fs.existsSync(path.join(OUT, UNITY, 'Build', 'webgl.framework.js.gz')));
+  const r = await fetch(base + UNITY + 'Build/webgl.framework.js');
   assert.equal(r.status, 200);
   assert.match(r.headers.get('content-type'), /javascript/);
   assert.equal(r.headers.get('content-encoding'), null);
@@ -94,7 +99,7 @@ test('gzip bytes served to a <script> tag are exactly what fails to parse', asyn
 test('codeUrl and dataUrl: fetched .gz without Content-Encoding comes back decompressed through the bridge', async () => {
   const win = pageWindow();
   for (const [name, type] of [['webgl.wasm.gz', 'application/wasm'], ['webgl.data.gz', 'application/octet-stream']]) {
-    const raw = await fetch(base + 'Build/' + name);
+    const raw = await fetch(base + UNITY + 'Build/' + name);
     assert.equal(raw.headers.get('content-type'), 'application/x-gzip');
     assert.equal(raw.headers.get('content-encoding'), null);
     const served = Buffer.from(await raw.arrayBuffer());

@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -27,7 +28,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 APP_DIR = HERE / "nf_app"
 WEBGL = HERE.parent / "tutorial05" / "webgl"
-SHARED_UI = HERE.parent / "tutorial09" / "twin_ui.js"  # overlay shared by Lesson 9 Flask and Lesson 10
+TWIN = HERE.parent / "twin_viewer"
+SHARED_UI = HERE.parent / "tutorial09" / "twin_ui.js"  # overlay on the legacy Unity viewer only
+UNITY_DIR = "unity"  # static/unity/ — Lesson 5 WebGL + twin_ui + bridge (learning path)
 OUT = HERE / "results" / "nf_app"
 # The bridge must run before the inline script that starts loading webgl.loader.js, so it goes in <head>, not deferred.
 # {v} is a hash of the three scripts, so a browser never keeps an older one after a redeploy.
@@ -36,7 +39,18 @@ HEAD_INJECT = '<script src="twin_points.js?v={v}"></script>\n<script src="unity_
 INJECT = '<script src="twin_ui.js?v={v}" defer></script>\n<script src="twin_bar.js?v={v}" defer></script>\n</body>'
 MANIFEST = "static/deployed_files.json"  # file -> sha256 of the version on Normal Framework, written last
 # Files of the first Lesson 10 releases, which kept no list.
-LEFTOVERS = ("static/Build/webgl.framework.js.gz", "static/unity_bridge_sw.js")
+LEFTOVERS = (
+    "static/Build/webgl.framework.js.gz",
+    "static/unity_bridge_sw.js",
+    "static/twin_ui.js",
+    "static/twin_bar.js",
+    "static/twin_points.js",
+    "static/unity_bridge.js",
+    "static/Build/webgl.framework.js",
+    "static/Build/webgl.wasm.gz",
+    "static/Build/webgl.data.gz",
+    "static/Build/webgl.loader.js",
+)
 RETRIES = 3
 RETRY_S = 2.0
 FRAMEWORK_GZ = 'frameworkUrl: buildUrl + "/webgl.framework.js.gz"'
@@ -53,20 +67,41 @@ def hook_revision(source: str) -> str:
     return hashlib.sha256(source.replace("\r\n", "\n").encode("utf-8")).hexdigest()[:12]
 
 
-def script_version(static: Path) -> str:
-    """Hash of the control scripts of the page, for the ?v= part of their addresses."""
-    text = "".join((static / name).read_text(encoding="utf-8") for name in PAGE_SCRIPTS)
+def script_version(unity_static: Path) -> str:
+    """Hash of the control scripts of the Unity page, for the ?v= part of their addresses."""
+    text = "".join((unity_static / name).read_text(encoding="utf-8") for name in PAGE_SCRIPTS)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
+def ensure_twin_built() -> Path:
+    """Build labs/twin_viewer if dist/ is missing (React Three Fiber default viewer)."""
+    dist = TWIN / "dist"
+    if (dist / "index.html").is_file():
+        return dist
+    node = shutil.which("npm")
+    if not node:
+        raise SystemExit("FAIL: npm required to build labs/twin_viewer (run npm run build in that folder)")
+    subprocess.run(["node", str(TWIN / "scripts" / "build.mjs")], check=True)
+    if not (dist / "index.html").is_file():
+        raise SystemExit(f"FAIL: twin viewer build did not produce {dist / 'index.html'}")
+    return dist
+
+
 def package(out: Path = OUT) -> list[Path]:
-    """Copy the hook, the control scripts and the Lesson 5 prebuilt WebGL viewer into one NF app folder."""
+    """Package the R3F twin (static/), legacy Unity viewer (static/unity/), hook and manifest."""
     if not (WEBGL / "index.html").is_file():
         raise SystemExit(f"FAIL: Lesson 5 viewer missing at {WEBGL}")
+    twin_dist = ensure_twin_built()
     if out.exists():
         shutil.rmtree(out)
     shutil.copytree(APP_DIR / "hooks", out / "hooks")
-    shutil.copytree(WEBGL, out / "static")
+    shutil.copytree(twin_dist, out / "static")
+    twin_index = out / "static" / "index.html"
+    html = twin_index.read_text(encoding="utf-8")
+    html = html.replace('name="twin-backend" content="flask"', 'name="twin-backend" content="nf"')
+    twin_index.write_text(html, encoding="utf-8", newline="\n")
+    unity_root = out / "static" / UNITY_DIR
+    shutil.copytree(WEBGL, unity_root)
     hook = out / "hooks" / "boptest_twin.js"
     source = hook.read_text(encoding="utf-8")
     if source.count(REVISION_LINE) != 1:
@@ -74,18 +109,15 @@ def package(out: Path = OUT) -> list[Path]:
     hook.write_text(source.replace(REVISION_LINE, f"const HOOK_REVISION = 'sha256:{hook_revision(source)}';"),
                     encoding="utf-8", newline="\n")
     for name in PAGE_SCRIPTS:
-        source = SHARED_UI if name == "twin_ui.js" else APP_DIR / "static" / name
-        shutil.copy2(source, out / "static" / name)
-    # The loader adds the framework with <script src=frameworkUrl>, which never goes through window.fetch,
-    # so the in-page bridge cannot decompress it. Ship it uncompressed; .wasm.gz and .data.gz stay compressed
-    # because the loader and framework fetch them, and the bridge decompresses those responses.
-    framework_gz = out / "static" / "Build" / "webgl.framework.js.gz"
+        src = SHARED_UI if name == "twin_ui.js" else APP_DIR / "static" / name
+        shutil.copy2(src, unity_root / name)
+    framework_gz = unity_root / "Build" / "webgl.framework.js.gz"
     framework = gzip.decompress(framework_gz.read_bytes()).decode("utf-8")
     if framework.count(DOCUMENT_URL) != 2:
         raise SystemExit("FAIL: the Unity framework does not read document.URL where expected; check a new Lesson 5 build")
     framework_gz.with_suffix("").write_bytes(framework.replace(DOCUMENT_URL, UNITY_URL).encode("utf-8"))
     framework_gz.unlink()
-    index = out / "static" / "index.html"
+    unity_index = unity_root / "index.html"
     html = (WEBGL / "index.html").read_text(encoding="utf-8")
     if html.count(FRAMEWORK_GZ) != 1:
         raise SystemExit(f"FAIL: Lesson 5 index.html does not set {FRAMEWORK_GZ} exactly once")
@@ -95,8 +127,8 @@ def package(out: Path = OUT) -> list[Path]:
     html = html.replace(STREAMING, 'streamingAssetsUrl: TwinUnityUrl(new URL("StreamingAssets", document.URL).href)')
     if "</head>" not in html:
         raise SystemExit("FAIL: Lesson 5 index.html has no </head> for the bridge scripts")
-    v = script_version(out / "static")
-    index.write_text(html.replace("</head>", HEAD_INJECT.format(v=v), 1).replace("</body>", INJECT.format(v=v), 1), encoding="utf-8")
+    v = script_version(unity_root)
+    unity_index.write_text(html.replace("</head>", HEAD_INJECT.format(v=v), 1).replace("</body>", INJECT.format(v=v), 1), encoding="utf-8")
     shutil.copy2(APP_DIR / "app.json", out / "app.json")
     return sorted(p for p in out.rglob("*") if p.is_file())
 

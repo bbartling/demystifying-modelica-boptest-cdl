@@ -66,9 +66,17 @@ http.createServer((req, res) => {
       return send(res, 200, { runs: runs.slice(offset, offset + size).map((r) => asRun(r, on('include_results'), on('include_logs'))) });
     }
     if (p === '/api/v1/point/points') {
-      if (url.searchParams.get('layer') !== 'automation') return send(res, 200, { points: [] }); // variables live in that layer only
+      const layer = url.searchParams.get('layer');
+      if (layer && layer !== 'automation' && layer !== 'default') return send(res, 200, { points: [] });
       const all = [...points.entries()].map(([name, v]) => ({ name, uuid: 'uuid-' + name, latestValue: v }));
       return send(res, 200, { points: all.slice(offset, offset + size) });
+    }
+    if (p === '/api/v1/point/data' && req.method === 'GET') {
+      const uuid = url.searchParams.get('uuids') || '';
+      const key = uuid.replace('uuid-', '');
+      const pt = points.get(key);
+      if (!pt) return send(res, 200, { data: [] });
+      return send(res, 200, { data: [{ uuid, values: [{ real: pt.real, ts: pt.ts }] }] });
     }
     if (p.startsWith('/api/v1/apps/static/boptest-twin/')) {
       // The packaged viewer, when deploy_nf.py --package-only has built it: open this URL in a browser.
