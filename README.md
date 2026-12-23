@@ -38,7 +38,7 @@ For a controls-first introduction, run `python run_all.py --only 2 3` after setu
 | --- | --- | --- |
 | EnergyPlus runs with a compiled CDL FMU | 3, 8 | A real house. The bills in Lesson 0 are synthetic |
 | EnergyPlus design-day probes | 11 | How equipment on a site will respond |
-| Real BOPTEST 0.9.0 in Docker | 9, the VAV box in 11, and 10 through a stand-in for the Normal Framework API | Lesson 10 on a real Normal Framework or on the BOSSPI |
+| Real BOPTEST 0.9.0 in Docker | 9, the VAV box in 11, and 10 through a stand-in for the Normal Framework API. Lesson 10 `boptest-twin` is deployed on a real Normal Framework on the 1 GB BOSSPI Raspberry Pi over plain HTTP: the static files, including plain `Build/webgl.framework.js`, return 200, and `POST {"action":"status"}` to the hook returns 200 with `STATE_SUCCESS`. Available RAM is tight, about 116–187 MB | An end-to-end Unity session in a live browser on BOSSPI, and a live `fpt.py` run on BOSSPI |
 | Test doubles for BOPTEST and Normal Framework (what CI runs) | 9, 10 | Plant behavior |
 | Offline replay of saved files | 12 | A field result. The log is synthetic and uses the same plant model as the twin |
 

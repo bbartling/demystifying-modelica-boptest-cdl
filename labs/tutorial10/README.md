@@ -10,6 +10,34 @@
 
 ![Split-host bench: Windows BOPTEST, LAN firewall, BOSSPI Normal Framework, BACnet JCI FEC, browser](images/bench_architecture.png)
 
+## Split-host architecture at a glance
+
+```mermaid
+flowchart LR
+    BR["Browser<br/>Unity WebGL twin + control bar"]
+    subgraph PI ["BOSSPI: 1 GB Raspberry Pi"]
+        NF["Normal Framework :8090<br/>static Unity files: unity_bridge.js,<br/>plain Build/webgl.framework.js,<br/>compressed webgl.wasm.gz and webgl.data.gz<br/>bop_* virtual points<br/>boptest-twin hook"]
+    end
+    subgraph PC ["Desktop or WSL2: x86"]
+        BOP["BOPTEST 0.9.0 Docker stack :5000<br/>web API, Modelica/FMU worker,<br/>Redis, MinIO"]
+    end
+    BR <-->|"plain HTTP, no Caddy,<br/>no service worker, no SSH tunnel"| NF
+    NF <-->|"BOPTEST REST<br/>http://&lt;desktop-ip&gt;:5000"| BOP
+```
+
+```text
+Browser  <-- plain HTTP :8090 -->  Normal Framework on BOSSPI  <-- REST :5000 -->  BOPTEST 0.9.0 on desktop/WSL2
+           (LAN IP, no Caddy,       serves Unity + unity_bridge.js,                 web API, FMU worker,
+            no service worker,      bop_* points, boptest-twin hook                 Redis, MinIO
+            no SSH tunnel)                                                         (never runs on the Pi)
+```
+
+- **Browser to BOSSPI.** The browser opens `http://<bosspi>:8090/api/v1/apps/static/boptest-twin/index.html` over plain HTTP. Normal Framework serves the Unity files, and the in-page bridge `unity_bridge.js` answers Unity's `api/live` from the `bop_*` points. No reverse proxy, service worker or tunnel is needed.
+- **BOSSPI to the desktop.** The `boptest-twin` hook calls the BOPTEST REST API at `http://<desktop-ip>:5000`. The heavy simulation (Modelica/FMU worker, Redis, MinIO) stays on the x86 desktop or WSL2, because BOPTEST 0.9.0 is linux/amd64 only.
+- **Path through the course.** [Lesson 9](../tutorial09/README.md) is the single-host setup: Flask serves Unity and talks to BOPTEST on one computer. Lesson 10 is this split-host setup with Normal Framework on BOSSPI. [Lesson 14](../tutorial14/README.md) outlines a later design that replaces the single-host BOPTEST service with a custom FastAPI control plane and Postgres.
+- **Bench facts on the 1 GB Pi.** `cdl-fpt-demo` and `boptest-twin` are installed together on BOSSPI, and Normal Framework serves the LAN directly without Caddy. An earlier Open-FDD app was removed to free RAM. Available RAM was about 140–230 MB before deploying `boptest-twin`, dipped briefly to about 116 MB right after the upload, and settled around 133–187 MB, with the `nf-nf-1` container at about 360–470 MiB. So the setup fits, but tightly, on a 1 GB Pi.
+- **What is verified on BOSSPI.** The deployed static files, including the plain `Build/webgl.framework.js`, return HTTP 200, and `POST {"action":"status"}` to the hook returns HTTP 200 with `STATE_SUCCESS`. An end-to-end Unity session in a live browser and a live `fpt.py` run on BOSSPI are not yet confirmed.
+
 ## Lesson 9 vs Lesson 10
 
 | | Lesson 9 | Lesson 10 |
