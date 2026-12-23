@@ -2,7 +2,7 @@
 
 [Course home](../../README.md) | [Previous: Lesson 10](../tutorial10/README.md) | [Next: Lesson 12](../tutorial12/README.md)
 
-**Open on GitHub:** [POINTS_LIST.md](POINTS_LIST.md) is the generated points list. [`inventory.py`](inventory.py) builds it.
+**Open on GitHub:** [POINTS_LIST.md](POINTS_LIST.md) is the generated points list. [`inventory.py`](inventory.py) builds it. Per system: [VAV box](vav_box.md), [AHU](ahu.md), [central plant](central_plant.md), [chiller](chiller.md), [cooling tower](cooling_tower.md), [heat pumps and RTUs](heat_pump.md).
 
 ## Purpose
 
@@ -32,6 +32,42 @@ python labs/tutorial11/inventory.py
 ~~~
 
 The EnergyPlus folder is found in this order: `--root`, then the `ENERGYPLUS_DIR` environment variable, then common install folders such as `~/EnergyPlus`, `/usr/local`, `/opt` and `C:\`. The run takes less than a minute and rewrites [`POINTS_LIST.md`](POINTS_LIST.md). The committed list was generated on EnergyPlus 26.1.0. To choose an install, use `--root /path/to/EnergyPlus-26-1-0` or `--root C:\EnergyPlusV26-1-0`.
+
+## Points by HVAC system type
+
+Each system type has its own page with a **readable vs writable matrix**: the BAS point, the Python API call, the EnergyPlus variable, meter, component type and control type, the key, the units, and a safe-write note. Every row was resolved against real EnergyPlus 26.1.0 output from the shipped example named in the row.
+
+| System | Page | Readable | Writable | Key control handles | Example IDF sources |
+|---|---|---:|---:|---|---|
+| VAV terminal box with hot-water reheat | [vav_box.md](vav_box.md) | 24 | 12 | Damper position (read only), zone setpoints, airflow and reheat water flow limits at the inlet nodes | `5ZoneAirCooled`, `RefBldgLargeOfficeNew2004_Chicago` |
+| Air handling unit: supply and return fans, coils, economizer | [ahu.md](ahu.md) | 32 | 16 | SAT reset schedule, SAT node setpoint, outdoor airflow, fan flow and pressure rise, air loop availability | `5ZoneAirCooled`, `5ZoneReturnFan`, `RefBldgLargeOfficeNew2004_Chicago` |
+| Central plant: CHW/HW loops, primary/secondary pumps, boiler | [central_plant.md](central_plant.md) | 32 | 15 | CHW and HW supply schedules, pump flow, loop and boiler on/off supervision | `5ZoneAirCooled`, `RefBldgLargeOfficeNew2004_Chicago`, `5ZoneVAV-Pri-SecLoop` |
+| Chiller: air-cooled and water-cooled | [chiller.md](chiller.md) | 25 | 12 | Chiller on/off supervision (staging), chiller outlet setpoint, CHW schedule | `5ZoneAirCooled`, `AirCooledElectricChiller`, `RefBldgLargeOfficeNew2004_Chicago`, `5ZoneVAV-Pri-SecLoop` |
+| Cooling tower: single-speed, two-speed, variable-speed | [cooling_tower.md](cooling_tower.md) | 25 | 11 | Tower on/off supervision, condenser loop schedule and setpoint, condenser pump flow | `RefBldgLargeOfficeNew2004_Chicago`, `CoolingTower_VariableSpeed`, `CoolingTower_TwoSpeed`, `CoolingTower_FluidBypass` |
+| Heat pumps and packaged rooftop units | [heat_pump.md](heat_pump.md) | 17 | 12 | Zone setpoints, compressor speed level, unitary load request, outdoor airflow | `HeatPump`, `MultiSpeedHeatPump`, `RefBldgSmallOfficeNew2004_Chicago` |
+| **All system pages** | | **155** | **78** | | |
+
+The counts are rows on each page, not every point in the model. [POINTS_LIST.md](POINTS_LIST.md) has the complete generated inventory for the six examples. The VAV box page links the existing [VAV_REHEAT.md](VAV_REHEAT.md) boundary study.
+
+## get_actuator_value vs set_actuator_value
+
+Both calls take the integer handle from `get_actuator_handle(state, component_type, control_type, key)`.
+
+| Call | Direction | What it does |
+|---|---|---|
+| `set_actuator_value(state, handle, value)` | Write | Overrides the actuator with `value`. The override stays in force every timestep until `reset_actuator(state, handle)` hands control back to EnergyPlus |
+| `get_actuator_value(state, handle)` | Read | Returns the most recent value of that actuator. While an override is held it echoes the override, so it confirms the command was received. It is **not** equipment feedback |
+| `reset_actuator(state, handle)` | Release | Removes the override so the EnergyPlus controllers and schedules drive the point again |
+
+To see what the equipment actually did, read an output variable with `get_variable_value`, for example the flow or temperature downstream of the actuator. The EnergyPlus 26.1 Python API has no `get_sensor_value`: "sensor" readings are output variables (`get_variable_handle` / `get_variable_value`), internal variables (`get_internal_variable_handle` / `get_internal_variable_value`, constants such as design sizes) and meters (`get_meter_handle` / `get_meter_value`). An `EnergyManagementSystem:Sensor` is an Erl input and is not needed from Python.
+
+Rules that apply to every write:
+
+- Handles are only valid after `api.exchange.api_data_fully_ready(state)` is true. A handle of `-1` means the point does not exist in this model; check names with `api.exchange.get_api_data(state)`.
+- Keys are not case-sensitive. Units are SI: temperatures in °C, air and water flows in kg/s, rates in W.
+- A command is clipped at equipment limits. The live probe below shows a pump asked for 5 kg/s that could only deliver 1.38 kg/s.
+- A node setpoint actuator exists on nearly every node. Writing it only changes equipment behavior when a setpoint manager or controller uses that node, so the system pages say "Effective" where the example places a setpoint there.
+- Always `reset_actuator` at the end of a test so the next hours run under normal control.
 
 ## How to read the points list
 
