@@ -15,7 +15,11 @@ function fakeNf() {
   const slots: Record<string, (number | null)[]> = { 'bo.1': Array(16).fill(null), 'bo.2': Array(16).fill(null) };
   const commands = new Map<string, { name: string; objects: string[] }>();
   const log: { method: string; path: string; body?: Record<string, unknown> }[] = [];
-  const nf = { slots, commands, log, nextId: 1, failWrite: false, failDelete: false, stuck: false };
+  // The device takes a write or a release only a moment after Normal Framework has answered: here, between two reads.
+  const late: { reads: number; apply: () => void }[] = [];
+  const later = (apply: () => void) => late.push({ reads: 3, apply });
+  const tick = () => late.splice(0).forEach((x) => (x.reads-- > 0 ? late.push(x) : x.apply()));
+  const nf = { slots, commands, log, nextId: 1, failWrite: false, failDelete: false, stuck: false, lostReads: 0 };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
   const fetcher = async (url: string, init?: RequestInit) => {
     const u = new URL(url, 'http://nf');
@@ -24,6 +28,8 @@ function fakeNf() {
     if (method !== 'GET') log.push({ method, path: u.pathname, body });
     if (u.pathname.endsWith('/point/points')) return json({ points });
     if (u.pathname.endsWith('/readproperty')) {
+      tick();
+      if (nf.lostReads-- > 0) return new Response('', { status: 503 });
       const s = slots[`bo.${u.searchParams.get('object_id.instance')}`];
       if (u.searchParams.get('property_id') === 'PROP_PRIORITY_ARRAY') {
         return json({ value: { array: s.map((v) => (v === null ? { null: true, array: [] } : { enumerated: v, array: [] })) } });
@@ -39,7 +45,7 @@ function fakeNf() {
     if (method === 'POST' && u.pathname === '/api/v2/command/write') {
       if (nf.failWrite) return json({ writes: [], errors: [{ error: { message: 'device offline' } }] });
       const object = body.writes[0].point.uuid.replace('uuid-', '');
-      if (!nf.stuck) slots[object][11] = body.writes[0].value.real;
+      if (!nf.stuck) later(() => (slots[object][11] = body.writes[0].value.real));
       commands.get(body.command_id)!.objects.push(object);
       return json({ writes: body.writes, errors: [] });
     }
@@ -47,7 +53,7 @@ function fakeNf() {
     if (method === 'POST') return json({});
     if (nf.failDelete) return new Response('', { status: 503 });
     if (!commands.has(id)) return new Response('', { status: 404 });
-    commands.get(id)!.objects.forEach((o) => (slots[o][11] = null));
+    commands.get(id)!.objects.forEach((o) => later(() => (slots[o][11] = null)));
     commands.delete(id);
     return json({});
   };
@@ -93,7 +99,7 @@ describe('relay controller', () => {
   let relay: RelayController;
   beforeEach(async () => {
     nf = fakeNf();
-    relay = new RelayController({ heat: 'bo.1', cool: 'bo.2' }, () => undefined, nf.fetcher);
+    relay = new RelayController({ heat: 'bo.1', cool: 'bo.2' }, () => undefined, nf.fetcher, async () => undefined);
     await relay.load();
   });
 
@@ -105,6 +111,7 @@ describe('relay controller', () => {
   it('energizes with a short lease, reads back, and releases when the call ends', async () => {
     await relay.arm();
     await relay.sync(HEAT);
+    expect(relay.state().relays[0]).toMatchObject({ on: true, slot: 12 });
     expect(nf.log.map((l) => `${l.method} ${l.path}`)).toEqual(['POST /api/v2/command', 'POST /api/v2/command/write']);
     expect(nf.log[0].body).toEqual({ name: 'boptest-twin-heat-relay', duration: `${LEASE_S}s` });
     expect(nf.log[1].body).toEqual({
@@ -157,6 +164,18 @@ describe('relay controller', () => {
       nf[fault] = false;
     }
   });
+  it('survives a lost read, but not three in a row', async () => {
+    await relay.arm();
+    nf.lostReads = 2;
+    await relay.sync(HEAT);
+    expect(relay.state()).toMatchObject({ armed: true, error: false });
+    expect(nf.slots['bo.1'][11]).toBe(1);
+    await relay.sync(OFF);
+    nf.lostReads = 3;
+    await relay.sync(HEAT);
+    expect(relay.state()).toMatchObject({ armed: false, error: true });
+    expect(nf.commands.size).toBe(0);
+  });
   it('retries a release that failed', async () => {
     await relay.arm();
     await relay.sync(HEAT);
@@ -180,6 +199,6 @@ describe('relay controller', () => {
     relay.abandon();
     await Promise.resolve();
     expect(nf.log.at(-1)).toMatchObject({ method: 'DELETE' });
-    expect(nf.slots['bo.1'][11]).toBeNull();
+    expect(nf.commands.size).toBe(0);
   });
 });

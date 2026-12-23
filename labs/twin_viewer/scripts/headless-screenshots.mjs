@@ -105,12 +105,12 @@ function nfAnswer(method, u, body) {
   if (method === 'POST' && p === '/api/v2/command/write') {
     for (const w of body.writes) {
       const r = relays.find((x) => x.object === w.point.uuid);
-      r.slots[11] = w.value.real;
+      setTimeout(() => (r.slots[11] = w.value.real), 1500); // the device takes it after the answer
       commands.get(body.command_id).push(r);
     }
     return { writes: body.writes, errors: [] };
   }
-  if (method === 'DELETE') commands.get(p.split('/').pop())?.forEach((r) => (r.slots[11] = null));
+  if (method === 'DELETE') commands.get(p.split('/').pop())?.forEach((r) => setTimeout(() => (r.slots[11] = null), 1500));
   return {};
 }
 
@@ -134,6 +134,7 @@ page.on('console', (msg) => {
 
 await page.addInitScript(() => {
   window.__TWIN_TEST__ = true;
+  Crypto.prototype.randomUUID = undefined; // as on a plain-HTTP LAN address
   const setNf = () => document.querySelector('meta[name="twin-backend"]')?.setAttribute('content', 'nf');
   setNf();
   document.addEventListener('DOMContentLoaded', setNf);

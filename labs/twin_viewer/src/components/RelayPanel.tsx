@@ -3,12 +3,13 @@ import type { Calls, RelayState } from '../lib/relay';
 type Props = {
   state: RelayState;
   calls: Calls;
+  paused: boolean;
   onArm: () => void;
   onRelease: () => void;
 };
 
 /** Bench relay outputs. Disarmed on every page load; the lamp shows what the device reports, not what was asked. */
-export function RelayPanel({ state, calls, onArm, onRelease }: Props) {
+export function RelayPanel({ state, calls, paused, onArm, onRelease }: Props) {
   return (
     <section
       data-testid="relay-panel"
@@ -76,7 +77,9 @@ export function RelayPanel({ state, calls, onArm, onRelease }: Props) {
         </div>
       ))}
       <div role="status" style={{ marginTop: 8, fontSize: 11, color: state.error ? '#ff9a9a' : 'var(--muted)' }}>
-        {state.message || 'Read only until you arm them.'}
+        {state.armed && paused && !state.error
+          ? 'Simulation paused for 2 minutes: relays released. Press Play or Step.'
+          : state.message || 'Read only until you arm them.'}
       </div>
     </section>
   );

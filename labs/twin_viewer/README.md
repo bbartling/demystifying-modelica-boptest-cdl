@@ -38,6 +38,7 @@ http://<nf-host>:8090/api/v1/apps/static/boptest-twin/index.html?boptest=http://
 | CDL heating or cooling call | Normal Framework command with a 120 s lease, value 1, then the priority array and present value are read back. The lamp shows what the device reports |
 | Call ends, sample older than 120 s, another mode than CDL | The command is deleted, which empties the slot |
 | **Stop** or **Release relays** | Released and disarmed |
+| No new simulation step for 2 minutes | Released, still armed. **Play** or **Step** brings the call back |
 | Page closed or network lost | Released at page close when possible, otherwise by the end of the lease |
 
 Normal Framework writes at its own BACnet priority (`BACNET_PRIORITY`, 12 by default). The house model only heats, so the cooling relay shows a real CDL call that has no effect in the simulation.
