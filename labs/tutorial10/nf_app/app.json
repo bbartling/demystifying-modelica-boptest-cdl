@@ -16,7 +16,7 @@
     "/static/index.html": "static/index.html",
     "/static/twin_points.js": "static/twin_points.js",
     "/static/twin_bar.js": "static/twin_bar.js",
-    "/static/unity_bridge_sw.js": "static/unity_bridge_sw.js"
+    "/static/unity_bridge.js": "static/unity_bridge.js"
   },
   "hooks": [
     {

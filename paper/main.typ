@@ -425,7 +425,7 @@ in one benchmark case, not a savings estimate. The plant only heats, so the CDL 
 
 Lesson 10 removes Flask. Normal Framework serves the Unity WebGL twin from the app's static folder at
 `/api/v1/apps/static/boptest-twin/`. An NF Node.js hook owns the BOPTEST session, applies the CDL supervisor and
-writes NF virtual points (`bop_zone_temp_c`, `bop_hp_power_w`, `bop_cdl_heating`, ...). A service worker in the page
+writes NF virtual points (`bop_zone_temp_c`, `bop_hp_power_w`, `bop_cdl_heating`, ...). An in-page bridge script
 answers Unity's `api/live` request from those points, so the browser talks only to the NF API. Missing data is shown as
 missing, with the age of the last good sample, and never as 0 °C or 0 W.
 

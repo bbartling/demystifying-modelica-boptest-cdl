@@ -2,7 +2,7 @@
 
 [Course home](../../README.md) | [Previous: Lesson 9](../tutorial09/README.md) | [Next: Lesson 11](../tutorial11/README.md)
 
-**Files:** NF hook [`nf_app/hooks/boptest_twin.js`](nf_app/hooks/boptest_twin.js) · NF app manifest [`nf_app/app.json`](nf_app/app.json) · viewer control bar [`nf_app/static/twin_bar.js`](nf_app/static/twin_bar.js) · Unity bridge service worker [`nf_app/static/unity_bridge_sw.js`](nf_app/static/unity_bridge_sw.js) · shared point binding [`nf_app/static/twin_points.js`](nf_app/static/twin_points.js) · versioned case profile [`profiles/bestest_hydronic_heat_pump.v1.json`](profiles/bestest_hydronic_heat_pump.v1.json) · packager/deployer [`deploy_nf.py`](deploy_nf.py) · functional performance test [`fpt.py`](fpt.py) · bench diagram [`make_bench_diagram.py`](make_bench_diagram.py).
+**Files:** NF hook [`nf_app/hooks/boptest_twin.js`](nf_app/hooks/boptest_twin.js) · NF app manifest [`nf_app/app.json`](nf_app/app.json) · viewer control bar [`nf_app/static/twin_bar.js`](nf_app/static/twin_bar.js) · in-page Unity bridge [`nf_app/static/unity_bridge.js`](nf_app/static/unity_bridge.js) · shared point binding [`nf_app/static/twin_points.js`](nf_app/static/twin_points.js) · versioned case profile [`profiles/bestest_hydronic_heat_pump.v1.json`](profiles/bestest_hydronic_heat_pump.v1.json) · packager/deployer [`deploy_nf.py`](deploy_nf.py) · functional performance test [`fpt.py`](fpt.py) · bench diagram [`make_bench_diagram.py`](make_bench_diagram.py).
 
 ## Purpose
 
@@ -17,7 +17,7 @@
 | Serves the Unity viewer | `labs/tutorial09/flask_app.py` | Normal Framework static app hosting: `/api/v1/apps/static/boptest-twin/index.html` |
 | Talks to BOPTEST | Python `boptest_client.py` inside Flask | NF Node.js hook `boptest-twin`, from BOSSPI over the LAN |
 | Steps the simulation | Flask timer thread | Browser "Live play" or `fpt.py` triggers hook `step` actions |
-| Data for Unity `/api/live` | Flask memory | NF virtual points `bop_*`, mapped by a service worker in the page |
+| Data for Unity `/api/live` | Flask memory | NF virtual points `bop_*`, mapped by an in-page bridge script |
 | Commands | Flask `/api/boptest/command` | `POST /api/v1/apps/boptest-twin/hooks/boptest-twin` |
 | Verification | CSV + KPI summary | `fpt.py` PASS/FAIL checks through the NF API |
 | Platform features | none | NF point history, auth, BACnet to the bench FEC, remote access |
@@ -41,8 +41,10 @@ Read at commit `32ae540` ("Document independent standalone thermostat trial for 
 ## Normal Framework hosting details
 
 - NF serves an app's `static/` folder at `/api/v1/apps/static/<app-id>/` on the console origin, with `cache-control: max-age=300`; reload with `?v=N` after redeploying.
-- The Unity player polls `api/live` relative to its own folder. NF has no such route, so [`unity_bridge_sw.js`](nf_app/static/unity_bridge_sw.js) answers it from the `bop_*` NF points. Service workers need a secure context: open the page as `http://localhost:8090/...` (SSH tunnel from the PC: `ssh -N -L 8090:127.0.0.1:8090 ben@<bosspi>`) or through the HTTPS Caddy front end. Plain `http://<bosspi-ip>:8090` will load Unity but not live data.
-- The service worker also decompresses Unity's `.gz` build files if the static server does not send `Content-Encoding: gzip`.
+- The Unity player polls `api/live` relative to its own folder. NF has no such route, so the in-page bridge [`unity_bridge.js`](nf_app/static/unity_bridge.js) wraps `window.fetch` (and `XMLHttpRequest` as a guard) and answers those requests from the `bop_*` NF points. It needs no service worker, so it works on plain `http://<bosspi-ip>:8090/...` as well as on `localhost` or HTTPS, with no SSH tunnel, HTTPS front end or browser flags.
+- `deploy_nf.py` loads `twin_points.js` and `unity_bridge.js` in `<head>`, before the inline script that starts `webgl.loader.js`, so the bridge is in place before Unity fetches its `.gz` build files.
+- The bridge also decompresses Unity's `.gz` build files if the static server sends them without `Content-Encoding: gzip` (`DecompressionStream` works on plain HTTP). If the server already sends `Content-Encoding: gzip`, the browser decompresses them and the bridge leaves them alone.
+- A browser that opened an earlier Lesson 10 build may still have the old `unity_bridge_sw.js` service worker registered. The bridge unregisters it when the page loads.
 - The hook keeps the BOPTEST session id in hook memory; `minInstances: 1` keeps that instance warm. If NF restarts the hook, start a new session.
 
 ## Run on the split-host bench
@@ -75,9 +77,9 @@ $env:NF_URL = "http://<bosspi>:8090"
 .\.venv\Scripts\python.exe labs\tutorial10\deploy_nf.py
 ~~~
 
-`deploy_nf.py` creates the `boptest-twin` app if needed, uploads the hook and the Lesson 5 prebuilt Unity viewer with the control bar and bridge service worker, registers the hook with its `bop_*` virtual points, and restarts the app. Credentials come from `NF_TOKEN` or `NF_USER`/`NF_PASS`.
+`deploy_nf.py` creates the `boptest-twin` app if needed, uploads the hook and the Lesson 5 prebuilt Unity viewer with the control bar and the in-page Unity bridge, registers the hook with its `bop_*` virtual points, and restarts the app. Credentials come from `NF_TOKEN` or `NF_USER`/`NF_PASS`.
 
-Open `http://localhost:8090/api/v1/apps/static/boptest-twin/index.html?boptest=http://<WINDOWS_LAN_IP>:5000` (through the tunnel or HTTPS), press **Start peak heat day**, then **Live play**, and tick **Live** in the viewer.
+Open `http://<bosspi>:8090/api/v1/apps/static/boptest-twin/index.html?boptest=http://<WINDOWS_LAN_IP>:5000` directly in the browser, press **Start peak heat day**, then **Live play**, and tick **Live** in the viewer.
 
 ### C. Functional performance test
 

@@ -22,8 +22,9 @@ HERE = Path(__file__).resolve().parent
 APP_DIR = HERE / "nf_app"
 WEBGL = HERE.parent / "tutorial05" / "webgl"
 OUT = HERE / "results" / "nf_app"
-INJECT = ('<script>if ("serviceWorker" in navigator) navigator.serviceWorker.register("unity_bridge_sw.js");</script>\n'
-          '<script src="twin_points.js" defer></script>\n<script src="twin_bar.js" defer></script>\n</body>')
+# The bridge must run before the inline script that starts loading webgl.loader.js, so it goes in <head>, not deferred.
+HEAD_INJECT = '<script src="twin_points.js"></script>\n<script src="unity_bridge.js"></script>\n</head>'
+INJECT = '<script src="twin_bar.js" defer></script>\n</body>'
 REVISION_LINE = "const HOOK_REVISION = 'source';"
 
 
@@ -46,11 +47,13 @@ def package(out: Path = OUT) -> list[Path]:
         raise SystemExit("FAIL: boptest_twin.js has no revision line to stamp")
     hook.write_text(source.replace(REVISION_LINE, f"const HOOK_REVISION = 'sha256:{hook_revision(source)}';"),
                     encoding="utf-8", newline="\n")
-    for name in ("twin_points.js", "twin_bar.js", "unity_bridge_sw.js"):
+    for name in ("twin_points.js", "twin_bar.js", "unity_bridge.js"):
         shutil.copy2(APP_DIR / "static" / name, out / "static" / name)
     index = out / "static" / "index.html"
     html = (WEBGL / "index.html").read_text(encoding="utf-8")
-    index.write_text(html.replace("</body>", INJECT, 1), encoding="utf-8")
+    if "</head>" not in html:
+        raise SystemExit("FAIL: Lesson 5 index.html has no </head> for the bridge scripts")
+    index.write_text(html.replace("</head>", HEAD_INJECT, 1).replace("</body>", INJECT, 1), encoding="utf-8")
     shutil.copy2(APP_DIR / "app.json", out / "app.json")
     return sorted(p for p in out.rglob("*") if p.is_file())
 

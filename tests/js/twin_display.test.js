@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const SW = path.resolve(__dirname, '../../labs/tutorial10/nf_app/static/unity_bridge_sw.js');
+const SW = path.resolve(__dirname, '../../labs/tutorial10/nf_app/static/unity_bridge.js');
 
 const T0 = Date.parse('2026-12-22T20:00:00.000Z');
 const SAMPLE = { bop_zone_temp_c: 20.5, bop_outdoor_temp_c: 1.6, bop_supply_water_c: 30, bop_hp_power_w: 2000, bop_floor_heat_w: 6000,
