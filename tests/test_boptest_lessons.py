@@ -133,7 +133,7 @@ class FlaskBridgeTests(unittest.TestCase):
                         break
                     except OSError:
                         time.sleep(0.2)
-                html = urllib.request.urlopen(base + "/", timeout=10).read().decode()
+                html = urllib.request.urlopen(base + "/unity/", timeout=10).read().decode()
                 self.assertIn("boptest_bar.js", html)
                 get_json(base + "/api/boptest/command", {"action": "start", "mode": "cdl"})
                 snap = {"seq": 0}

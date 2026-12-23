@@ -3,6 +3,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Grid, Html, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { Bubble } from './Bubble';
+import { SetpointStepper } from './SetpointStepper';
 import {
   houseBounds,
   normName,
@@ -114,100 +115,155 @@ function Shell({
             <bufferAttribute attach="attributes-position" args={[m.positions, 3]} />
             <bufferAttribute attach="index" args={[m.indices, 1]} />
           </bufferGeometry>
-          <meshStandardMaterial transparent side={THREE.DoubleSide} metalness={0.05} roughness={0.85} />
+          <meshStandardMaterial transparent depthWrite={false} side={THREE.DoubleSide} metalness={0.05} roughness={0.85} />
         </mesh>
       ))}
     </group>
   );
 }
 
+export type ThermostatControls = {
+  heatSp: number;
+  coolSp: number | null;
+  applied: boolean;
+  call: 'heat' | 'cool' | 'none' | null;
+  relay: string | null;
+  onSetpoint: (which: 'heat' | 'cool', c: number) => void;
+};
+
+const callText = { heat: 'HEATING CALL', cool: 'COOLING CALL', none: 'SATISFIED' };
+const callColor = { heat: '#ff8a4c', cool: '#5bb8ff', none: '#3dba9d' };
+
+/** Wall thermostat on the inside of the west wall: a small tag from outside, a usable face when focused. */
 function Thermostat({
   position,
   signals,
   unit,
-  emphasized,
+  focused,
+  controls,
+  portal,
+  onOpen,
 }: {
   position: [number, number, number];
   signals: TwinSignals;
   unit: UnitMode;
-  emphasized: boolean;
+  focused: boolean;
+  controls: ThermostatControls;
+  portal: React.RefObject<HTMLElement>;
+  onOpen: () => void;
 }) {
+  const call = controls.call;
+  const accent = call ? callColor[call] : '#3dba9d';
   return (
-    <group position={position}>
-      <mesh>
-        <boxGeometry args={[0.55, 0.38, 0.07]} />
-        <meshStandardMaterial
-          color="#1a2634"
-          emissive={emphasized ? '#3dba9d' : '#000000'}
-          emissiveIntensity={emphasized ? 0.35 : 0}
-          metalness={0.2}
-          roughness={0.55}
-        />
+    <group position={position} rotation={[0, Math.PI / 2, 0]}>
+      <mesh
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpen();
+        }}
+      >
+        <boxGeometry args={focused ? [1.26, 0.92, 0.06] : [0.5, 0.4, 0.06]} />
+        <meshStandardMaterial color="#dfe5ea" roughness={0.6} />
       </mesh>
-      <Html center distanceFactor={emphasized ? 8 : 11} position={[0, 0, 0.06]} zIndexRange={[100, 0]}>
-        <div
-          data-testid="thermostat-card"
-          style={{
-            width: 96,
-            background: '#0d3d2c',
-            borderRadius: 8,
-            padding: 8,
-            fontSize: 11,
-            textAlign: 'center',
-            border: '2px solid #3dba9d',
-            boxShadow: '0 8px 24px rgba(0,0,0,.5)',
-            pointerEvents: 'none',
-          }}
-        >
-          <div style={{ color: '#8b9bb0', fontSize: 9 }}>Setpt</div>
-          <div style={{ fontSize: 18, fontWeight: 700 }}>{formatTemp(signals.setpointC ?? signals.zoneC, unit)}</div>
-          <div style={{ color: '#8b9bb0', fontSize: 9, marginTop: 4 }}>Zone Air</div>
-          <div style={{ fontSize: 15, fontWeight: 600 }}>{formatTemp(signals.zoneC, unit)}</div>
-          <div style={{ fontSize: 9, color: '#a7f3d0', marginTop: 4 }}>
-            {signals.heatOn === null ? '—' : signals.heatOn ? 'Heat ON' : 'Heat OFF'}
+      {focused ? (
+        <Html key="face" portal={portal} transform distanceFactor={1.38} position={[0, 0, 0.04]} zIndexRange={[15, 11]}>
+          <div
+            data-testid="thermostat-card"
+            style={{
+              width: 340,
+              boxSizing: 'border-box',
+              background: '#101820',
+              color: 'var(--text)',
+              borderRadius: 14,
+              border: `3px solid ${accent}`,
+              padding: '12px 16px',
+              textAlign: 'center',
+              userSelect: 'none',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--muted)' }}>
+              <span>Zone air</span>
+              <span style={{ color: accent, fontWeight: 700 }}>{call ? callText[call] : 'NO SESSION'}</span>
+            </div>
+            <div style={{ fontSize: 50, fontWeight: 700, lineHeight: 1.15 }}>{formatTemp(signals.zoneC, unit)}</div>
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, marginTop: 4 }}>
+              <SetpointStepper large id="face-heat-sp" label="Heat to" color="#ff8a4c" unit={unit} valueC={controls.heatSp} onChange={(c) => controls.onSetpoint('heat', c)} />
+              {controls.coolSp !== null && (
+                <SetpointStepper large id="face-cool-sp" label="Cool to" color="#5bb8ff" unit={unit} valueC={controls.coolSp} onChange={(c) => controls.onSetpoint('cool', c)} />
+              )}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginTop: 10, color: 'var(--muted)' }}>
+              <span>{controls.applied ? 'Setpoint active' : 'Setpoint not active yet'}</span>
+              <span>{controls.relay}</span>
+            </div>
           </div>
-        </div>
-      </Html>
+        </Html>
+      ) : (
+        <Html key="tag" portal={portal} center position={[0, 0, 0.06]} zIndexRange={[15, 11]}>
+          <button
+            type="button"
+            onClick={onOpen}
+            style={{
+              background: '#101820',
+              color: 'var(--text)',
+              border: `2px solid ${accent}`,
+              borderRadius: 8,
+              padding: '5px 9px',
+              fontSize: 12,
+              whiteSpace: 'nowrap',
+              cursor: 'pointer',
+              fontFamily: 'inherit',
+              textAlign: 'left',
+            }}
+          >
+            <span style={{ color: 'var(--muted)' }}>Thermostat</span> <strong>{formatTemp(controls.heatSp, unit)}</strong>
+            {call && <div style={{ color: accent, fontSize: 10, fontWeight: 700 }}>{callText[call]}</div>}
+          </button>
+        </Html>
+      )}
     </group>
   );
 }
 
 function CameraRig({
   focus,
+  resets,
   bounds,
   thermoPos,
 }: {
   focus: Focus;
+  resets: number;
   bounds: HouseBounds;
   thermoPos: [number, number, number];
 }) {
   const { camera } = useThree();
   const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null);
   const animating = useRef(false);
-  const prevFocus = useRef<Focus>(focus);
+  const prevView = useRef(`${focus}/${resets}`);
   const overview = useMemo(() => {
     const [cx, cy, cz] = bounds.center;
     const [sx, sy, sz] = bounds.size;
-    const r = Math.max(sx, sz, sy) * 1.45;
+    const r = Math.max(sx, sz, sy) * 1.2;
     return {
       pos: new THREE.Vector3(cx + r, cy + sy * 0.85 + 2, cz + r * 0.85),
-      look: new THREE.Vector3(cx, cy + sy * 0.35, cz),
+      look: new THREE.Vector3(cx, cy + sy * 0.05, cz),
     };
   }, [bounds]);
   const close = useMemo(() => {
     const [tx, ty, tz] = thermoPos;
     return {
-      pos: new THREE.Vector3(tx + 0.95, ty + 0.22, tz + 0.85),
+      pos: new THREE.Vector3(tx + 2.1, ty + 0.2, tz), // in the room, so no roof or wall is in between
       look: new THREE.Vector3(tx, ty, tz),
     };
   }, [thermoPos]);
 
   useEffect(() => {
-    if (prevFocus.current !== focus) {
+    const view = `${focus}/${resets}`;
+    if (prevView.current !== view) {
       animating.current = true;
-      prevFocus.current = focus;
+      prevView.current = view;
     }
-  }, [focus]);
+  }, [focus, resets]);
 
   useFrame((_, dt) => {
     if (!animating.current) {
@@ -229,7 +285,7 @@ function CameraRig({
   return (
     <OrbitControls
       ref={controlsRef}
-      target={[tcx, tcy + bounds.size[1] * 0.35, tcz]}
+      target={[tcx, tcy + bounds.size[1] * 0.05, tcz]}
       enablePan
       maxPolarAngle={Math.PI * 0.48}
       minDistance={2}
@@ -250,6 +306,8 @@ export function HouseScene({
   onBackgroundClick,
   onThermostatClick,
   epOverlay,
+  controls,
+  resets,
 }: {
   geometry: GeometryJson;
   ep: EpResults | null;
@@ -259,7 +317,12 @@ export function HouseScene({
   onBackgroundClick: () => void;
   onThermostatClick: () => void;
   epOverlay: boolean;
+  controls: ThermostatControls;
+  /** Counts presses of Overview, so that it also works after orbiting in the overview. */
+  resets: number;
 }) {
+  // One fixed parent for all labels. Without it drei moves them when its event target connects, and one can end up empty.
+  const overlay = useRef<HTMLDivElement>(null!);
   const meshes = useMemo(() => buildMeshes(geometry), [geometry]);
   const bounds = useMemo(() => houseBounds(geometry), [geometry]);
   const [cx, cy, cz] = bounds.center;
@@ -284,15 +347,16 @@ export function HouseScene({
     south && ep?.surfTemps
       ? epValue(ep.surfTemps, ep.surfIndex.get(normName(south.surface.name)) ?? -1, epHour, ep.meta.hours)
       : signals.zoneC;
-  const thermoPos: [number, number, number] = [cx - sx * 0.35, cy + Math.min(1.35, sy * 0.42), cz];
+  const thermoPos = useMemo<[number, number, number]>(() => [cx - sx / 2 + 0.05, bounds.minY + 1.5, cz], [bounds, cx, cz, sx]);
   const gridSize = Math.max(sx, sz) * 1.6;
 
   const overviewCam = useMemo(() => {
-    const r = Math.max(sx, sz, sy) * 1.45;
+    const r = Math.max(sx, sz, sy) * 1.2;
     return [cx + r, cy + sy * 0.85 + 2, cz + r * 0.85] as [number, number, number];
   }, [bounds, cx, cy, cz, sx, sy, sz]);
 
   return (
+    <div ref={overlay} style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}>
     <Canvas
       camera={{ position: overviewCam, fov: 45, near: 0.1, far: 200 }}
       gl={{ antialias: true, alpha: false }}
@@ -315,21 +379,10 @@ export function HouseScene({
         sectionColor="#3d4a5c"
       />
       <Shell meshes={meshes} signals={signals} ep={ep} epHour={epHour} focus={focus} />
-      <Thermostat position={thermoPos} signals={signals} unit={unit} emphasized={focus === 'thermostat'} />
-      <group
-        data-testid="thermostat-focus"
-        onClick={(e) => {
-          e.stopPropagation();
-          onThermostatClick();
-        }}
-      >
-        <mesh position={[thermoPos[0], thermoPos[1], thermoPos[2] + 0.08]}>
-          <boxGeometry args={[0.7, 0.55, 0.12]} />
-          <meshBasicMaterial transparent opacity={0} />
-        </mesh>
-      </group>
+      <Thermostat position={thermoPos} signals={signals} unit={unit} focused={focus === 'thermostat'} controls={controls} portal={overlay} onOpen={onThermostatClick} />
       {focus === 'overview' && south && (
         <Bubble
+        portal={overlay}
           position={[bounds.center[0] + sx * 0.55, cy + sy * 0.35, cz]}
           anchor={surfaceCenter(south.surface.v)}
           label="Inside Wall"
@@ -340,6 +393,7 @@ export function HouseScene({
       )}
       {focus === 'overview' && north && (
         <Bubble
+        portal={overlay}
           position={[bounds.center[0] - sx * 0.55, cy + sy * 0.35, cz]}
           anchor={surfaceCenter(north.surface.v)}
           label="Outside Wall"
@@ -351,6 +405,7 @@ export function HouseScene({
       )}
       {focus === 'overview' && (
       <Bubble
+        portal={overlay}
         position={[cx, bounds.minY - 0.35, cz + sz * 0.55]}
         anchor={[cx, bounds.minY, cz]}
         label="Floor"
@@ -362,6 +417,7 @@ export function HouseScene({
       )}
       {focus === 'overview' && (
       <Bubble
+        portal={overlay}
         position={[cx + sx * 0.65, cy + sy + 0.6, cz - sz * 0.55]}
         anchor={[cx + sx * 0.5, cy + sy, cz - sz * 0.5]}
         label="Outdoor Air"
@@ -372,6 +428,7 @@ export function HouseScene({
       )}
       {focus === 'overview' && (
       <Bubble
+        portal={overlay}
         position={[cx - sx * 0.5, cy + sy * 0.55, cz + sz * 0.72]}
         anchor={[cx, cy + sy * 0.35, cz]}
         label="Zone Air"
@@ -380,7 +437,8 @@ export function HouseScene({
         muted={signals.zoneC === null}
       />
       )}
-      <CameraRig focus={focus} bounds={bounds} thermoPos={thermoPos} />
+      <CameraRig focus={focus} resets={resets} bounds={bounds} thermoPos={thermoPos} />
     </Canvas>
+    </div>
   );
 }

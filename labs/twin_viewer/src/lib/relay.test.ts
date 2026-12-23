@@ -1,0 +1,185 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { activeSlot, gateCalls, LEASE_S, relayConfig, RelayController, resolveRelay } from './relay';
+
+const point = (name: string, object: string) => ({
+  name,
+  uuid: `uuid-${object}`,
+  protocolId: object,
+  attrs: { prop_description: `${name} command` },
+  hpldata: { deviceAddress: { mac: 'AAAAAAAA', net: 7, adr: 'Bw==', portId: 1 } },
+});
+const points = [point('RELAY 1', 'bo.1'), point('RELAY 2', 'bo.2'), point('TEMP', 'ai.3')];
+
+/** Small Normal Framework: commands, leases, one priority array per output (writes land in slot 12). */
+function fakeNf() {
+  const slots: Record<string, (number | null)[]> = { 'bo.1': Array(16).fill(null), 'bo.2': Array(16).fill(null) };
+  const commands = new Map<string, { name: string; objects: string[] }>();
+  const log: { method: string; path: string; body?: Record<string, unknown> }[] = [];
+  const nf = { slots, commands, log, nextId: 1, failWrite: false, failDelete: false, stuck: false };
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+  const fetcher = async (url: string, init?: RequestInit) => {
+    const u = new URL(url, 'http://nf');
+    const method = init?.method || 'GET';
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (method !== 'GET') log.push({ method, path: u.pathname, body });
+    if (u.pathname.endsWith('/point/points')) return json({ points });
+    if (u.pathname.endsWith('/readproperty')) {
+      const s = slots[`bo.${u.searchParams.get('object_id.instance')}`];
+      if (u.searchParams.get('property_id') === 'PROP_PRIORITY_ARRAY') {
+        return json({ value: { array: s.map((v) => (v === null ? { null: true, array: [] } : { enumerated: v, array: [] })) } });
+      }
+      return json({ value: { enumerated: s.find((v) => v !== null) ?? 0, array: [] } });
+    }
+    if (method === 'POST' && u.pathname === '/api/v2/command') {
+      if ([...commands.values()].some((c) => c.name === body.name)) return new Response('', { status: 409 });
+      const id = String(nf.nextId++);
+      commands.set(id, { name: body.name, objects: [] });
+      return json({ id });
+    }
+    if (method === 'POST' && u.pathname === '/api/v2/command/write') {
+      if (nf.failWrite) return json({ writes: [], errors: [{ error: { message: 'device offline' } }] });
+      const object = body.writes[0].point.uuid.replace('uuid-', '');
+      if (!nf.stuck) slots[object][11] = body.writes[0].value.real;
+      commands.get(body.command_id)!.objects.push(object);
+      return json({ writes: body.writes, errors: [] });
+    }
+    const id = u.pathname.split('/').pop()!;
+    if (method === 'POST') return json({});
+    if (nf.failDelete) return new Response('', { status: 503 });
+    if (!commands.has(id)) return new Response('', { status: 404 });
+    commands.get(id)!.objects.forEach((o) => (slots[o][11] = null));
+    commands.delete(id);
+    return json({});
+  };
+  return Object.assign(nf, { fetcher });
+}
+
+const HEAT = { heat: true, cool: false };
+const COOL = { heat: false, cool: true };
+const OFF = { heat: false, cool: false };
+
+describe('relay configuration', () => {
+  it('has no default', () => {
+    expect(relayConfig('')).toEqual({});
+    expect(relayConfig('?heatRelay=bo.1&coolRelay=RELAY%202')).toEqual({ heat: 'bo.1', cool: 'RELAY 2' });
+  });
+  it('accepts exactly one binary output', () => {
+    expect(resolveRelay(points, 'bo.1').uuid).toBe('uuid-bo.1');
+    expect(resolveRelay(points, 'RELAY 2').query).toContain('device_address.net=7');
+    expect(() => resolveRelay(points, 'TEMP')).toThrow(/not a BACnet binary output/);
+    expect(() => resolveRelay(points, 'nope')).toThrow(/0 points/);
+    expect(() => resolveRelay([...points, points[0]], 'bo.1')).toThrow(/2 points/);
+  });
+  it('reads the highest occupied slot', () => {
+    expect(activeSlot([{ null: true }, { enumerated: 1 }, { enumerated: 0 }])).toEqual({ slot: 2, value: 1 });
+    expect(activeSlot([{ null: true }])).toBeNull();
+  });
+});
+
+describe('call gating', () => {
+  const s = { status: 'running', cdlMode: true, callHeat: true, callCool: false };
+  it('follows only a running CDL session', () => {
+    expect(gateCalls(s)).toEqual(HEAT);
+    expect(gateCalls({ ...s, callHeat: false, callCool: true })).toEqual(COOL);
+    for (const status of ['idle', 'paused', 'stopped', 'stale', 'unavailable']) expect(gateCalls({ ...s, status })).toEqual(OFF);
+    expect(gateCalls({ ...s, cdlMode: false })).toEqual(OFF);
+    expect(gateCalls({ ...s, callHeat: null })).toEqual(OFF);
+    expect(gateCalls({ ...s, callCool: true })).toEqual(OFF); // never both
+  });
+});
+
+describe('relay controller', () => {
+  let nf: ReturnType<typeof fakeNf>;
+  let relay: RelayController;
+  beforeEach(async () => {
+    nf = fakeNf();
+    relay = new RelayController({ heat: 'bo.1', cool: 'bo.2' }, () => undefined, nf.fetcher);
+    await relay.load();
+  });
+
+  it('writes nothing until it is armed', async () => {
+    expect(relay.state().relays.map((r) => [r.role, r.on, r.slot])).toEqual([['heat', false, null], ['cool', false, null]]);
+    await relay.sync(HEAT);
+    expect(nf.log).toEqual([]);
+  });
+  it('energizes with a short lease, reads back, and releases when the call ends', async () => {
+    await relay.arm();
+    await relay.sync(HEAT);
+    expect(nf.log.map((l) => `${l.method} ${l.path}`)).toEqual(['POST /api/v2/command', 'POST /api/v2/command/write']);
+    expect(nf.log[0].body).toEqual({ name: 'boptest-twin-heat-relay', duration: `${LEASE_S}s` });
+    expect(nf.log[1].body).toEqual({
+      command_id: '1', cancel_on_conflict: true, writes: [{ point: { uuid: 'uuid-bo.1', layer: 'default' }, value: { real: 1 } }],
+    });
+    expect(relay.state().relays[0]).toMatchObject({ on: true, slot: 12, leased: true });
+    await relay.sync(OFF);
+    expect(nf.log.at(-1)).toMatchObject({ method: 'DELETE', path: '/api/v2/command/1' });
+    expect(relay.state()).toMatchObject({ armed: true, error: false });
+    expect(relay.state().relays[0]).toMatchObject({ on: false, slot: null, leased: false });
+  });
+  it('changes from heating to cooling without overlap', async () => {
+    await relay.arm();
+    await relay.sync(HEAT);
+    await relay.sync(COOL);
+    expect(nf.log.map((l) => l.method)).toEqual(['POST', 'POST', 'DELETE', 'POST', 'POST']);
+    expect([nf.slots['bo.1'][11], nf.slots['bo.2'][11]]).toEqual([null, 1]);
+  });
+  it('releases and disarms on request, and stays off', async () => {
+    await relay.arm();
+    await relay.sync(HEAT);
+    await relay.release();
+    await relay.sync(HEAT);
+    expect(relay.state().armed).toBe(false);
+    expect(nf.commands.size).toBe(0);
+    expect(nf.slots['bo.1']).toEqual(Array(16).fill(null));
+  });
+  it('a release overtakes a sync that is still waiting', async () => {
+    await relay.arm();
+    void relay.sync(HEAT);
+    await relay.release();
+    expect(nf.commands.size).toBe(0);
+    expect(nf.slots['bo.1'][11]).toBeNull();
+  });
+  it('refuses an output that someone else holds and leaves it alone', async () => {
+    nf.slots['bo.2'][7] = 1;
+    await relay.arm();
+    expect(relay.state()).toMatchObject({ armed: false, error: true });
+    expect(relay.state().message).toMatch(/priority 8/);
+    expect(nf.log).toEqual([]);
+    expect(nf.slots['bo.2'][7]).toBe(1);
+  });
+  it('releases and disarms when the write fails or does not read back', async () => {
+    for (const fault of ['failWrite', 'stuck'] as const) {
+      nf[fault] = true;
+      await relay.arm();
+      await relay.sync(HEAT);
+      expect(relay.state()).toMatchObject({ armed: false, error: true });
+      expect(nf.commands.size).toBe(0);
+      nf[fault] = false;
+    }
+  });
+  it('retries a release that failed', async () => {
+    await relay.arm();
+    await relay.sync(HEAT);
+    nf.failDelete = true;
+    await relay.release();
+    expect(relay.state()).toMatchObject({ armed: false, error: true });
+    nf.failDelete = false;
+    await relay.sync(HEAT);
+    expect(nf.commands.size).toBe(0);
+  });
+  it('refuses a relay that another page drives', async () => {
+    nf.commands.set('99', { name: 'boptest-twin-heat-relay', objects: [] });
+    await relay.arm();
+    await relay.sync(HEAT);
+    expect(relay.state().message).toMatch(/another page/);
+    expect([...nf.commands.keys()]).toEqual(['99']);
+  });
+  it('releases when the page goes away', async () => {
+    await relay.arm();
+    await relay.sync(HEAT);
+    relay.abandon();
+    await Promise.resolve();
+    expect(nf.log.at(-1)).toMatchObject({ method: 'DELETE' });
+    expect(nf.slots['bo.1'][11]).toBeNull();
+  });
+});
