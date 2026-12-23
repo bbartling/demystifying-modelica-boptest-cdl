@@ -59,7 +59,7 @@ class TwinNotesTests(unittest.TestCase):
         db.execute("INSERT INTO residuals (run_id, point_name, sim_time, sim_value, meas_value) "
                    "VALUES ('r1', 'zone_t', '2019-01-02 00:01', 21.5, 21.0)")
         self.assertAlmostEqual(db.execute("SELECT residual FROM residuals").fetchone()[0], 0.5)
-        rows = db.execute(blocks[2].replace("$1", "?"), ("r1",)).fetchall()
+        rows = db.execute(blocks[3].replace("$1", "?"), ("r1",)).fetchall()
         self.assertEqual(rows[0][0:2], ("zone_t", 1))
         self.assertAlmostEqual(rows[0][3], 0.5)
         self.assertIn("FOR UPDATE SKIP LOCKED", blocks[1])
