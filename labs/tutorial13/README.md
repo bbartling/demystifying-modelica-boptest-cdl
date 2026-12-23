@@ -59,4 +59,4 @@ So the path we care most about, a custom Modelica or CDL FMU driving a unique bu
 
 Alfalfa proves the idea: upload any building, step it on an external clock, override a point and release it. But it stores data in MongoDB, Redis and MinIO, not Postgres. Its FMU outputs were unreadable in the live run, and Spawn support has open issues. Adding Postgres would mean forking and maintaining someone else's multi-service stack.
 
-We keep the ideas and drop the stack. [Lesson 14](../tutorial14/README.md) sketches a small Postgres-native twin service instead.
+We keep the ideas and drop the stack. [Lesson 14](../tutorial14/README.md) sketches a small, generic Postgres-backed twin API instead, with the engine kept behind a pluggable adapter.

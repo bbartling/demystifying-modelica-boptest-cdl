@@ -17,12 +17,12 @@ EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Sta
 | [labs/tutorial06](labs/tutorial06/README.md) | Walk through generated `.bog` and NF hook | `run_all.py` |
 | [labs/tutorial07](labs/tutorial07/README.md) | Two-instance FMU memory check and scalability notes | `run_all.py` |
 | [labs/tutorial08](labs/tutorial08/README.md) | Optional CDL functional performance testing (`blast.py`, EnergyPlus actuators, deployable NF hook `cdl-fpt-demo`) | `run_all.py` |
-| [labs/tutorial09](labs/tutorial09/README.md) | BOPTEST 0.9 Docker + Flask + Unity digital twin (`simulate.py`, `flask_app.py`); SKIP when BOPTEST is unreachable | `run_all.py` |
-| [labs/tutorial10](labs/tutorial10/README.md) | Normal Framework serves the Unity twin; NF hook drives BOPTEST; FPT (`fpt.py`); bench diagram | `run_all.py` |
-| [labs/tutorial11](labs/tutorial11/README.md) | Standalone EnergyPlus BAS points list (`inventory.py` writes `POINTS_LIST.md`) | run separately |
+| [labs/tutorial09](labs/tutorial09/README.md) | BOPTEST 0.9 Docker + Flask + Unity digital twin (`simulate.py`, `flask_app.py`, shared overlay `twin_ui.js` also packaged by Lesson 10); SKIP when BOPTEST is unreachable | `run_all.py` |
+| [labs/tutorial10](labs/tutorial10/README.md) | Normal Framework serves the Unity twin; NF hook drives BOPTEST; FPT (`fpt.py`); bench diagram; shared `twin_ui.js` overlay with optional live bench sensor vs BOPTEST twin delta | `run_all.py` |
+| [labs/tutorial11](labs/tutorial11/README.md) | Standalone EnergyPlus BAS points list (`inventory.py` writes `POINTS_LIST.md`) plus six per-system matrices verified on EnergyPlus 26.1.0 (`vav_box.md`, `ahu.md`, `central_plant.md`, `chiller.md`, `cooling_tower.md`, `heat_pump.md`; 155 readable, 78 writable rows) | run separately |
 | [labs/tutorial12](labs/tutorial12/README.md) | Offline field-comparison pilot (`replay.py`, synthetic log); `--publish` refreshes `REPORT.md` and the figure | `run_all.py` |
 | [labs/tutorial13](labs/tutorial13/README.md) | Upstream Alfalfa: strengths and limits (reading) | none |
-| [labs/tutorial14](labs/tutorial14/README.md) | Design for a Postgres-native twin (reading) | none |
+| [labs/tutorial14](labs/tutorial14/README.md) | Design for a generic, engine-agnostic Postgres digital-twin API: `schema.sql`, `openapi.yaml`, stdlib `adapter_contract.py`, six pluggable adapter examples (reading) | none |
 
 ## Toolchain (Windows)
 
@@ -49,6 +49,7 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-23 | this change | Lesson 14 described as a generic engine-agnostic Postgres twin API; Lesson 11 per-system matrices and Lessons 9/10 shared `twin_ui.js` overlay noted; paper rebuilt with these updates. |
 | 2026-12-23 | this change | Critique fixes: Lesson 10 answers travel as run-log events because NF drops return values; viewer loads from the Pi over plain HTTP; honest stopped, paused and stale states; first `live_nf` test, 10/10; Lesson 0 rerun; Lesson 9 live start no longer restarts a session; docs and paper updated. |
 | 2026-12-22 | PRs #45-#49 | Paper reframed around digital twins with a BOPTEST catalog and VAV bench; Lessons 13 and 14; Lesson 10 bridge moved into the page, plain framework file, split-host docs. |
 | 2026-12-22 | PRs #41-#44 | Lesson 10 session integrity and three-state FPT results; versioned case profile and thermostat parity with a recorded FMU trace; staged EnergyPlus probes and separate heat, electricity and compressor runtime; Lesson 12 offline replay; paper and READMEs updated. |

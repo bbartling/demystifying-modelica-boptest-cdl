@@ -434,6 +434,16 @@ The CDL supervisor uses less energy but allows more discomfort because its on/of
 dip further than the modulating PI baseline. Both kept the zone between about 20.3 and 21.6 °C. This is one simulated day
 in one benchmark case, not a savings estimate. The plant only heats, so the CDL cooling call is advisory here.
 
+== One viewer for Lessons 9 and 10
+
+Lessons 9 and 10 share one page overlay, `labs/tutorial09/twin_ui.js`: the same header, status chip, controls and five
+telemetry cards. The cards show the live bench sensor zone temperature, the BOPTEST digital twin zone temperature,
+their difference (bench minus twin, in kelvin), the heating setpoint, and the outdoor temperature with heat-pump power.
+Lesson 9 has no Normal Framework and no bench controller, so its bench card says that no live bench sensor is configured.
+The shared overlay runs in the Lesson 9 Flask app on the development computer. The panels drawn inside the Unity canvas
+are compiled into the WebGL build and still say EnergyPlus. Editing those labels could not be checked safely without
+Unity 6, so the build itself was left unchanged.
+
 = Lesson 10: Normal Framework IoT application and the split-host bench
 
 == From Flask to Normal Framework
@@ -453,6 +463,13 @@ the hook writes its answer to the run log and the page reads it from there. Seco
 addresses other than localhost. The package therefore gives Unity an HTTPS name for its own files, and the bridge turns each request
 back into plain HTTP. This adds no encryption, so it belongs on a trusted local network. The house on screen is the Lesson 1
 model and is there for display only; the numbers come from BOPTEST.
+
+The Lesson 10 page uses the same overlay as Lesson 9. When the page is opened with the name of a bench zone
+temperature point, it reads that point from Normal Framework every 10 s and shows the live bench sensor next to the
+BOPTEST twin, with the bench minus twin difference in kelvin. The point name is chosen in the page address and is not
+stored in the repository; a point with no new timestamp for 5 minutes is marked stale. This bench readout is not on
+BOSSPI yet. The Pi had about 106 to 120 MB of memory available, at the safety floor used before a deploy, so the
+redeploy waits for a decision by the owner.
 
 == One session, one owner
 
@@ -604,6 +621,38 @@ reads back 5 kg/s, but its maximum is 1.38 kg/s and that is what flows. The scri
 against a run without the write and answers six separate questions: discovered, handle found, command echoed, response
 seen, target reached and recovery seen. All six probes are valid. The two fan pressure probes have no reported tracking, and
 the large-office heating pump had not recovered four hours after release.
+
+== One matrix per system <matrices>
+
+The points list is also split into six pages, one per system type. Each page is a readable versus writable matrix: the
+BAS point, the Python API call, the EnergyPlus variable, meter, component type and control type, the key, the units and
+a note on safe writes. Every row was checked against real EnergyPlus 26.1.0 output from the example files named on the
+page.
+
+#figure(
+  table(
+    columns: (1.6fr, 1.1fr, auto, auto, 2.2fr),
+    align: (left, left, right, right, left),
+    table.header([*System*], [*Page*], [*Readable*], [*Writable*], [*Example files*]),
+    [VAV box with hot-water reheat], text(7.6pt)[`vav_box.md`], [24], [12], [`5ZoneAirCooled`, `RefBldgLargeOfficeNew2004_Chicago`],
+    [Air handling unit], text(7.6pt)[`ahu.md`], [32], [16], [`5ZoneAirCooled`, `5ZoneReturnFan`, `RefBldgLargeOfficeNew2004_Chicago`],
+    [Central plant: loops, pumps, boiler], text(7.6pt)[`central_plant.md`], [32], [15], [`5ZoneAirCooled`, `RefBldgLargeOfficeNew2004_Chicago`, `5ZoneVAV-Pri-SecLoop`],
+    [Chiller, air- and water-cooled], text(7.6pt)[`chiller.md`], [25], [12], [`5ZoneAirCooled`, `AirCooledElectricChiller`, `RefBldgLargeOfficeNew2004_Chicago`, `5ZoneVAV-Pri-SecLoop`],
+    [Cooling tower], text(7.6pt)[`cooling_tower.md`], [25], [11], [`RefBldgLargeOfficeNew2004_Chicago`, `CoolingTower_VariableSpeed`, `CoolingTower_TwoSpeed`, `CoolingTower_FluidBypass`],
+    [Heat pumps and rooftop units], text(7.6pt)[`heat_pump.md`], [17], [12], [`HeatPump`, `MultiSpeedHeatPump`, `RefBldgSmallOfficeNew2004_Chicago`],
+    [*All six pages*], [], [*155*], [*78*], [],
+  ),
+  caption: [Rows on the six per-system pages in `labs/tutorial11/`. The counts are matrix rows, not every point in a model.],
+) <system-matrices>
+
+Checking the rows against the live API turned up three details that a script has to respect:
+
+- The EnergyPlus 26.1 Python API has no `get_sensor_value`. A "sensor" is an output variable (`get_variable_value`), an
+  internal variable or a meter.
+- `get_variable_handle` returns -1 unless the output variable was requested with `request_variable` before
+  `run_energyplus`.
+- Some familiar BAS points have no direct actuator. The VAV damper and reheat valve are driven through inlet flow
+  limits instead, and a cooling tower fan offers only on/off supervision.
 
 == One VAV reheat box, driven from its boundaries <vav>
 
@@ -808,6 +857,24 @@ The replay reads files and has no connection to a BAS. A live test needs written
 interlocks, commands that expire, a manual abort and a verified release. Lost communication, restarts and a second
 operator have been tested on simulators only. No setpoint is written and no loop is retuned because of a residual.
 
+= Lesson 14: A generic Postgres digital-twin API (design note)
+
+Lesson 14 is a blueprint, not a running service. Earlier lessons drive one simulator at a time. This lesson asks
+whether one twin API can be wired to any engine, and answers yes if the API and the database know nothing about the
+engine. Postgres is the durable system of record, and each engine or data source sits behind a small worker adapter.
+`engine` and `engine_version` are plain labels that route a job to a worker that offers the same pair.
+
+The folder has three parts. `schema.sql` is Postgres DDL for assets, models, point schemas, runs, a job queue with
+leases, idempotency keys, overrides, time series and events, plus a `residuals` view that pairs engine values with
+measured ones. `openapi.yaml` is an OpenAPI 3.1 description of the HTTP API. `adapter_contract.py` is a runnable
+standard-library contract with a small example adapter. Six example adapters show the range: EnergyPlus, BOPTEST,
+Modelica/FMU, CDL/pybog, CSV/Parquet replay and a live BAS or Normal Framework connector. No API server or worker is
+shipped, and no benchmark numbers are claimed.
+
+The schema was applied to PostgreSQL 17 and exercised there: a second open job for the same run is rejected, a worker
+claims a job with `FOR UPDATE SKIP LOCKED`, a heartbeat from the wrong worker is refused, and a job whose lease expired
+is queued again.
+
 = Conclusions and outlook
 
 *The goal is a building twin that has earned its trust.* That means a physics model dialed in to fuel use, then to meters,
@@ -833,7 +900,7 @@ make it more than a concept:
 + known faults, such as a leaking valve or an offset sensor, found at a measured rate with false alarms counted;
 + a building model that matches bills, meters and sensors at the same time.
 
-Also open are the functional performance test on BOSSPI with a real Normal Framework and an authorized log with a calibrated heat meter.
+Also open is an authorized log with a calibrated heat meter. The functional performance test on BOSSPI with a real Normal Framework passed 10 of 10 checks on December 23, 2026.
 The habit behind all of it stays the same. A readback is not a response, a yearly match is not a monthly match, and a
 twin that disagrees with a log is not proof of bad equipment. When the data cannot decide, the tests say inconclusive.
 
