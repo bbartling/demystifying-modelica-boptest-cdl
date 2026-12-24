@@ -28,6 +28,8 @@ The app has a second hook, [`eplus-twin`](nf_app/hooks/eplus_twin.js), for the [
 Browser  <-->  Normal Framework on the Pi: page, CDL thermostat hook, ept_* points, BACnet  -->  twin server :5010 on a PC (EnergyPlus)
 ~~~
 
+EnergyPlus does not run on the Pi. The Pi talks to the server over HTTP and JSON; [Lesson 14](../tutorial14/README.md#who-runs-what) has the diagram and a [comparison with BOPTEST](../tutorial14/README.md#this-server-or-boptest).
+
 | Part | Where it runs |
 | --- | --- |
 | House, heat pump, weather | Twin server. It knows nothing about Normal Framework |

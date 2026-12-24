@@ -1,4 +1,4 @@
-"""Write data/guideline14.json from a finished Lesson 0 run (labs/tutorial00/run_all.py). Needs EnergyPlus 26.1.
+"""Write model/house.idf and its score data/guideline14.json from a finished Lesson 0 run (labs/tutorial00/run_all.py). Needs EnergyPlus 26.1.
 
 It repeats the winning 365-day run, checks that the monthly numbers are the ones Lesson 0 scored, and runs the same
 year once more with the one-minute steps of the live twin.
@@ -42,6 +42,7 @@ def annual(idf: str, root: Path):
 def main() -> None:
     import pandas as pd
     from calibrate import gl14, passes
+    from make_idf import HOUSE, write_idf
     from run_energyplus import energyplus_version, find_install
 
     root = Path(find_install()[0])
@@ -49,7 +50,10 @@ def main() -> None:
     bills = pd.read_csv(RESULTS / "utility_bills.csv")["electricity_kwh"].to_numpy()
     lesson0 = pd.read_csv(RESULTS / "monthly_fuel_comparison.csv")
     inputs = {k: best[k] for k in ("infiltration_ach", "lighting_w_per_m2")}
-    idf = model.calibrated_idf(model.weather_file(root), energyplus_version(), inputs)
+    epw = root / "WeatherData" / HOUSE["weather_file"]
+    model.IDF.parent.mkdir(exist_ok=True)
+    write_idf(model.IDF, inputs["infiltration_ach"], inputs["lighting_w_per_m2"], energyplus_version(), *model.location(epw))
+    idf = model.IDF.read_text(encoding="utf-8")
     year, minute = annual(idf, root), annual(model.one_minute(idf), root)
     column = "scipy_kwh" if best["method"].startswith("SciPy") else "grid_kwh"
     if (year["electricity_kwh"] - lesson0[column]).abs().max() > 0.01:
@@ -66,8 +70,8 @@ def main() -> None:
         "target": {"kind": "synthetic", "note": "Lesson 0 example bills: a reference model with 2 % noise. Not a real building."},
         "model": {
             "name": "Lesson 0 little house, calibrated", "engine": "energyplus", "engine_version": energyplus_version(),
-            "weather_file": model.HOUSE["weather_file"], "method": best["method"], "energyplus_runs": best["n_runs"], "inputs": inputs,
-            "heating_setpoint_c": model.HOUSE["heating_setpoint_c"], "cooling_setpoint_c": model.HOUSE["cooling_setpoint_c"],
+            "weather_file": HOUSE["weather_file"], "method": best["method"], "energyplus_runs": best["n_runs"], "inputs": inputs,
+            "heating_setpoint_c": HOUSE["heating_setpoint_c"], "cooling_setpoint_c": HOUSE["cooling_setpoint_c"],
             "idf_sha256": model.sha256(idf),
         },
         "monthly": {"limits": {"nmbe_pct": 5.0, "cvrmse_pct": 15.0}, "scored": True, **score(year["electricity_kwh"])},

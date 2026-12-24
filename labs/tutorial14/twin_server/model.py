@@ -1,7 +1,8 @@
-"""The little house of Lesson 0, as calibrated there, and the small changes that let it run one minute at a time.
+"""The one model of this server, model/house.idf, and the run control changes that let it run one minute at a time.
 
-The building text comes from labs/tutorial00/make_idf.py. Nothing is copied by hand, so the live twin and the
-365-day Guideline 14 result describe the same model. data/guideline14.json holds the SHA-256 of the calibrated file.
+There is exactly one IDF. It is the calibrated house of Lesson 0, written by twin_server/guideline14.py, and
+data/guideline14.json holds its SHA-256 and its 365-day score. Setpoints, control logic and new clients never need
+another IDF: they go through the API. A run gets a temporary copy with a new time step and start date only.
 """
 from __future__ import annotations
 
@@ -10,16 +11,13 @@ import hashlib
 import json
 import os
 import re
-import sys
-import tempfile
 from functools import lru_cache
 from pathlib import Path
 
 LAB = Path(__file__).resolve().parents[1]
 LABS = LAB.parent
+IDF = LAB / "model" / "house.idf"  # the only one
 CALIBRATION = LAB / "data" / "guideline14.json"
-sys.path.insert(0, str(LABS / "tutorial00"))
-from make_idf import HOUSE, write_idf  # noqa: E402
 
 MODEL_YEAR = 2026  # any year without a leap day; the weather file is a typical year
 MAX_DAYS = 32
@@ -36,7 +34,7 @@ def energyplus_dir() -> Path:
 
 
 def weather_file(root: Path | None = None) -> Path:
-    return (root or energyplus_dir()) / "WeatherData" / HOUSE["weather_file"]
+    return (root or energyplus_dir()) / "WeatherData" / calibration()["model"]["weather_file"]
 
 
 def location(epw: Path) -> tuple[float, float, float, float]:
@@ -53,12 +51,12 @@ def calibration() -> dict:
     return json.loads(CALIBRATION.read_text(encoding="utf-8"))
 
 
-def calibrated_idf(epw: Path, version: str = "26.1", inputs: dict | None = None) -> str:
-    """The IDF of the winning Lesson 0 model, byte for byte."""
-    inputs = inputs or calibration()["model"]["inputs"]
-    with tempfile.TemporaryDirectory() as tmp:
-        path = write_idf(Path(tmp) / "house.idf", inputs["infiltration_ach"], inputs["lighting_w_per_m2"], version, *location(epw))
-        return path.read_text(encoding="utf-8")
+def calibrated_idf() -> str:
+    """The canonical IDF. An edited file is refused until it has been scored again."""
+    text = IDF.read_text(encoding="utf-8")
+    if sha256(text) != calibration()["model"]["idf_sha256"]:
+        raise RuntimeError("model/house.idf is not the file that was scored with Guideline 14; run python -m twin_server.guideline14 again")
+    return text
 
 
 def sha256(text: str) -> str:

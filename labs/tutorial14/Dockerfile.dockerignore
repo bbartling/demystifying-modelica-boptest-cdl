@@ -1,11 +1,9 @@
 *
-!heat_pump_idf.py
-!house.json
-!tutorial00/make_idf.py
 !tutorial05/webgl/StreamingAssets
 !tutorial14/adapter_contract.py
 !tutorial14/requirements.txt
 !tutorial14/data
+!tutorial14/model
 !tutorial14/twin_server
 !twin_viewer
 twin_viewer/node_modules

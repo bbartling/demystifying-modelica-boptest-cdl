@@ -22,7 +22,7 @@ EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Sta
 | [labs/tutorial11](labs/tutorial11/README.md) | Standalone EnergyPlus BAS points list (`inventory.py` writes `POINTS_LIST.md`) plus six per-system matrices verified on EnergyPlus 26.1.0 (`vav_box.md`, `ahu.md`, `central_plant.md`, `chiller.md`, `cooling_tower.md`, `heat_pump.md`; 155 readable, 78 writable rows) | run separately |
 | [labs/tutorial12](labs/tutorial12/README.md) | Offline field-comparison pilot (`replay.py`, synthetic log); `--publish` refreshes `REPORT.md` and the figure | `run_all.py` |
 | [labs/tutorial13](labs/tutorial13/README.md) | Upstream Alfalfa: strengths and limits (reading) | none |
-| [labs/tutorial14](labs/tutorial14/README.md) | Lean FastAPI + EnergyPlus twin server (`twin_server/`, Docker, port 5010) that names no building platform, plus the engine-agnostic Postgres design: `schema.sql`, `openapi.yaml`, `adapter_contract.py` | Docker, or EnergyPlus 26.1 |
+| [labs/tutorial14](labs/tutorial14/README.md) | Lean FastAPI + EnergyPlus twin server (`twin_server/`, Docker, port 5010) that names no building platform and has exactly one IDF, `model/house.idf` (never add a second; control and setpoints go through the API), plus the engine-agnostic Postgres design: `schema.sql`, `openapi.yaml`, `adapter_contract.py` | Docker, or EnergyPlus 26.1 |
 
 ## Toolchain (Windows)
 

@@ -31,10 +31,10 @@ COPY --from=energyplus /opt/energyplus /opt/energyplus
 WORKDIR /app/labs/tutorial14
 COPY tutorial14/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
-COPY heat_pump_idf.py house.json /app/labs/
-COPY tutorial00/make_idf.py /app/labs/tutorial00/
 COPY tutorial14/adapter_contract.py ./
 COPY tutorial14/data ./data
+# The one and only IDF of the server.
+COPY tutorial14/model ./model
 COPY tutorial14/twin_server ./twin_server
 COPY --from=viewer /labs/twin_viewer/dist /app/labs/twin_viewer/dist
 RUN useradd --create-home twin && mkdir /data && chown twin /data

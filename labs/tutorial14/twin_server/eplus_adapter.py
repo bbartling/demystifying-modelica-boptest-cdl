@@ -40,9 +40,7 @@ class EnergyPlusAdapter:
             raise ValueError("this model runs in steps of 60 seconds")
         epw = model.weather_file(self.root)
         begin = model.parse_start(run_config.config.get("start_at"), model.location(epw)[2])
-        text = model.calibrated_idf(epw, self.engine_version)
-        if model.sha256(text) != model.calibration()["model"]["idf_sha256"]:
-            raise RuntimeError("the house is not the one that was scored with Guideline 14; run python -m twin_server.guideline14 again")
+        text = model.calibrated_idf()
         work = Path(tempfile.mkdtemp(prefix="twin-"))
         idf = work / "house.idf"
         idf.write_text(model.live_idf(text, begin.date()), encoding="utf-8", newline="\n")
@@ -134,8 +132,8 @@ class EnergyPlusAdapter:
         self.check_inputs(changed)
         heat = merged.get("heating_setpoint_c")
         cool = merged.get("cooling_setpoint_c")
-        heat = float(heat if heat is not None else model.HOUSE["heating_setpoint_c"])
-        cool = float(cool if cool is not None else model.HOUSE["cooling_setpoint_c"])
+        heat = float(heat if heat is not None else model.calibration()["model"]["heating_setpoint_c"])
+        cool = float(cool if cool is not None else model.calibration()["model"]["cooling_setpoint_c"])
         if heat > cool - MIN_GAP_K:
             raise ValueError(f"heating setpoint {heat:g} must be at least {MIN_GAP_K:g} K below cooling setpoint {cool:g}")
 

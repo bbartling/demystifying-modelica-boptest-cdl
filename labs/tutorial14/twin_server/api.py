@@ -141,7 +141,7 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
         """The calibrated EnergyPlus input file, before the run control changes for one-minute steps."""
         if str(model_id) != default["model_id"]:
             raise fail(404, "not found", "no such model")
-        return model.calibrated_idf(model.weather_file())
+        return model.calibrated_idf()
 
     @app.get("/v1/calibration/guideline14", tags=["models"])
     def guideline14():

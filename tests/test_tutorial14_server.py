@@ -191,6 +191,31 @@ class ModelTests(unittest.TestCase):
         self.assertFalse(doc["baseline"]["pass"])
         self.assertFalse(doc["hourly"]["scored"])  # there are no hourly bills, so no claim
 
+    def test_there_is_one_idf_and_it_is_the_scored_lesson_0_house(self):
+        found = [p for p in LAB.rglob("*") if p.suffix.lower() in (".idf", ".epjson", ".osm")]
+        self.assertEqual(found, [model.IDF])
+        self.assertEqual(model.sha256(model.calibrated_idf()), model.calibration()["model"]["idf_sha256"])
+        sys.path.insert(0, str(ROOT / "labs" / "tutorial00"))
+        from make_idf import write_idf
+        import tempfile
+        inputs = model.calibration()["model"]["inputs"]
+        site = [float(x) for x in re.search(r"Site:Location,[^,]*,([^;]*);", model.calibrated_idf()).group(1).split(",")]
+        with tempfile.TemporaryDirectory() as tmp:
+            again = write_idf(Path(tmp) / "house.idf", inputs["infiltration_ach"], inputs["lighting_w_per_m2"], "26.1", *site).read_text(encoding="utf-8")
+        self.assertEqual(again, model.calibrated_idf())
+
+    def test_a_live_copy_changes_only_run_control(self):
+        import datetime as dt
+        objects = lambda text: {" ".join(o.split()) for o in text.split(";")}
+        before, live = objects(model.calibrated_idf()), objects(model.live_idf(model.calibrated_idf(), dt.date(2026, 1, 15)))
+        self.assertEqual({o.split(",")[0] for o in live - before}, {"Timestep", "RunPeriod"})
+        self.assertLessEqual({o.split(",")[0] for o in before - live}, {"Timestep", "RunPeriod", "Output:Meter", "Output:Variable"})
+
+    def test_an_edited_idf_is_refused(self):
+        from unittest import mock
+        with mock.patch.object(model, "sha256", return_value="0" * 64), self.assertRaisesRegex(RuntimeError, "Guideline 14"):
+            model.calibrated_idf()
+
     def test_start_times(self):
         self.assertEqual((model.parse_start("07-15T13:30", -6).month, model.parse_start("07-15T13:30", -6).minute), (7, 30))
         self.assertEqual(model.parse_start("now", -6).year, model.MODEL_YEAR)
