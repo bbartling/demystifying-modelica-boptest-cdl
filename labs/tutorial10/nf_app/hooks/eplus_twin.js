@@ -15,13 +15,13 @@
 // run and control can adopt the run again when they carry twin_url, run_id and clock.
 'use strict';
 
-const BAND_K = 0.5; // HeatingThermostat.mo
-const MARGIN_K = 2; // a call opens the setpoint by this much: full capacity, yet the house stays safe if the hook goes away
 const MAX_STEPS = 240;
-const LIMITS_C = { low: 12, high: 32, gap: 1 };
-const MINUTES_TO_PROVE = 2; // a call must have held this long before the unit is judged
-const POWER_ON_W = 100;
-const POWER_OFF_W = 20;
+// SHARED_CONTROLLER_BEGIN: the thermostat lives in labs/tutorial14/controller/thermostat_core.js, the one copy for this hook,
+// the Python controller and the FMU controller. deploy_nf.py bundles that file into this place when it packages the app.
+const {
+  BAND_K, MARGIN_K, LIMITS_C, MINUTES_TO_PROVE, POWER_ON_W, POWER_OFF_W, thermostat, commands, proveResponse,
+} = require('../../../tutorial14/controller/thermostat_core.js');
+// SHARED_CONTROLLER_END
 const ANSWER_CHARS = 6000;
 
 const fresh = () => ({
@@ -52,36 +52,6 @@ async function call(method, path, body, timeoutMs = 30000) {
   }
   if (!res.ok) throw Object.assign(new Error('twin server: ' + (answer.detail || answer.error || 'HTTP ' + res.status)), { status: res.status });
   return answer;
-}
-
-// --- Lesson 2 CDL thermostat (HeatingThermostat.mo), one hysteresis block for heating and one for cooling ---
-function thermostat(memory, heatSpC, coolSpC, zoneC, bandK = BAND_K) {
-  const uHeat = heatSpC - zoneC;
-  const uCool = zoneC - coolSpC;
-  return {
-    heating: uHeat > bandK ? true : uHeat < -bandK ? false : memory.heating,
-    cooling: uCool > bandK ? true : uCool < -bandK ? false : memory.cooling,
-  };
-}
-
-/** Thermostat call -> writable points of the server. */
-function commands(callNow, heatSpC, coolSpC, fan) {
-  return {
-    heating_setpoint_c: heatSpC + (callNow.heating ? MARGIN_K : -MARGIN_K),
-    cooling_setpoint_c: coolSpC + (callNow.cooling ? -MARGIN_K : MARGIN_K),
-    unit_enable: callNow.heating || callNow.cooling ? 1 : 0,
-    fan_override: fan === 'on' ? 1 : null,
-  };
-}
-
-/** Functional check, from Lesson 8: did the unit do what the thermostat asked for? */
-function proveResponse(applied, heldMinutes, points) {
-  if (heldMinutes < MINUTES_TO_PROVE) return null;
-  const heat = points.heating_power_w;
-  const cool = points.cooling_power_w;
-  if (applied.heating) return { ok: heat > POWER_ON_W, text: 'heating call, unit at ' + Math.round(heat) + ' W' };
-  if (applied.cooling) return { ok: cool > POWER_ON_W, text: 'cooling call, unit at ' + Math.round(cool) + ' W' };
-  return { ok: heat + cool < POWER_OFF_W, text: 'no call, unit at ' + Math.round(heat + cool) + ' W' };
 }
 
 function judge(step, points) {

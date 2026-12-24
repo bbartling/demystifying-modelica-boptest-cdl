@@ -65,6 +65,8 @@ STREAMING = 'streamingAssetsUrl: "StreamingAssets"'
 BOPTEST_HOOK, TWIN_HOOK = "boptest-twin", "eplus-twin"
 CONFIG = "twin_config.json"  # settings of the EnergyPlus page, so that its plain address works
 REVISION_LINE = "const HOOK_REVISION = 'source';"
+CONTROLLER = HERE.parent / "tutorial14" / "controller" / "thermostat_core.js"  # the one copy of the CDL thermostat
+CONTROLLER_BEGIN, CONTROLLER_END = "// SHARED_CONTROLLER_BEGIN", "// SHARED_CONTROLLER_END"
 
 
 def hook_revision(source: str) -> str:
@@ -76,6 +78,20 @@ def script_version(unity_static: Path) -> str:
     """Hash of the control scripts of the Unity page, for the ?v= part of their addresses."""
     text = "".join((unity_static / name).read_text(encoding="utf-8") for name in PAGE_SCRIPTS)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def bundle_controller(hook: Path) -> None:
+    """Put thermostat_core.js into the packaged hook in place of its require, so Normal Framework gets one self-contained file."""
+    source = hook.read_text(encoding="utf-8").replace("\r\n", "\n")
+    if source.count(CONTROLLER_BEGIN) != 1 or source.count(CONTROLLER_END) != 1:
+        raise SystemExit("FAIL: eplus_twin.js has no shared controller markers")
+    start, stop = source.index(CONTROLLER_BEGIN), source.index(CONTROLLER_END) + len(CONTROLLER_END)
+    core = CONTROLLER.read_text(encoding="utf-8").replace("\r\n", "\n")
+    bundled = (f"{CONTROLLER_BEGIN}: bundled from labs/tutorial14/controller/thermostat_core.js by deploy_nf.py. Do not edit here.\n"
+               "const {\n  BAND_K, MARGIN_K, LIMITS_C, MINUTES_TO_PROVE, POWER_ON_W, POWER_OFF_W, thermostat, commands, proveResponse,\n"
+               "} = (function () {\n  const module = { exports: {} };\n" + core.rstrip("\n") + "\n  return module.exports;\n})();\n"
+               + CONTROLLER_END)
+    hook.write_text(source[:start] + bundled + source[stop:], encoding="utf-8", newline="\n")
 
 
 def ensure_twin_built() -> Path:
@@ -100,6 +116,7 @@ def package(out: Path = OUT, engine: str = "all", settings: dict | None = None) 
     if out.exists():
         shutil.rmtree(out)
     shutil.copytree(APP_DIR / "hooks", out / "hooks")
+    bundle_controller(out / "hooks" / "eplus_twin.js")
     shutil.copytree(twin_dist, out / "static")
     twin_index = out / "static" / "index.html"
     html = twin_index.read_text(encoding="utf-8")

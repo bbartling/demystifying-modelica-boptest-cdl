@@ -34,6 +34,8 @@ EnergyPlus does not run on the Pi. The Pi talks to the server over HTTP and JSON
 | --- | --- |
 | House, heat pump, weather | Twin server. It knows nothing about Normal Framework |
 | CDL thermostat, check that the unit follows the call (from Lesson 8) | Hook on Normal Framework |
+
+The thermostat in the hook is the shared one of [Lesson 14](../tutorial14/README.md#one-controller-shared-by-every-client): the source loads `labs/tutorial14/controller/thermostat_core.js`, and `deploy_nf.py` bundles it into the packaged hook.
 | Real zone temperature, relays | BACnet points on Normal Framework |
 
 Deploy it from a PC:
