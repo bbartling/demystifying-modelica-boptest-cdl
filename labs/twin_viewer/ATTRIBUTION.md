@@ -12,7 +12,7 @@ The BOPTEST twin viewer borrows **design principles** from [kelva-bms](https://g
 
 ### Adapted drawing
 
-The **Heating unit** panel (`src/components/UnitWidget.tsx`) adapts flat SVG symbols from kelva-bms, commit [`6b964c7`](https://github.com/jscott3201/kelva-bms/tree/6b964c74da3cd611cde66a46a4959e43a37660fd/web/part-kit/air/symbols):
+The **Heating unit** panel (`src/components/UnitWidget.tsx`) and the **HVAC schematic** (`src/components/schematic/`), which reuses its fan and coils, adapt flat SVG symbols from kelva-bms, commit [`6b964c7`](https://github.com/jscott3201/kelva-bms/tree/6b964c74da3cd611cde66a46a4959e43a37660fd/web/part-kit/air/symbols):
 
 | Source file | Used for |
 | --- | --- |

@@ -1,0 +1,197 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HVAC schematic",
+  "description": "A system drawing as a graph. Nodes are equipment and sensors, edges are ducts and pipes. x and y are the top left corner; y grows downwards.",
+  "type": "object",
+  "required": [
+    "version",
+    "title",
+    "size",
+    "nodes",
+    "edges"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "title": {
+      "type": "string"
+    },
+    "note": {
+      "type": "string",
+      "description": "One honest line under the drawing."
+    },
+    "size": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "Width and height of the drawing."
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "x",
+          "y",
+          "w",
+          "h",
+          "label"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "type": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "description": "With a drawing: air_handler, fan, heating_coil, cooling_coil, electric_heat, zone, outdoor, duct_sensor, relay. Any other word is drawn as a labelled box with its values.",
+            "examples": [
+              "air_handler",
+              "fan",
+              "heating_coil",
+              "cooling_coil",
+              "electric_heat",
+              "zone",
+              "outdoor",
+              "duct_sensor",
+              "relay",
+              "pump",
+              "damper",
+              "valve",
+              "boiler",
+              "chiller",
+              "cooling_tower",
+              "vav_box",
+              "doas",
+              "vrf_unit",
+              "ground_loop"
+            ]
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "w": {
+            "type": "number"
+          },
+          "h": {
+            "type": "number"
+          },
+          "label": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string",
+            "description": "Unit of bind.sim: degC, Pa or W."
+          },
+          "full": {
+            "type": "number",
+            "description": "Value of bind.sim at full load. Sets how strongly a coil glows."
+          },
+          "primary": {
+            "type": "boolean",
+            "description": "duct_sensor: the difference that matters most, drawn large. One per drawing."
+          },
+          "at": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "duct_sensor: the place of the probe on the duct."
+          },
+          "bind": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "sim": {
+                "type": "string",
+                "description": "Point name of the twin server."
+              },
+              "real": {
+                "type": "string",
+                "description": "id in the bindings file. A node with only a real point is hidden where that point is not wired."
+              },
+              "active": {
+                "type": "string",
+                "description": "Twin server point that is above zero while this runs. Default: sim."
+              },
+              "status": {
+                "enum": [
+                  "call",
+                  "setpoint"
+                ],
+                "description": "Text the page knows: thermostat call or setpoint."
+              }
+            }
+          }
+        }
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "from",
+          "to",
+          "medium"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "from": {
+            "type": "string",
+            "description": "Node id. Flow runs from here"
+          },
+          "to": {
+            "type": "string",
+            "description": "to here."
+          },
+          "medium": {
+            "enum": [
+              "air_supply",
+              "air_return",
+              "air_outdoor",
+              "water_supply",
+              "water_return",
+              "refrigerant"
+            ]
+          },
+          "active": {
+            "type": "string",
+            "description": "Twin server point that is above zero while the medium flows. Then arrows move."
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "description": "Corners between the two nodes."
+          }
+        }
+      }
+    }
+  }
+}

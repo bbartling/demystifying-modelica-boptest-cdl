@@ -42,13 +42,14 @@ Deploy it from a PC:
 
 ~~~powershell
 $env:NF_URL = "http://<bosspi>:8090"
-python labs\tutorial10\deploy_nf.py --engine energyplus --twin http://<twin-server>:5010 --zone-temp ai.<n> --heat-relay bo.<n> --cool-relay bo.<n>
+python labs\tutorial10\deploy_nf.py --engine energyplus --twin http://<twin-server>:5010 --zone-temp ai.<n> --duct-temp av.<n> --heat-relay bo.<n> --cool-relay bo.<n>
 ~~~
 
-`--engine energyplus` leaves out the BOPTEST hook and the Unity page, which saves memory on a small device. Without it both engines are installed: the page opens EnergyPlus, and `?boptest=http://<desktop-ip>:5000` opens the BOPTEST page. The settings can also go in the page address: `?twin=`, `?zoneTemp=`, `?heatRelay=`, `?coolRelay=`.
+`--engine energyplus` leaves out the BOPTEST hook and the Unity page, which saves memory on a small device. Without it both engines are installed: the page opens EnergyPlus, and `?boptest=http://<desktop-ip>:5000` opens the BOPTEST page. The points are kept in `twin_config.json` as the `bindings` list of [Lesson 14](../tutorial14/bindings/README.md); `--bindings <file>` reads such a file instead of the flags. The settings can also go in the page address: `?twin=`, `?zoneTemp=`, `?heatRelay=`, `?coolRelay=`.
 
 - **Live 1-min** moves the house with the real clock. The page shows the real and the simulated zone temperature and their difference.
 - **Fast 24 h** runs one day. Relays never follow the fast clock, and no difference is shown, because the two times of day do not match.
+- **HVAC schematic** shows the same run as return duct, furnace and discharge duct. It is drawn from `schematic.json`, so another system is another file.
 - **Relays** do nothing until **Arm relays** is pressed. Then a call writes priority 12, the page reads value and priority back from the device and shows **confirmed** with the time. Stop, Disarm, a closed page or a lost network releases them. The simulated house is light, so in cold weather its calls can change every few minutes; do not connect a real compressor to these relays.
 
 The rest of this lesson is about the BOPTEST engine.

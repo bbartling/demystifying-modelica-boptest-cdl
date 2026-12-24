@@ -1,7 +1,7 @@
 {
   "id": "boptest-twin",
   "name": "boptest-twin",
-  "description": "Lesson 10: digital twin of the little house. The CDL thermostat runs in Normal Framework; the house runs in EnergyPlus (Lesson 14 server) or in BOPTEST.",
+  "description": "EnergyPlus digital twin of the little house: 3D view, HVAC schematic and Guideline 14 check. The CDL thermostat runs here in Normal Framework, the EnergyPlus model on a separate twin server. Real BACnet points are shown beside the simulated ones.",
   "runtime": "RUNTIME_NODE_JS",
   "auth": {
     "apiKey": {

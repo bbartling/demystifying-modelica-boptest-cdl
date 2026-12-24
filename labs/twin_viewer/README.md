@@ -20,6 +20,8 @@ Blue round letters are the simulator. Amber typewriter letters are a real BACnet
 
 A `twin_config.json` beside the page can hold the same names, so that the plain address works. `deploy_nf.py` writes it. The real sensor and the relays need Normal Framework; without it the page leaves them out.
 
+**HVAC schematic** draws `public/schematic.json` with the same run, setpoint and fan switch: simulator values in blue, bound device points in amber. Without device points the amber parts are left out. [File format](../tutorial14/bindings/README.md).
+
 The colours of the walls are inside temperatures and the roof is the outside of the roof. EnergyPlus solves a plain box with a flat roof and no window; the drawing is the Lesson 1 house.
 
 # BOPTEST twin

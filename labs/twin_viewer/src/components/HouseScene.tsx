@@ -432,7 +432,7 @@ export function HouseScene({
       {focus === 'overview' &&
         shownPins.map(({ id, ...pin }) => {
           const { anchor, tip } = places[id];
-          return <Bubble key={id} portal={overlay} center={bounds.center} anchor={anchor} tip={tip} unit={unit} {...pin} muted={pin.muted ?? pin.valueC === null} />;
+          return <Bubble key={id} portal={overlay} center={bounds.center} anchor={anchor} tip={tip} unit={unit} {...pin} free={id === 'outdoor'} muted={pin.muted ?? pin.valueC === null} />;
         })}
       <CameraRig spin={spin} focus={focus} resets={resets} bounds={bounds} thermoPos={thermoPos} />
     </Canvas>

@@ -8,7 +8,7 @@ export type PinPlace = { anchor: Vec3; tip: Vec3 };
 /** Where a pin leaves the house (parts of the half size: east, up, north) and the heading of its outer end. 0 = east, 90 = north, 180 = west. */
 const PLACES: Record<Exclude<PinId, 'zone' | 'outdoor'>, { at: Vec3; heading: number; rise: number }> = {
   south: { at: [0.55, 0.35, -1], heading: -62, rise: 0.42 },
-  real: { at: [-1, 0, 0], heading: 180, rise: 0.5 },
+  real: { at: [-1, 0, 0], heading: 205, rise: 0.5 },
   north: { at: [-0.45, 0.35, 1], heading: 118, rise: 0.42 },
   floor: { at: [-0.35, -1, -1], heading: -118, rise: 0.3 },
 };
@@ -26,8 +26,8 @@ export function placePin(id: PinId, b: HouseBounds, wallHeight = 3): PinPlace {
   const on = (deg: number, y: number): Vec3 => [cx + ring * Math.cos((deg * Math.PI) / 180), y, cz - ring * Math.sin((deg * Math.PI) / 180)];
   if (id === 'zone') return { anchor: [cx, b.minY + wallHeight / 2, cz], tip: [cx, b.maxY + 1.5, cz] };
   if (id === 'outdoor') {
-    const foot = on(148, b.minY);
-    return { anchor: foot, tip: [foot[0], b.minY + wallHeight * 1.25, foot[2]] };
+    const foot = on(95, b.minY); // tall, so it stands free above the roof edge between the side panels
+    return { anchor: foot, tip: [foot[0], b.minY + wallHeight * 2.1, foot[2]] };
   }
   const p = PLACES[id];
   const mid = b.minY + wallHeight / 2;
