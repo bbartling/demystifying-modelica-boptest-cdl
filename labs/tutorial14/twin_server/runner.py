@@ -21,6 +21,7 @@ sys.path.insert(0, str(model.LAB))
 from adapter_contract import EngineAdapter, RunConfig  # noqa: E402
 
 DAY_S = 86400
+START_WAIT_S = 15.0
 RUN_FIELDS = ("status", "sim_time_s", "step_index", "progress_pct", "eta_s", "finished", "model_time", "step_ms", "error_text")
 
 
@@ -54,6 +55,7 @@ class RunThread(threading.Thread):
         self.jobs: queue.Queue[Job] = queue.Queue()
         self.stop_job: Job | None = None
         self.stop_now = threading.Event()
+        self.started = threading.Event()  # set once the engine has answered, or has failed to start
         self.lock = threading.Lock()  # guards the adapter state against input writes from the API
         self.state = None
         self.busy_s = 0.0
@@ -102,11 +104,13 @@ class RunThread(threading.Thread):
             self.repo.add_values(self.run_id, 0, self.model_time(), "engine", self.adapter.read_points(self.state))
             external = run["clock_mode"] == "external"
             self.began = time.monotonic()
+            self.started.set()
             self.repo.update_run(self.run_id, status="ready" if external else "running", started_at=utc_now(), **self.progress())
             (self.external if external else self.self_clocked)()
         except Exception as exc:  # noqa: BLE001 - every failure has to reach the client
             failure = f"{type(exc).__name__}: {exc}" if not isinstance(exc, RuntimeError) else str(exc)
         finally:
+            self.started.set()
             if self.state is not None:
                 self.adapter.stop(self.state)
             last = self.progress(self.at_end()) if self.state is not None else {}
@@ -210,6 +214,7 @@ class Runner:
         thread = self.thread(run_id)
         if thread.run_doc["clock_mode"] != "external":
             raise Busy("this run keeps its own clock; only clock_mode external can be advanced")
+        thread.started.wait(START_WAIT_S)
         if thread.state is None or thread.stop_now.is_set():
             raise Busy("the run is not ready yet" if thread.state is None else "the run is stopping")
         if not thread.jobs.empty():
@@ -221,6 +226,7 @@ class Runner:
     def write(self, run_id: str, inputs: Mapping[str, Any]) -> dict:
         """Store overrides. The engine uses them from the next step on."""
         thread = self.thread(run_id)
+        thread.started.wait(START_WAIT_S)  # a setpoint may arrive while the engine is still starting
         if thread.state is None:
             raise Busy("the run is not ready yet")
         with thread.lock:

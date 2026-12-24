@@ -37,6 +37,12 @@ class BrokenAdapter(LagAdapter):
         raise RuntimeError("the engine ended")
 
 
+class SlowStartAdapter(LagAdapter):
+    def start(self, config):
+        time.sleep(0.3)
+        return super().start(config)
+
+
 class ServerTests(unittest.TestCase):
     def client(self, adapter=None, **limits):
         repo = SqliteRepository()
@@ -67,6 +73,13 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(c.get("/docs").status_code, 200)
         self.assertIn("text/html", c.get("/").headers["content-type"])
         self.assertEqual(c.get("/health", headers={"Origin": "http://elsewhere"}).headers["access-control-allow-origin"], "*")
+
+    def test_a_setpoint_sent_while_the_engine_starts_is_kept(self):
+        c = self.client(SlowStartAdapter())
+        run = self.start(c, clock_mode="external")
+        answer = c.post(f"/v1/runs/{run}/inputs", json={"inputs": {"u": 1.0}}, headers={"Idempotency-Key": "early"})
+        self.assertEqual(answer.status_code, 200, answer.text)
+        self.assertEqual(answer.json()["overrides"], {"u": 1.0})
 
     def test_external_clock_moves_only_when_told(self):
         c = self.client()
