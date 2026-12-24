@@ -1,0 +1,80 @@
+import { useEffect, useState } from 'react';
+import type { Guideline14 as Doc, TwinServer } from '../lib/twinServer';
+import { signed } from '../lib/twinView';
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const n0 = (x: number) => Math.round(x).toLocaleString('en-US');
+
+export default function Guideline14({ server }: { server: TwinServer }) {
+  const [doc, setDoc] = useState<Doc | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => void server.guideline14().then(setDoc).catch((e) => setError(String(e.message))), [server]);
+  if (!doc) return <main className="gl14">{error || 'Loading…'}</main>;
+  const m = doc.monthly;
+  const h = doc.hourly;
+  return (
+    <main className="gl14" data-testid="gl14">
+      <div className="scores">
+        <Score name="NMBE" value={`${signed(m.nmbe_pct, 2)} %`} limit={`limit ±${m.limits.nmbe_pct} %`} pass={Math.abs(m.nmbe_pct) <= m.limits.nmbe_pct} />
+        <Score name="CV(RMSE)" value={`${m.cvrmse_pct.toFixed(2)} %`} limit={`limit ${m.limits.cvrmse_pct} %`} pass={m.cvrmse_pct <= m.limits.cvrmse_pct} />
+        <Score name="Year" value={`${n0(doc.annual.model_kwh)} kWh`} limit={`bills ${n0(doc.annual.bill_kwh)} kWh`} />
+        <Score name="Before calibration" value={`${signed(doc.baseline.nmbe_pct, 0)} % / ${doc.baseline.cvrmse_pct.toFixed(0)} %`} limit="NMBE / CV(RMSE)" pass={doc.baseline.pass} />
+      </div>
+      <Bars doc={doc} />
+      <div className="tables">
+        <table data-testid="gl14-months">
+          <thead><tr><th>kWh</th><th>Bill</th><th>Model</th><th>Error</th><th>Heating</th><th>Cooling</th><th>Fan</th></tr></thead>
+          <tbody>
+            {doc.months.map((r) => (
+              <tr key={r.month}><th>{MONTHS[r.month - 1]}</th><td>{n0(r.bill_kwh)}</td><td>{n0(r.model_kwh)}</td><td>{signed(r.error_pct)} %</td><td>{n0(r.heating_kwh)}</td><td>{n0(r.cooling_kwh)}</td><td>{n0(r.fans_kwh)}</td></tr>
+            ))}
+          </tbody>
+        </table>
+        <div>
+          <table>
+            <thead><tr><th>Guideline 14</th><th>NMBE</th><th>CV(RMSE)</th><th>Result</th></tr></thead>
+            <tbody>
+              <tr><th>Monthly</th><td>±{m.limits.nmbe_pct} %</td><td>{m.limits.cvrmse_pct} %</td><td className={m.pass ? 'good' : 'bad'}>{m.pass ? 'pass' : 'fail'}</td></tr>
+              <tr><th>Hourly</th><td>±{h.limits.nmbe_pct} %</td><td>{h.limits.cvrmse_pct} %</td><td>{h.scored ? (h.pass ? 'pass' : 'fail') : 'not scored'}</td></tr>
+              <tr><th>Live 60 s model</th><td>{signed(doc.live_step_check.nmbe_pct, 2)} %</td><td>{doc.live_step_check.cvrmse_pct.toFixed(2)} %</td><td className={doc.live_step_check.pass ? 'good' : 'bad'}>{doc.live_step_check.pass ? 'pass' : 'fail'}</td></tr>
+            </tbody>
+          </table>
+          <p>{doc.simulated_days} days, EnergyPlus {doc.model.engine_version}, all electric. {doc.target.note} {h.note}</p>
+          <p>Fitted: {doc.model.inputs.infiltration_ach.toFixed(3)} ACH, {doc.model.inputs.lighting_w_per_m2.toFixed(2)} W/m². The live twin runs <a href={server.artifact(doc.model_id)}>this same model</a> <code>{doc.model.idf_sha256.slice(0, 12)}</code>.</p>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+function Score({ name, value, limit, pass }: { name: string; value: string; limit: string; pass?: boolean }) {
+  return (
+    <div className="score">
+      <small>{name}</small><strong>{value}</strong>
+      <small>{limit} {pass !== undefined && <b className={pass ? 'good' : 'bad'}>{pass ? '✓ pass' : '✕ fail'}</b>}</small>
+    </div>
+  );
+}
+
+function Bars({ doc }: { doc: Doc }) {
+  const W = 960;
+  const H = 200;
+  const top = Math.max(...doc.months.flatMap((r) => [r.bill_kwh, r.model_kwh])) * 1.08;
+  const y = (kwh: number) => (kwh / top) * H;
+  const slot = W / 12;
+  return (
+    <figure>
+      <svg viewBox={`0 0 ${W} ${H + 22}`} role="img" aria-label="Monthly electricity: bill, model before and after calibration">
+        {doc.months.map((r, i) => (
+          <g key={r.month} transform={`translate(${i * slot} 0)`}>
+            <rect className="bill" x={slot * 0.18} width={slot * 0.3} y={H - y(r.bill_kwh)} height={y(r.bill_kwh)} />
+            <rect className="model" x={slot * 0.52} width={slot * 0.3} y={H - y(r.model_kwh)} height={y(r.model_kwh)} />
+            <path className="before" d={`M${slot * 0.12} ${H - y(r.baseline_kwh)}H${slot * 0.88}`} />
+            <text x={slot / 2} y={H + 16} textAnchor="middle">{MONTHS[r.month - 1]}</text>
+          </g>
+        ))}
+      </svg>
+      <figcaption><i className="bill" /> Bill <i className="model" /> EnergyPlus <i className="before" /> before calibration</figcaption>
+    </figure>
+  );
+}

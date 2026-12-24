@@ -1,8 +1,118 @@
-# Lesson 14 · A generic Postgres-backed digital-twin API (design)
+# Lesson 14 · A digital-twin API for any platform: a lean EnergyPlus server and the Postgres design
 
 [Course home](../../README.md) | [Previous: Lesson 13](../tutorial13/README.md)
 
-> **This lesson is an architecture blueprint and reference contract, not a deployed service.** [`schema.sql`](schema.sql) is real Postgres DDL and [`adapter_contract.py`](adapter_contract.py) is runnable standard-library Python. [`openapi.yaml`](openapi.yaml) describes the HTTP API a FastAPI (or any) server would implement. No API server or worker is shipped here. No benchmark numbers are claimed.
+This lesson has two parts:
+
+1. **A small server you can run now.** [`twin_server/`](twin_server) puts the calibrated Lesson 0 house in EnergyPlus behind plain HTTP and JSON. It works with any client and needs no building platform.
+2. **The design it grows into.** Postgres, a job queue and workers for many engines. [`schema.sql`](schema.sql) is real Postgres DDL, [`adapter_contract.py`](adapter_contract.py) is the engine contract that the server already uses. The Postgres queue and separate workers are not built.
+
+## Run the EnergyPlus twin server
+
+~~~bash
+cd labs/tutorial14
+docker compose up --build
+~~~
+
+Open <http://127.0.0.1:5010/>. You need only Docker. The first build downloads EnergyPlus 26.1 (about 175 MB).
+
+| Address | What it is |
+| --- | --- |
+| `/` | One plain page: start, setpoints, values |
+| `/viewer/` | The [3D house](../twin_viewer/README.md) with thermostat, heat pump and the Guideline 14 tab |
+| `/docs` | Every endpoint, ready to try |
+| `/health` | Engine state and active runs |
+| `/v1/calibration/guideline14` | The 365-day result of the same model as JSON |
+
+To use it from other computers, set `TWIN_BIND=0.0.0.0` first. **The server has no login. Keep it on a network you trust.**
+
+### Who runs what
+
+~~~mermaid
+flowchart LR
+    B[Browser] -->|page and points| NF
+    subgraph PI ["BOSSPI: Raspberry Pi"]
+        NF["Normal Framework<br/>3D page, CDL thermostat hook"]
+    end
+    subgraph PC ["PC: one Docker container, port 5010"]
+        T["Twin server<br/>EnergyPlus + model/house.idf"]
+    end
+    NF <-->|"HTTP and JSON:<br/>sensors in, setpoints out"| T
+    NF <-->|BACnet| D["Real zone sensor<br/>and bench relays"]
+    B -->|"values, HTTP and JSON"| T
+    X["Any other client:<br/>script, notebook, BAS"] -.->|same HTTP API| T
+~~~
+
+**EnergyPlus never runs on the Pi.** Normal Framework is one client of the server: it runs the CDL thermostat, reads the real BACnet points and switches the relays. The server knows none of that. Without Normal Framework the rest works the same.
+
+### Three clocks
+
+| `clock_mode` | Who moves time | Use |
+| --- | --- | --- |
+| `realtime` | The server: one simulated minute per real minute (`speed` 1 to 3600) | A live twin beside a real room |
+| `batch` | The server, as fast as it can (or `steps_per_second`) | A whole day in under a second |
+| `external` | The client, with `advance` | Your controller, step by step |
+
+EnergyPlus runs in its own process, so the server answers while a run is going: poll `GET /v1/runs/{run_id}` for the model time, `progress_pct` and `eta_s`.
+
+~~~bash
+curl -s -X POST http://127.0.0.1:5010/v1/runs -H 'Content-Type: application/json' \
+  -d '{"clock_mode": "batch", "config": {"start_at": "01-15"}, "inputs": {"heating_setpoint_c": 21, "cooling_setpoint_c": 23}}'
+~~~
+
+Writable points: `heating_setpoint_c`, `cooling_setpoint_c`, `unit_enable` and `fan_override`. A `null` gives a point back to the model.
+
+**Bring your own controller.** [`examples/cdl_controller.py`](examples/cdl_controller.py) is the Lesson 2 thermostat as a client of the server, in standard-library Python. [Lesson 10](../tutorial10/README.md) does the same from inside a building platform. The server can not tell the two apart.
+
+### One IDF, and only one
+
+**The server has a single EnergyPlus model: [`model/house.idf`](model/house.idf).** It is the calibrated [Lesson 0](../tutorial00/README.md) house. The container holds no other IDF. Please do not add a second one for a new controller, setpoint or client.
+
+| You want to change | Change this, not the IDF |
+| --- | --- |
+| Setpoints, fan, unit on or off | `POST /v1/runs/{run_id}/inputs` |
+| Control sequence (CDL, PID, FPT) | Your client: [`examples/cdl_controller.py`](examples/cdl_controller.py) or the [Lesson 10 hook](../tutorial10/nf_app/hooks/eplus_twin.js) |
+| A sensor or actuator the API should offer | The tables in [`eplus_worker.py`](twin_server/eplus_worker.py), which use `get_variable_value`, `get_actuator_handle` and `set_actuator_value` of the EnergyPlus Python API |
+| More zones or units, a Modelica FMU, another engine | An adapter behind [`EngineAdapter`](adapter_contract.py). More zones belong in this same IDF, scored again |
+| The building itself | This IDF, through Lesson 0; then `python -m twin_server.guideline14` scores it again |
+
+[`data/guideline14.json`](data/guideline14.json) locks the file by SHA-256. The server refuses an IDF that was not scored, and a test fails when a second one appears.
+
+The live house and the Guideline 14 result therefore use the same file. Each run gets a temporary copy in which only the time step (60 s in place of 15 min) and the start date change and the report requests are left out; a full year at 60 s still passes the monthly limits.
+
+| Lesson 0 model, 365 days | NMBE | CV(RMSE) | Monthly limit 5 % / 15 % |
+| --- | --- | --- | --- |
+| Calibrated | 0.07 % | 2.76 % | pass |
+| Same, 60 s steps | −0.06 % | 2.83 % | pass |
+| Before calibration | −58.0 % | 60.5 % | fail |
+
+What this does not show: the bills are the made-up example bills of Lesson 0, not a real building. There are no hourly bills, so the hourly limits (10 % / 30 %) are not scored. The solved house is a simple box without a window; the 3D drawing is the Lesson 1 house with a gable roof.
+
+### This server or BOPTEST?
+
+| | This twin server | [BOPTEST](../tutorial09/README.md) |
+| --- | --- | --- |
+| Model | One readable IDF that you can edit and score again, locked by SHA-256 | Packaged test cases, each a compiled Modelica FMU; changing one means building a new case |
+| Match to a building | Guideline 14 score on the same file that runs live | The cases are reference buildings, not fitted to your bills |
+| Control access | EnergyPlus actuators that you choose, behind plain point names | The inputs and overwrite blocks each case offers |
+| Clock | Live minute, fast day, or step by step | Step by step |
+| Set-up | One container; the same HTTP API for any client, also beside Normal Framework | A web service with workers and storage, its own HTTP API |
+| Fast dynamics (valves, dampers, pressure, PID tuning) | Weak: one-minute steps, near steady-state equipment | **Better:** Modelica solves them in continuous time |
+| Comparing controllers between teams | Not made for it | **Better:** fixed scenarios, forecasts and standard KPIs |
+
+Use this server for a twin of one building that you calibrate. Use BOPTEST to compare controllers fairly, or when seconds matter. A Modelica FMU could sit behind the same `EngineAdapter` later; that adapter is not written.
+
+### From here to the full design
+
+| Now | Full design | What stays the same |
+| --- | --- | --- |
+| SQLite behind `Repository` in [`store.py`](twin_server/store.py) | Postgres with [`schema.sql`](schema.sql) | The API |
+| One thread for each run in [`runner.py`](twin_server/runner.py) | Workers that claim jobs with leases | `EngineAdapter` |
+| One built-in EnergyPlus model | Any registered model and engine | Runs, points, values, inputs |
+
+A restart of the server ends its runs; they are then marked `lost` and their values stay.
+
+The rest of this page is the design.
 
 Earlier lessons drive one simulator at a time: EnergyPlus in [Lesson 8](../tutorial08/README.md), BOPTEST behind Flask in [Lesson 9](../tutorial09/README.md) and behind Normal Framework in [Lesson 10](../tutorial10/README.md). [Lesson 13](../tutorial13/README.md) reviews what a multi-simulation service gets right. This lesson asks the next question: **can one twin API be wired to anything?** Yes, if the API and the database know nothing about the engine. Postgres stays the durable system of record; the engine sits behind a small adapter.
 
@@ -12,7 +122,10 @@ Earlier lessons drive one simulator at a time: EnergyPlus in [Lesson 8](../tutor
 | --- | --- | --- |
 | [`README.md`](README.md) | This design | Reading |
 | [`schema.sql`](schema.sql) | Postgres DDL: assets, models, point schemas, runs, job queue, idempotency keys, overrides, time series, events, workers | Yes: `psql -v ON_ERROR_STOP=1 -f schema.sql` (PostgreSQL 13+) |
-| [`openapi.yaml`](openapi.yaml) | OpenAPI 3.1 description of the HTTP/JSON API | Reference spec |
+| [`openapi.yaml`](openapi.yaml) | OpenAPI 3.1 description of the HTTP/JSON API | The server implements all of it except `/v1/workers` |
+| [`twin_server/`](twin_server), [`docker-compose.yml`](docker-compose.yml) | The lean server | Yes: `docker compose up --build` |
+| [`model/house.idf`](model/house.idf) | The only IDF | Written by `python -m twin_server.guideline14` |
+| [`data/guideline14.json`](data/guideline14.json) | Stored 365-day result and SHA-256 of the IDF | Rebuild with `python -m twin_server.guideline14` after Lesson 0 |
 | [`adapter_contract.py`](adapter_contract.py) | `EngineAdapter` protocol, dataclasses and a tiny example adapter | Yes: `python labs/tutorial14/adapter_contract.py` |
 
 ## Architecture
@@ -258,15 +371,15 @@ ORDER BY point_name;
 
 ## Trade-offs
 
-- **Design only.** The API server and workers are not implemented here; the DDL, spec and adapter contract are what an implementation must follow.
+- **Partly built.** The lean server covers models, runs, points, values and inputs for one engine. The Postgres store, the job queue and separate workers are design only.
 - **Adapters differ in capability.** A replay file cannot accept every input a simulator can. Adapters report writable points in their point schema, and the API rejects writes to others with `422`.
 - **External clocks need clients that tick.** Real-time pacing needs a scheduler that calls `advance` or a `realtime` clock mode in the worker.
 - **Replay after loss costs time.** Deterministic adapters can replay from stored inputs; adapters connected to live systems cannot, and report `lost`.
 
 ## Roadmap
 
-1. Apply `schema.sql` and implement models, runs, points and values with one example adapter.
-2. Add inputs with idempotency keys and optimistic versions.
+1. Done in the lean server: runs, points, values, and inputs with idempotency keys and versions, with one adapter.
+2. Put a Postgres repository on `schema.sql` behind the same interface.
 3. Add `run_jobs`, leases, heartbeats and reclaim, with one worker.
 4. Add a second adapter behind the same contract, for example a replay adapter beside a simulator adapter.
 5. Add measured values and residual queries, then more workers only if needed.

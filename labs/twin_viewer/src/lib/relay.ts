@@ -22,6 +22,10 @@ export type RelayView = {
   /** BACnet priority slot (1-16) that holds the output, or null when it is not commanded. */
   slot: number | null;
   leased: boolean;
+  /** What the last command came to: confirmed only after the device reads back what was asked. */
+  phase: 'idle' | 'pending' | 'confirmed' | 'error';
+  /** When the device was last read. */
+  readAt: number | null;
 };
 export type RelayState = { armed: boolean; relays: RelayView[]; message: string; error: boolean };
 
@@ -94,7 +98,7 @@ export function activeSlot(array: BacnetValue[]): { slot: number; value: number 
   return i < 0 ? null : { slot: i + 1, value: scalar(array[i]) };
 }
 
-type Item = { role: Role; point: RelayPoint; commandId: string | null; expires: number; on: boolean | null; slot: number | null };
+type Item = Pick<RelayView, 'role' | 'on' | 'slot' | 'phase' | 'readAt'> & { point: RelayPoint; commandId: string | null; expires: number };
 
 export class RelayController {
   private items: Item[] = [];
@@ -128,7 +132,7 @@ export class RelayController {
       message: this.message,
       error: this.error,
       relays: this.items.map((i) => ({
-        role: i.role, name: i.point.name, label: i.point.label, on: i.on, slot: i.slot, leased: i.commandId !== null,
+        role: i.role, name: i.point.name, label: i.point.label, on: i.on, slot: i.slot, leased: i.commandId !== null, phase: i.phase, readAt: i.readAt,
       })),
     };
   }
@@ -181,6 +185,20 @@ export class RelayController {
     const present = scalar(await this.property(item.point, 'PROP_PRESENT_VALUE'));
     item.slot = activeSlot(array)?.slot ?? null;
     item.on = present === null ? null : present === 1;
+    item.readAt = nfNow();
+  }
+
+  /** Show a command as pending while it runs, then as confirmed by the read-back or as failed. */
+  private async tracked(item: Item, job: () => Promise<void>): Promise<void> {
+    item.phase = 'pending';
+    this.onChange(this.state());
+    try {
+      await job();
+      item.phase = 'confirmed';
+    } catch (e) {
+      item.phase = 'error';
+      throw e;
+    }
   }
 
   /** Normal Framework answers before the device has taken a write or a release, so read until it shows. */
@@ -201,7 +219,7 @@ export class RelayController {
       const points = ((await r.json()).points || []) as NfPoint[];
       const items = (['heat', 'cool'] as Role[])
         .filter((role) => this.wanted[role])
-        .map((role): Item => ({ role, point: resolveRelay(points, this.wanted[role]!), commandId: null, expires: 0, on: null, slot: null }));
+        .map((role): Item => ({ role, point: resolveRelay(points, this.wanted[role]!), commandId: null, expires: 0, on: null, slot: null, phase: 'idle', readAt: null }));
       if (new Set(items.map((i) => i.point.uuid)).size !== items.length) throw new Error('heat and cool need two different relays');
       this.items = items;
       for (const i of items) await this.readBack(i);
@@ -230,12 +248,12 @@ export class RelayController {
       this.syncQueued = false;
       const now = this.calls;
       if (!this.armed) {
-        for (const i of this.items) if (i.commandId) await this.drop(i); // a release that failed earlier
+        for (const i of this.items) if (i.commandId) await this.tracked(i, () => this.drop(i)); // a release that failed earlier
         return;
       }
       try {
-        for (const i of this.items) if (!now[i.role] && i.commandId) await this.drop(i); // break before make
-        for (const i of this.items) if (now[i.role]) await (i.commandId ? this.renew(i) : this.energize(i));
+        for (const i of this.items) if (!now[i.role] && i.commandId) await this.tracked(i, () => this.drop(i)); // break before make
+        for (const i of this.items) if (now[i.role]) await (i.commandId ? this.renew(i) : this.tracked(i, () => this.energize(i)));
         if (this.armed && nfNow() - this.lastRead > REREAD_MS) for (const i of this.items) await this.readBack(i);
       } catch (e) {
         await this.dropAll();
@@ -304,7 +322,7 @@ export class RelayController {
     this.armed = false;
     const failed: string[] = [];
     for (const i of this.items) {
-      if (i.commandId) await this.drop(i).catch((e) => failed.push(String(e instanceof Error ? e.message : e)));
+      if (i.commandId) await this.tracked(i, () => this.drop(i)).catch((e) => failed.push(String(e instanceof Error ? e.message : e)));
     }
     if (failed.length) throw new Error(failed.join('; '));
   }

@@ -30,7 +30,7 @@ For a controls-first introduction, run `python run_all.py --only 2 3` after setu
 | [11](labs/tutorial11/README.md) | EnergyPlus BAS points list for six stock HVAC systems, six per-system readable/writable matrices verified on EnergyPlus 26.1.0 (155 readable, 78 writable rows), and a [VAV reheat box](labs/tutorial11/VAV_REHEAT.md) driven from its boundaries in EnergyPlus and BOPTEST |
 | [12](labs/tutorial12/README.md) | **Offline field-comparison pilot:** replay a synthetic, anonymized heating log against the CDL sequence and a BOPTEST twin |
 | [13](labs/tutorial13/README.md) | Upstream Alfalfa: what it does well and its hard limitations (reading lesson) |
-| [14](labs/tutorial14/README.md) | **Design:** a generic, engine-agnostic Postgres digital-twin API (`schema.sql`, OpenAPI spec, stdlib adapter contract) that any engine plugs into through a worker adapter |
+| [14](labs/tutorial14/README.md) | **A twin server for any platform:** the Lesson 0 house in EnergyPlus behind plain HTTP and JSON (`docker compose up`), and the Postgres design it can grow into |
 
 ## What has been tested, and on what
 
@@ -134,7 +134,7 @@ Lesson 4 targets Normal Framework JavaScript hooks by default.
 ./.venv/bin/python run_all.py --smoke
 ~~~
 
-`--smoke` runs Lessons 0–5. For Lessons 9–11, first start BOPTEST as shown in [Lesson 9](labs/tutorial09/README.md). [Lesson 8](labs/tutorial08/README.md) is optional (EnergyPlus + FMU + Node + Normal Framework hook); the root runner executes it when tools are present and skips cleanly when they are not. [Lesson 9](labs/tutorial09/README.md) runs BOPTEST when the Docker service is reachable and otherwise reports **SKIP**; [Lesson 10](labs/tutorial10/README.md) packages the Normal Framework app and runs its FPT when `NF_URL` is set (otherwise **SKIP**). [Lesson 12](labs/tutorial12/README.md) needs no service and always runs. [Lesson 13](labs/tutorial13/README.md) and [Lesson 14](labs/tutorial14/README.md) are reading lessons with no runner. Lesson 5 Unity/WebGL extras are listed by `--list` but not started by the root runner.
+`--smoke` runs Lessons 0–5. For Lessons 9–11, first start BOPTEST as shown in [Lesson 9](labs/tutorial09/README.md). [Lesson 8](labs/tutorial08/README.md) is optional (EnergyPlus + FMU + Node + Normal Framework hook); the root runner executes it when tools are present and skips cleanly when they are not. [Lesson 9](labs/tutorial09/README.md) runs BOPTEST when the Docker service is reachable and otherwise reports **SKIP**; [Lesson 10](labs/tutorial10/README.md) packages the Normal Framework app and runs its FPT when `NF_URL` is set (otherwise **SKIP**). [Lesson 12](labs/tutorial12/README.md) needs no service and always runs. [Lesson 13](labs/tutorial13/README.md) is a reading lesson, and the server of [Lesson 14](labs/tutorial14/README.md) starts with `docker compose`; the root runner has neither. Lesson 5 Unity/WebGL extras are listed by `--list` but not started by the root runner.
 
 Unit tests (no EnergyPlus):
 

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>EnergyPlus twin</title>
+<link rel="icon" href="data:," />
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 760px; padding: 24px 16px; background: #0f1720; color: #e6eef7; }
+  h1 { font-size: 20px; margin: 0 0 16px; } a { color: #7cc4ff; }
+  button, input { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid #3a4b60; background: #1a2634; color: inherit; }
+  button { cursor: pointer; } button:disabled { opacity: .4; cursor: default; } input { width: 70px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+  .grid div { background: #16212d; border-radius: 8px; padding: 10px 12px; } .grid b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+  small, .grid span { color: #93a7bd; } svg { width: 100%; height: 160px; background: #16212d; border-radius: 8px; margin-top: 8px; } progress { flex: 1; min-width: 120px; }
+</style>
+<h1>EnergyPlus twin</h1>
+<div class="row">
+  <button id="live">Live, 1 min per min</button><button id="fast">Fast 24 h</button><button id="stop" disabled>Stop</button>
+  <progress id="bar" max="100" value="0"></progress><span id="state">loading</span>
+</div>
+<div class="row"><label>Heat <input id="heat" type="number" step="0.5" value="21" /> °C</label><label>Cool <input id="cool" type="number" step="0.5" value="24" /> °C</label><button id="set">Set</button></div>
+<div class="grid" id="now"></div>
+<svg id="chart" viewBox="0 0 700 160" preserveAspectRatio="none" role="img" aria-label="Zone temperature"></svg>
+<div class="row"><small id="gl14"></small></div>
+<div class="row"><a href="docs">API docs</a><a href="viewer/" id="viewer" hidden>3D viewer</a><a href="v1/calibration/guideline14">Guideline 14 data</a></div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const api = async (path, body, method = body ? 'POST' : 'GET') => {
+    const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json', 'Idempotency-Key': Date.now() + '-' + Math.random() }, body: body && JSON.stringify(body) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || j.error);
+    return j;
+  };
+  const show = { zone_temp_c: ['Zone', '°C'], outdoor_temp_c: ['Outdoor', '°C'], heating_power_w: ['Heating', 'W'], cooling_power_w: ['Cooling', 'W'], fan_power_w: ['Fan', 'W'], building_power_w: ['Building', 'W'] };
+  let run = null;
+  const say = (e) => { $('state').textContent = e.message || e; };
+  const inputs = () => ({ heating_setpoint_c: Number($('heat').value), cooling_setpoint_c: Number($('cool').value) });
+  const start = async (body) => {
+    try { if (run) await api('v1/runs/' + run + '/stop', {}); run = (await api('v1/runs', { ...body, inputs: inputs() })).run_id; await poll(); } catch (e) { say(e); }
+  };
+  $('live').onclick = () => start({ clock_mode: 'realtime', config: { start_at: 'now' } });
+  $('fast').onclick = () => start({ clock_mode: 'batch', duration_s: 86400, config: { start_at: 'now', steps_per_second: 120 } });
+  $('stop').onclick = () => api('v1/runs/' + run + '/stop', {}).then(poll, say);
+  $('set').onclick = () => run && api('v1/runs/' + run + '/inputs', { inputs: inputs() }).then(() => say('setpoints sent'), say);
+  async function poll() {
+    if (!run) return;
+    const r = await api('v1/runs/' + run);
+    const active = ['created', 'starting', 'ready', 'running'].includes(r.status);
+    $('stop').disabled = !active;
+    $('bar').value = r.progress_pct || 0;
+    say((r.finished ? 'finished' : r.error_text || r.status) + (r.model_time ? ' · ' + r.model_time.slice(5, 16).replace('T', ' ') : '') + ' · ' + (r.progress_pct ?? 0) + '%' + (active && r.eta_s ? ' · ' + Math.ceil(r.eta_s) + ' s left' : ''));
+    const last = Object.fromEntries((await api('v1/runs/' + run + '/values?source=engine')).map((v) => [v.point_name, v.value]));
+    $('now').innerHTML = Object.entries(show).map(([k, [n, u]]) => '<div><span>' + n + '</span><b>' + (last[k] === undefined ? '-' : last[k].toFixed(u === 'W' ? 0 : 1) + ' ' + u) + '</b></div>').join('');
+    const trace = (await api('v1/runs/' + run + '/values?point=zone_temp_c&source=engine&from=2000&limit=1440')).map((v) => v.value);
+    const low = Math.min(...trace) - 0.5, high = Math.max(...trace) + 0.5;
+    $('chart').innerHTML = '<polyline fill="none" stroke="#5bb8ff" stroke-width="2" vector-effect="non-scaling-stroke" points="' + trace.map((v, i) => (700 * i / Math.max(trace.length - 1, 1)).toFixed(1) + ',' + (155 - 150 * (v - low) / (high - low)).toFixed(1)).join(' ') + '" />';
+  }
+  setInterval(() => poll().catch(say), 1000);
+  api('health').then((h) => { say(h.detail); $('viewer').hidden = !h.viewer; }, say);
+  api('v1/calibration/guideline14').then((g) => { $('gl14').textContent = 'Guideline 14, monthly, 365 days: NMBE ' + g.monthly.nmbe_pct.toFixed(2) + ' %, CV(RMSE) ' + g.monthly.cvrmse_pct.toFixed(2) + ' %, ' + (g.monthly.pass ? 'pass' : 'fail'); }, say);
+</script>
+</html>

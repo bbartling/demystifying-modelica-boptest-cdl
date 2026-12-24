@@ -1,5 +1,5 @@
 // Local test double of the Normal Framework app/hook/point API used by Lesson 10 (not Normal Framework itself).
-// Runs the real boptest-twin hook in this Node process and stores its virtual point writes in memory.
+// Runs the real hooks (boptest-twin and eplus-twin) in this Node process and stores its virtual point writes in memory.
 // Every answer carries X-Test-Double, so that reports can not present this as a live Normal Framework.
 //
 //   node nf_mock.js <port> [token]     with a token, requests need "Authorization: Bearer <token>"
@@ -7,15 +7,21 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const hookPath = path.resolve(__dirname, '..', 'labs', 'tutorial10', 'nf_app', 'hooks', 'boptest_twin.js');
-const hook = require(hookPath);
 const manifest = require('../labs/tutorial10/nf_app/app.json');
 const port = Number(process.argv[2] || 18090);
 const token = process.argv[3] || '';
 const packaged = path.resolve(__dirname, '..', 'labs', 'tutorial10', 'results', 'nf_app', 'static') + path.sep;
-const labels = new Set(manifest.hooks[0].points.globalVariables.map((g) => g.label));
+const HOOKS = '/api/v1/apps/boptest-twin/hooks/';
+const hooks = new Map(manifest.hooks.map((h) => {
+  const labels = new Set(h.points.globalVariables.map((g) => g.label));
+  const gv = { byLabel: (label) => (labels.has(label)
+    ? { uuid: 'uuid-' + label, write: async ({ real }) => store(label, real, new Date().toISOString()) } : undefined) };
+  return [h.id, { run: require(path.join(__dirname, '..', 'labs', 'tutorial10', 'nf_app', h.entryPoint)), gv, runs: [] }];
+}));
 const points = new Map();
-const runs = [];
+// A made-up field sensor for ?zoneTemp=ZN-T: one value a minute.
+const SENSOR = { name: 'ZN-T', uuid: 'uuid-ZN-T', protocolId: 'ai.1', units: 'DEGREES_FAHRENHEIT' };
+const sensorAt = (t) => ({ ts: new Date(t).toISOString(), double: 69 + 1.5 * Math.sin(t / 2.4e6) });
 let pid = 0;
 const files = new Map();
 
@@ -24,8 +30,6 @@ const asRun = (run, results, logs) => ({ ...run, results: results ? { '': { stat
   ...(run.failure ? { error: { message: run.failure } } : {}) } } : {}, events: undefined, failure: undefined });
 
 const store = (label, real, ts) => points.set(label, { real, ts });
-const gv = { byLabel: (label) => (labels.has(label)
-  ? { uuid: 'uuid-' + label, write: async ({ real }) => store(label, real, new Date().toISOString()) } : undefined) };
 const sdkFor = (run) => ({ logEvent: (message) => { run.events.push({ message: String(message) }); }, http: { post: async (p, body) => {
   if (p !== '/api/v1/point/data') throw new Error('unexpected ' + p);
   store(body.uuid.replace('uuid-', ''), body.values[0].real, body.values[0].ts);
@@ -52,28 +56,37 @@ http.createServer((req, res) => {
       files.set(p, data.length);
       return send(res, 200, {});
     }
-    if (p === '/api/v1/apps/boptest-twin/hooks/boptest-twin' && req.method === 'POST') {
+    const [hookId, tail] = p.startsWith(HOOKS) ? p.slice(HOOKS.length).split('/') : [];
+    const hook = hooks.get(hookId);
+    if (hook && !tail && req.method === 'POST') {
       const args = data ? JSON.parse(data) : {};
       const run = { pid: String(++pid), state: 'STATE_RUNNING', args, events: [] };
-      runs.unshift(run);
-      hook({ sdk: sdkFor(run), globalVariables: gv, args }).then(
+      hook.runs.unshift(run);
+      hook.run({ sdk: sdkFor(run), globalVariables: hook.gv, args }).then(
         () => Object.assign(run, { state: 'STATE_SUCCESS' }),
         (e) => Object.assign(run, { state: 'STATE_ERROR', failure: String(e.message || e) }));
       return send(res, 200, { pid: run.pid });
     }
-    if (p === '/api/v1/apps/boptest-twin/hooks/boptest-twin/runs') {
+    if (hook && tail === 'runs') {
       const on = (k) => url.searchParams.get(k) === 'true';
-      return send(res, 200, { runs: runs.slice(offset, offset + size).map((r) => asRun(r, on('include_results'), on('include_logs'))) });
+      return send(res, 200, { runs: hook.runs.slice(offset, offset + size).map((r) => asRun(r, on('include_results'), on('include_logs'))) });
     }
     if (p === '/api/v1/point/points') {
       const layer = url.searchParams.get('layer');
       if (layer && layer !== 'automation' && layer !== 'default') return send(res, 200, { points: [] });
+      if (layer === 'default') return send(res, 200, { points: offset ? [] : [{ ...SENSOR, latestValue: sensorAt(Date.now()) }] });
       const all = [...points.entries()].map(([name, v]) => ({ name, uuid: 'uuid-' + name, latestValue: v }));
       return send(res, 200, { points: all.slice(offset, offset + size) });
     }
     if (p === '/api/v1/point/data' && req.method === 'GET') {
       const uuid = url.searchParams.get('uuids') || '';
       const key = uuid.replace('uuid-', '');
+      if (uuid === SENSOR.uuid) {
+        const now = Date.now();
+        const values = [];
+        for (let t = Math.ceil(Math.max(now - 6 * 3600000, Date.parse(url.searchParams.get('from'))) / 60000) * 60000; t <= now; t += 60000) values.push(sensorAt(t));
+        return send(res, 200, { data: [{ uuid, values }] });
+      }
       const pt = points.get(key);
       if (!pt) return send(res, 200, { data: [] });
       return send(res, 200, { data: [{ uuid, values: [{ real: pt.real, ts: pt.ts }] }] });

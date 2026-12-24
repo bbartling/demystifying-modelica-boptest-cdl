@@ -1,0 +1,80 @@
+/** Client of the Lesson 14 twin server. Plain HTTP and JSON, the same for every platform. */
+
+export type Run = {
+  run_id: string;
+  status: 'created' | 'starting' | 'ready' | 'running' | 'stopping' | 'stopped' | 'failed' | 'lost';
+  clock_mode: 'external' | 'realtime' | 'batch';
+  step_index: number;
+  sim_time_s: number;
+  duration_s: number | null;
+  model_time: string | null;
+  progress_pct: number | null;
+  eta_s: number | null;
+  finished: boolean;
+  step_ms: number | null;
+  error_text: string | null;
+};
+export type Sample = Record<string, number | null>;
+export type TracePoint = { step: number; c: number };
+type Score = { nmbe_pct: number; cvrmse_pct: number; pass: boolean };
+type Limits = { nmbe_pct: number; cvrmse_pct: number };
+export type Guideline14 = {
+  same_model_as_live_twin: boolean;
+  simulated_days: number;
+  target: { kind: string; note: string };
+  model: { name: string; engine_version: string; weather_file: string; method: string; idf_sha256: string; inputs: { infiltration_ach: number; lighting_w_per_m2: number } };
+  model_id: string;
+  monthly: Score & { limits: Limits; scored: boolean };
+  hourly: { limits: Limits; scored: boolean; pass: boolean | null; note: string };
+  baseline: Score;
+  live_step_check: Score & { step_s: number; annual_kwh: number };
+  fuel: { electricity: boolean; gas: boolean };
+  annual: { bill_kwh: number; model_kwh: number; heating_kwh: number; cooling_kwh: number; fans_kwh: number };
+  months: { month: number; bill_kwh: number; model_kwh: number; baseline_kwh: number; error_pct: number; heating_kwh: number; cooling_kwh: number; fans_kwh: number }[];
+};
+
+export const ACTIVE: Run['status'][] = ['created', 'starting', 'ready', 'running'];
+export const isActive = (run: Run | null) => run !== null && ACTIVE.includes(run.status) && !run.finished;
+
+export class TwinServer {
+  readonly url: string;
+  constructor(url: string) {
+    this.url = url;
+  }
+
+  private async call<T>(path: string, body?: unknown): Promise<T> {
+    let r: Response;
+    try {
+      r = await fetch(this.url + path, {
+        method: body === undefined ? 'GET' : 'POST',
+        cache: 'no-store',
+        headers: body === undefined ? undefined : { 'Content-Type': 'application/json', 'Idempotency-Key': `${Date.now()}-${Math.random().toString(36).slice(2)}` },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(10000),
+      });
+    } catch {
+      throw new Error(`No answer from ${this.url || 'the twin server'}`);
+    }
+    const answer = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(answer.detail || answer.error || `HTTP ${r.status}`);
+    return answer as T;
+  }
+
+  health = () => this.call<{ ok: boolean; detail: string }>('/health');
+  guideline14 = () => this.call<Guideline14>('/v1/calibration/guideline14');
+  run = (id: string) => this.call<Run>(`/v1/runs/${id}`);
+  create = (body: unknown) => this.call<Run>('/v1/runs', body);
+  write = (id: string, inputs: Sample) => this.call(`/v1/runs/${id}/inputs`, { inputs });
+  stop = (id: string) => this.call(`/v1/runs/${id}/stop`, {});
+  artifact = (modelId: string) => `${this.url}/v1/models/${modelId}/artifact`;
+
+  async sample(id: string): Promise<Sample> {
+    const rows = await this.call<{ point_name: string; value: number | null }[]>(`/v1/runs/${id}/values?source=engine`);
+    return Object.fromEntries(rows.map((r) => [r.point_name, r.value]));
+  }
+
+  async trace(id: string): Promise<TracePoint[]> {
+    const rows = await this.call<{ step_index: number; value: number }[]>(`/v1/runs/${id}/values?source=engine&point=zone_temp_c&from=2000&limit=1500`);
+    return rows.map((r) => ({ step: r.step_index, c: r.value }));
+  }
+}

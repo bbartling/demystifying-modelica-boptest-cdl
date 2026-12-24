@@ -1,4 +1,28 @@
-# BOPTEST twin viewer (React Three Fiber)
+# House digital twin viewer (React Three Fiber)
+
+One build, two pages. They share the 3D house.
+
+| Page | Opens when | Simulator | Thermostat |
+| --- | --- | --- | --- |
+| **EnergyPlus twin** | `/viewer/` on the [Lesson 14 server](../tutorial14/README.md), on Normal Framework, or with `?twin=<server>` | Lesson 0 house in EnergyPlus | On Normal Framework the CDL hook; elsewhere the one in EnergyPlus |
+| **BOPTEST twin** | On the Lesson 9 Flask server, or with `?boptest=<server>` | BOPTEST heat pump case | Native or CDL |
+
+## EnergyPlus twin
+
+Blue round letters are the simulator. Amber typewriter letters are a real BACnet device. Callouts are fixed to the house and turn with it; those behind it fade. **Orbit** turns the house slowly.
+
+| Page address | Meaning |
+| --- | --- |
+| `?twin=http://<server>:5010` | Twin server |
+| `?zoneTemp=ai.<n>` | Real zone sensor: point name, BACnet object or UUID (`?bench=` still works) |
+| `?heatRelay=bo.<n>&coolRelay=bo.<n>` | Outputs that may follow the call after **Arm relays** |
+| `?startAt=01-15` | First simulated day |
+
+A `twin_config.json` beside the page can hold the same names, so that the plain address works. `deploy_nf.py` writes it. The real sensor and the relays need Normal Framework; without it the page leaves them out.
+
+The colours of the walls are inside temperatures and the roof is the outside of the roof. EnergyPlus solves a plain box with a flat roof and no window; the drawing is the Lesson 1 house.
+
+# BOPTEST twin
 
 Minimal **offline-capable** 3D building twin for Lessons 9 and 10. The course started with the Unity WebGL viewer in `labs/tutorial05/UnityViewer/`; this app is the maintained web twin (Unity remains available at `/unity/` in Flask and `static/unity/` in the Normal Framework package).
 

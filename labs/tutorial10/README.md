@@ -20,6 +20,37 @@
 
 Two names used below: **Caddy** is a reverse proxy, a web server that sits in front of another one, often to add HTTPS. **Open-FDD** is a separate open-source fault-detection project.
 
+## EnergyPlus twin: the page BOSSPI opens now
+
+The app has a second hook, [`eplus-twin`](nf_app/hooks/eplus_twin.js), for the [Lesson 14 twin server](../tutorial14/README.md#run-the-energyplus-twin-server). The plant is the calibrated Lesson 0 house in EnergyPlus.
+
+~~~text
+Browser  <-->  Normal Framework on the Pi: page, CDL thermostat hook, ept_* points, BACnet  -->  twin server :5010 on a PC (EnergyPlus)
+~~~
+
+EnergyPlus does not run on the Pi. The Pi talks to the server over HTTP and JSON; [Lesson 14](../tutorial14/README.md#who-runs-what) has the diagram and a [comparison with BOPTEST](../tutorial14/README.md#this-server-or-boptest).
+
+| Part | Where it runs |
+| --- | --- |
+| House, heat pump, weather | Twin server. It knows nothing about Normal Framework |
+| CDL thermostat, check that the unit follows the call (from Lesson 8) | Hook on Normal Framework |
+| Real zone temperature, relays | BACnet points on Normal Framework |
+
+Deploy it from a PC:
+
+~~~powershell
+$env:NF_URL = "http://<bosspi>:8090"
+python labs\tutorial10\deploy_nf.py --engine energyplus --twin http://<twin-server>:5010 --zone-temp ai.<n> --heat-relay bo.<n> --cool-relay bo.<n>
+~~~
+
+`--engine energyplus` leaves out the BOPTEST hook and the Unity page, which saves memory on a small device. Without it both engines are installed: the page opens EnergyPlus, and `?boptest=http://<desktop-ip>:5000` opens the BOPTEST page. The settings can also go in the page address: `?twin=`, `?zoneTemp=`, `?heatRelay=`, `?coolRelay=`.
+
+- **Live 1-min** moves the house with the real clock. The page shows the real and the simulated zone temperature and their difference.
+- **Fast 24 h** runs one day. Relays never follow the fast clock, and no difference is shown, because the two times of day do not match.
+- **Relays** do nothing until **Arm relays** is pressed. Then a call writes priority 12, the page reads value and priority back from the device and shows **confirmed** with the time. Stop, Disarm, a closed page or a lost network releases them. The simulated house is light, so in cold weather its calls can change every few minutes; do not connect a real compressor to these relays.
+
+The rest of this lesson is about the BOPTEST engine.
+
 ## Split-host architecture at a glance
 
 ```mermaid
@@ -45,7 +76,7 @@ Browser  <-- plain HTTP :8090 -->  Normal Framework on BOSSPI  <-- REST :5000 --
 - **Browser to BOSSPI.** The browser opens `http://<bosspi>:8090/api/v1/apps/static/boptest-twin/index.html` over plain HTTP. Normal Framework serves the Unity files, and the in-page bridge `unity_bridge.js` answers Unity's `api/live` from the `bop_*` points. No reverse proxy, service worker or tunnel is needed.
 - **BOSSPI to the desktop.** The `boptest-twin` hook calls the BOPTEST REST API at `http://<desktop-ip>:5000`. The heavy simulation (Modelica/FMU worker, Redis, MinIO) stays on the x86 desktop or WSL2, because BOPTEST 0.9.0 is linux/amd64 only.
 - **Path through the course.** [Lesson 9](../tutorial09/README.md) is the single-host setup: Flask serves Unity and talks to BOPTEST on one computer. Lesson 10 is this split-host setup with Normal Framework on BOSSPI. [Lesson 14](../tutorial14/README.md) outlines a later design: a generic, engine-agnostic Postgres digital-twin API where BOPTEST, or any other engine, sits behind a worker adapter.
-- **Memory on the 1 GB Pi.** `cdl-fpt-demo` and `boptest-twin` run together on BOSSPI. An earlier Open-FDD app was removed to free RAM. Available RAM was mostly 120–180 MB. It fell to 105 MB just after a browser loaded the Unity files and took several minutes to recover. This works for one viewer at a time on a test bench; use a larger machine for anything more.
+- **Memory on the 1 GB Pi.** Only `boptest-twin` runs on BOSSPI now; the Lesson 8 app `cdl-fpt-demo` was removed from it on 2026-12-24 (its files stay in [Lesson 8](../tutorial08/README.md)). With both apps installed available RAM was mostly 120–180 MB. It fell to 105 MB just after a browser loaded the Unity files and took several minutes to recover. This works for one viewer at a time on a test bench; use a larger machine for anything more.
 - **What was checked on BOSSPI (2026-12-23).** The functional test passed 10 of 10 checks in 58 s. In headless Chrome on the Windows PC, the Unity viewer loaded the house geometry, showed live BOPTEST samples with **Live** ticked, and Start, Live play and Stop worked.
 
 ## Lesson 9 vs Lesson 10

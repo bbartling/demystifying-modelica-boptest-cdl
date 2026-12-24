@@ -5,13 +5,14 @@ import * as THREE from 'three';
 import { Bubble } from './Bubble';
 import { SetpointStepper } from './SetpointStepper';
 import { activeSetpoint, centerOf } from '../lib/setpoints';
+import { placePin, type PinId, type PinPlace, type PinSpec } from '../lib/pins';
 import {
   houseBounds,
   normName,
-  surfaceCenter,
   type GeometryJson,
   type SurfaceJson,
   type HouseBounds,
+  epToThree,
 } from '../lib/geometry';
 import { tempColorC } from '../lib/colors';
 import type { EpResults } from '../lib/epResults';
@@ -36,7 +37,7 @@ function buildMeshes(geo: GeometryJson): MeshSurf[] {
     for (const s of zone.surfaces) {
       if (!s.v?.length) continue;
       const pts: number[] = [];
-      for (let i = 0; i + 2 < s.v.length; i += 3) pts.push(s.v[i], s.v[i + 2], s.v[i + 1]);
+      for (let i = 0; i + 2 < s.v.length; i += 3) pts.push(...epToThree(s.v.slice(i, i + 3)));
       if (pts.length < 9) continue;
       const positions = new Float32Array(pts);
       const n = pts.length / 3;
@@ -133,6 +134,10 @@ export type ThermostatControls = {
   call: 'heat' | 'cool' | 'none' | null;
   relay: string | null;
   onSetpoint: (which: 'heat' | 'cool', c: number) => void;
+  /** Field sensor beside the simulated zone temperature. Left out: the page has none. */
+  realC?: number | null;
+  /** The page shows its own thermostat panel, so the tag on the wall is not needed. */
+  hideTag?: boolean;
 };
 
 const callText = { heat: 'HEATING CALL', cool: 'COOLING CALL', none: 'SATISFIED' };
@@ -190,7 +195,14 @@ function Thermostat({
               <span>Zone air</span>
               <span style={{ color: accent, fontWeight: 700 }}>{call ? callText[call] : controls.started ? 'WAITING FOR DATA' : 'NOT STARTED'}</span>
             </div>
-            <div style={{ fontSize: 50, fontWeight: 700, lineHeight: 1.15 }}>{formatTemp(signals.zoneC, unit)}</div>
+            {controls.realC === undefined ? (
+              <div style={{ fontSize: 50, fontWeight: 700, lineHeight: 1.15 }}>{formatTemp(signals.zoneC, unit)}</div>
+            ) : (
+              <div style={{ display: 'flex', justifyContent: 'space-around', alignItems: 'baseline', lineHeight: 1.3 }}>
+                <span className="sim" style={{ fontSize: 40 }}>{formatTemp(signals.zoneC, unit)}</span>
+                <span className="real" style={{ fontSize: 32 }}>{formatTemp(controls.realC, unit)}</span>
+              </div>
+            )}
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, marginTop: 4 }}>
               {controls.single && controls.coolSp !== null ? (
                 <>
@@ -214,7 +226,7 @@ function Thermostat({
             </div>
           </div>
         </Html>
-      ) : (
+      ) : controls.hideTag ? null : (
         <Html key="tag" portal={portal} center position={[0, 0, 0.06]} zIndexRange={[15, 11]}>
           <button
             type="button"
@@ -242,11 +254,13 @@ function Thermostat({
 }
 
 function CameraRig({
+  spin,
   focus,
   resets,
   bounds,
   thermoPos,
 }: {
+  spin: boolean;
   focus: Focus;
   resets: number;
   bounds: HouseBounds;
@@ -259,10 +273,10 @@ function CameraRig({
   const overview = useMemo(() => {
     const [cx, cy, cz] = bounds.center;
     const [sx, sy, sz] = bounds.size;
-    const r = Math.max(sx, sz, sy) * 1.2;
+    const r = Math.max(sx, sz, sy) * 1.45;
     return {
-      pos: new THREE.Vector3(cx + r, cy + sy * 0.85 + 2, cz + r * 0.85),
-      look: new THREE.Vector3(cx, cy + sy * 0.05, cz),
+      pos: new THREE.Vector3(cx - r * 0.85, cy + sy * 0.85 + 2, cz + r), // south-west: window, thermostat wall and most pins in view
+      look: new THREE.Vector3(cx, cy - sy * 0.08, cz),
     };
   }, [bounds]);
   const close = useMemo(() => {
@@ -301,8 +315,10 @@ function CameraRig({
   return (
     <OrbitControls
       ref={controlsRef}
-      target={[tcx, tcy + bounds.size[1] * 0.05, tcz]}
+      target={[tcx, tcy - bounds.size[1] * 0.08, tcz]}
       enablePan
+      autoRotate={spin && focus === 'overview'}
+      autoRotateSpeed={1.2}
       maxPolarAngle={Math.PI * 0.48}
       minDistance={2}
       maxDistance={60}
@@ -324,6 +340,8 @@ export function HouseScene({
   epOverlay,
   controls,
   resets,
+  pins,
+  spin = false,
 }: {
   geometry: GeometryJson;
   ep: EpResults | null;
@@ -334,6 +352,9 @@ export function HouseScene({
   onThermostatClick: () => void;
   epOverlay: boolean;
   controls: ThermostatControls;
+  /** Callouts around the house. Left out: the set of the BOPTEST page. */
+  pins?: PinSpec[];
+  spin?: boolean;
   /** Counts presses of Overview, so that it also works after orbiting in the overview. */
   resets: number;
 }) {
@@ -353,7 +374,6 @@ export function HouseScene({
 
   const floor = meshes.find((m) => m.surface.type === 'Floor' && normName(m.zoneName) === 'ZONEONE');
   const south = meshes.find((m) => normName(m.surface.name) === 'SOUTHWALL');
-  const north = meshes.find((m) => normName(m.surface.name) === 'NORTHWALL');
 
   const floorInsideC =
     floor && ep?.surfTemps
@@ -365,10 +385,23 @@ export function HouseScene({
       : signals.zoneC;
   const thermoPos = useMemo<[number, number, number]>(() => [cx - sx / 2 + 0.05, bounds.minY + 1.5, cz], [bounds, cx, cz, sx]);
   const gridSize = Math.max(sx, sz) * 1.6;
+  const places = useMemo(() => {
+    const ids: PinId[] = ['south', 'north', 'floor', 'zone', 'outdoor', 'real'];
+    const out = Object.fromEntries(ids.map((id) => [id, placePin(id, bounds)])) as Record<PinId, PinPlace>;
+    out.real.anchor = thermoPos;
+    return out;
+  }, [bounds, thermoPos]);
+  const shownPins: PinSpec[] = pins ?? [
+    { id: 'south', label: 'Inside Wall', valueC: insideSouthC },
+    { id: 'north', label: 'Outside Wall', valueC: null, note: 'outside face not in EP export' },
+    { id: 'floor', label: 'Floor', valueC: floorInsideC, note: floorInsideC !== null ? 'inside face' : undefined },
+    { id: 'outdoor', label: 'Outdoor Air', valueC: signals.outdoorC },
+    { id: 'zone', label: 'Zone Air', valueC: signals.zoneC },
+  ];
 
   const overviewCam = useMemo(() => {
-    const r = Math.max(sx, sz, sy) * 1.2;
-    return [cx + r, cy + sy * 0.85 + 2, cz + r * 0.85] as [number, number, number];
+    const r = Math.max(sx, sz, sy) * 1.45;
+    return [cx - r * 0.85, cy + sy * 0.85 + 2, cz + r] as [number, number, number];
   }, [bounds, cx, cy, cz, sx, sy, sz]);
 
   return (
@@ -381,7 +414,7 @@ export function HouseScene({
     >
       <color attach="background" args={['#0f1419']} />
       <ambientLight intensity={0.5} />
-      <directionalLight position={[cx + 8, cy + sy + 6, cz + 6]} intensity={1.15} castShadow />
+      <directionalLight position={[cx - 6, cy + sy + 6, cz + 8]} intensity={1.15} castShadow />
       <Grid
         position={[cx, bounds.minY - 0.02, cz]}
         args={[gridSize, gridSize]}
@@ -396,64 +429,12 @@ export function HouseScene({
       />
       <Shell meshes={meshes} signals={signals} ep={ep} epHour={epHour} focus={focus} />
       <Thermostat position={thermoPos} signals={signals} unit={unit} focused={focus === 'thermostat'} controls={controls} portal={overlay} onOpen={onThermostatClick} />
-      {focus === 'overview' && south && (
-        <Bubble
-        portal={overlay}
-          position={[bounds.center[0] + sx * 0.55, cy + sy * 0.35, cz]}
-          anchor={surfaceCenter(south.surface.v)}
-          label="Inside Wall"
-          valueC={insideSouthC}
-          unit={unit}
-          muted={insideSouthC === null}
-        />
-      )}
-      {focus === 'overview' && north && (
-        <Bubble
-        portal={overlay}
-          position={[bounds.center[0] - sx * 0.55, cy + sy * 0.35, cz]}
-          anchor={surfaceCenter(north.surface.v)}
-          label="Outside Wall"
-          valueC={null}
-          unit={unit}
-          muted
-          note="outside face not in EP export"
-        />
-      )}
-      {focus === 'overview' && (
-      <Bubble
-        portal={overlay}
-        position={[cx, bounds.minY - 0.35, cz + sz * 0.55]}
-        anchor={[cx, bounds.minY, cz]}
-        label="Floor"
-        valueC={floorInsideC}
-        unit={unit}
-        muted={floorInsideC === null}
-        note={floorInsideC !== null ? 'inside face' : undefined}
-      />
-      )}
-      {focus === 'overview' && (
-      <Bubble
-        portal={overlay}
-        position={[cx + sx * 0.3, cy + sy + 0.9, cz - sz * 0.45]}
-        anchor={[cx + sx * 0.5, cy + sy, cz - sz * 0.5]}
-        label="Outdoor Air"
-        valueC={signals.outdoorC}
-        unit={unit}
-        muted={signals.outdoorC === null}
-      />
-      )}
-      {focus === 'overview' && (
-      <Bubble
-        portal={overlay}
-        position={[cx - sx * 0.5, cy + sy * 0.55, cz + sz * 0.72]}
-        anchor={[cx, cy + sy * 0.35, cz]}
-        label="Zone Air"
-        valueC={signals.zoneC}
-        unit={unit}
-        muted={signals.zoneC === null}
-      />
-      )}
-      <CameraRig focus={focus} resets={resets} bounds={bounds} thermoPos={thermoPos} />
+      {focus === 'overview' &&
+        shownPins.map(({ id, ...pin }) => {
+          const { anchor, tip } = places[id];
+          return <Bubble key={id} portal={overlay} center={bounds.center} anchor={anchor} tip={tip} unit={unit} {...pin} muted={pin.muted ?? pin.valueC === null} />;
+        })}
+      <CameraRig spin={spin} focus={focus} resets={resets} bounds={bounds} thermoPos={thermoPos} />
     </Canvas>
     </div>
   );

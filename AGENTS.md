@@ -22,7 +22,7 @@ EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Sta
 | [labs/tutorial11](labs/tutorial11/README.md) | Standalone EnergyPlus BAS points list (`inventory.py` writes `POINTS_LIST.md`) plus six per-system matrices verified on EnergyPlus 26.1.0 (`vav_box.md`, `ahu.md`, `central_plant.md`, `chiller.md`, `cooling_tower.md`, `heat_pump.md`; 155 readable, 78 writable rows) | run separately |
 | [labs/tutorial12](labs/tutorial12/README.md) | Offline field-comparison pilot (`replay.py`, synthetic log); `--publish` refreshes `REPORT.md` and the figure | `run_all.py` |
 | [labs/tutorial13](labs/tutorial13/README.md) | Upstream Alfalfa: strengths and limits (reading) | none |
-| [labs/tutorial14](labs/tutorial14/README.md) | Design for a generic, engine-agnostic Postgres digital-twin API: `schema.sql`, `openapi.yaml`, stdlib `adapter_contract.py`, six pluggable adapter examples (reading) | none |
+| [labs/tutorial14](labs/tutorial14/README.md) | Lean FastAPI + EnergyPlus twin server (`twin_server/`, Docker, port 5010) that names no building platform and has exactly one IDF, `model/house.idf` (never add a second; control and setpoints go through the API), plus the engine-agnostic Postgres design: `schema.sql`, `openapi.yaml`, `adapter_contract.py` | Docker, or EnergyPlus 26.1 |
 
 ## Toolchain (Windows)
 
@@ -83,6 +83,7 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 | 2026-12-19 | follow-up | Strip IdealLoads HVAC by semicolon-delimited IDF object header (not regex on field lines) so OpenStudio multi-line `EquipmentList` keeps `Output:Meter:MeterFileOnly` rows. |
 | 2026-12-19 | this change | All-electric PTHP little house: Lesson 3 co-sim drives thermostat setpoints + CDLHeatPumpAvail; Lesson 0 GL14 on electricity only; blast and viewer outputs updated. |
 | 2026-12-24 | twin viewer controls | Named session states with elapsed time and plain errors, run length and step size, simulation clock and progress, one zone setpoint with ±1 degree, fan override (`oveFan_u`), heating-unit drawing adapted from kelva-bms (MIT), fail after 30 s when the BOPTEST worker is busy. |
+| 2026-12-24 | EnergyPlus twin server | Lesson 14 ships a server for the calibrated Lesson 0 house (live minute clock, fast day, Guideline 14 JSON, SQLite behind a repository interface). Lesson 10 adds the `eplus-twin` hook with the CDL thermostat and the unit check from Lesson 8. The viewer opens this twin on Normal Framework and on the server itself: callouts orbit with the house, real and simulated values have their own font and colour, relays show their read-back, Guideline 14 has a tab. The house is no longer drawn mirrored. |
 
 ## Planned
 
