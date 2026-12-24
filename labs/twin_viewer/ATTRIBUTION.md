@@ -20,7 +20,14 @@ The **Heating unit** panel (`src/components/UnitWidget.tsx`) adapts flat SVG sym
 | `web/part-kit/air/symbols/heating_coil.svg` | heating coil and its plus sign |
 | `web/part-kit/air/symbols/cooling_coil.svg` | minus sign of the cooling coil |
 
-Changes: recoloured for a dark page, simplified, put in one casing and animated from BOPTEST values. Copyright (c) 2026 Aionforge Labs Inc. This repository uses them under the **MIT** license; the full text is in [`public/licenses/kelva-bms-MIT.txt`](public/licenses/kelva-bms-MIT.txt), is deployed with the page and is linked from its footer. No GLB or STEP asset is included.
+Changes: recoloured for a dark page, simplified, put in one casing and animated from simulator values. Copyright (c) 2026 Aionforge Labs Inc. This repository uses them under the **MIT** license; the full text is in [`public/licenses/kelva-bms-MIT.txt`](public/licenses/kelva-bms-MIT.txt), is deployed with the page and is linked from its footer. No GLB or STEP asset is included.
+
+## Fonts
+
+- [Outfit](https://github.com/Outfitio/Outfit-Fonts), SIL Open Font License 1.1: [text](public/licenses/Outfit-OFL.txt)
+- [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), SIL Open Font License 1.1: [text](public/licenses/JetBrainsMono-OFL.txt)
+
+Both come from the Fontsource packages and are served with the page.
 
 ## React Three Fiber stack
 

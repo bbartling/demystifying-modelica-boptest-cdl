@@ -1,0 +1,20 @@
+# docker compose up --build        then open http://127.0.0.1:5010/
+# TWIN_BIND=0.0.0.0 lets other computers on your network use it. The API has no login: keep it on a trusted network.
+name: energyplus-twin
+services:
+  twin:
+    build:
+      context: ..
+      dockerfile: tutorial14/Dockerfile
+    image: energyplus-twin:0.2
+    platform: linux/amd64
+    ports:
+      - "${TWIN_BIND:-127.0.0.1}:${TWIN_PORT:-5010}:5010"
+    environment:
+      TWIN_MAX_RUNS: "3"
+    volumes:
+      - twin-data:/data
+    init: true
+    restart: unless-stopped
+volumes:
+  twin-data:

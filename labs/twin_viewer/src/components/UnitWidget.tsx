@@ -1,5 +1,5 @@
 /**
- * Flat drawing of the heating unit, driven only by BOPTEST values.
+ * Flat drawing of the heating unit, driven only by simulator values.
  *
  * The fan wheel, coil frame, copper bends and the heating / cooling signs are adapted from the flat symbols of
  * kelva-bms by Justin Scott (https://github.com/jscott3201/kelva-bms), commit 6b964c74da3cd611cde66a46a4959e43a37660fd:
@@ -42,6 +42,35 @@ function Coil({ x, color, strength, sign }: { x: number; color: string; strength
   );
 }
 
+/** Fan, heating coil and cooling coil. heat and cool run from 0 (off) to 1 (full load). */
+export function UnitDrawing({ turning, heat, cool }: { turning: boolean; heat: number; cool: number }) {
+  return (
+    <svg viewBox="0 0 268 160" width="100%" role="img" aria-label="Fan, heating coil and cooling indicator" style={{ display: 'block', margin: '6px 0' }}>
+      <defs>
+        <filter id="unit-glow" x="-60%" y="-20%" width="220%" height="140%">
+          <feGaussianBlur stdDeviation="6" />
+        </filter>
+      </defs>
+      <rect x="1" y="1" width="266" height="158" rx="8" fill="#1b2532" stroke={line} strokeWidth="1.5" />
+      <g data-testid="fan-wheel" data-turning={turning} className={turning ? 'twin-fan' : undefined}>
+        <circle cx="70" cy="80" r="41.5" fill="#a9bccb" stroke={line} strokeWidth="1.5" />
+        <circle cx="70" cy="80" r="39.3" fill="none" stroke={line} strokeWidth="0.7" />
+        <path d={BLADES} fill="#f7f9fa" stroke={line} strokeWidth="1.1" strokeLinejoin="round" />
+        <circle cx="70" cy="80" r="18.5" fill="#e9edf0" stroke={line} />
+        <circle cx="70" cy="80" r="9" fill="#74879a" stroke={line} strokeWidth="1.2" />
+        <path d="M70 76.58V71" fill="none" stroke={line} strokeWidth="1.6" />
+      </g>
+      <circle cx="70" cy="80" r="47" fill="none" stroke={turning ? 'var(--ok)' : line} strokeWidth="3" />
+      <g data-testid="heat-coil" data-on={heat > 0}>
+        <Coil x={134} color="#ff6a2b" strength={heat} sign="M26 9.5H34M30 5.5V13.5" />
+      </g>
+      <g data-testid="cool-coil" data-on={cool > 0}>
+        <Coil x={198} color="#3b9be8" strength={cool} sign="M26 9.5H34" />
+      </g>
+    </svg>
+  );
+}
+
 export function UnitWidget({ active, call, hpKw, fan, fanBusy, fanPending, onFan }: Props) {
   const heat = active && hpKw !== null && hpKw > 0.01 ? Math.min(1, hpKw / FULL_KW) : 0;
   const cooling = active && call === 'cool';
@@ -54,29 +83,7 @@ export function UnitWidget({ active, call, hpKw, fan, fanBusy, fanPending, onFan
         <strong>Heating unit</strong>
         <span style={{ color: 'var(--muted)', fontSize: 10 }}>air-source heat pump</span>
       </div>
-      <svg viewBox="0 0 268 160" width="100%" role="img" aria-label="Fan, heating coil and cooling indicator" style={{ display: 'block', margin: '6px 0' }}>
-        <defs>
-          <filter id="unit-glow" x="-60%" y="-20%" width="220%" height="140%">
-            <feGaussianBlur stdDeviation="6" />
-          </filter>
-        </defs>
-        <rect x="1" y="1" width="266" height="158" rx="8" fill="#1b2532" stroke={line} strokeWidth="1.5" />
-        <g data-testid="fan-wheel" data-turning={turning} className={turning ? 'twin-fan' : undefined}>
-          <circle cx="70" cy="80" r="41.5" fill="#a9bccb" stroke={line} strokeWidth="1.5" />
-          <circle cx="70" cy="80" r="39.3" fill="none" stroke={line} strokeWidth="0.7" />
-          <path d={BLADES} fill="#f7f9fa" stroke={line} strokeWidth="1.1" strokeLinejoin="round" />
-          <circle cx="70" cy="80" r="18.5" fill="#e9edf0" stroke={line} />
-          <circle cx="70" cy="80" r="9" fill="#74879a" stroke={line} strokeWidth="1.2" />
-          <path d="M70 76.58V71" fill="none" stroke={line} strokeWidth="1.6" />
-        </g>
-        <circle cx="70" cy="80" r="47" fill="none" stroke={turning ? 'var(--ok)' : line} strokeWidth="3" />
-        <g data-testid="heat-coil" data-on={heat > 0}>
-          <Coil x={134} color="#ff6a2b" strength={heat} sign="M26 9.5H34M30 5.5V13.5" />
-        </g>
-        <g data-testid="cool-coil" data-on={cooling}>
-          <Coil x={198} color="#3b9be8" strength={cooling ? 0.7 : 0} sign="M26 9.5H34" />
-        </g>
-      </svg>
+      <UnitDrawing turning={turning} heat={heat} cool={cooling ? 0.7 : 0} />
       <Row name="Fan" value={!active ? 'off' : !known ? 'no reading' : `${fan?.on ? 'ON' : 'OFF'}${fan?.power_w != null ? ` · ${Math.round(fan.power_w)} W` : ''}`} color={turning ? 'var(--ok)' : undefined} testid="fan-value" />
       <Row name="Heating" value={!active ? 'off' : hpKw === null ? 'no reading' : heat > 0 ? `${hpKw.toFixed(2)} kW` : call === 'heat' ? 'called, not running yet' : 'off'} color={heat > 0 ? '#ff8a4c' : undefined} testid="heat-value" />
       <Row name="Cooling" value={cooling ? 'called, no cooling here' : 'no call'} color={cooling ? '#5bb8ff' : undefined} testid="cool-value" />

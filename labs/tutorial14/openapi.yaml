@@ -1,19 +1,62 @@
 openapi: 3.1.0
 info:
-  title: Generic digital-twin API (Lesson 14 blueprint)
-  version: 0.1.0
+  title: Generic digital-twin API (Lesson 14)
+  version: 0.2.0
   description: >-
     Engine-agnostic control and data plane for digital-twin runs backed by
     Postgres. engine and engine_version are opaque labels that route jobs to a
-    worker running a matching adapter. This spec is a design blueprint; no
-    server in this repository implements it yet.
+    worker running a matching adapter. twin_server/ implements every path here
+    except the worker queue, for one built-in EnergyPlus model and with SQLite
+    in place of Postgres.
 servers:
   - url: /
 tags:
   - name: models
   - name: runs
   - name: workers
+  - name: service
 paths:
+  /health:
+    get:
+      tags: [service]
+      operationId: health
+      summary: Engine state, versions and number of active runs
+      responses:
+        '200':
+          description: Health; ok is false when the engine can not run
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, detail]
+                properties:
+                  ok: {type: boolean}
+                  detail: {type: string}
+  /v1/models/{model_id}/artifact:
+    get:
+      tags: [models]
+      operationId: getModelArtifact
+      summary: The model file whose SHA-256 is registered
+      parameters:
+        - {name: model_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Model file
+          content:
+            text/plain: {schema: {type: string}}
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /v1/calibration/guideline14:
+    get:
+      tags: [models]
+      operationId: getGuideline14
+      summary: One-year calibration result of the built-in model, with NMBE and CV(RMSE)
+      responses:
+        '200':
+          description: Scores, limits, twelve months of bills and model energy
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
   /v1/models:
     post:
       tags: [models]
@@ -63,6 +106,21 @@ paths:
                 type: array
                 items: {$ref: '#/components/schemas/Model'}
   /v1/runs:
+    get:
+      tags: [runs]
+      operationId: listRuns
+      summary: Newest runs
+      parameters:
+        - {name: active, in: query, schema: {type: boolean, default: false}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: Runs
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Run'}
     post:
       tags: [runs]
       operationId: createRun
@@ -136,10 +194,16 @@ paths:
                 inputs:
                   type: object
                   additionalProperties: true
+                wait:
+                  type: boolean
+                  default: false
+                  description: Answer with 200 and the new values when the steps are done
             example:
               steps: 1
               inputs: {u: 1.0}
       responses:
+        '200':
+          description: Steps done; result holds time_s, step_index and points
         '202':
           description: Advance job queued
           content:
@@ -401,12 +465,19 @@ components:
     RunCreate:
       type: object
       required: [model_id, step_seconds]
+      description: >-
+        A server with one built-in model may default model_id and step_seconds.
       properties:
         model_id: {type: string, format: uuid}
         asset_id: {type: string, format: uuid}
         step_seconds: {type: integer, minimum: 1}
         clock_mode: {type: string, enum: [external, realtime, batch], default: external}
-        config: {type: object, additionalProperties: true}
+        duration_s: {type: integer, minimum: 1, description: Model time after which the run ends}
+        inputs: {type: object, additionalProperties: true, description: Overrides from the first step on}
+        config:
+          type: object
+          additionalProperties: true
+          description: Adapter settings, for example start_at (now, MM-DD or MM-DDTHH:MM) and speed
     Run:
       type: object
       properties:
@@ -420,6 +491,12 @@ components:
         sim_time_s: {type: number}
         step_index: {type: integer}
         version: {type: integer}
+        duration_s: {type: [number, 'null']}
+        progress_pct: {type: [number, 'null']}
+        eta_s: {type: [number, 'null'], description: Real seconds left}
+        model_time: {type: [string, 'null'], description: Date and time in the weather file}
+        finished: {type: boolean}
+        step_ms: {type: [number, 'null'], description: Engine time of one step}
         worker_id: {type: [string, 'null']}
         lease_expires_at: {type: [string, 'null'], format: date-time}
         error_text: {type: [string, 'null']}

@@ -1,0 +1,244 @@
+"""Lesson 14 twin server with a small engine in place of EnergyPlus: no simulator, no building platform, no network."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+LAB = ROOT / "labs" / "tutorial14"
+sys.path.insert(0, str(LAB))
+
+from adapter_contract import EngineAdapter, FirstOrderLagAdapter, RunConfig  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from twin_server import model  # noqa: E402
+from twin_server.api import create_app  # noqa: E402
+from twin_server.eplus_adapter import EnergyPlusAdapter  # noqa: E402
+from twin_server.store import SqliteRepository  # noqa: E402
+
+
+class LagAdapter(FirstOrderLagAdapter):
+    @staticmethod
+    def check_inputs(values):
+        for name, value in values.items():
+            if name != "u":
+                raise KeyError("point is not writable: " + name)
+            if value is not None:
+                float(value)
+
+
+class BrokenAdapter(LagAdapter):
+    def advance(self, state, dt, inputs):
+        raise RuntimeError("the engine ended")
+
+
+class ServerTests(unittest.TestCase):
+    def client(self, adapter=None, **limits):
+        repo = SqliteRepository()
+        client = TestClient(create_app(adapter or LagAdapter(), repo, **limits))
+        client.__enter__()
+        self.addCleanup(client.__exit__, None, None, None)
+        return client
+
+    def until(self, client, run_id, done, seconds=10.0):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            run = client.get(f"/v1/runs/{run_id}").json()
+            if done(run):
+                return run
+            time.sleep(0.01)
+        self.fail(f"run stayed {run}")
+
+    def start(self, client, **body):
+        answer = client.post("/v1/runs", json=body)
+        self.assertEqual(answer.status_code, 202, answer.text)
+        return answer.json()["run_id"]
+
+    def test_service_pages_answer(self):
+        c = self.client()
+        health = c.get("/health").json()
+        self.assertTrue(health["ok"])
+        self.assertEqual(health["engine"], "example-first-order")
+        self.assertEqual(c.get("/docs").status_code, 200)
+        self.assertIn("text/html", c.get("/").headers["content-type"])
+        self.assertEqual(c.get("/health", headers={"Origin": "http://elsewhere"}).headers["access-control-allow-origin"], "*")
+
+    def test_external_clock_moves_only_when_told(self):
+        c = self.client()
+        run = self.start(c, clock_mode="external")
+        self.until(c, run, lambda r: r["status"] == "ready")
+        done = c.post(f"/v1/runs/{run}/advance", json={"steps": 10, "inputs": {"u": 1.0}, "wait": True})
+        self.assertEqual(done.status_code, 200, done.text)
+        self.assertGreater(done.json()["result"]["points"]["y"], 0.5)
+        self.assertEqual(c.get(f"/v1/runs/{run}").json()["step_index"], 10)
+        time.sleep(0.05)
+        self.assertEqual(c.get(f"/v1/runs/{run}").json()["step_index"], 10)
+
+    def test_fast_day_reports_progress_and_answers_meanwhile(self):
+        c = self.client()
+        run = self.start(c, clock_mode="batch", config={"steps_per_second": 2000})
+        seen = self.until(c, run, lambda r: (r["progress_pct"] or 0) > 5)
+        self.assertLess(seen["progress_pct"], 100)
+        self.assertTrue(c.get("/health").json()["ok"])  # polling is never blocked by the engine
+        end = self.until(c, run, lambda r: r["finished"])
+        self.assertEqual((end["step_index"], end["progress_pct"], end["sim_time_s"]), (1440, 100, 86400))
+
+    def test_real_time_keeps_the_pace(self):
+        c = self.client()
+        run = self.start(c, clock_mode="realtime", duration_s=3600, config={"speed": 600})  # one step in 0.1 s
+        t0 = time.monotonic()
+        self.until(c, run, lambda r: r["step_index"] >= 5)
+        self.assertGreater(time.monotonic() - t0, 0.3)
+        slow = self.start(c, clock_mode="realtime")
+        self.until(c, slow, lambda r: r["status"] in ("ready", "running"))
+        time.sleep(0.3)
+        self.assertLessEqual(c.get(f"/v1/runs/{slow}").json()["step_index"], 1)
+
+    def test_inputs_need_a_key_repeat_safely_and_can_be_released(self):
+        c = self.client()
+        run = self.start(c, clock_mode="external")
+        self.until(c, run, lambda r: r["status"] == "ready")
+        url = f"/v1/runs/{run}/inputs"
+        self.assertEqual(c.post(url, json={"inputs": {"u": 5}}).status_code, 422)
+        first = c.post(url, json={"inputs": {"u": 5}}, headers={"Idempotency-Key": "a"})
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(c.post(url, json={"inputs": {"u": 5}}, headers={"Idempotency-Key": "a"}).json(), first.json())
+        self.assertEqual(c.post(url, json={"inputs": {"u": 6}}, headers={"Idempotency-Key": "a"}).status_code, 409)
+        self.assertEqual(c.post(url, json={"inputs": {"y": 6}}, headers={"Idempotency-Key": "b"}).status_code, 422)
+        self.assertEqual(c.post(url, json={"inputs": {"u": 6}}, headers={"Idempotency-Key": "c", "If-Match-Version": "999"}).status_code, 412)
+        c.post(f"/v1/runs/{run}/advance", json={"steps": 200, "wait": True})
+        c.post(url, json={"inputs": {"u": None}}, headers={"Idempotency-Key": "d"})
+        back = c.post(f"/v1/runs/{run}/advance", json={"steps": 200, "wait": True}).json()["result"]["points"]
+        self.assertLess(back["y"], 0.01)
+
+    def test_values_latest_and_as_a_series(self):
+        c = self.client()
+        run = self.start(c, clock_mode="external")
+        self.until(c, run, lambda r: r["status"] == "ready")
+        c.post(f"/v1/runs/{run}/advance", json={"steps": 5, "inputs": {"u": 1}, "wait": True})
+        latest = c.get(f"/v1/runs/{run}/values?source=engine&point=y").json()
+        self.assertEqual([(v["point_name"], v["step_index"]) for v in latest], [("y", 5)])
+        series = c.get(f"/v1/runs/{run}/values?source=engine&point=y&from=2000&limit=3").json()
+        self.assertEqual([v["step_index"] for v in series], [3, 4, 5])
+        self.assertEqual({p["name"] for p in c.get(f"/v1/runs/{run}/points").json()}, {"u", "y", "time_s"})
+
+    def test_stop_is_safe_to_repeat_and_frees_the_place(self):
+        c = self.client(max_runs=1)
+        run = self.start(c, clock_mode="external")
+        self.assertEqual(c.post("/v1/runs", json={"clock_mode": "external"}).status_code, 409)
+        for _ in range(2):
+            self.assertEqual(c.post(f"/v1/runs/{run}/stop").status_code, 202)
+        self.until(c, run, lambda r: r["status"] == "stopped")
+        self.start(c, clock_mode="external")
+
+    def test_a_forgotten_run_stops_by_itself(self):
+        c = self.client(idle_stop_s=0.2)
+        run = self.start(c, clock_mode="external")
+        time.sleep(1.5)
+        self.assertEqual(c.app.state.repo.run(run)["status"], "stopped")
+
+    def test_a_lost_engine_is_reported_and_does_not_stop_the_server(self):
+        c = self.client(BrokenAdapter())
+        run = self.start(c, clock_mode="batch")
+        self.assertIn("engine ended", self.until(c, run, lambda r: r["status"] == "failed")["error_text"])
+        self.assertTrue(c.get("/health").json()["ok"])
+
+    def test_bad_requests_are_refused_with_a_reason(self):
+        c = self.client()
+        for body in ({"clock_mode": "sometimes"}, {"step_seconds": 30}, {"config": {"speed": 0}}, {"config": {"start_at": "soon"}}, {"inputs": {"y": 1}}):
+            answer = c.post("/v1/runs", json=body)
+            self.assertEqual(answer.status_code, 422, body)
+            self.assertTrue(answer.json()["detail"])
+        self.assertEqual(c.get("/v1/runs/0b9e6d1c-5f0a-4c57-8f8e-6a1d2c3b4a59").status_code, 404)
+
+    def test_history_survives_a_restart_and_marks_lost_runs(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "t.db")
+            repo = SqliteRepository(path)
+            repo.add_run({"run_id": "r1", "created_at": "2026-01-01T00:00:00Z", "status": "running", "version": 1})
+            repo.db.close()
+            again = SqliteRepository(path)
+            self.assertEqual(again.run("r1")["status"], "lost")
+            again.db.close()
+
+    def test_the_spec_lists_what_the_server_does(self):
+        text = (LAB / "openapi.yaml").read_text(encoding="utf-8")
+        listed = {p for p in re.findall(r"^  (/\S*):\s*$", text, flags=re.M) if not p.startswith("/v1/workers")}
+        served = {r for r in self.client().get("/openapi.json").json()["paths"]}
+        self.assertEqual(listed - served, set())
+        self.assertEqual({p for p in served if p.startswith("/v1/") or p == "/health"} - listed, set())
+
+
+class ModelTests(unittest.TestCase):
+    def test_guideline_14_result(self):
+        doc = TestClient(create_app(LagAdapter())).get("/v1/calibration/guideline14").json()
+        self.assertTrue(doc["same_model_as_live_twin"])
+        self.assertEqual((doc["simulated_days"], len(doc["months"])), (365, 12))
+        limits = (doc["monthly"]["limits"], doc["hourly"]["limits"])
+        self.assertEqual(limits, ({"nmbe_pct": 5.0, "cvrmse_pct": 15.0}, {"nmbe_pct": 10.0, "cvrmse_pct": 30.0}))
+        bill = [m["bill_kwh"] for m in doc["months"]]
+        gap = [m["bill_kwh"] - m["model_kwh"] for m in doc["months"]]
+        mean = sum(bill) / 12
+        self.assertAlmostEqual(abs(sum(gap) / 11 / mean * 100), abs(doc["monthly"]["nmbe_pct"]), delta=0.03)
+        self.assertAlmostEqual((sum(g * g for g in gap) / 11) ** 0.5 / mean * 100, doc["monthly"]["cvrmse_pct"], delta=0.03)
+        self.assertTrue(doc["monthly"]["pass"])
+        self.assertFalse(doc["baseline"]["pass"])
+        self.assertFalse(doc["hourly"]["scored"])  # there are no hourly bills, so no claim
+
+    def test_start_times(self):
+        self.assertEqual((model.parse_start("07-15T13:30", -6).month, model.parse_start("07-15T13:30", -6).minute), (7, 30))
+        self.assertEqual(model.parse_start("now", -6).year, model.MODEL_YEAR)
+        with self.assertRaises(ValueError):
+            model.parse_start("tomorrow", -6)
+
+    def test_the_server_names_no_building_platform(self):
+        words = re.compile(r"normal[ _-]?framework|\bnf[_-]|boptest|niagara|haystack|bacnet", re.I)
+        for path in [*(LAB / "twin_server").rglob("*"), LAB / "Dockerfile", LAB / "docker-compose.yml"]:
+            if path.is_file() and path.suffix != ".pyc":
+                self.assertIsNone(words.search(path.read_text(encoding="utf-8")), path.name)
+
+
+@unittest.skipUnless(EnergyPlusAdapter().health().ok, "EnergyPlus 26.1 not found; set ENERGYPLUS_DIR")
+class EnergyPlusTests(unittest.TestCase):
+    def test_contract_and_physics(self):
+        adapter = EnergyPlusAdapter()
+        self.assertIsInstance(adapter, EngineAdapter)
+        state = adapter.start(RunConfig("r1", "builtin://little-house", adapter.engine, adapter.engine_version, 60, config={"start_at": "01-15"}))
+        try:
+            cold = adapter.advance(state, 7200, {"heating_setpoint_c": 18, "cooling_setpoint_c": 26}).points
+            warm = adapter.advance(state, 7200, {"heating_setpoint_c": 22}).points
+            self.assertGreater(warm["zone_temp_c"], cold["zone_temp_c"] + 2)
+            off = adapter.advance(state, 3600, {"unit_enable": 0}).points
+            self.assertLess(off["zone_temp_c"], warm["zone_temp_c"] - 0.5)
+            self.assertLess(off["fan_power_w"], 1)
+            adapter.write_points(state, {"fan_override": 1})
+            self.assertGreater(adapter.advance(state, 120, {}).points["fan_power_w"], 1)
+            with self.assertRaises(ValueError):
+                adapter.write_points(state, {"heating_setpoint_c": 27})
+            with self.assertRaises(KeyError):
+                adapter.write_points(state, {"zone_temp_c": 20})
+        finally:
+            adapter.stop(state)
+            adapter.stop(state)
+        self.assertFalse(state.data["process"].is_alive())
+
+    def test_a_day_through_the_api(self):
+        with TestClient(create_app()) as c:
+            run = c.post("/v1/runs", json={"clock_mode": "batch", "config": {"start_at": "07-15"}}).json()["run_id"]
+            end = time.monotonic() + 60
+            while not (doc := c.get(f"/v1/runs/{run}").json())["finished"] and time.monotonic() < end:
+                time.sleep(0.05)
+            self.assertEqual((doc["step_index"], doc["error_text"]), (1440, None))
+            rows = c.get(f"/v1/runs/{run}/values?source=engine&point=zone_temp_c&from=2000&limit=1500").json()
+            self.assertGreaterEqual(len(rows), 1440)
+            self.assertTrue(all(15 < r["value"] < 32 for r in rows))
+
+
+if __name__ == "__main__":
+    unittest.main()

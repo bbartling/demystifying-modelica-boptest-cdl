@@ -1,0 +1,192 @@
+{
+ "standard": "ASHRAE Guideline 14-2014 limits, p = 1",
+ "simulated_days": 365,
+ "target": {
+  "kind": "synthetic",
+  "note": "Lesson 0 example bills: a reference model with 2 % noise. Not a real building."
+ },
+ "model": {
+  "name": "Lesson 0 little house, calibrated",
+  "engine": "energyplus",
+  "engine_version": "26.1",
+  "weather_file": "USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw",
+  "method": "SciPy Nelder-Mead",
+  "energyplus_runs": 30,
+  "inputs": {
+   "infiltration_ach": 0.38947429656982435,
+   "lighting_w_per_m2": 8.049944877624512
+  },
+  "heating_setpoint_c": 21,
+  "cooling_setpoint_c": 24,
+  "idf_sha256": "dea5c20bb1f925e2a3f5b80f6d9baf0509f91f418cc35f7246014b010c4825cd"
+ },
+ "monthly": {
+  "limits": {
+   "nmbe_pct": 5.0,
+   "cvrmse_pct": 15.0
+  },
+  "scored": true,
+  "nmbe_pct": 0.0711,
+  "cvrmse_pct": 2.762,
+  "pass": true
+ },
+ "hourly": {
+  "limits": {
+   "nmbe_pct": 10.0,
+   "cvrmse_pct": 30.0
+  },
+  "scored": false,
+  "pass": null,
+  "note": "Lesson 0 has monthly bills only, so there is no hourly target to score."
+ },
+ "baseline": {
+  "nmbe_pct": -57.9894,
+  "cvrmse_pct": 60.522,
+  "pass": false
+ },
+ "live_step_check": {
+  "step_s": 60,
+  "nmbe_pct": -0.058,
+  "cvrmse_pct": 2.8292,
+  "pass": true,
+  "annual_kwh": 15257.71
+ },
+ "live_run_control_changes": [
+  "Timestep: 4 -> 60 per hour (one-minute steps)",
+  "RunPeriod: full year -> the requested start date",
+  "Output requests: not needed, values are read through the EnergyPlus Python API"
+ ],
+ "fuel": {
+  "electricity": true,
+  "gas": false
+ },
+ "annual": {
+  "bill_kwh": 15249.61,
+  "model_kwh": 15239.67,
+  "heating_kwh": 3495.41,
+  "cooling_kwh": 1530.13,
+  "fans_kwh": 367.92
+ },
+ "months": [
+  {
+   "month": 1,
+   "bill_kwh": 1897.51,
+   "model_kwh": 1855.03,
+   "baseline_kwh": 3034.43,
+   "error_pct": -2.24,
+   "heating_kwh": 987.53,
+   "cooling_kwh": 0.0,
+   "fans_kwh": 31.25
+  },
+  {
+   "month": 2,
+   "bill_kwh": 1482.56,
+   "model_kwh": 1499.26,
+   "baseline_kwh": 2497.56,
+   "error_pct": 1.13,
+   "heating_kwh": 715.71,
+   "cooling_kwh": 0.0,
+   "fans_kwh": 28.22
+  },
+  {
+   "month": 3,
+   "bill_kwh": 1159.24,
+   "model_kwh": 1189.71,
+   "baseline_kwh": 1974.25,
+   "error_pct": 2.63,
+   "heating_kwh": 317.4,
+   "cooling_kwh": 4.81,
+   "fans_kwh": 31.25
+  },
+  {
+   "month": 4,
+   "bill_kwh": 978.73,
+   "model_kwh": 1038.64,
+   "baseline_kwh": 1581.77,
+   "error_pct": 6.12,
+   "heating_kwh": 122.88,
+   "cooling_kwh": 76.25,
+   "fans_kwh": 30.24
+  },
+  {
+   "month": 5,
+   "bill_kwh": 1016.17,
+   "model_kwh": 1028.06,
+   "baseline_kwh": 1403.95,
+   "error_pct": 1.17,
+   "heating_kwh": 7.99,
+   "cooling_kwh": 152.58,
+   "fans_kwh": 31.25
+  },
+  {
+   "month": 6,
+   "bill_kwh": 1153.15,
+   "model_kwh": 1128.64,
+   "baseline_kwh": 1561.35,
+   "error_pct": -2.13,
+   "heating_kwh": 0.39,
+   "cooling_kwh": 288.73,
+   "fans_kwh": 30.24
+  },
+  {
+   "month": 7,
+   "bill_kwh": 1278.62,
+   "model_kwh": 1280.2,
+   "baseline_kwh": 1814.3,
+   "error_pct": 0.12,
+   "heating_kwh": 0.0,
+   "cooling_kwh": 412.7,
+   "fans_kwh": 31.25
+  },
+  {
+   "month": 8,
+   "bill_kwh": 1202.25,
+   "model_kwh": 1193.34,
+   "baseline_kwh": 1667.93,
+   "error_pct": -0.74,
+   "heating_kwh": 0.0,
+   "cooling_kwh": 325.84,
+   "fans_kwh": 31.25
+  },
+  {
+   "month": 9,
+   "bill_kwh": 1060.71,
+   "model_kwh": 1043.66,
+   "baseline_kwh": 1428.23,
+   "error_pct": -1.61,
+   "heating_kwh": 1.35,
+   "cooling_kwh": 202.79,
+   "fans_kwh": 30.24
+  },
+  {
+   "month": 10,
+   "bill_kwh": 930.26,
+   "model_kwh": 949.24,
+   "baseline_kwh": 1384.8,
+   "error_pct": 2.04,
+   "heating_kwh": 38.74,
+   "cooling_kwh": 43.0,
+   "fans_kwh": 31.25
+  },
+  {
+   "month": 11,
+   "bill_kwh": 1321.58,
+   "model_kwh": 1249.28,
+   "baseline_kwh": 2000.2,
+   "error_pct": -5.47,
+   "heating_kwh": 386.32,
+   "cooling_kwh": 23.44,
+   "fans_kwh": 30.24
+  },
+  {
+   "month": 12,
+   "bill_kwh": 1768.85,
+   "model_kwh": 1784.61,
+   "baseline_kwh": 3007.05,
+   "error_pct": 0.89,
+   "heating_kwh": 917.11,
+   "cooling_kwh": 0.0,
+   "fans_kwh": 31.25
+  }
+ ]
+}

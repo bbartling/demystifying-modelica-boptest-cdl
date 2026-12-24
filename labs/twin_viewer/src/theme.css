@@ -56,3 +56,11 @@ body,
     animation-duration: 6s;
   }
 }
+
+/* Callouts of the 3D house, used by both pages. */
+.pin { padding: 3px 8px; border: 1px solid currentColor; border-radius: 999px; background: #0c121a; font-size: 12px; white-space: nowrap; text-align: center; }
+.pin-sim { color: var(--sim, #6db3ff); font-family: Outfit, system-ui, sans-serif; }
+.pin-real { color: var(--real, #ffb020); font-family: 'JetBrains Mono', ui-monospace, monospace; border-radius: 3px; border-width: 2px; }
+.pin strong { color: #fff; font-size: 14px; }
+.pin small { display: block; font-size: 9px; }
+.pin[data-muted] { filter: saturate(0.3); }

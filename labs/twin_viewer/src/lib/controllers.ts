@@ -1,0 +1,91 @@
+/**
+ * Who runs the thermostat. The page treats both the same:
+ *   - NfController: the Lesson 2 CDL thermostat in a Normal Framework hook, which reads and writes the twin server;
+ *   - ServerController: no other platform; EnergyPlus's own thermostat follows the setpoints of the page.
+ */
+import { runHookOnce } from './nfHook';
+import type { Setpoints } from './setpoints';
+import { type Run, type Sample, TwinServer } from './twinServer';
+
+export type Clock = 'live' | 'fast';
+export type Command = { sp: Setpoints; fan: 'auto' | 'on' };
+export type Check = { state: 'waiting' | 'pass' | 'fail'; text: string; passed: number; failed: number };
+export type Decision = { runId: string | null; call: { heating: boolean; cooling: boolean } | null; check: Check | null; finished: boolean; published: boolean | null };
+
+export interface Controller {
+  readonly name: string;
+  /** Normal Framework steps the fast clock itself; the server alone needs no help. */
+  readonly drivesFastClock: boolean;
+  start(clock: Clock, startAt: string, c: Command): Promise<Decision>;
+  /** Fast clock: go on by a batch of minutes. */
+  run(runId: string, c: Command): Promise<Decision>;
+  /** Live clock: read, decide and write. Also used for a changed setpoint. */
+  control(runId: string, clock: Clock, c: Command): Promise<Decision>;
+  stop(runId: string | null): Promise<void>;
+}
+
+/** Simulated minutes in one hook call: short enough to take a new setpoint soon, long enough to hide its overhead. */
+export const FAST_BATCH = 120;
+const round = (x: number) => Math.round(x * 1000) / 1000;
+
+type HookAnswer = { run_id: string | null; call: { heating: boolean; cooling: boolean }; check: Check; status: string; run: Run | null; publication?: { complete: boolean }; error?: string };
+
+export class NfController implements Controller {
+  readonly name = 'CDL';
+  readonly drivesFastClock = true;
+  private readonly server: string;
+  private readonly owner: string;
+  constructor(server: string, owner: string) {
+    this.server = server;
+    this.owner = owner;
+  }
+
+  private async hook(args: Record<string, string | number | boolean>, takeover = false): Promise<Decision> {
+    const out = await runHookOnce({ ...args, twin_url: this.server, owner: this.owner, ...(takeover ? { takeover: true } : {}) }, undefined, 'eplus-twin');
+    const a = out.result as HookAnswer | undefined;
+    if (!out.ok) throw new Error(a?.error || out.error || 'Normal Framework gave no answer');
+    return { runId: a?.run_id ?? null, call: a?.call ?? null, check: a?.check ?? null, finished: a?.status === 'finished', published: a?.publication?.complete ?? null };
+  }
+
+  private settings = (c: Command) => ({ heat_sp_c: round(c.sp.heat), cool_sp_c: round(c.sp.cool), fan: c.fan });
+
+  async start(clock: Clock, startAt: string, c: Command): Promise<Decision> {
+    const args = { action: 'start', clock, start_at: startAt, ...this.settings(c) };
+    try {
+      return await this.hook(args);
+    } catch (e) {
+      if (!/another owner/.test(String(e)) || !confirm('Another browser runs the twin. Stop it and start yours?')) throw e;
+      return this.hook(args, true);
+    }
+  }
+  run = (runId: string, c: Command) => this.hook({ action: 'run', run_id: runId, clock: 'fast', steps: FAST_BATCH, ...this.settings(c) });
+  control = (runId: string, clock: Clock, c: Command) => this.hook({ action: 'control', run_id: runId, clock, ...this.settings(c) });
+  stop = async (runId: string | null) => void (await this.hook({ action: 'stop', ...(runId ? { run_id: runId } : {}) }));
+}
+
+export class ServerController implements Controller {
+  readonly name = 'EnergyPlus';
+  readonly drivesFastClock = false;
+  private readonly server: TwinServer;
+  constructor(server: TwinServer) {
+    this.server = server;
+  }
+  private inputs = (c: Command): Sample => ({ heating_setpoint_c: round(c.sp.heat), cooling_setpoint_c: round(c.sp.cool), fan_override: c.fan === 'on' ? 1 : null });
+  private seen = (runId: string | null): Decision => ({ runId, call: null, check: null, finished: false, published: null });
+
+  async start(clock: Clock, startAt: string, c: Command): Promise<Decision> {
+    const run = await this.server.create({
+      clock_mode: clock === 'live' ? 'realtime' : 'batch', duration_s: 86400, inputs: this.inputs(c),
+      config: { start_at: startAt, ...(clock === 'fast' ? { steps_per_second: 72 } : {}) }, // 20 s for a day, so that it can be watched
+    });
+    return this.seen(run.run_id);
+  }
+  run = async (runId: string) => this.seen(runId);
+  async control(runId: string, _clock: Clock, c: Command): Promise<Decision> {
+    await this.server.write(runId, this.inputs(c));
+    return this.seen(runId);
+  }
+  stop = async (runId: string | null) => {
+    if (runId) await this.server.stop(runId);
+  };
+}

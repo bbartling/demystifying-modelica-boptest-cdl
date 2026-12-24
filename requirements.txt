@@ -8,3 +8,8 @@ pybog>=0.3.1
 
 # Lesson 9 Flask bridge for the prebuilt Unity WebGL viewer (exercised by tests)
 flask>=2.3
+
+# Lesson 14 twin server (exercised by tests without EnergyPlus)
+fastapi>=0.115
+uvicorn>=0.30
+httpx>=0.27

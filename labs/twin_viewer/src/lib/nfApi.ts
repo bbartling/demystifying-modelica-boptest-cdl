@@ -5,7 +5,7 @@
 
 import { emptySignals, type TwinSignals } from './liveTypes';
 
-type PointRow = { uuid: string; name: string; latestValue?: Record<string, unknown>; units?: string };
+type PointRow = { uuid: string; name: string; latestValue?: Record<string, unknown>; units?: string; protocolId?: string };
 type Sample = { value: number; at: number } | null;
 
 const SAMPLE_KEYS = [
@@ -123,6 +123,16 @@ export async function findBenchPoint(name: string, layer: string): Promise<Point
   return hits.length === 1 ? hits[0] : null;
 }
 
+/** One point of a layer by name, BACnet object (ai.12) or UUID. */
+export async function findPoint(wanted: string, layer = BENCH_LAYER_DEFAULT): Promise<PointRow> {
+  const r = await fetch(`/api/v1/point/points?page_size=500&layer=${encodeURIComponent(layer)}`, { cache: 'no-store' });
+  noteDate(r);
+  if (!r.ok) throw new Error(`points HTTP ${r.status}`);
+  const hits = (((await r.json()).points || []) as PointRow[]).filter((p) => p.uuid === wanted || p.name === wanted || p.protocolId === wanted);
+  if (hits.length !== 1) throw new Error(`${hits.length} points match "${wanted}"`);
+  return hits[0];
+}
+
 export type HistoryPoint = { t: number; c: number };
 
 /** GET /api/v1/point/data — returns empty array on failure (no fabricated points). */
@@ -145,8 +155,8 @@ export async function fetchPointHistory(
   const vec = (body.data || []).find((d: { uuid: string }) => d.uuid === uuid) || body.data?.[0];
   if (!vec?.values?.length) return [];
   return vec.values
-    .map((v: { real?: number; ts?: string }) => {
-      const raw = Number(v.real);
+    .map((v: { real?: number; double?: number; ts?: string }) => {
+      const raw = Number(v.real ?? v.double);
       const t = Date.parse(v.ts || '');
       const c = unit === 'F' ? ((raw - 32) * 5) / 9 : raw;
       return { t, c };

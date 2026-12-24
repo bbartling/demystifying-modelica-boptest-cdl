@@ -1,0 +1,87 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ServerController } from './controllers';
+import { pageFor } from './page';
+import { mergeConfig } from './twinConfig';
+import { TwinServer } from './twinServer';
+import { callOf, duration, pinsOf, residual, signed, surfacesOf } from './twinView';
+
+const none = { runId: null, call: null, check: null, finished: false, published: null };
+
+describe('page choice', () => {
+  it('keeps the BOPTEST page where it was and opens the twin elsewhere', () => {
+    expect(pageFor('', 'flask')).toBe('boptest');
+    expect(pageFor('', 'nf')).toBe('twin');
+    expect(pageFor('', 'server')).toBe('twin');
+    expect(pageFor('?twin=http://x:5010', 'flask')).toBe('twin');
+    expect(pageFor('?boptest=http://x:5000', 'nf')).toBe('boptest');
+  });
+});
+
+describe('settings', () => {
+  it('takes the page address first, then the file, then the last server', () => {
+    expect(mergeConfig('', {}, null)).toEqual({ twin: '', zoneTemp: '', zoneTempUnit: '', heatRelay: '', coolRelay: '', startAt: 'now' });
+    const file = { twin: 'http://file:5010/', zoneTemp: 'ai.1', heatRelay: 'bo.1' };
+    expect(mergeConfig('', file, 'http://last:5010')).toMatchObject({ twin: 'http://file:5010', zoneTemp: 'ai.1', heatRelay: 'bo.1', coolRelay: '' });
+    expect(mergeConfig('?twin=http://url:5010/&bench=ZN-T&bench_unit=f', file, null)).toMatchObject({ twin: 'http://url:5010', zoneTemp: 'ZN-T', zoneTempUnit: 'F' });
+    expect(mergeConfig('', {}, 'http://last:5010').twin).toBe('http://last:5010');
+  });
+});
+
+describe('real against simulated', () => {
+  it('shows real minus simulated in the unit on screen', () => {
+    expect(residual(21, 20, 'C')).toBe(1);
+    expect(residual(20, 21, 'F')).toBeCloseTo(-1.8);
+    expect(residual(null, 20, 'C')).toBeNull();
+    expect([signed(1.23), signed(-1.8), signed(0.01), signed(null)]).toEqual(['+1.2', '−1.8', '0.0', '—']);
+  });
+
+  it('adds the real pin only when there is a sensor and marks its source', () => {
+    expect(pinsOf(null, null).map((p) => p.source)).not.toContain('real');
+    const pins = pinsOf({ zone_temp_c: 20 }, { c: 21, label: 'Real zone' });
+    expect(pins.find((p) => p.id === 'real')).toMatchObject({ valueC: 21, source: 'real' });
+    expect(pins.find((p) => p.id === 'zone')).toMatchObject({ valueC: 20 });
+    expect(pins.find((p) => p.id === 'south')!.valueC).toBeNull(); // never made up
+  });
+});
+
+describe('simulator values', () => {
+  it('colours only the faces that have a value', () => {
+    const map = surfacesOf({ roof_in_c: 19, roof_out_c: -5, floor_in_c: null });
+    expect(map.get('CEILING')).toBe(19);
+    expect(map.get('ROOFSOUTH')).toBe(-5);
+    expect(map.has('FLOOR')).toBe(false);
+  });
+
+  it('takes the call of the platform, else what the unit does', () => {
+    expect(callOf({ ...none, call: { heating: false, cooling: true } }, { heating_power_w: 900 })).toBe('cool');
+    expect(callOf(none, { heating_power_w: 900 })).toBe('heat');
+    expect(callOf(none, { heating_power_w: 0, cooling_power_w: 0 })).toBe('none');
+    expect(callOf(none, null)).toBeNull();
+  });
+
+  it('writes times shortly', () => expect([duration(5), duration(600), duration(86400), duration(null)]).toEqual(['5 s', '10 min', '24.0 h', '—']));
+});
+
+describe('twin without a platform', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('talks to the server only, with a new key for every write', async () => {
+    const calls: { url: string; body: unknown; key: string }[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      calls.push({ url, body: JSON.parse(String(init.body)), key: (init.headers as Record<string, string>)['Idempotency-Key'] });
+      return new Response(JSON.stringify({ run_id: 'r1' }), { status: 201 });
+    });
+    const c = new ServerController(new TwinServer('http://x'));
+    const command = { sp: { heat: 20, cool: 22 }, fan: 'on' as const };
+    expect((await c.start('fast', '01-15', command)).runId).toBe('r1');
+    await c.control('r1', 'fast', { ...command, fan: 'auto' });
+    expect(calls[0]).toMatchObject({ url: 'http://x/v1/runs', body: { clock_mode: 'batch', duration_s: 86400, inputs: { heating_setpoint_c: 20, cooling_setpoint_c: 22, fan_override: 1 }, config: { start_at: '01-15' } } });
+    expect(calls[1]).toMatchObject({ url: 'http://x/v1/runs/r1/inputs', body: { inputs: { fan_override: null } } });
+    expect(calls[0].key).not.toBe(calls[1].key);
+  });
+
+  it('passes on what the server says', async () => {
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ error: 'busy' }), { status: 409 }));
+    await expect(new TwinServer('').health()).rejects.toThrow('busy');
+  });
+});

@@ -32,7 +32,7 @@ export function triangulateQuad(v: number[]): [number, number, number, number, n
   return [];
 }
 
-/** EP vertex [x,y,z] → Three.js [x,z,y]. */
+/** EP vertex [x,y,z] → Three.js [x, z, -y]: east is right, north is away. Without the minus the house is mirrored. */
 export function epToThree(v: number[]): [number, number, number] {
   const n = v.length / 3;
   let x = 0;
@@ -43,7 +43,7 @@ export function epToThree(v: number[]): [number, number, number] {
     y += v[i * 3 + 1];
     z += v[i * 3 + 2];
   }
-  return [x / n, z / n, y / n];
+  return [x / n, z / n, -y / n];
 }
 
 export function surfaceCenter(v: number[]): [number, number, number] {
