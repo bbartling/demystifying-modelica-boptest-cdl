@@ -38,3 +38,18 @@ jobs:
           print("Lesson 10 FPT in CI, evidence tier:", json.load(open("labs/tutorial10/results/runner_status.json"))["evidence_tier"])
           print("Docker BOPTEST: skipped in CI. Live Normal Framework: skipped in CI.")
           PY
+
+  twin-server:
+    name: Twin server container with EnergyPlus
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start
+        working-directory: labs/tutorial14
+        run: docker compose up -d --build
+      - name: Health, pages, Guideline 14 and one fast day
+        run: python3 labs/tutorial14/examples/smoke.py http://127.0.0.1:5010
+      - name: Server log
+        if: failure()
+        working-directory: labs/tutorial14
+        run: docker compose logs

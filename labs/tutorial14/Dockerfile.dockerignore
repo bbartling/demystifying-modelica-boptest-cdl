@@ -1,4 +1,6 @@
 *
+!heat_pump_idf.py
+!house.json
 !tutorial00/make_idf.py
 !tutorial05/webgl/StreamingAssets
 !tutorial14/adapter_contract.py
