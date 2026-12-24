@@ -10,6 +10,7 @@
   --warn: #e5a84b;
   --bad: #e05c5c;
   --ok: #4ade80;
+  --header: 104px; /* kept equal to the height of the control bar by App.tsx */
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 
@@ -26,4 +27,32 @@ body,
   overflow: hidden;
   background: var(--bg);
   color: var(--text);
+}
+
+@keyframes twin-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes twin-pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+/* On or off only: BOPTEST gives this fan no speed. */
+.twin-fan {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: twin-turn 0.9s linear infinite;
+}
+.twin-pulse {
+  animation: twin-pulse 1s ease-in-out infinite;
+}
+.twin-stripes {
+  animation: twin-pulse 2.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .twin-fan {
+    animation-duration: 6s;
+  }
 }

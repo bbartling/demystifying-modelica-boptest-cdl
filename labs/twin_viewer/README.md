@@ -18,8 +18,30 @@ npm run build   # copies Lesson 5 StreamingAssets into public/streaming, then Vi
 - **Live BOPTEST**: zone / outdoor / power from Flask or NF `bop_*` points. Wall, ground, and outside-face bubbles use EnergyPlus hourly exports when live surface data is absent (see `ATTRIBUTION.md`).
 - **Bench comparison** (NF only): optional `?bench=<point>` plus `GET /api/v1/point/data` history for the chart.
 
-- **Setpoints**: − / + or type a value, in the bar or on the wall thermostat, in °C or °F. A running session gets the change after 0.7 s; the label turns to *active* when the session uses it. The Normal Framework version also has a cooling setpoint for the CDL cooling call.
 - **Bench relays** (NF only, optional): see below.
+
+## Run it
+
+1. **BOPTEST server** (Normal Framework only): the address of the PC that runs BOPTEST, for example `http://192.168.1.50:5000`. `?boptest=<address>` fills it in, and the page remembers the last one that was started. The dot shows whether *this browser* gets an answer. Do not use `localhost`: the hook runs on the Normal Framework box.
+2. **Start** loads the house, which takes about 15 to 30 s. The state goes from *Not started* to *Starting BOPTEST…* (with seconds) to *Ready · paused*.
+3. **Play** runs it, **Step** moves one step. The clock, the bar and the percentage follow the BOPTEST time.
+
+| Control | Meaning |
+| --- | --- |
+| **Zone setpoint** | One number. Heat is 1 degree below it and cool 1 degree above, in the unit on screen; the exact values are shown next to it. *Set heat and cool separately* brings back two setpoints |
+| **Run** | 1 h, 24 h or Continuous. Play stops at the end; a longer choice lets it go on |
+| **Step** | 1, 5 (default) or 15 min between two thermostat decisions, fixed at Start |
+| **Fan auto / Fan on** | Overwrites `oveFan_u` of the test case (Normal Framework only). This is the outdoor fan of the heat pump. BOPTEST knows only on and off for it, and it takes effect at the next step |
+
+A changed setpoint goes to an open session after 0.7 s. The message line confirms what was accepted, or says in plain words what failed. The **Heating unit** panel moves only with BOPTEST answers: the fan wheel turns when `oveFan_u` comes back as on, the heating coil glows with the heat pump power, and the cooling coil lights for a CDL cooling call, which this house cannot serve.
+
+### Speed
+
+BOPTEST 0.9.0 answers one `advance` of `bestest_hydronic_heat_pump` in about 17 ms at 60 s, 20 ms at 300 s and 27 ms at 900 s (median of 40 on a desktop PC). It refuses only negative steps; the hook allows 60 to 3600 s. Nearly all waiting is the round trip through Normal Framework, so Play sends 15 simulated minutes per request (5 in a 1 h run), whatever the step.
+
+### BOPTEST is busy
+
+BOPTEST has one worker by default and runs one simulation at a time. If the Lesson 9 page holds it, Start here gives up after 30 s and says so. Press **Stop** in the other page first.
 
 ## Bench relays that follow the CDL call
 
@@ -46,8 +68,8 @@ Normal Framework writes at its own BACnet priority (`BACNET_PRIORITY`, 12 by def
 ## Test
 
 ```bash
-npm test                                            # setpoints, units, relay logic
-ARTIFACTS=/tmp/shots node scripts/headless-screenshots.mjs   # four checked screenshots against a mock; CHROME_PATH=... to use an installed Chrome
+npm test                                            # setpoints, units, session states, relay logic
+ARTIFACTS=/tmp/shots node scripts/headless-screenshots.mjs   # ten checked screenshots against a mock; CHROME_PATH=... to use an installed Chrome
 ```
 
 Attribution: [ATTRIBUTION.md](./ATTRIBUTION.md).

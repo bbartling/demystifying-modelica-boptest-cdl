@@ -14,10 +14,12 @@ INPUTS = {
     "oveTSet_activate": {"Unit": "1", "Minimum": 0, "Maximum": 1, "Description": "Activation"},
     "oveHeaPumY_u": {"Unit": "1", "Minimum": 0.0, "Maximum": 1.0, "Description": "Compressor"},
     "oveHeaPumY_activate": {"Unit": "1", "Minimum": 0, "Maximum": 1, "Description": "Activation"},
+    "oveFan_u": {"Unit": "1", "Minimum": 0, "Maximum": 1, "Description": "Evaporator fan"},
+    "oveFan_activate": {"Unit": "1", "Minimum": 0, "Maximum": 1, "Description": "Activation"},
 }
 MEASUREMENTS = {k: {"Unit": u} for k, u in {
     "reaTZon_y": "K", "weaSta_reaWeaTDryBul_y": "K", "reaTSup_y": "K", "reaPHeaPum_y": "W",
-    "reaQFloHea_y": "W", "reaTSetHea_y": "K", "oveTSet_y": "K"}.items()}
+    "reaQFloHea_y": "W", "reaTSetHea_y": "K", "oveTSet_y": "K", "reaPFan_y": "W"}.items()}
 RENAMED = {  # second test case for the case-profile tests: same toy room, other point names
     "reaTZon_y": "zonLiv_TAir_y", "weaSta_reaWeaTDryBul_y": "wea_TOut_y", "reaTSup_y": "loo_TSup_y",
     "reaPHeaPum_y": "hp_PEle_y", "reaQFloHea_y": "flo_QHea_y", "reaTSetHea_y": "con_TSetSch_y",
@@ -40,6 +42,7 @@ class Session:
         self.stopped = False
         self.pending = None
         self.heat = 0.0
+        self.fan = None  # None: released, the fan follows the heat pump
 
     def out(self, points):
         return {self.names.get(k, k): v for k, v in points.items()}
@@ -47,7 +50,9 @@ class Session:
     def sample(self):
         # Like BOPTEST, oveTSet_u returns the overwrite block output: the native signal while released.
         setpoint = self.override if self.override is not None else NATIVE_K
+        fan = self.fan if self.fan is not None else (1.0 if self.heat else 0.0)
         return self.out({
+            "oveFan_u": fan, "oveFan_activate": 1 if self.fan is not None else 0, "reaPFan_y": 510.2 if fan else 0.0,
             "time": self.time, "reaTZon_y": self.zone, "weaSta_reaWeaTDryBul_y": 273.15 - 2.0,
             "reaTSup_y": 273.15 + 35.0, "reaPHeaPum_y": self.heat / 3.0,
             "reaQFloHea_y": self.heat, "reaTSetHea_y": 273.15 + 21.0,
@@ -59,6 +64,8 @@ class Session:
         signals = {back.get(k, k): v for k, v in signals.items()}
         if "oveTSet_activate" in signals:
             self.override = float(signals.get("oveTSet_u", 294.15)) if float(signals["oveTSet_activate"]) >= 0.5 else None
+        if "oveFan_activate" in signals:
+            self.fan = float(signals.get("oveFan_u", 1)) if float(signals["oveFan_activate"]) >= 0.5 else None
         setpoint = self.override if self.override is not None else NATIVE_K
         heat = self.heat = 7000.0 if self.zone < setpoint - 0.2 else 0.0
         hours = self.step / 3600
@@ -75,6 +82,7 @@ class MockBoptest:
         self.sessions: dict[str, Session] = {}
         self.calls: list[tuple[str, str]] = []
         self.counter = 0
+        self.busy = False  # True: every new test stays Queued, as when another client holds the only worker
         mock = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -113,7 +121,7 @@ class MockBoptest:
                     return self._send(400, {"status": 400, "message": f"Invalid testid: {tid}", "payload": None})
                 body = self._body() if method in ("POST", "PUT") else {}
                 if route == "status":
-                    return self._send(200, json.dumps("Running"))
+                    return self._send(200, json.dumps("Queued" if mock.busy else "Running"))
                 if route == "scenario" and method == "PUT":
                     s.time = PERIOD_START.get(body.get("time_period"), 0.0)
                     return ok({"time_period": body.get("time_period")})

@@ -6,8 +6,10 @@
 // at a time, check the returned model time, active zero vs release, stop the session you own.
 //
 // Trigger on demand:  POST /api/v1/apps/boptest-twin/hooks/boptest-twin   {"action": "step", ...}
-// Actions: start | step | pause | resume | release | setpoint | kpi | publish | stop | status
-// start takes: boptest_url, owner, mode, heat_sp_c, cool_sp_c, setback_c, period, profile (JSON), binding (JSON), takeover
+// Actions: start | step | pause | resume | release | setpoint | fan | kpi | publish | stop | status
+// start takes: boptest_url, owner, mode, heat_sp_c, cool_sp_c, setback_c, period, step_s (60-3600), profile (JSON), binding (JSON),
+//   takeover, queue_wait_s (how long to wait for a free BOPTEST worker)
+// fan takes: fan = auto | on. It overwrites the fan input of the test case, when the case profile names one.
 //
 // Rules this hook keeps:
 //   - status only reads. It never writes points, clears an error or releases the guard.
@@ -81,6 +83,12 @@ const DEFAULT_PROFILE = {
     activate: 'oveTSet_activate',
     unit: 'K'
   },
+  fan: {
+    value: 'oveFan_u',
+    activate: 'oveFan_activate',
+    power: 'reaPFan_y',
+    role: 'heat pump outdoor (evaporator) fan'
+  },
   fpt: {
     hours: 6,
     recovery_hours: 6,
@@ -100,6 +108,8 @@ const MODES = ['baseline', 'cdl', 'setback']; // bop_mode publishes the index
 const UNITS = { zone_temp: 'K', outdoor_temp: 'K', supply_water_temp: 'K', hp_power: 'W', floor_heat: 'W', schedule_setpoint: 'K' };
 const MAX_BATCH = 192;
 const STOP_TIMEOUT_MS = 60000;
+const STEP_LIMITS_S = [60, 3600]; // BOPTEST itself only refuses negative steps
+const QUEUE_WAIT_S = 30; // a free worker picks a test up within seconds; longer means another test holds it
 const ANSWER_CHARS = 6000; // one log event carries at most this much of the answer
 const INSTANCE_ID = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
 
@@ -111,6 +121,7 @@ const session = {
   sample: null, intervals: [], release: null, steps: 0, seq: 0, sampleId: 0, error: null, kpi: null,
   startTime: null, busy: false, busyAction: null, testDouble: false,
   pending: [], publication: null, result: null, limits: null,
+  fan: 'auto', fanSupported: false, fanTouched: false,
 };
 
 const kToC = (k) => k - 273.15;
@@ -166,6 +177,7 @@ function checkProfile(p) {
   const o = p.overwrite || {};
   const stem = String(o.value || '').replace(/_u$/, '');
   want(o.unit === 'K' && stem && o.value === stem + '_u' && o.activate === stem + '_activate', 'overwrite needs a matching _u and _activate pair in K');
+  want(!p.fan || (p.fan.value && p.fan.activate && p.fan.power), 'fan needs value, activate and power');
   return p;
 }
 
@@ -290,12 +302,18 @@ async function startSession(args) {
   const coolSpC = num(args, 'cool_sp_c', profile.setpoints_c.cool); // CDL cooling call only, the plant never sees it
   checkSetpoints({ heat: heatSpC, cool: coolSpC, setback: setbackC });
   const waitS = num(args, 'wait_s', 600);
+  const queueWaitS = num(args, 'queue_wait_s', QUEUE_WAIT_S);
+  const stepS = num(args, 'step_s', profile.step_s);
+  if (args.step_s !== undefined && args.step_s !== '') {
+    want(Number.isInteger(stepS) && stepS >= STEP_LIMITS_S[0] && stepS <= STEP_LIMITS_S[1], 'step_s must be a whole number from ' + STEP_LIMITS_S.join(' to '));
+  }
   await stopSession(); // throws, and starts nothing, while the previous test is not confirmed stopped
   Object.assign(session, {
     url, mode, profile, binding, heatSpC, coolSpC, setbackC, stepS: null,
     period: String(args.period || profile.scenario.time_period), owner: args.owner ? String(args.owner) : null,
     memory: { heating: false, cooling: false }, sample: null, intervals: [], release: null, steps: 0, kpi: null,
     error: null, startTime: null, pending: [], publication: null, status: 'starting',
+    fan: 'auto', fanSupported: false, fanTouched: false,
   });
   try {
     const version = await payload('GET', 'version');
@@ -305,9 +323,13 @@ async function startSession(args) {
     if (!selected || !selected.testid) throw new Error('select-async returned no testid');
     session.testid = String(selected.testid);
     const deadline = Date.now() + waitS * 1000;
+    const queueDeadline = Date.now() + queueWaitS * 1000;
     for (;;) {
       const st = await boptest('GET', 'status/' + session.testid);
       if (String(st).toLowerCase() === 'running') break;
+      if (String(st).toLowerCase() === 'queued' && Date.now() > queueDeadline) {
+        throw new Error('the BOPTEST worker is busy with another test (still queued after ' + queueWaitS + ' s); stop that test, then start again');
+      }
       if (Date.now() > deadline) throw new Error('session still ' + st + ' after waiting');
       await sleep(2000);
     }
@@ -315,10 +337,11 @@ async function startSession(args) {
     const measurements = await payload('GET', 'measurements/' + session.testid);
     session.limits = (temps) => checkCapabilities(profile, inputs, measurements, temps);
     session.limits([heatSpC, setbackC]);
+    session.fanSupported = Boolean(profile.fan && inputs[profile.fan.value] && inputs[profile.fan.activate] && measurements[profile.fan.power]);
     await payload('PUT', 'scenario/' + session.testid, { ...profile.scenario, time_period: session.period }, 600000);
-    await payload('PUT', 'step/' + session.testid, { step: profile.step_s });
+    await payload('PUT', 'step/' + session.testid, { step: stepS });
     const step = Number(await payload('GET', 'step/' + session.testid));
-    if (!(Math.abs(step - profile.step_s) <= 1e-6)) throw new Error('step is ' + step + ', expected ' + profile.step_s);
+    if (!(Math.abs(step - stepS) <= 1e-6)) throw new Error('step is ' + step + ', expected ' + stepS);
     session.stepS = step; // the negotiated value; everything below derives from it
     session.sample = await advance({}); // one uncommanded step gives the first measurements
     session.startTime = session.sample.time;
@@ -354,12 +377,19 @@ function thermostat(memory, heatSpC, coolSpC, zoneC, bandK = DEFAULT_PROFILE.ban
 
 const decide = (memory, sample) => thermostat(memory, session.heatSpC, session.coolSpC, kToC(signal(sample, 'zone_temp')), session.profile.band_k);
 
+/** Fan part of the overwrite. Nothing is sent until the fan was touched once in this session. */
+function fanOverride() {
+  if (!session.fanSupported || !session.fanTouched) return {};
+  const { value, activate } = session.profile.fan;
+  return session.fan === 'on' ? { [value]: 1, [activate]: 1 } : { [activate]: 0 };
+}
+
 /** Overwrite for one interval. In baseline and setback modes the thermostat call is advisory only. */
 function override(call) {
   const { value, activate } = session.profile.overwrite;
-  if (session.mode === 'baseline') return { [activate]: 0 };
+  if (session.mode === 'baseline') return { [activate]: 0, ...fanOverride() };
   const target = session.mode === 'cdl' && call.heating ? session.heatSpC : session.setbackC;
-  return { [value]: round(cToK(target), 2), [activate]: 1 };
+  return { [value]: round(cToK(target), 2), [activate]: 1, ...fanOverride() };
 }
 
 /** Advance one interval and record the command that was applied separately from the decision that follows. */
@@ -505,13 +535,26 @@ const publicationError = () => {
     p.unsupported.length + ', failed ' + p.failed.length + '); the model already advanced, retry with action=publish');
 };
 
+/** Fan command and what the last sample returned for it. Values stay null until BOPTEST has answered. */
+function fanState() {
+  if (!session.fanSupported) return { supported: false };
+  const { value, activate, power, role } = session.profile.fan;
+  const s = session.sample || {};
+  const read = (x) => (Number.isFinite(x) ? x : null);
+  return {
+    supported: true, role, command: session.fan, on: read(s[value]) === null ? null : s[value] > 0,
+    override_active: read(s[activate]) === null ? null : s[activate] > 0, power_w: read(s[power]) === null ? null : round(s[power], 1),
+  };
+}
+
 function snapshot() {
   return {
     status: session.status, busy: session.busy, busy_action: session.busyAction, instance_id: INSTANCE_ID,
     testid: session.testid, owner: session.owner, mode: session.mode, period: session.period, step_s: session.stepS,
     site: session.binding ? session.binding.site : null, equipment: session.binding ? session.binding.equipment : null,
     profile: session.profile.profile + '.v' + session.profile.profile_version, hook_revision: HOOK_REVISION, thermostat: THERMOSTAT,
-    cool_sp_c: session.coolSpC,
+    cool_sp_c: session.coolSpC, heat_sp_c: session.heatSpC, fan: fanState(),
+    start_time_s: session.startTime, sim_time_s: session.sample ? session.sample.time : null,
     steps: session.steps, seq: session.seq, sample_id: session.sampleId, error: session.error, kpi: clone(session.kpi),
     boptest_url: session.url, test_double: session.testDouble, release: clone(session.release),
     publication_pending: session.pending.length > 0, publication: clone(session.publication), points: pointValues(),
@@ -595,6 +638,12 @@ async function perform(action, args, io) {
     session.mode = mode;
     session.heatSpC = heatSpC;
     session.coolSpC = coolSpC;
+  } else if (action === 'fan') {
+    if (!session.testid) throw new Error('no BOPTEST session; action=start first');
+    if (!session.fanSupported) throw new Error('this test case has no fan input');
+    if (!['auto', 'on'].includes(String(args.fan))) throw new Error('fan must be auto or on');
+    session.fan = String(args.fan);
+    session.fanTouched = true;
   } else if (action === 'release') {
     session.release = {
       requested: true, requested_at_s: session.sample ? session.sample.time : null,

@@ -53,7 +53,10 @@ async function findRun(pid: string, requestId: string, results = false): Promise
   return null;
 }
 
-export async function runHookOnce(args: Record<string, string | boolean | number>): Promise<{ ok: boolean; result?: unknown; error?: string }> {
+export async function runHookOnce(
+  args: Record<string, string | boolean | number>,
+  onQueued?: () => void,
+): Promise<{ ok: boolean; result?: unknown; error?: string }> {
   // randomUUID exists only on HTTPS and localhost; a Normal Framework box on the LAN is plain HTTP.
   const requestId = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const text = Object.fromEntries(Object.entries({ ...args, request_id: requestId }).map(([k, v]) => [k, String(v)]));
@@ -72,9 +75,11 @@ export async function runHookOnce(args: Record<string, string | boolean | number
     return { ok: false, error: String(e) };
   }
   let late = 0;
-  for (let i = 0; i < 90; i++) {
-    await new Promise((res) => setTimeout(res, 1000));
+  const until = Date.now() + (args.action === 'start' ? 240_000 : 120_000);
+  while (Date.now() < until) {
+    await new Promise((res) => setTimeout(res, 700));
     const seen = (await findRun(pid, requestId)) as { state?: string } | null;
+    if (seen?.state === 'STATE_ENQUEUED') onQueued?.();
     if (!seen?.state || ACTIVE.includes(seen.state)) continue;
     const run = (await findRun(pid, requestId, true)) as { state?: string } | null;
     const result = run && answerOf(run as Parameters<typeof answerOf>[0]);

@@ -10,7 +10,17 @@ The BOPTEST twin viewer borrows **design principles** from [kelva-bms](https://g
 
 `kelva-bms` is licensed under **MIT OR Apache-2.0** (recipient's choice). This course repository is MIT-licensed; if you redistribute portions derived from `kelva-bms`, comply with the license you choose from that project.
 
-No `kelva-bms` source or GLB assets are vendored here unless explicitly added later with the same license notice.
+### Adapted drawing
+
+The **Heating unit** panel (`src/components/UnitWidget.tsx`) adapts flat SVG symbols from kelva-bms, commit [`6b964c7`](https://github.com/jscott3201/kelva-bms/tree/6b964c74da3cd611cde66a46a4959e43a37660fd/web/part-kit/air/symbols):
+
+| Source file | Used for |
+| --- | --- |
+| `web/part-kit/air/symbols/fan.svg` | fan wheel |
+| `web/part-kit/air/symbols/heating_coil.svg` | heating coil and its plus sign |
+| `web/part-kit/air/symbols/cooling_coil.svg` | minus sign of the cooling coil |
+
+Changes: recoloured for a dark page, simplified, put in one casing and animated from BOPTEST values. Copyright (c) 2026 Aionforge Labs Inc. This repository uses them under the **MIT** license; the full text is in [`public/licenses/kelva-bms-MIT.txt`](public/licenses/kelva-bms-MIT.txt), is deployed with the page and is linked from its footer. No GLB or STEP asset is included.
 
 ## React Three Fiber stack
 
