@@ -116,21 +116,6 @@ def point_settings(old: dict, given: dict, bindings: dict | None = None) -> dict
     return {**plain, "bindings": list(rows.values())}
 
 
-def update_description(call, app_id: str, text: str) -> bool:
-    """Normal Framework keeps name and description in the app.json it wrote at the first install; change only the text."""
-    path = f"/api/v1/apps/{app_id}/files/app.json"
-    try:
-        kept = json.loads(base64.b64decode(call("GET", path)["data"]))
-        if kept.get("description") == text:
-            return False
-        kept["description"] = text
-        call("POST", path, base64.b64encode(json.dumps(kept, indent=2).encode("utf-8")).decode("ascii"))
-        return True
-    except (OSError, ValueError, KeyError) as exc:
-        print(f"note: the description of the app was not updated: {exc}")
-        return False
-
-
 def ensure_twin_built() -> Path:
     """Build labs/twin_viewer if dist/ is missing (React Three Fiber default viewer)."""
     dist = TWIN / "dist"
@@ -309,7 +294,6 @@ def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", set
                     print(f"note: could not delete the old file {rel}: HTTP {exc.code}")
     if changed:
         upload(MANIFEST, json.dumps(digest, indent=1).encode("utf-8"))
-    described = update_description(call, app_id, manifest["description"])
     for hook in manifest["hooks"]:
         call("POST", f"/api/v1/apps/{app_id}/hooks", hook)
     if engine == "energyplus":
@@ -320,7 +304,7 @@ def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", set
                 raise
     call("PATCH", f"/api/v1/apps/{app_id}/restart", {})
     return {"app_id": app_id, "session_stop": stopped, "files_uploaded": len(changed), "files_unchanged": len(local) - len(changed),
-            "old_files_removed": removed, "description_updated": described,
+            "old_files_removed": removed,
             "viewer": f"{base.rstrip('/')}/api/v1/apps/static/{app_id}/index.html"}
 
 

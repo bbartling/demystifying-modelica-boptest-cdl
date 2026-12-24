@@ -26,7 +26,6 @@ class FakeNF(ThreadingHTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Handler)
         self.installed, self.files, self.log, self.fail, self.cut = True, {}, [], [], None
-        self.kept = {"name": "boptest-twin", "description": "old text", "auth": {"apiKey": {}}}
         self.url = f"http://127.0.0.1:{self.server_address[1]}"
 
 
@@ -60,11 +59,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(200, b'{"pid": "5"}')
         if path == APP + "/hooks/boptest-twin/runs":
             return self.answer(200, b'{"runs": [{"pid": "5", "state": "STATE_SUCCESS"}]}')
-        if path == APP + "/files/app.json" and method == "GET":
-            return self.answer(200, json.dumps({"data": base64.b64encode(json.dumps(nf.kept).encode()).decode()}).encode())
-        if path == APP + "/files/app.json" and method == "POST":
-            nf.kept = json.loads(base64.b64decode(json.loads(raw)))
-            return self.answer(200)
         if path.startswith(APP + "/files/"):
             rel = path[len(APP + "/files/"):]
             if method == "DELETE":
@@ -152,12 +146,10 @@ class DeployTests(unittest.TestCase):
         self.assertIn("not stopped", self.deploy()["session_stop"])
 
 
-    def test_the_description_is_brought_up_to_date_once(self):
-        self.assertTrue(self.deploy()["description_updated"])
-        self.assertIn("EnergyPlus", self.nf.kept["description"])
-        self.assertNotRegex(self.nf.kept["description"], "(?i)boptest|unity")
-        self.assertEqual(self.nf.kept["auth"], {"apiKey": {}})
-        self.assertFalse(self.deploy()["description_updated"])
+    def test_the_description_names_what_is_deployed(self):
+        text = json.loads((deploy_nf.APP_DIR / "app.json").read_text(encoding="utf-8"))["description"]
+        self.assertIn("EnergyPlus", text)
+        self.assertNotRegex(text, "(?i)boptest|unity")
 
 
 class PointSettingsTests(unittest.TestCase):
