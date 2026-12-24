@@ -1,0 +1,300 @@
+{
+  "about": "Golden steps for the shared CDL thermostat. Every implementation must give exactly these answers: thermostat_core.js, the packaged Normal Framework hook eplus_twin.js and controller_service.py (CDL backend, and the FMU backend for commands and prove).",
+  "setpoints_c": {
+    "heat": 20,
+    "cool": 22
+  },
+  "thermostat": [
+    {
+      "name": "heating call",
+      "memory": {
+        "heating": false,
+        "cooling": false
+      },
+      "zone_temp_c": 19.4,
+      "expect": {
+        "heating": true,
+        "cooling": false
+      }
+    },
+    {
+      "name": "heating deadband hold, call stays on",
+      "memory": {
+        "heating": true,
+        "cooling": false
+      },
+      "zone_temp_c": 20.3,
+      "expect": {
+        "heating": true,
+        "cooling": false
+      }
+    },
+    {
+      "name": "heating deadband hold, call stays off",
+      "memory": {
+        "heating": false,
+        "cooling": false
+      },
+      "zone_temp_c": 19.7,
+      "expect": {
+        "heating": false,
+        "cooling": false
+      }
+    },
+    {
+      "name": "heating off",
+      "memory": {
+        "heating": true,
+        "cooling": false
+      },
+      "zone_temp_c": 20.6,
+      "expect": {
+        "heating": false,
+        "cooling": false
+      }
+    },
+    {
+      "name": "band edge +0.5 K keeps the last call",
+      "memory": {
+        "heating": false,
+        "cooling": false
+      },
+      "zone_temp_c": 19.5,
+      "expect": {
+        "heating": false,
+        "cooling": false
+      }
+    },
+    {
+      "name": "cooling call",
+      "memory": {
+        "heating": false,
+        "cooling": false
+      },
+      "zone_temp_c": 22.6,
+      "expect": {
+        "heating": false,
+        "cooling": true
+      }
+    },
+    {
+      "name": "cooling deadband hold, call stays on",
+      "memory": {
+        "heating": false,
+        "cooling": true
+      },
+      "zone_temp_c": 21.8,
+      "expect": {
+        "heating": false,
+        "cooling": true
+      }
+    },
+    {
+      "name": "cooling deadband hold, call stays off",
+      "memory": {
+        "heating": false,
+        "cooling": false
+      },
+      "zone_temp_c": 22.3,
+      "expect": {
+        "heating": false,
+        "cooling": false
+      }
+    },
+    {
+      "name": "cooling off",
+      "memory": {
+        "heating": false,
+        "cooling": true
+      },
+      "zone_temp_c": 21.4,
+      "expect": {
+        "heating": false,
+        "cooling": false
+      }
+    }
+  ],
+  "commands": [
+    {
+      "name": "heating call, fan auto",
+      "call": {
+        "heating": true,
+        "cooling": false
+      },
+      "fan": "auto",
+      "expect": {
+        "heating_setpoint_c": 22,
+        "cooling_setpoint_c": 24,
+        "unit_enable": 1,
+        "fan_override": null
+      }
+    },
+    {
+      "name": "cooling call, fan auto",
+      "call": {
+        "heating": false,
+        "cooling": true
+      },
+      "fan": "auto",
+      "expect": {
+        "heating_setpoint_c": 18,
+        "cooling_setpoint_c": 20,
+        "unit_enable": 1,
+        "fan_override": null
+      }
+    },
+    {
+      "name": "no call, fan auto",
+      "call": {
+        "heating": false,
+        "cooling": false
+      },
+      "fan": "auto",
+      "expect": {
+        "heating_setpoint_c": 18,
+        "cooling_setpoint_c": 24,
+        "unit_enable": 0,
+        "fan_override": null
+      }
+    },
+    {
+      "name": "no call, fan on",
+      "call": {
+        "heating": false,
+        "cooling": false
+      },
+      "fan": "on",
+      "expect": {
+        "heating_setpoint_c": 18,
+        "cooling_setpoint_c": 24,
+        "unit_enable": 0,
+        "fan_override": 1
+      }
+    },
+    {
+      "name": "heating call, fan on",
+      "call": {
+        "heating": true,
+        "cooling": false
+      },
+      "fan": "on",
+      "expect": {
+        "heating_setpoint_c": 22,
+        "cooling_setpoint_c": 24,
+        "unit_enable": 1,
+        "fan_override": 1
+      }
+    }
+  ],
+  "prove": [
+    {
+      "name": "waiting, under 2 minutes",
+      "applied": {
+        "heating": true,
+        "cooling": false
+      },
+      "held_minutes": 1,
+      "points": {
+        "heating_power_w": 0,
+        "cooling_power_w": 0
+      },
+      "expect": null
+    },
+    {
+      "name": "heat pass",
+      "applied": {
+        "heating": true,
+        "cooling": false
+      },
+      "held_minutes": 2,
+      "points": {
+        "heating_power_w": 3000,
+        "cooling_power_w": 0
+      },
+      "expect": {
+        "ok": true,
+        "text": "heating call, unit at 3000 W"
+      }
+    },
+    {
+      "name": "heat fail",
+      "applied": {
+        "heating": true,
+        "cooling": false
+      },
+      "held_minutes": 5,
+      "points": {
+        "heating_power_w": 0,
+        "cooling_power_w": 0
+      },
+      "expect": {
+        "ok": false,
+        "text": "heating call, unit at 0 W"
+      }
+    },
+    {
+      "name": "cool pass",
+      "applied": {
+        "heating": false,
+        "cooling": true
+      },
+      "held_minutes": 2,
+      "points": {
+        "heating_power_w": 0,
+        "cooling_power_w": 900
+      },
+      "expect": {
+        "ok": true,
+        "text": "cooling call, unit at 900 W"
+      }
+    },
+    {
+      "name": "cool fail",
+      "applied": {
+        "heating": false,
+        "cooling": true
+      },
+      "held_minutes": 3,
+      "points": {
+        "heating_power_w": 0,
+        "cooling_power_w": 40
+      },
+      "expect": {
+        "ok": false,
+        "text": "cooling call, unit at 40 W"
+      }
+    },
+    {
+      "name": "idle pass",
+      "applied": {
+        "heating": false,
+        "cooling": false
+      },
+      "held_minutes": 2,
+      "points": {
+        "heating_power_w": 0,
+        "cooling_power_w": 0
+      },
+      "expect": {
+        "ok": true,
+        "text": "no call, unit at 0 W"
+      }
+    },
+    {
+      "name": "idle fail",
+      "applied": {
+        "heating": false,
+        "cooling": false
+      },
+      "held_minutes": 4,
+      "points": {
+        "heating_power_w": 1500,
+        "cooling_power_w": 0
+      },
+      "expect": {
+        "ok": false,
+        "text": "no call, unit at 1500 W"
+      }
+    }
+  ]
+}

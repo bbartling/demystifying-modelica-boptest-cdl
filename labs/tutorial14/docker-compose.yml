@@ -1,4 +1,6 @@
-# docker compose up --build        then open http://127.0.0.1:5010/
+# docker compose up --build                     then open http://127.0.0.1:5010/   (only the twin server)
+# docker compose --profile cdl up --build       also the shared CDL controller, one fast day against the twin
+# docker compose --profile fmu up --build       also the shared controller running ./fmu/controller.fmu
 # TWIN_BIND=0.0.0.0 lets other computers on your network use it. The API has no login: keep it on a trusted network.
 name: energyplus-twin
 services:
@@ -16,5 +18,42 @@ services:
       - twin-data:/data
     init: true
     restart: unless-stopped
+
+  controller-cdl:
+    profiles: ["cdl"]
+    build:
+      context: ..
+      dockerfile: tutorial14/controller/Dockerfile
+    image: energyplus-twin-controller:cdl
+    platform: linux/amd64
+    environment:
+      TWIN_URL: http://twin:5010
+      CONTROLLER_BACKEND: cdl
+      CONTROLLER_MINUTES: "${CONTROLLER_MINUTES:-1440}"
+    depends_on:
+      twin:
+        condition: service_healthy
+    init: true
+    restart: "no"
+
+  controller-fmu:
+    profiles: ["fmu"]
+    build:
+      context: ..
+      dockerfile: tutorial14/controller/Dockerfile.fmu
+    image: energyplus-twin-controller:fmu
+    platform: linux/amd64
+    environment:
+      TWIN_URL: http://twin:5010
+      CONTROLLER_BACKEND: fmu
+      FMU_PATH: /fmu/controller.fmu
+      CONTROLLER_MINUTES: "${CONTROLLER_MINUTES:-1440}"
+    volumes:
+      - ./fmu:/fmu:ro
+    depends_on:
+      twin:
+        condition: service_healthy
+    init: true
+    restart: "no"
 volumes:
   twin-data:

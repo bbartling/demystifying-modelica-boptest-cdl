@@ -64,6 +64,34 @@ Writable points: `heating_setpoint_c`, `cooling_setpoint_c`, `unit_enable` and `
 
 **Bring your own controller.** [`examples/cdl_controller.py`](examples/cdl_controller.py) is the Lesson 2 thermostat as a client of the server, in standard-library Python. [Lesson 10](../tutorial10/README.md) does the same from inside a building platform. The server can not tell the two apart.
 
+### One controller, shared by every client
+
+The CDL thermostat is written once, in [`controller/thermostat_core.js`](controller/thermostat_core.js): the hysteresis, the setpoint margins, the setpoint limits and the check that the unit follows the call. Nothing in it knows about Normal Framework, BACnet or HTTP.
+
+| Client | How it gets the same controller |
+| --- | --- |
+| Normal Framework hook [`eplus_twin.js`](../tutorial10/nf_app/hooks/eplus_twin.js) | The source loads `thermostat_core.js`. [`deploy_nf.py`](../tutorial10/deploy_nf.py) bundles that file into the packaged hook, so Normal Framework still gets one self-contained file |
+| [`examples/cdl_controller.py`](examples/cdl_controller.py) | Runs [`controller/controller_service.py`](controller/controller_service.py), the same loop in standard-library Python |
+| A compiled Modelica/CDL FMU | The same service with `--backend fmu`, in its own small container. The FMU decides the call; the margins and the unit check stay the shared ones |
+
+```bash
+cd labs/tutorial14
+docker compose up --build                     # only the twin server, with the 3D viewer on port 5010
+docker compose --profile cdl up --build       # also controller-cdl: one fast day, then it prints PASS and stops
+docker compose --profile fmu up --build       # also controller-fmu: the same, decided by fmu/controller.fmu
+```
+
+The controller containers are clients of the twin over HTTP, like any other. They are not part of the twin image, which keeps its one IDF and its size. Put a compiled controller FMU in [`fmu/`](fmu/README.md) as `controller.fmu`; FMU files are not kept in the repository. Without Normal Framework, `controller_service.py --serve` offers the same decisions over HTTP (`GET /health`, `POST /step`).
+
+**Drift check.** [`controller/vectors.json`](controller/vectors.json) holds golden steps: heating and cooling calls, holds inside the band, switching off, fan auto and on, and the unit check. From the repository root:
+
+```bash
+python -m unittest tests.test_controller_parity -v
+node --test tests/js/controller_parity.test.js
+```
+
+They run the vectors through `thermostat_core.js`, the source hook, the hook packaged by `deploy_nf.py --package-only` (and check that it holds the shared file once) and `controller_service.py`, also over `POST /step`. A change in one copy that the others do not follow fails here.
+
 ### One IDF, and only one
 
 **The server has a single EnergyPlus model: [`model/house.idf`](model/house.idf).** It is the calibrated [Lesson 0](../tutorial00/README.md) house. The container holds no other IDF. Please do not add a second one for a new controller, setpoint or client.
@@ -127,6 +155,7 @@ Earlier lessons drive one simulator at a time: EnergyPlus in [Lesson 8](../tutor
 | [`model/house.idf`](model/house.idf) | The only IDF | Written by `python -m twin_server.guideline14` |
 | [`data/guideline14.json`](data/guideline14.json) | Stored 365-day result and SHA-256 of the IDF | Rebuild with `python -m twin_server.guideline14` after Lesson 0 |
 | [`adapter_contract.py`](adapter_contract.py) | `EngineAdapter` protocol, dataclasses and a tiny example adapter | Yes: `python labs/tutorial14/adapter_contract.py` |
+| [`controller/`](controller/thermostat_core.js) | The shared CDL thermostat, its Python service and golden vectors | Yes: `python labs/tutorial14/controller/controller_service.py --run` |
 
 ## Architecture
 
