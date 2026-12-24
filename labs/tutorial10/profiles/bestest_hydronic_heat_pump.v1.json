@@ -58,6 +58,12 @@
     "activate": "oveTSet_activate",
     "unit": "K"
   },
+  "fan": {
+    "value": "oveFan_u",
+    "activate": "oveFan_activate",
+    "power": "reaPFan_y",
+    "role": "heat pump outdoor (evaporator) fan"
+  },
   "fpt": {
     "hours": 6,
     "recovery_hours": 6,

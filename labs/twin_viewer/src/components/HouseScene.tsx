@@ -4,6 +4,7 @@ import { Grid, Html, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { Bubble } from './Bubble';
 import { SetpointStepper } from './SetpointStepper';
+import { activeSetpoint, centerOf } from '../lib/setpoints';
 import {
   houseBounds,
   normName,
@@ -125,6 +126,9 @@ function Shell({
 export type ThermostatControls = {
   heatSp: number;
   coolSp: number | null;
+  single: boolean;
+  started: boolean;
+  onZoneSetpoint: (c: number) => void;
   applied: boolean;
   call: 'heat' | 'cool' | 'none' | null;
   relay: string | null;
@@ -154,6 +158,7 @@ function Thermostat({
 }) {
   const call = controls.call;
   const accent = call ? callColor[call] : '#3dba9d';
+  const shown = activeSetpoint({ heat: controls.heatSp, cool: controls.coolSp }, call);
   return (
     <group position={position} rotation={[0, Math.PI / 2, 0]}>
       <mesh
@@ -183,17 +188,28 @@ function Thermostat({
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--muted)' }}>
               <span>Zone air</span>
-              <span style={{ color: accent, fontWeight: 700 }}>{call ? callText[call] : 'NO SESSION'}</span>
+              <span style={{ color: accent, fontWeight: 700 }}>{call ? callText[call] : controls.started ? 'WAITING FOR DATA' : 'NOT STARTED'}</span>
             </div>
             <div style={{ fontSize: 50, fontWeight: 700, lineHeight: 1.15 }}>{formatTemp(signals.zoneC, unit)}</div>
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, marginTop: 4 }}>
+              {controls.single && controls.coolSp !== null ? (
+                <>
+                  <SetpointStepper large id="face-zone-sp" label="Set to" color="#3dba9d" unit={unit} valueC={centerOf({ heat: controls.heatSp, cool: controls.coolSp })} onChange={controls.onZoneSetpoint} />
+                  <span style={{ fontSize: 13 }}>
+                    <span style={{ color: '#ff8a4c' }}>Heat {formatTemp(controls.heatSp, unit)}</span> / <span style={{ color: '#5bb8ff' }}>Cool {formatTemp(controls.coolSp, unit)}</span>
+                  </span>
+                </>
+              ) : (
+                <>
               <SetpointStepper large id="face-heat-sp" label="Heat to" color="#ff8a4c" unit={unit} valueC={controls.heatSp} onChange={(c) => controls.onSetpoint('heat', c)} />
               {controls.coolSp !== null && (
                 <SetpointStepper large id="face-cool-sp" label="Cool to" color="#5bb8ff" unit={unit} valueC={controls.coolSp} onChange={(c) => controls.onSetpoint('cool', c)} />
               )}
+                </>
+              )}
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginTop: 10, color: 'var(--muted)' }}>
-              <span>{controls.applied ? 'Setpoint active' : 'Setpoint not active yet'}</span>
+              <span>{controls.applied ? 'Setpoint in use' : controls.started ? 'Sending setpoint…' : 'Press Start to run the house'}</span>
               <span>{controls.relay}</span>
             </div>
           </div>
@@ -216,7 +232,7 @@ function Thermostat({
               textAlign: 'left',
             }}
           >
-            <span style={{ color: 'var(--muted)' }}>Thermostat</span> <strong>{formatTemp(controls.heatSp, unit)}</strong>
+            <span style={{ color: 'var(--muted)' }}>Thermostat</span> <span data-testid="tag-sp">{shown.label} <strong>{formatTemp(shown.c, unit)}</strong></span>
             {call && <div style={{ color: accent, fontSize: 10, fontWeight: 700 }}>{callText[call]}</div>}
           </button>
         </Html>
@@ -418,7 +434,7 @@ export function HouseScene({
       {focus === 'overview' && (
       <Bubble
         portal={overlay}
-        position={[cx + sx * 0.65, cy + sy + 0.6, cz - sz * 0.55]}
+        position={[cx + sx * 0.3, cy + sy + 0.9, cz - sz * 0.45]}
         anchor={[cx + sx * 0.5, cy + sy, cz - sz * 0.5]}
         label="Outdoor Air"
         valueC={signals.outdoorC}

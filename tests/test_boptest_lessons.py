@@ -209,6 +209,57 @@ class Lesson10Tests(unittest.TestCase):
                               capture_output=True, text=True, timeout=60)
         self.assertEqual(done.stdout.split(), ["ERR", "ERR"], done.stderr)
 
+    def test_hook_step_size_fan_and_busy_worker(self):
+        script = r"""
+const h = require(process.argv[1]); const url = process.argv[2];
+const run = (args) => h({ args: { owner: 't', ...args } });
+const fails = async (args) => { try { await run(args); return 'no error'; } catch (e) { return e.message; } };
+(async () => {
+  const out = {};
+  out.badStep = await fails({ action: 'start', boptest_url: url, step_s: '30' });
+  const first = await run({ action: 'start', boptest_url: url, step_s: '60', heat_sp_c: '19', cool_sp_c: '21' });
+  out.start = [first.step_s, first.start_time_s === first.sim_time_s, first.fan];
+  const auto = await run({ action: 'step', steps: '5' });
+  out.untouched = Object.keys(auto.intervals[0].actual_override_payload).some((k) => k.startsWith('oveFan'));
+  out.moved = [auto.sim_time_s - auto.start_time_s, auto.steps];
+  await run({ action: 'fan', fan: 'on' });
+  const on = await run({ action: 'step' });
+  out.on = [on.intervals[0].actual_override_payload.oveFan_u, on.fan];
+  await run({ action: 'fan', fan: 'auto' });
+  const back = await run({ action: 'step' });
+  out.back = [back.intervals[0].actual_override_payload.oveFan_activate, back.fan];
+  out.badFan = await fails({ action: 'fan', fan: 'fast' });
+  await run({ action: 'stop' });
+  out.noSession = await fails({ action: 'fan', fan: 'on' });
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+        hook = str(L10 / "nf_app" / "hooks" / "boptest_twin.js")
+        done = subprocess.run(["node", "-e", script, hook, self.mock.url], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        out = json.loads(done.stdout)
+        self.assertIn("step_s must be a whole number", out["badStep"])
+        self.assertEqual(out["start"][:2], [60, True])
+        self.assertEqual((out["start"][2]["command"], out["start"][2]["power_w"]), ("auto", 0))
+        self.assertFalse(out["untouched"], "the fan input was sent although nobody touched the fan")
+        self.assertEqual(out["moved"], [300, 5])
+        self.assertEqual(out["on"][0], 1)
+        self.assertEqual({k: out["on"][1][k] for k in ("command", "on", "override_active", "power_w")},
+                         {"command": "on", "on": True, "override_active": True, "power_w": 510.2})
+        self.assertEqual((out["back"][0], out["back"][1]["override_active"], out["back"][1]["on"]), (0, False, False))
+        self.assertIn("fan must be auto or on", out["badFan"])
+        self.assertIn("no BOPTEST session", out["noSession"])
+
+        busy = ("const h=require(process.argv[1]);h({args:{action:'start',boptest_url:process.argv[2],queue_wait_s:'0.1'}})"
+                ".then(()=>console.log('started'),(e)=>console.log(e.message))")
+        self.mock.busy = True
+        try:
+            done = subprocess.run(["node", "-e", busy, hook, self.mock.url], capture_output=True, text=True, timeout=60)
+        finally:
+            self.mock.busy = False
+        self.assertIn("worker is busy with another test", done.stdout)
+        self.assertTrue(all(s.stopped for s in self.mock.sessions.values()), "a queued test was left behind")
+
     def test_package_contains_unity_hook_and_bridge(self):
         sys.path.insert(0, str(L10))
         import deploy_nf

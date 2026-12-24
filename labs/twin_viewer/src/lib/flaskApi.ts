@@ -1,11 +1,15 @@
+import type { SessionInfo } from './session';
 import { fromLiveMsg, type TwinSignals, emptySignals } from './liveTypes';
 
 export type FlaskStatus = {
   status: string;
   mode?: string;
-  latest?: { zone_C: number; outdoor_C: number; hp_power_W: number; clock: string };
+  latest?: { zone_C: number; outdoor_C: number; hp_power_W: number; clock: string; time_s?: number };
   heat_sp_c?: number;
   cdl_heating?: boolean | null;
+  steps?: number;
+  step_s?: number;
+  error?: string | null;
 };
 
 export async function flaskCommand(body: Record<string, unknown>): Promise<FlaskStatus> {
@@ -14,7 +18,10 @@ export async function flaskCommand(body: Record<string, unknown>): Promise<Flask
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-  if (!r.ok) throw new Error(`command HTTP ${r.status}`);
+  if (!r.ok) {
+    const why = (await r.text()).match(/<p>([^<]*)<\/p>/)?.[1];
+    throw new Error(why || `command HTTP ${r.status}`);
+  }
   return r.json();
 }
 
@@ -24,7 +31,7 @@ export async function flaskStatus(): Promise<FlaskStatus> {
   return r.json();
 }
 
-export async function flaskLivePoll(): Promise<TwinSignals> {
+export async function flaskLivePoll(): Promise<{ signals: TwinSignals; info: SessionInfo | null; status: string; error: string | null }> {
   const [liveR, st] = await Promise.all([
     fetch('api/live', { cache: 'no-store' }),
     flaskStatus().catch(() => null),
@@ -53,11 +60,15 @@ export async function flaskLivePoll(): Promise<TwinSignals> {
     sig.status = 'idle';
     sig.statusDot = 'off';
   }
-  return sig;
+  const stepS = st?.step_s ?? 900;
+  const simS = st?.latest?.time_s ?? null;
+  const steps = st?.steps ?? 0;
+  const info = simS === null ? null : { startS: simS - steps * stepS, simS, stepS, steps, fan: null };
+  return { signals: sig, info, status: st?.status ?? 'unavailable', error: st?.error ?? null };
 }
 
-export async function flaskStart(mode: string, heatSp: number): Promise<void> {
-  await flaskCommand({ action: 'start', mode, heat_sp_c: heatSp, period: 'peak_heat_day' });
+export async function flaskStart(mode: string, heatSp: number, stepS: number): Promise<void> {
+  await flaskCommand({ action: 'start', mode, heat_sp_c: heatSp, step_s: stepS, period: 'peak_heat_day' });
 }
 
 export function flaskSignalsFromError(): TwinSignals {

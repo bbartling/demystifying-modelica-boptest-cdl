@@ -82,6 +82,7 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 | 2026-12-19 | follow-up | EP 26.1 setpoint actuators use `Zone Temperature Control`; PTHP rated flow 0.28 m³/s; Lesson 5 refreshes Lesson 01 `house.idf` when `heat_pump_idf.py` is newer. |
 | 2026-12-19 | follow-up | Strip IdealLoads HVAC by semicolon-delimited IDF object header (not regex on field lines) so OpenStudio multi-line `EquipmentList` keeps `Output:Meter:MeterFileOnly` rows. |
 | 2026-12-19 | this change | All-electric PTHP little house: Lesson 3 co-sim drives thermostat setpoints + CDLHeatPumpAvail; Lesson 0 GL14 on electricity only; blast and viewer outputs updated. |
+| 2026-12-24 | twin viewer controls | Named session states with elapsed time and plain errors, run length and step size, simulation clock and progress, one zone setpoint with ±1 degree, fan override (`oveFan_u`), heating-unit drawing adapted from kelva-bms (MIT), fail after 30 s when the BOPTEST worker is busy. |
 
 ## Planned
 

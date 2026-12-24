@@ -15,7 +15,7 @@ export function RelayPanel({ state, calls, paused, onArm, onRelease }: Props) {
       data-testid="relay-panel"
       style={{
         position: 'fixed',
-        top: 56,
+        top: 'calc(var(--header) + 12px)',
         left: 12,
         zIndex: 20,
         width: 292,

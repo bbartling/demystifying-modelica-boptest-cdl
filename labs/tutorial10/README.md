@@ -16,7 +16,7 @@
 
 **Evidence: `live_nf`.** On 2026-12-23 the functional performance test passed 10 of 10 checks on a real Normal Framework server on the Pi, with the real BOPTEST 0.9.0 service as the plant. The [report](evidence/fpt_live_nf_2026-12-23.json) is in the repository. The plant is a simulation; no equipment was commanded.
 
-**Setpoints and bench relays.** The heating and cooling setpoints can be changed in the bar and on the wall thermostat while the simulation runs. The page can also switch one or two relay outputs of a bench controller with the CDL call. It is off unless the page address names the outputs and you press **Arm**; [the viewer README](../twin_viewer/README.md#bench-relays-that-follow-the-cdl-call) lists the rules.
+**Setpoints and bench relays.** One zone setpoint (heat 1 degree below, cool 1 degree above), or separate heating and cooling setpoints, can be changed in the bar and on the wall thermostat while the simulation runs. The page can also switch one or two relay outputs of a bench controller with the CDL call. It is off unless the page address names the outputs and you press **Arm**; [the viewer README](../twin_viewer/README.md#bench-relays-that-follow-the-cdl-call) lists the rules.
 
 Two names used below: **Caddy** is a reverse proxy, a web server that sits in front of another one, often to add HTTPS. **Open-FDD** is a separate open-source fault-detection project.
 

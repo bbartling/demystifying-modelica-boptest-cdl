@@ -11,7 +11,7 @@ Routes (same contract the Unity viewer already uses in Lesson 5):
   POST /api/live/stop
   GET  /api/boptest/status    session state, latest sample, CDL calls, KPI
   POST /api/boptest/command   {"action": "start|pause|resume|step|stop", "mode": "cdl|baseline|setback",
-                               "heat_sp_c": 21, "period": "peak_heat_day"}
+                               "heat_sp_c": 21, "period": "peak_heat_day", "step_s": 900}
 """
 from __future__ import annotations
 
@@ -67,17 +67,19 @@ class BoptestLoop:
             return {
                 "status": self.status, "error": self.error, "url": self.url, "testcase": TESTCASE,
                 "testid": self.client.testid if self.client else None, "mode": self.mode, "period": self.period,
-                "steps": len(self.rows), "latest": self.rows[-1] if self.rows else None,
+                "steps": len(self.rows), "step_s": self.step_s, "latest": self.rows[-1] if self.rows else None,
                 "cdl_heating": sup.heating if sup else None, "cdl_cooling": sup.cooling if sup else None,
                 "heat_sp_c": sup.heat_sp_c if sup else None, "setback_c": sup.setback_c if sup else None,
                 "kpi": self.kpi,
             }
 
-    def start(self, mode: str = "cdl", period: str = "peak_heat_day", heat_sp_c: float | None = None) -> None:
+    def start(self, mode: str = "cdl", period: str = "peak_heat_day", heat_sp_c: float | None = None,
+              step_s: float | None = None) -> None:
         self.stop()
         heat_default, cool_sp = house_setpoints()
         with self.lock:
             self.mode, self.period = mode, period
+            self.step_s = step_s or self.step_s
             self.supervisor = Supervisor(heat_sp_c or heat_default, cool_sp, mode=mode)
             self.rows, self.kpi, self.error, self.sample = [], None, None, None
             self.seq, self.msg = 0, None
@@ -133,8 +135,11 @@ class BoptestLoop:
             mode = str(payload.get("mode", "cdl"))
             if mode not in ("cdl", "baseline", "setback"):
                 raise ValueError("mode must be cdl, baseline or setback")
-            heat = payload.get("heat_sp_c")
-            self.start(mode, str(payload.get("period", "peak_heat_day")), float(heat) if heat not in (None, "") else None)
+            heat, step = payload.get("heat_sp_c"), payload.get("step_s")
+            step_s = float(step) if step not in (None, "") else None
+            if step_s is not None and not 60 <= step_s <= 3600:
+                raise ValueError("step_s must be from 60 to 3600")
+            self.start(mode, str(payload.get("period", "peak_heat_day")), float(heat) if heat not in (None, "") else None, step_s)
             return
         with self.lock:
             if action == "pause" and self.status == "running":

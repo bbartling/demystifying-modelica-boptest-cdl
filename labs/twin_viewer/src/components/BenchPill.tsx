@@ -18,7 +18,7 @@ export function BenchPill({ name, benchC, twinC, unit, visible }: Props) {
     <div
       style={{
         position: 'fixed',
-        top: 48,
+        top: 'calc(var(--header) + 8px)',
         right: 12,
         zIndex: 20,
         background: 'rgba(21,28,38,.92)',
