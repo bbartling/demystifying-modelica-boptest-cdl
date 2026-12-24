@@ -16,6 +16,8 @@ type Props = {
   unit: UnitMode;
   source?: 'sim' | 'real';
   muted?: boolean;
+  /** Stands free above the house, so it never fades. */
+  free?: boolean;
   note?: string;
 };
 
@@ -26,7 +28,7 @@ const COLOR = { sim: '#6db3ff', real: '#ffb020' };
  * A pin that belongs to the house: leader, both ends and label are placed in the 3D scene, so they orbit with it.
  * The label turns to the camera, shrinks with distance and fades, with its leader, behind the house.
  */
-export function Bubble({ portal, anchor, tip, center, label, valueC, unit, source = 'sim', muted, note }: Props) {
+export function Bubble({ portal, anchor, tip, center, label, valueC, unit, source = 'sim', muted, free, note }: Props) {
   const color = COLOR[source];
   const box = useRef<HTMLDivElement>(null);
   const parts = useRef<THREE.Group>(null);
@@ -39,10 +41,10 @@ export function Bubble({ portal, anchor, tip, center, label, valueC, unit, sourc
   const at = useMemo(() => new THREE.Vector3(...tip), [tip]);
 
   useFrame(({ camera }) => {
-    const near = nearness(tip, center, [camera.position.x, camera.position.y, camera.position.z]);
+    const near = free ? 1 : nearness(tip, center, [camera.position.x, camera.position.y, camera.position.z]);
     const size = Math.min(1.1, Math.max(0.7, FULL_SIZE_M / camera.position.distanceTo(at)));
     if (box.current) {
-      box.current.style.opacity = (0.22 + 0.78 * near).toFixed(3);
+      box.current.style.opacity = (0.45 + 0.55 * near).toFixed(3);
       box.current.style.transform = `scale(${size.toFixed(3)})`;
     }
     parts.current?.traverse((o) => {

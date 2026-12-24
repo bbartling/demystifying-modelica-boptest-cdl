@@ -6,6 +6,8 @@ import '@fontsource/jetbrains-mono/latin-700.css';
 import './twin.css';
 import { HouseScene } from './components/HouseScene';
 import { ProgressBar } from './components/ProgressBar';
+import { SchematicTab } from './components/schematic/SchematicTab';
+import { SetpointStepper } from './components/SetpointStepper';
 import { ThermostatPanel } from './components/ThermostatPanel';
 import { TwinRelays } from './components/TwinRelays';
 import { TwinUnit } from './components/TwinUnit';
@@ -13,12 +15,13 @@ import { loadGeometry, type GeometryJson } from './lib/geometry';
 import { emptySignals, type TwinSignals } from './lib/liveTypes';
 import { type Clock, type Command, type Controller, type Decision, NfController, ServerController } from './lib/controllers';
 import { gateCalls, RelayController, type RelayState } from './lib/relay';
-import { aroundSetpoint, moveSetpoint, type Setpoints } from './lib/setpoints';
+import { aroundSetpoint, centerOf, moveSetpoint, type Setpoints } from './lib/setpoints';
 import { loadConfig, type TwinConfig } from './lib/twinConfig';
 import { isActive, type Run, type Sample, type TracePoint, TwinServer } from './lib/twinServer';
 import { callOf, pinsOf, surfacesOf } from './lib/twinView';
-import type { UnitMode } from './lib/units';
-import { useRealZone } from './lib/useRealZone';
+import type { RealValue, Values } from './lib/schematic';
+import { formatTemp, type UnitMode } from './lib/units';
+import { useRealPoints, useZoneOf } from './lib/useRealPoints';
 
 const Guideline14 = lazy(() => import('./components/Guideline14'));
 
@@ -26,6 +29,8 @@ const onNf = document.querySelector('meta[name="twin-backend"]')?.getAttribute('
 const SAVED = 'twin_run';
 const NO_RELAY: RelayState = { armed: false, relays: [], message: '', error: false };
 const NONE: Decision = { runId: null, call: null, check: null, finished: false, published: null };
+const CALL = { heat: 'Heating', cool: 'Cooling', none: 'Satisfied' };
+const isRelay = (id: string) => id === 'heat_call' || id === 'cool_call';
 const DAYS = [['now', 'Today, now'], ['01-15', 'January 15'], ['04-15', 'April 15'], ['07-15', 'July 15']];
 
 const ownerId = () => {
@@ -41,7 +46,7 @@ export default function TwinApp() {
 }
 
 function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConfig) => void }) {
-  const [tab, setTab] = useState<'live' | 'gl14'>('live');
+  const [tab, setTab] = useState<'live' | 'schematic' | 'gl14'>('live');
   const [unit, setUnit] = useState<UnitMode>('F');
   const [geo, setGeo] = useState<GeometryJson | null>(null);
   const [focus, setFocus] = useState<'overview' | 'thermostat'>('overview');
@@ -65,7 +70,9 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
 
   const server = useMemo(() => new TwinServer(config.twin), [config.twin]);
   const controller = useMemo<Controller>(() => (onNf ? new NfController(config.twin, ownerId()) : new ServerController(server)), [config.twin, server]);
-  const real = useRealZone(onNf ? config.zoneTemp : '', config.zoneTempUnit);
+  const sensors = useMemo(() => (onNf ? config.bindings.filter((b) => !isRelay(b.id)) : []), [config.bindings]);
+  const points = useRealPoints(sensors);
+  const real = useZoneOf(points.zone_temp);
 
   const active = isActive(run);
   const runId = active ? run!.run_id : null;
@@ -246,6 +253,17 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
     surfByName: surfacesOf(sample),
   }), [sample, active]);
   const pins = useMemo(() => pinsOf(sample, config.zoneTemp && onNf ? { c: real.c, label: 'Real zone' } : null), [sample, real.c, config.zoneTemp]);
+  const values = useMemo<Values>(() => ({
+    sim: sample,
+    real: Object.fromEntries([
+      ...sensors.map((b): [string, RealValue] => [b.id, points[b.id] ?? { value: null, name: b.real_point, quantity: 'none', error: '' }]),
+      ...relays.relays.map((r): [string, RealValue] => [`${r.role}_call`, { value: r.on === null ? null : Number(r.on), name: r.name, quantity: 'none', error: '' }]),
+    ]),
+    status: { call: call ? CALL[call] : 'Off', setpoint: separate ? `heat ${formatTemp(sp.heat, unit)} · cool ${formatTemp(sp.cool, unit)}` : `set to ${formatTemp(centerOf(sp), unit)}` },
+    running: active,
+    comparable: active && clock === 'live',
+    mode: unit,
+  }), [sample, sensors, points, relays, call, separate, sp, unit, active, clock]);
   const onZone = (c: number) => setSp(aroundSetpoint(c, unit));
   const onSide = (which: 'heat' | 'cool', c: number) => setSp((s) => moveSetpoint(s, which, c));
 
@@ -254,9 +272,10 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
       <header className="bar">
         <div className="tabs" role="tablist">
           <button type="button" role="tab" aria-selected={tab === 'live'} data-testid="tab-live" onClick={() => setTab('live')}>Digital twin</button>
+          <button type="button" role="tab" aria-selected={tab === 'schematic'} data-testid="tab-schematic" onClick={() => setTab('schematic')}>HVAC schematic</button>
           <button type="button" role="tab" aria-selected={tab === 'gl14'} data-testid="tab-gl14" onClick={() => setTab('gl14')}>365 days · Guideline 14</button>
         </div>
-        {tab === 'live' && (
+        {tab !== 'gl14' && (
           <>
             <div className="seg" role="group" aria-label="Clock">
               <button type="button" aria-pressed={clock === 'live'} disabled={active} data-testid="clock-live" title="One simulated minute per real minute" onClick={() => setClock('live')}>Live 1-min</button>
@@ -297,6 +316,27 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
 
       {tab === 'gl14' ? (
         <Suspense fallback={null}><Guideline14 server={server} /></Suspense>
+      ) : tab === 'schematic' ? (
+        <>
+          <SchematicTab values={values}>
+            {separate ? (
+              <>
+                <SetpointStepper id="plant-heat-sp" label="Heat to" color="#ff8a4c" unit={unit} valueC={sp.heat} onChange={(c) => onSide('heat', c)} />
+                <SetpointStepper id="plant-cool-sp" label="Cool to" color="#5bd0ff" unit={unit} valueC={sp.cool} onChange={(c) => onSide('cool', c)} />
+              </>
+            ) : (
+              <SetpointStepper id="plant-zone-sp" label="Set to" color="#3dba9d" unit={unit} valueC={centerOf(sp)} onChange={onZone} />
+            )}
+            <div className="seg" role="group" aria-label="Fan">
+              {(['auto', 'on'] as const).map((f) => <button key={f} type="button" data-testid={`plant-fan-${f}`} aria-pressed={fan === f} onClick={() => setFan(f)}>Fan {f}</button>)}
+            </div>
+            <span className="note">{!active ? '' : applied === key ? 'In use' : 'Sending…'}</span>
+          </SchematicTab>
+          <footer className="legend" data-testid="legend">
+            <span className="sim"><i />EnergyPlus Digital Twin</span>
+            {onNf && config.bindings.length > 0 && <span className="real"><i />Real BACnet</span>}
+          </footer>
+        </>
       ) : (
         <>
           <main className="stage" data-testid="stage">

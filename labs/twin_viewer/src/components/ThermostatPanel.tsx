@@ -3,7 +3,7 @@ import { centerOf, type Setpoints } from '../lib/setpoints';
 import type { Run, TracePoint } from '../lib/twinServer';
 import { type Call, residual, signed } from '../lib/twinView';
 import { formatTemp, type UnitMode } from '../lib/units';
-import type { RealZone } from '../lib/useRealZone';
+import type { RealZone } from '../lib/useRealPoints';
 
 type Props = {
   simC: number | null;

@@ -84,6 +84,7 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 | 2026-12-19 | this change | All-electric PTHP little house: Lesson 3 co-sim drives thermostat setpoints + CDLHeatPumpAvail; Lesson 0 GL14 on electricity only; blast and viewer outputs updated. |
 | 2026-12-24 | twin viewer controls | Named session states with elapsed time and plain errors, run length and step size, simulation clock and progress, one zone setpoint with ±1 degree, fan override (`oveFan_u`), heating-unit drawing adapted from kelva-bms (MIT), fail after 30 s when the BOPTEST worker is busy. |
 | 2026-12-24 | EnergyPlus twin server | Lesson 14 ships a server for the calibrated Lesson 0 house (live minute clock, fast day, Guideline 14 JSON, SQLite behind a repository interface). Lesson 10 adds the `eplus-twin` hook with the CDL thermostat and the unit check from Lesson 8. The viewer opens this twin on Normal Framework and on the server itself: callouts orbit with the house, real and simulated values have their own font and colour, relays show their read-back, Guideline 14 has a tab. The house is no longer drawn mirrored. |
+| 2026-12-24 | HVAC schematic and bindings | New tab that draws `schematic.json` (typed nodes, ducts and pipes) from the shared run. Vendor-neutral `labs/tutorial14/bindings` with schemas and `check.py`; `deploy_nf.py` keeps device points in one `bindings` list and updates the app description. Outdoor and Real zone callouts moved clear of the side panels. |
 
 ## Planned
 

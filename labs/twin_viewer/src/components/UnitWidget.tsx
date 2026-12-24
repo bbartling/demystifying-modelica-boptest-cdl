@@ -27,7 +27,7 @@ const BLADES =
   'M90.42 78.21Q100.17 83.73 95.76 108.61Q99.55 87.12 90.42 81.79ZM86.79 91.76Q90.71 102.25 71.34 118.48Q88.06 104.45 84.5 94.5ZM75.31 99.8Q71.56 110.36 46.3 110.34Q68.12 110.34 71.79 100.42ZM61.34 98.58Q51.68 104.26 32.34 88Q49.05 102.03 58.24 96.79ZM51.42 88.66Q40.37 86.81 36.01 61.93Q39.79 83.42 50.2 85.31ZM50.2 74.69Q42.93 66.18 55.58 44.3Q44.66 63.2 51.42 71.34ZM58.24 63.21Q58.15 52.01 81.9 43.38Q61.39 50.84 61.34 61.42ZM71.79 59.58Q78.91 50.94 102.65 59.6Q82.15 52.13 75.31 60.2ZM84.5 65.5Q95.51 63.47 108.13 85.36Q97.22 66.46 86.79 68.24Z';
 const BENDS = [41, 59, 77, 95, 113].map((y) => `M37 ${y}L23 ${y + 8}`).join('');
 
-function Coil({ x, color, strength, sign }: { x: number; color: string; strength: number; sign: string }) {
+export function Coil({ x, color, strength, sign }: { x: number; color: string; strength: number; sign: string }) {
   return (
     <g transform={`translate(${x} 0)`}>
       <rect x="13" y="20" width="34" height="120" fill="#aeb9c2" stroke={line} strokeWidth="1.5" />
@@ -42,6 +42,22 @@ function Coil({ x, color, strength, sign }: { x: number; color: string; strength
   );
 }
 
+export function FanWheel({ turning }: { turning: boolean }) {
+  return (
+    <>
+      <g data-testid="fan-wheel" data-turning={turning} className={turning ? 'twin-fan' : undefined}>
+        <circle cx="70" cy="80" r="41.5" fill="#a9bccb" stroke={line} strokeWidth="1.5" />
+        <circle cx="70" cy="80" r="39.3" fill="none" stroke={line} strokeWidth="0.7" />
+        <path d={BLADES} fill="#f7f9fa" stroke={line} strokeWidth="1.1" strokeLinejoin="round" />
+        <circle cx="70" cy="80" r="18.5" fill="#e9edf0" stroke={line} />
+        <circle cx="70" cy="80" r="9" fill="#74879a" stroke={line} strokeWidth="1.2" />
+        <path d="M70 76.58V71" fill="none" stroke={line} strokeWidth="1.6" />
+      </g>
+      <circle cx="70" cy="80" r="47" fill="none" stroke={turning ? 'var(--ok)' : line} strokeWidth="3" />
+    </>
+  );
+}
+
 /** Fan, heating coil and cooling coil. heat and cool run from 0 (off) to 1 (full load). */
 export function UnitDrawing({ turning, heat, cool }: { turning: boolean; heat: number; cool: number }) {
   return (
@@ -52,15 +68,7 @@ export function UnitDrawing({ turning, heat, cool }: { turning: boolean; heat: n
         </filter>
       </defs>
       <rect x="1" y="1" width="266" height="158" rx="8" fill="#1b2532" stroke={line} strokeWidth="1.5" />
-      <g data-testid="fan-wheel" data-turning={turning} className={turning ? 'twin-fan' : undefined}>
-        <circle cx="70" cy="80" r="41.5" fill="#a9bccb" stroke={line} strokeWidth="1.5" />
-        <circle cx="70" cy="80" r="39.3" fill="none" stroke={line} strokeWidth="0.7" />
-        <path d={BLADES} fill="#f7f9fa" stroke={line} strokeWidth="1.1" strokeLinejoin="round" />
-        <circle cx="70" cy="80" r="18.5" fill="#e9edf0" stroke={line} />
-        <circle cx="70" cy="80" r="9" fill="#74879a" stroke={line} strokeWidth="1.2" />
-        <path d="M70 76.58V71" fill="none" stroke={line} strokeWidth="1.6" />
-      </g>
-      <circle cx="70" cy="80" r="47" fill="none" stroke={turning ? 'var(--ok)' : line} strokeWidth="3" />
+      <FanWheel turning={turning} />
       <g data-testid="heat-coil" data-on={heat > 0}>
         <Coil x={134} color="#ff6a2b" strength={heat} sign="M26 9.5H34M30 5.5V13.5" />
       </g>

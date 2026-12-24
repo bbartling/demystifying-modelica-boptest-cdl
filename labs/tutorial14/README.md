@@ -1,6 +1,6 @@
 # Lesson 14 · A digital-twin API for any platform: a lean EnergyPlus server and the Postgres design
 
-[Course home](../../README.md) | [Previous: Lesson 13](../tutorial13/README.md)
+[Course home](../../README.md) | [Previous: Lesson 13](../tutorial13/README.md) | [Bindings and schematic files](bindings/README.md)
 
 This lesson has two parts:
 

@@ -63,6 +63,7 @@ DOCUMENT_URL = "document.URL"
 UNITY_URL = "TwinUnityUrl(document.URL)"
 STREAMING = 'streamingAssetsUrl: "StreamingAssets"'
 BOPTEST_HOOK, TWIN_HOOK = "boptest-twin", "eplus-twin"
+POINT_FLAGS = {"zoneTemp": "zone_temp", "ductTemp": "supply_air_temp", "heatRelay": "heat_call", "coolRelay": "cool_call"}  # flag -> id in labs/tutorial14/bindings
 CONFIG = "twin_config.json"  # settings of the EnergyPlus page, so that its plain address works
 REVISION_LINE = "const HOOK_REVISION = 'source';"
 CONTROLLER = HERE.parent / "tutorial14" / "controller" / "thermostat_core.js"  # the one copy of the CDL thermostat
@@ -92,6 +93,42 @@ def bundle_controller(hook: Path) -> None:
                "} = (function () {\n  const module = { exports: {} };\n" + core.rstrip("\n") + "\n  return module.exports;\n})();\n"
                + CONTROLLER_END)
     hook.write_text(source[:start] + bundled + source[stop:], encoding="utf-8", newline="\n")
+
+
+def point_settings(old: dict, given: dict, bindings: dict | None = None) -> dict:
+    """Settings of the page with every device point under "bindings". Later wins: earlier deploy, bindings file, flags.
+
+    Files of earlier versions name zoneTemp, heatRelay and coolRelay at the top; they are moved into the list.
+    An empty flag takes a point out.
+    """
+    rows = {POINT_FLAGS[k]: {"id": POINT_FLAGS[k], "real_point": v} for k, v in old.items() if k in POINT_FLAGS and v}
+    if old.get("zoneTempUnit") and "zone_temp" in rows:
+        rows["zone_temp"]["real_unit"] = old["zoneTempUnit"]
+    for row in [*old.get("bindings", []), *(bindings or {}).get("bindings", [])]:
+        if row.get("real_point"):
+            rows[row["id"]] = {k: row[k] for k in ("id", "real_point", "real_unit") if row.get(k)}
+    for flag, name in POINT_FLAGS.items():
+        if given.get(flag):
+            rows[name] = {"id": name, "real_point": given[flag]}
+        elif flag in given:
+            rows.pop(name, None)
+    plain = {k: v for k, v in {**old, **given}.items() if k not in POINT_FLAGS and k not in ("bindings", "zoneTempUnit")}
+    return {**plain, "bindings": list(rows.values())}
+
+
+def update_description(call, app_id: str, text: str) -> bool:
+    """Normal Framework keeps name and description in the app.json it wrote at the first install; change only the text."""
+    path = f"/api/v1/apps/{app_id}/files/app.json"
+    try:
+        kept = json.loads(base64.b64decode(call("GET", path)["data"]))
+        if kept.get("description") == text:
+            return False
+        kept["description"] = text
+        call("POST", path, base64.b64encode(json.dumps(kept, indent=2).encode("utf-8")).decode("ascii"))
+        return True
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"note: the description of the app was not updated: {exc}")
+        return False
 
 
 def ensure_twin_built() -> Path:
@@ -209,14 +246,15 @@ def stop_session(call, app_id: str, hook: str = BOPTEST_HOOK, wait_s: float = 90
         return f"not stopped ({exc})"
 
 
-def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", settings: dict | None = None) -> dict:
+def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", settings: dict | None = None,
+           bindings: dict | None = None) -> dict:
     try:  # settings of an earlier deploy stay unless they are given again
         old = json.loads(request(base, "GET", f"/api/v1/apps/static/{BOPTEST_HOOK}/{CONFIG}", None, token, basic)[1])
     except (OSError, ValueError):
         old = {}
     options = {"engine": engine} if engine != "all" else {}
-    if old or settings:
-        options["settings"] = {**old, **(settings or {})}
+    if old or settings or bindings:
+        options["settings"] = point_settings(old, settings or {}, bindings)
     files = package(**options)
     manifest = json.loads((OUT / "app.json").read_text(encoding="utf-8"))
     app_id = manifest["id"]
@@ -271,6 +309,7 @@ def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", set
                     print(f"note: could not delete the old file {rel}: HTTP {exc.code}")
     if changed:
         upload(MANIFEST, json.dumps(digest, indent=1).encode("utf-8"))
+    described = update_description(call, app_id, manifest["description"])
     for hook in manifest["hooks"]:
         call("POST", f"/api/v1/apps/{app_id}/hooks", hook)
     if engine == "energyplus":
@@ -281,7 +320,7 @@ def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", set
                 raise
     call("PATCH", f"/api/v1/apps/{app_id}/restart", {})
     return {"app_id": app_id, "session_stop": stopped, "files_uploaded": len(changed), "files_unchanged": len(local) - len(changed),
-            "old_files_removed": removed,
+            "old_files_removed": removed, "description_updated": described,
             "viewer": f"{base.rstrip('/')}/api/v1/apps/static/{app_id}/index.html"}
 
 
@@ -293,18 +332,21 @@ def main() -> int:
                     help="energyplus leaves out the BOPTEST hook and the Unity page; use it on a small device")
     ap.add_argument("--twin", help="address of the Lesson 14 twin server as browser and Normal Framework see it")
     ap.add_argument("--zone-temp", dest="zoneTemp", help="real zone sensor: point name, ai.<n> or UUID")
+    ap.add_argument("--duct-temp", dest="ductTemp", help="real discharge air sensor, shown on the HVAC schematic")
     ap.add_argument("--heat-relay", dest="heatRelay", help="binary output for the heating call: name, bo.<n> or UUID")
     ap.add_argument("--cool-relay", dest="coolRelay", help="binary output for the cooling call")
+    ap.add_argument("--bindings", type=Path, help="bindings file with real_point filled in (labs/tutorial14/bindings)")
     args = ap.parse_args()
-    settings = {k: getattr(args, k) for k in ("twin", "zoneTemp", "heatRelay", "coolRelay") if getattr(args, k) is not None}
+    settings = {k: getattr(args, k) for k in ("twin", *POINT_FLAGS) if getattr(args, k) is not None}
+    bindings = json.loads(args.bindings.read_text(encoding="utf-8")) if args.bindings else None
     if args.package_only:
-        files = package(engine=args.engine, settings=settings)
+        files = package(engine=args.engine, settings=point_settings({}, settings, bindings))
         size = sum(p.stat().st_size for p in files)
         print(f"PASS: packaged {len(files)} files ({size / 1e6:.1f} MB) into {OUT}")
         return 0
     user, pw = os.environ.get("NF_USER", ""), os.environ.get("NF_PASS", "")
     print(json.dumps(deploy(args.url, os.environ.get("NF_TOKEN", ""), f"{user}:{pw}" if user and pw else "",
-                            args.engine, settings), indent=2))
+                            args.engine, settings, bindings), indent=2))
     return 0
 
 

@@ -4,6 +4,7 @@
  */
 
 import { emptySignals, type TwinSignals } from './liveTypes';
+import { cFromRaw } from './units';
 
 type PointRow = { uuid: string; name: string; latestValue?: Record<string, unknown>; units?: string; protocolId?: string };
 type Sample = { value: number; at: number } | null;
@@ -123,25 +124,26 @@ export async function findBenchPoint(name: string, layer: string): Promise<Point
   return hits.length === 1 ? hits[0] : null;
 }
 
-/** One point of a layer by name, BACnet object (ai.12) or UUID. */
-export async function findPoint(wanted: string, layer = BENCH_LAYER_DEFAULT): Promise<PointRow> {
+/** All points of a layer. The list is large, so a page asks for it once and then picks its points from it. */
+export async function layerPoints(layer = BENCH_LAYER_DEFAULT): Promise<PointRow[]> {
   const r = await fetch(`/api/v1/point/points?page_size=500&layer=${encodeURIComponent(layer)}`, { cache: 'no-store' });
   noteDate(r);
   if (!r.ok) throw new Error(`points HTTP ${r.status}`);
-  const hits = (((await r.json()).points || []) as PointRow[]).filter((p) => p.uuid === wanted || p.name === wanted || p.protocolId === wanted);
+  return (await r.json()).points || [];
+}
+
+/** One point by name, BACnet object (ai.12) or UUID. */
+export function pickPoint(points: PointRow[], wanted: string): PointRow {
+  const hits = points.filter((p) => p.uuid === wanted || p.name === wanted || p.protocolId === wanted);
   if (hits.length !== 1) throw new Error(`${hits.length} points match "${wanted}"`);
   return hits[0];
 }
 
 export type HistoryPoint = { t: number; c: number };
+export type RawPoint = { t: number; v: number };
 
-/** GET /api/v1/point/data — returns empty array on failure (no fabricated points). */
-export async function fetchPointHistory(
-  uuid: string,
-  fromIso: string,
-  toIso: string,
-  unit: 'C' | 'F' = 'C',
-): Promise<HistoryPoint[]> {
+/** GET /api/v1/point/data in the unit of the point — returns empty array on failure (no fabricated points). */
+export async function fetchPointData(uuid: string, fromIso: string, toIso: string): Promise<RawPoint[]> {
   const q = new URLSearchParams({
     uuids: uuid,
     from: fromIso,
@@ -155,13 +157,12 @@ export async function fetchPointHistory(
   const vec = (body.data || []).find((d: { uuid: string }) => d.uuid === uuid) || body.data?.[0];
   if (!vec?.values?.length) return [];
   return vec.values
-    .map((v: { real?: number; double?: number; ts?: string }) => {
-      const raw = Number(v.real ?? v.double);
-      const t = Date.parse(v.ts || '');
-      const c = unit === 'F' ? ((raw - 32) * 5) / 9 : raw;
-      return { t, c };
-    })
-    .filter((p: HistoryPoint) => Number.isFinite(p.t) && Number.isFinite(p.c));
+    .map((v: { real?: number; double?: number; ts?: string }) => ({ t: Date.parse(v.ts || ''), v: Number(v.real ?? v.double) }))
+    .filter((p: RawPoint) => Number.isFinite(p.t) && Number.isFinite(p.v));
+}
+
+export async function fetchPointHistory(uuid: string, fromIso: string, toIso: string, unit: 'C' | 'F' = 'C'): Promise<HistoryPoint[]> {
+  return (await fetchPointData(uuid, fromIso, toIso)).map(({ t, v }) => ({ t, c: cFromRaw(v, unit) }));
 }
 
 /** Match twin_bar.js: bench points live on the `default` BACnet layer unless overridden. */

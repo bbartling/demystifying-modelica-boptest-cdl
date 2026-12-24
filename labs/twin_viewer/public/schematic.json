@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "title": "Little house furnace with heat pump",
+  "note": "The twin simulates the furnace. It does not drive a real one.",
+  "size": [1200,590],
+  "nodes": [
+    {"id":"furnace","type":"air_handler","x":370,"y":120,"w":460,"h":236,"label":"Furnace · heat pump","bind":{"status":"call"}},
+    {"id":"house","type":"zone","x":430,"y":470,"w":340,"h":90,"label":"House","unit":"degC","bind":{"sim":"zone_temp_c","status":"setpoint"}},
+    {"id":"supply_fan","type":"fan","x":392,"y":190,"w":112,"h":112,"label":"Fan","unit":"W","full":200,"bind":{"sim":"fan_power_w"}},
+    {"id":"dx_cooling","type":"cooling_coil","x":535,"y":176,"w":56,"h":140,"label":"Cooling","unit":"W","bind":{"sim":"cooling_power_w"}},
+    {"id":"dx_heating","type":"heating_coil","x":633,"y":176,"w":56,"h":140,"label":"Heating","unit":"W","bind":{"sim":"compressor_heating_w"}},
+    {"id":"backup_heat","type":"electric_heat","x":736,"y":190,"w":56,"h":112,"label":"Backup heat","unit":"W","full":5000,"bind":{"sim":"backup_heating_w"}},
+    {"id":"outdoor_air","type":"outdoor","x":500,"y":44,"w":200,"h":38,"label":"Outdoor","unit":"degC","bind":{"sim":"outdoor_temp_c"}},
+    {"id":"return_air","type":"duct_sensor","x":24,"y":60,"w":262,"h":106,"label":"Return air (zone)","primary":true,"unit":"degC","at":[250,246],"bind":{"sim":"zone_temp_c","real":"zone_temp"}},
+    {"id":"discharge_air","type":"duct_sensor","x":914,"y":60,"w":262,"h":106,"label":"Discharge air","unit":"degC","at":[950,246],"bind":{"sim":"supply_air_temp_c","real":"supply_air_temp"}},
+    {"id":"heat_relay","type":"relay","x":232,"y":380,"w":190,"h":30,"label":"Relay on the heating call","bind":{"real":"heat_call"}},
+    {"id":"cool_relay","type":"relay","x":232,"y":416,"w":190,"h":30,"label":"Relay on the cooling call","bind":{"real":"cool_call"}}
+  ],
+  "edges": [
+    {"id":"return_duct","from":"house","to":"supply_fan","medium":"air_return","active":"fan_power_w","points":[[190,515],[190,246]]},
+    {"id":"fan_to_cooling","from":"supply_fan","to":"dx_cooling","medium":"air_return","active":"fan_power_w"},
+    {"id":"cooling_to_heating","from":"dx_cooling","to":"dx_heating","medium":"air_supply","active":"fan_power_w"},
+    {"id":"heating_to_backup","from":"dx_heating","to":"backup_heat","medium":"air_supply","active":"fan_power_w"},
+    {"id":"supply_duct","from":"backup_heat","to":"house","medium":"air_supply","active":"fan_power_w","points":[[1010,246],[1010,515]]}
+  ]
+}

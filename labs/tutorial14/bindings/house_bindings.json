@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "Little house",
+  "bindings": [
+    {"id":"zone_temp","role":"zone_temp","sim_point":"zone_temp_c","real_point":null,"unit":"degC","zone":"house","tags":{"haystack":["zone","air","temp","sensor","point"],"brick":"Zone_Air_Temperature_Sensor"}},
+    {"id":"supply_air_temp","role":"supply_air_temp","sim_point":"supply_air_temp_c","real_point":null,"unit":"degC","equipment":"furnace","tags":{"haystack":["discharge","air","temp","sensor","point"],"brick":"Supply_Air_Temperature_Sensor"}},
+    {"id":"outdoor_temp","role":"outdoor_temp","sim_point":"outdoor_temp_c","real_point":null,"unit":"degC","tags":{"haystack":["outside","air","temp","sensor","point"],"brick":"Outside_Air_Temperature_Sensor"}},
+    {"id":"heat_call","role":"heat_call","sim_point":null,"real_point":null,"unit":null,"equipment":"furnace","tags":{"haystack":["heating","cmd","point"],"brick":"Heating_Command"}},
+    {"id":"cool_call","role":"cool_call","sim_point":null,"real_point":null,"unit":null,"equipment":"furnace","tags":{"haystack":["cooling","cmd","point"],"brick":"Cooling_Command"}},
+    {"id":"fan_cmd","role":"fan_cmd","sim_point":"fan_override","real_point":null,"unit":null,"equipment":"furnace","tags":{"haystack":["fan","run","cmd","point"],"brick":"On_Off_Command"}}
+  ]
+}

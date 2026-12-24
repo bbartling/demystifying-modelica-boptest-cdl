@@ -100,6 +100,50 @@ figcaption i.before { height: 0; border-top: 2px dashed #ff8f8f; vertical-align:
 .gl14 tr > :first-child { text-align: left; }
 .gl14 p { color: var(--muted); line-height: 1.5; }
 
+/* HVAC schematic. Classes sim and real set the text colour; drawings use it as currentColor. */
+.plant { display: flex; flex-direction: column; padding: 10px 16px 56px; }
+.strip { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 22px; min-height: 38px; }
+.strip .note { min-width: 52px; }
+.schematic { flex: 1; min-height: 0; width: 100%; }
+.schematic text { fill: var(--text); font-size: 14px; }
+.schematic .sim, .schematic .sim text { font-family: Outfit, system-ui, sans-serif; }
+.schematic text.sim, .schematic tspan.sim { fill: var(--sim); }
+.schematic text.real, .schematic tspan.real { fill: var(--real); font-family: 'JetBrains Mono', ui-monospace, monospace; }
+.schematic .name { fill: #a9b6c4; font-size: 13px; }
+.schematic .title { font-size: 15px; font-weight: 600; }
+.schematic .tiny { font-size: 11px; fill-opacity: 0.85; }
+.schematic .small { font-size: 13px; }
+.schematic .mid { font-size: 19px; font-weight: 700; }
+.schematic .big { font-size: 25px; font-weight: 700; }
+.schematic .strong { font-weight: 700; }
+.schematic tspan.strong:not(.sim) { fill: var(--text); font-size: 15px; }
+.schematic .primary { font-size: 17px; }
+.schematic .primary .strong { font-size: 23px !important; }
+.schematic .cabinet { fill: #1b2532; stroke: #5b6b7a; stroke-width: 2; }
+.schematic .part { fill: #26323f; stroke: #5b6b7a; stroke-width: 1.5; }
+.schematic .wire { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.schematic .plate { fill: #0c121a; stroke: currentColor; stroke-width: 1.5; }
+.schematic .leader { fill: none; stroke: currentColor; stroke-width: 1.5; }
+.schematic .probe { fill: #0c121a; stroke: currentColor; stroke-width: 3; }
+.edge path { fill: none; stroke-linejoin: round; }
+.edge .wall { stroke: #5b6b7a; }
+.edge .fluid { stroke: #22303d; }
+.edge .arrow { stroke: #8fb4d6; stroke-width: 3; stroke-linecap: round; }
+.edge.water_supply .fluid { stroke: #1f5f8f; }
+.edge.water_return .fluid { stroke: #6b4a3a; }
+.edge.refrigerant .fluid { stroke: #2f7d63; }
+[data-call='Heating'] .air_supply .fluid { stroke: #4a3026; }
+[data-call='Heating'] .air_supply .arrow { stroke: #ff8a4c; }
+[data-call='Cooling'] .air_supply .fluid { stroke: #1d4258; }
+[data-call='Cooling'] .air_supply .arrow { stroke: #5bd0ff; }
+.schematic[data-call='Heating'] .mode { fill: #ff8a4c; }
+.schematic[data-call='Cooling'] .mode { fill: #5bd0ff; }
+.schematic[data-call='Satisfied'] .mode { fill: #3dba9d; }
+.points { position: absolute; right: 12px; bottom: 12px; z-index: 21; padding: 7px 12px; border-radius: 10px; background: rgba(21, 28, 38, 0.97); border: 1px solid var(--line); font-size: 12px; }
+.points summary { cursor: pointer; }
+.points div { max-height: 50vh; overflow: auto; }
+.points th, .points td { padding: 2px 10px 2px 0; text-align: left; font-weight: 400; }
+
 @media (max-width: 860px) {
   .right { top: auto; bottom: 60px; }
   .right svg, .right dl { display: none; }

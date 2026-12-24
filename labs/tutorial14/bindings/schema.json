@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Point bindings",
+  "description": "Says which point of the simulator and which point of a real device measure or command the same thing. Names no platform.",
+  "type": "object",
+  "required": [
+    "version",
+    "name",
+    "bindings"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "name": {
+      "type": "string"
+    },
+    "bindings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "role",
+          "sim_point",
+          "real_point",
+          "unit"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "description": "Unique in the file. A schematic refers to it as bind.real. With many zones: vav_3_zone_temp."
+          },
+          "role": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "description": "What it is, the same word for every zone or unit: zone_temp, supply_air_temp, outdoor_temp, duct_static_pressure, heat_call, cool_call, fan_cmd."
+          },
+          "sim_point": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Point name of the twin server (GET /v1/runs/{id}/points). null: the simulator has no such point."
+          },
+          "real_point": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Name or address of the device point, as its platform finds it. null: not wired."
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Unit of sim_point, and of the comparison: degC, Pa, W, kg/s. null for on/off."
+          },
+          "real_unit": {
+            "type": "string",
+            "description": "Unit of real_point, only when the platform does not report it."
+          },
+          "zone": {
+            "type": "string"
+          },
+          "equipment": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Optional open-standard names.",
+            "properties": {
+              "haystack": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "brick": {
+                "type": "string"
+              },
+              "s223": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
