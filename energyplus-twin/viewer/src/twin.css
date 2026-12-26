@@ -172,9 +172,17 @@ figcaption i.before { height: 0; border-top: 2px dashed var(--bad); vertical-ali
 .mode-flag.warn { color: var(--warn); }
 .mode-flag.good { color: var(--ok); }
 .models-dl-wrap dd { text-align: left; }
-.models-dl-wrap .weather-path { display: flex; flex-direction: column; gap: 2px; }
-.models-dl-wrap .weather-dir { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; overflow-wrap: anywhere; word-break: break-all; color: var(--muted); }
-.models-dl-wrap .weather-file { font-size: 12px; }
+.models-dl-wrap .weather-path {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  text-align: left;
+  grid-column: 1 / -1;
+  overflow-wrap: normal;
+  word-break: normal;
+  white-space: pre-wrap;
+  color: var(--text);
+}
 .models-card tr.status-active td:nth-child(3) { color: var(--ok); font-weight: 500; }
 .models-card tr.status-na { opacity: 0.72; }
 .models-cdl .note { font-size: 12px; color: var(--muted); margin: 0 0 10px; line-height: 1.45; }

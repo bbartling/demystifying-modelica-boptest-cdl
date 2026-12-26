@@ -22,16 +22,16 @@ INDEX = {
         "viewer": "idf",
     },
     "modelica": {
-        "title": "Modelica house (Lesson 15 overview)",
-        "path": "LittleHouseStage06_ModelicaOnly.mo",
+        "title": "Modelica house plant (Lesson 15 Stage06_Plant)",
+        "path": "Stage06_Plant.mo",
         "mime": "text/plain",
-        "license": "Course example; full plant needs Modelica Buildings (BSD-3-Clause) on a worker.",
+        "license": "Course example; OpenModelica + Modelica Buildings (BSD-3-Clause) on a worker.",
         "viewer": "modelica",
     },
     "modelica_diagram": {
         "title": "Modelica house block diagram (SVG)",
         "mime": "image/svg+xml",
-        "license": "Generated offline from LittleHouse.diagram.json",
+        "license": "Generated offline from connect() in Stage06_Plant.mo",
         "viewer": "svg",
     },
     "cdl": {
@@ -76,7 +76,7 @@ def read_source(source_id: str) -> tuple[str, str]:
     if source_id == "idf_calibrated":
         return model.calibrated_idf(), INDEX["idf_calibrated"]["mime"]
     if source_id == "modelica":
-        path = SOURCES_DIR / "LittleHouseStage06_ModelicaOnly.mo"
+        path = SOURCES_DIR / "Stage06_Plant.mo"
         return path.read_text(encoding="utf-8"), INDEX["modelica"]["mime"]
     if source_id == "modelica_diagram":
         return modelica_diagram.svg(), INDEX["modelica_diagram"]["mime"]

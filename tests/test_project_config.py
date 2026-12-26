@@ -81,7 +81,8 @@ class ProjectConfigTests(unittest.TestCase):
         self.assertTrue(any(s["id"] == "cdl" for s in listed["sources"]))
         mo = c.get("/api/sources/modelica")
         self.assertEqual(mo.status_code, 200)
-        self.assertIn("LittleHouse", mo.text)
+        self.assertIn("Stage06_Plant", mo.text)
+        self.assertIn("FourElements", mo.text)
         svg = c.get("/api/sources/cdl_diagram")
         self.assertIn("<svg", svg.text)
         self.assertGreaterEqual(svg.text.count("diagram-wire"), 8)
@@ -90,6 +91,17 @@ class ProjectConfigTests(unittest.TestCase):
         thermostat = next(r for r in bundle["algorithms"] if r["role"] == "zone_thermostat")
         self.assertEqual(thermostat["runs_on"], "energyplus")
         self.assertIn("display_name", bundle["config"]["building"])
+
+    def test_modelica_only_thermostat_on_modelica(self):
+        project_config.CONFIG_PATH.write_text(
+            json.dumps({"simulation_mode": "modelica_only", "handoff": {"mode": "monitor_readonly", "writes_equipment": False}}),
+            encoding="utf-8",
+        )
+        c = self.client()
+        bundle = c.get("/api/config", params={"active_controller": "energyplus_builtin"}).json()
+        th = next(r for r in bundle["algorithms"] if r["role"] == "zone_thermostat")
+        self.assertEqual(th["runs_on"], "modelica")
+        self.assertIn("site_display", bundle["building"])
 
     def test_mixed_mode_reports_fmu_issue(self):
         project_config.CONFIG_PATH.write_text(

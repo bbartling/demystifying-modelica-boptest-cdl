@@ -28,7 +28,9 @@ def layout_from_positions(
     nodes = {n["id"]: n for n in doc.get("nodes") or []}
     positions: dict[str, tuple[int, int, int, int]] = {}
     for n in doc.get("nodes") or []:
-        positions[n["id"]] = (int(n["x"]), int(n["y"]), w, h)
+        nw = int(n.get("w", w))
+        nh = int(n.get("h", h))
+        positions[n["id"]] = (int(n["x"]), int(n["y"]), nw, nh)
 
     svg = ET.Element(
         "svg",
@@ -50,11 +52,15 @@ def layout_from_positions(
 
     for n in doc.get("nodes") or []:
         nid, kind, label = n["id"], n.get("kind", "block"), n.get("label", n["id"])
-        x, y, _, _ = positions[nid]
+        x, y, nw, nh = positions[nid]
         g = ET.SubElement(svg, "g", attrib={"class": f"diagram-{kind}", "data-node": nid})
-        ET.SubElement(g, "rect", attrib={"x": str(x), "y": str(y), "width": str(w), "height": str(h), "rx": "6"})
-        t = ET.SubElement(g, "text", attrib={"x": str(x + w // 2), "y": str(y + h // 2 + 4), "text-anchor": "middle"})
-        t.text = label
+        ET.SubElement(g, "rect", attrib={"x": str(x), "y": str(y), "width": str(nw), "height": str(nh), "rx": "6"})
+        t = ET.SubElement(
+            g,
+            "text",
+            attrib={"x": str(x + nw // 2), "y": str(y + nh // 2 + 4), "text-anchor": "middle", "class": "diagram-label"},
+        )
+        t.text = label if len(label) <= 22 else f"{label[:20]}…"
 
     for conn in doc.get("connections") or []:
         src, dst = conn.get("from", ""), conn.get("to", "")

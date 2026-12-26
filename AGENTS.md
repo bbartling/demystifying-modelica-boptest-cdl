@@ -58,6 +58,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 | 2026-12-26 | this change | Repository split: `energyplus-twin/` generic EP app (agent API/CLI, model workspace, viewer); course in `demystifying-modelica-boptest-cdl/`; paths and CI updated. |
 | 2026-12-26 | this change | Twin viewer UI: bundled `/viewer/` on Lesson 14 container, schematic strip layout, idle surface-type colours, light/dark theme, `createHouseViewer` embed library. |
 | 2026-12-26 | this change | Twin control: comfort vs CDL actuators (`control_run.py`), optional `control_owner` + `X-Control-Owner`, `TWIN_API_KEY` bearer auth, `heat_call`/`cool_call` inputs; viewer `controlPolicy` and `?control=bacnet`; hook passes owner to twin API. |
+| 2026-12-26 | this change | Models tab fixes: Modelica highlight regression test, Stage06_Plant source + connect-derived diagram, `site_display` / weather path layout, Modelica-only thermostat placement. |
 | 2026-12-26 | this change | Models & sources UI follow-ups (PR #70): CDL/house signal-flow SVG, theme-aware code panes, LittleHouse Modelica tab, IDF-derived building/weather, honest mode/controller/calibration labels, config poll on `model_revision`. |
 | 2026-12-26 | this change | Digital twin tab: no 3D callouts; clickable wall thermostat; deploy_nf `energyplus-twin` app id fix; twin service page model summary and layout. |
 | 2026-12-26 | this change | Weather labels (Chicago O'Hare), honest controller_id for FMU/CDL clients, `run_all.py --verify`, stale demo wording cleanup. |

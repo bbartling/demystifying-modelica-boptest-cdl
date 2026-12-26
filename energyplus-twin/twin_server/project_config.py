@@ -118,6 +118,17 @@ def _parse_idf_building(idf: str) -> str:
     return m.group(1).strip() if m else "Building"
 
 
+def _site_display_name(site: BuildingSite, weather: WeatherRef | None) -> str:
+    raw = (site.idf_site_name or "").strip()
+    if raw and raw.lower() not in _PLACEHOLDER_SITES:
+        return raw
+    if weather and weather.station_label:
+        return f"{weather.station_label} (from EPW; IDF Site:Location is a placeholder)"
+    if site.latitude is not None and site.longitude is not None:
+        return f"Site {site.latitude:.2f}°, {site.longitude:.2f}°"
+    return "Site (see EPW station)"
+
+
 def _building_display_name(site: BuildingSite) -> str:
     raw = (site.idf_site_name or "").strip()
     if raw and raw.lower() not in _PLACEHOLDER_SITES:
@@ -336,7 +347,9 @@ def _algorithm_rows(cfg: TwinProjectConfig, active_controller: str | None) -> li
         elif a.role == "spawn_cosim":
             runtime = "not_implemented" if not _fmu_profile_configured() else "available"
         elif a.role == "zone_thermostat":
-            if active in ("cdl_edge_hook", "cdl_python"):
+            if mode == SimulationMode.modelica_only:
+                runtime = "not_implemented" if not cfg.modelica_solver_available else "active"
+            elif active in ("cdl_edge_hook", "cdl_python"):
                 runtime = "active"
             elif active == "energyplus_builtin":
                 runtime = "active"
@@ -354,7 +367,12 @@ def _algorithm_rows(cfg: TwinProjectConfig, active_controller: str | None) -> li
                     "not_applicable": "Not used in this simulation mode",
                 }[runtime if runtime in ("active", "not_implemented", "not_applicable") else "available"],
         }
-        if a.role == "zone_thermostat" and active == "energyplus_builtin":
+        if a.role == "zone_thermostat" and mode == SimulationMode.modelica_only:
+            row["runs_on"] = AlgorithmHost.modelica.value
+            row["implementation"] = (
+                "HeatingThermostat in the Modelica plant (Lesson 15); EnergyPlus schedules are not used in this mode."
+            )
+        elif a.role == "zone_thermostat" and active == "energyplus_builtin":
             row["runs_on"] = AlgorithmHost.energyplus.value
             row["implementation"] = "EnergyPlus dual-setpoint schedules in the IDF; API overrides each step."
         elif a.role == "zone_thermostat" and active == "cdl_edge_hook":
@@ -389,7 +407,10 @@ def public_bundle(active_controller: str | None = None) -> dict[str, Any]:
         "schema": "energyplus-twin-config/v1",
         "config": cfg.model_dump(mode="json"),
         "weather": weather.model_dump(),
-        "building": cfg.building.model_dump(),
+        "building": {
+            **cfg.building.model_dump(),
+            "site_display": _site_display_name(cfg.building, weather),
+        },
         "site_weather_mismatch": mismatch,
         "simulation_mode_status": {
             "selected": cfg.simulation_mode.value,

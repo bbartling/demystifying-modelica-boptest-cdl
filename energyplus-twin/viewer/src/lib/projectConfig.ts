@@ -26,6 +26,7 @@ export type TwinProjectBundle = {
       time_zone_hours?: number | null;
       idf_site_name?: string | null;
       idf_building_name?: string | null;
+      site_display?: string;
     };
     weather?: {
       epw_file: string;
@@ -54,6 +55,8 @@ export type TwinProjectBundle = {
   } | null;
   validation: { mode_configuration_ok: boolean; issues: { level: string; code: string; detail: string }[] };
   algorithms: AlgorithmRow[];
+  /** Enriched building row (includes `site_display`); merge over `config.building` in the UI. */
+  building?: TwinProjectBundle['config']['building'];
 };
 
 export const RUNS_ON_LABEL: Record<string, string> = {

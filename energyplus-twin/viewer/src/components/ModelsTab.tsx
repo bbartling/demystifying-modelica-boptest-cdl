@@ -75,11 +75,11 @@ export default function ModelsTab({ server, activeControllerId, activeController
 
   if (!bundle) return <main className="models-tab">{error || 'Loading model sources…'}</main>;
 
-  const { config, site_weather_mismatch, validation, calibration, simulation_mode_status } = bundle;
+  const { config, site_weather_mismatch, validation, calibration, simulation_mode_status, building: buildingExtra } = bundle;
   const w = config.weather;
-  const b = config.building;
-  const weatherPath = w?.epw_path?.trim() || '';
-  const weatherShort = w?.epw_file?.split(/[/\\]/).pop() ?? w?.epw_file;
+  const b = { ...config.building, ...buildingExtra };
+  const weatherPath = w?.epw_path?.trim() || w?.epw_file?.trim() || '';
+  const weatherPathDisplay = weatherPath.replace(/([/\\])/g, '$1\u200b');
 
   return (
     <main className="models-tab" data-testid="models-tab">
@@ -136,19 +136,12 @@ export default function ModelsTab({ server, activeControllerId, activeController
               <dt>IDF object</dt><dd>{b.idf_building_name}</dd>
               <dt>Site</dt>
               <dd>
-                {b.idf_site_name} · {b.latitude}°, {b.longitude}° · UTC{b.time_zone_hours}
+                {b.site_display ?? b.idf_site_name} · {b.latitude}°, {b.longitude}° · UTC{b.time_zone_hours}
               </dd>
               <dt>EPW station</dt><dd>{w?.station_label}</dd>
               <dt>Weather file</dt>
               <dd className="weather-path" title={weatherPath || undefined}>
-                {weatherPath ? (
-                  <>
-                    <span className="weather-dir">{weatherPath}</span>
-                    {weatherShort && weatherShort !== weatherPath && <span className="weather-file">{weatherShort}</span>}
-                  </>
-                ) : (
-                  <span className="weather-file">{weatherShort}</span>
-                )}
+                {weatherPathDisplay}
               </dd>
             </dl>
           </article>
@@ -174,8 +167,8 @@ export default function ModelsTab({ server, activeControllerId, activeController
       {pane === 'idf' && <CodePanel code={idf || 'Loading…'} language="idf" label="EnergyPlus IDF (working copy on twin host)" />}
       {pane === 'modelica' && (
         <>
-          <DiagramPane svg={moSvg} note="Topology for Lesson 15 Modelica-only house; solving needs OpenModelica + Buildings on a worker, not in the default twin image." />
-          <CodePanel code={mo || 'Loading…'} language="modelica" label="Modelica — LittleHouse Stage06 (Modelica-only)" />
+          <DiagramPane svg={moSvg} note="connect() edges among Stage06_Plant overview instances; uHeat/uCool tie to hvac in equations, not connect(). Solving needs OpenModelica + Buildings on a worker." />
+          <CodePanel code={mo || 'Loading…'} language="modelica" label="Modelica — Stage06_Plant (Lesson 15 thermal plant)" />
         </>
       )}
       {pane === 'cdl' && (
