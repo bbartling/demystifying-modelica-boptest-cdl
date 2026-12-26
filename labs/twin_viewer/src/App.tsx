@@ -68,7 +68,7 @@ const round3 = (x: number) => Math.round(x * 1000) / 1000;
 function backendFromMeta(): 'flask' | 'nf' {
   const m = document.querySelector('meta[name="twin-backend"]')?.getAttribute('content');
   if (m === 'flask' || m === 'nf') return m;
-  return window.location.pathname.includes('boptest-twin') || window.location.port === '8090' ? 'nf' : 'flask';
+  return window.location.pathname.includes('eplus-twin') || window.location.port === '8090' ? 'nf' : 'flask';
 }
 
 function benchConfig() {

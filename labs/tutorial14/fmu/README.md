@@ -1,8 +1,75 @@
-# Controller FMU
+# Controller FMU (Lesson 14 compose profile)
 
-`docker compose --profile fmu up --build` mounts this folder read-only at `/fmu`. Put the compiled controller here as
-`controller.fmu`: an FMI 2.0 co-simulation FMU with inputs `TSetHeat`, `TSetCool` and `TRoom` in kelvin and Boolean
-outputs `heating` and `cooling`, such as the Lesson 2 thermostat from `python labs/tutorial02/export_fmu.py`
-(`labs/tutorial02/build/HeatingThermostat.fmu`).
+[Lesson 14](../README.md) · [Lesson 2 FMU guide](../../tutorial02/FMU.md)
 
-FMU files are build results and are not kept in the repository.
+The repository does **not** ship `controller.fmu`. Build it once from the Lesson 2 CDL thermostat, copy it here, then start the optional compose profile.
+
+## Where the FMU runs
+
+| Piece | Host |
+| --- | --- |
+| EnergyPlus house + Chicago EPW | `twin` service (port 5010) |
+| `controller.fmu` + FMPy | `controller-fmu` service (compose profile `fmu`) |
+| CDL on Normal Framework | `eplus-twin` hook on the edge device (not this FMU) |
+
+Lesson 3 **co-simulates** FMU + EnergyPlus in one Python loop. Lesson 14 keeps EnergyPlus on the twin host and treats the FMU container like any other HTTP client.
+
+## 1. Build the FMU (Windows)
+
+From the repository root, after [course setup](../../../README.md#quick-start-windows) and `omc labs/tutorial02/install.mos`:
+
+~~~powershell
+.\.venv\Scripts\python.exe labs\tutorial02\export_fmu.py
+copy labs\tutorial02\build\HeatingThermostat.fmu labs\tutorial14\fmu\controller.fmu
+~~~
+
+OpenModelica writes `labs/tutorial02/build/HeatingThermostat.fmu` (gitignored). The export needs **co-simulation** (`fmuType="cs"`); see [FMU.md](../../tutorial02/FMU.md).
+
+## 2. Build the FMU (Linux / macOS)
+
+~~~bash
+python3 labs/tutorial02/export_fmu.py
+cp labs/tutorial02/build/HeatingThermostat.fmu labs/tutorial14/fmu/controller.fmu
+~~~
+
+## 3. Run twin + FMU controller
+
+~~~bash
+cd labs/tutorial14
+docker compose --profile fmu up --build
+~~~
+
+Docker mounts this folder read-only at `/fmu/controller.fmu`. The controller container calls the twin API the same way as [`examples/cdl_controller.py`](../examples/cdl_controller.py).
+
+Register the run with metadata for agents:
+
+~~~bash
+curl -s -X POST http://127.0.0.1:5010/v1/runs -H 'Content-Type: application/json' \
+  -d '{"clock_mode":"batch","duration_s":86400,"controller_id":"fmu_compose","config":{"start_at":"01-15"}}'
+~~~
+
+The FMU container steps the twin; your UI or scripts can still read `GET /v1/runs/{run_id}` and `GET /v1/demo`.
+
+## FMU interface (must match)
+
+| Direction | Name | Unit / type |
+| --- | --- | --- |
+| Input | `TSetHeat` or `TSet` | K |
+| Input | `TSetCool` | K |
+| Input | `TRoom` | K |
+| Output | `heating` | Boolean |
+| Output | `cooling` | Boolean |
+
+[`controller_service.py`](../controller/controller_service.py) (`--backend fmu`) and the compose image use the same port map as Lesson 2.
+
+## Without Docker
+
+~~~bash
+# Terminal 1 — twin server (local EnergyPlus or docker compose up twin only)
+cd labs/tutorial14 && docker compose up --build
+
+# Terminal 2 — FMU controller against the twin
+pip install FMPy
+python labs/tutorial14/controller/controller_service.py --run --backend fmu \
+  --fmu labs/tutorial14/fmu/controller.fmu --url http://127.0.0.1:5010 --minutes 60
+~~~

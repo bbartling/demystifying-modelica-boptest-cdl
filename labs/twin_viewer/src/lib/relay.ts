@@ -283,7 +283,7 @@ export class RelayController {
     if (item.slot !== null) throw new Error(`${item.point.name} is already commanded at priority ${item.slot}`);
     if (!this.armed) return; // released while the read was under way
     // The name is a lock: Normal Framework answers 409 when another page already drives this relay.
-    const start = await this.call('POST', '/api/v2/command', { name: `boptest-twin-${item.role}-relay`, duration: `${LEASE_S}s` });
+    const start = await this.call('POST', '/api/v2/command', { name: `eplus-twin-${item.role}-relay`, duration: `${LEASE_S}s` });
     if (start.status === 409) throw new Error(`another page drives the ${item.role} relay (lease up to ${LEASE_S} s)`);
     if (!start.ok) throw new Error(`command start HTTP ${start.status}`);
     item.commandId = String((await start.json()).id);

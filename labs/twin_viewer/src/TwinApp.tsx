@@ -67,6 +67,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
   const [error, setError] = useState('');
   const [address, setAddress] = useState(config.twin);
   const [now, setNow] = useState(Date.now());
+  const [demo, setDemo] = useState<Awaited<ReturnType<TwinServer['demo']>> | null>(null);
 
   const server = useMemo(() => new TwinServer(config.twin), [config.twin]);
   const controller = useMemo<Controller>(() => (onNf ? new NfController(config.twin, ownerId()) : new ServerController(server)), [config.twin, server]);
@@ -82,6 +83,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
   const key = JSON.stringify(command);
 
   useEffect(() => void loadGeometry().then(setGeo).catch((e) => setError(String(e))), []);
+  useEffect(() => { void server.demo().then(setDemo).catch(() => setDemo(null)); }, [server]);
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 5000);
     return () => clearInterval(id);
@@ -352,7 +354,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
           <aside className="left">
             <ThermostatPanel
               simC={sample?.zone_temp_c ?? null} real={onNf && config.zoneTemp ? real : null} comparable={active && clock === 'live'} trace={trace} runStart={clock === 'live' ? run : null}
-              unit={unit} sp={sp} separate={separate} active={active} applied={applied === key} call={call} controller={controller.name}
+              unit={unit} sp={sp} separate={separate} active={active} applied={applied === key} call={call} controller={controller.label}
               onZone={onZone} onSide={onSide}
               onSeparate={(on) => {
                 setSeparate(on);
@@ -369,6 +371,8 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
           </aside>
           <footer className="legend" data-testid="legend">
             <span className="sim"><i />EnergyPlus Digital Twin</span>
+            {demo && <span className="note" data-testid="weather">{demo.weather.location} · {demo.weather.kind}</span>}
+            <span className="note" data-testid="controller-label">{controller.label}</span>
             {onNf && config.zoneTemp && <span className="real"><i />Real BACnet</span>}
             <button type="button" aria-pressed={spin} data-testid="spin" onClick={() => setSpin((s) => !s)}>Orbit</button>
             <button type="button" data-testid="overview" onClick={() => { setSpin(false); setFocus('overview'); setResets((n) => n + 1); }}>Reset view</button>

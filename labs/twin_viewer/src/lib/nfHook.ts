@@ -1,6 +1,6 @@
 /** Minimal port of twin_bar.js hook runner (Normal Framework drops returnValue; answers live in run events). */
 
-const HOOKS = '/api/v1/apps/boptest-twin/hooks/';
+const HOOKS = '/api/v1/apps/eplus-twin/hooks/';
 const ACTIVE = ['STATE_ENQUEUED', 'STATE_SCHEDULED', 'STATE_RUNNING', 'STATE_UNSPECIFIED', 'STATE_UNKNOWN'];
 
 function parseJson(x: unknown): unknown {
@@ -56,7 +56,7 @@ async function findRun(hook: string, pid: string, requestId: string, results = f
 export async function runHookOnce(
   args: Record<string, string | boolean | number>,
   onQueued?: () => void,
-  hookId = 'boptest-twin',
+  hookId = 'eplus-twin',
 ): Promise<{ ok: boolean; result?: unknown; error?: string }> {
   const hook = HOOKS + hookId;
   // randomUUID exists only on HTTPS and localhost; a Normal Framework box on the LAN is plain HTTP.

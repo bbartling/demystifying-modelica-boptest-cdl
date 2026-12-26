@@ -7,7 +7,8 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const manifest = require('../labs/tutorial10/nf_app/app.json');
+// Lesson 10 BOPTEST FPT uses both hooks; the shipped demo app.json is EnergyPlus-only.
+const manifest = require('../labs/tutorial10/nf_app/app.legacy-boptest.json');
 const port = Number(process.argv[2] || 18090);
 const token = process.argv[3] || '';
 const packaged = path.resolve(__dirname, '..', 'labs', 'tutorial10', 'results', 'nf_app', 'static') + path.sep;

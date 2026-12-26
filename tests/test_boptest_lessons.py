@@ -263,7 +263,7 @@ const fails = async (args) => { try { await run(args); return 'no error'; } catc
     def test_package_contains_unity_hook_and_bridge(self):
         sys.path.insert(0, str(L10))
         import deploy_nf
-        files = {p.relative_to(deploy_nf.OUT).as_posix() for p in deploy_nf.package()}
+        files = {p.relative_to(deploy_nf.OUT).as_posix() for p in deploy_nf.package(engine="legacy-boptest")}
         u = deploy_nf.UNITY_DIR
         for rel in (
             "hooks/boptest_twin.js",
@@ -296,13 +296,14 @@ const fails = async (args) => { try { await run(args); return 'no error'; } catc
         self.assertNotIn("webgl.framework.js.gz", html)
         for name in ("webgl.wasm.gz", "webgl.data.gz"):
             self.assertEqual((build / name).read_bytes()[:2], b"\x1f\x8b")
-        manifest_files = json.loads((L10 / "nf_app" / "app.json").read_text(encoding="utf-8"))["files"]
+        legacy = L10 / "nf_app" / "app.legacy-boptest.json"
+        manifest_files = json.loads(legacy.read_text(encoding="utf-8"))["files"]
         self.assertIn("/static/unity_bridge.js", manifest_files)
         self.assertNotIn("/static/unity_bridge_sw.js", manifest_files)
         tracked = (L10 / "nf_app" / "hooks" / "boptest_twin.js").read_text(encoding="utf-8")
         packaged = (deploy_nf.OUT / "hooks" / "boptest_twin.js").read_text(encoding="utf-8")
         self.assertIn(f"HOOK_REVISION = 'sha256:{deploy_nf.hook_revision(tracked)}'", packaged)
-        manifest = json.loads((L10 / "nf_app" / "app.json").read_text(encoding="utf-8"))
+        manifest = json.loads((deploy_nf.OUT / "app.json").read_text(encoding="utf-8"))
         labels = {g["label"] for g in manifest["hooks"][0]["points"]["globalVariables"]}
         self.assertIn("bop_zone_temp_c", labels)
         hook = (L10 / "nf_app" / "hooks" / "boptest_twin.js").read_text(encoding="utf-8")

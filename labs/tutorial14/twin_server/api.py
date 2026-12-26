@@ -11,6 +11,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal, Optional
 
+from . import catalog
+
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -45,10 +47,13 @@ class RunCreate(BaseModel):
     step_seconds: int = Field(60, ge=1)
     clock_mode: Literal["external", "realtime", "batch"] = "external"
     duration_s: Optional[int] = Field(None, ge=60, le=30 * DAY_S, description="End of the run in simulated seconds; realtime and batch default to 24 h")
+    controller_id: Literal["energyplus_builtin", "cdl_edge_hook", "cdl_python", "fmu_compose"] = catalog.DEFAULT_CONTROLLER
+    fan_mode: Literal["auto", "on"] = "auto"
     inputs: dict[str, Any] = Field({}, description="Overrides from the first step on")
     config: dict[str, Any] = Field({}, description="start_at: now, MM-DD or MM-DDTHH:MM · speed (realtime): simulated seconds per second, default 1 · "
                                                    "steps_per_second (batch): default as fast as possible")
-    model_config = {"json_schema_extra": {"examples": [{"clock_mode": "batch", "duration_s": 86400, "config": {"start_at": "12-24"}}]}}
+    model_config = {"json_schema_extra": {"examples": [{"clock_mode": "batch", "duration_s": 86400, "controller_id": "energyplus_builtin",
+                                                       "config": {"start_at": "12-24"}}]}}
 
 
 class Advance(BaseModel):
@@ -103,11 +108,15 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
     async def busy(_request, exc: Busy):
         return JSONResponse({"error": "conflict", "detail": str(exc)}, 409)
 
+    def enrich_run(run: dict) -> dict:
+        pub = catalog.controller_public(run.get("controller_id", catalog.DEFAULT_CONTROLLER))
+        return {**run, "controller": pub}
+
     def get_run(run_id: uuid.UUID) -> dict:
         run = repo.run(str(run_id))
         if run is None:
             raise fail(404, "not found", "no such run")
-        return run
+        return enrich_run(run)
 
     def check_version(run: dict, wanted: int | None) -> None:
         if wanted is not None and wanted != run["version"]:
@@ -151,14 +160,36 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
     # --- runs ------------------------------------------------------------------------------------
     @app.get("/v1/runs", tags=["runs"])
     def list_runs(active: bool = False, limit: int = Query(20, ge=1, le=100)):
-        return repo.runs(active, limit)
+        return [enrich_run(r) for r in repo.runs(active, limit)]
+
+    @app.get("/v1/controllers", tags=["service"])
+    def list_controllers():
+        return {"controllers": catalog.CONTROLLERS, "default": catalog.DEFAULT_CONTROLLER, "sidecars": catalog.sidecar_status()}
+
+    @app.get("/v1/demo", tags=["service"])
+    def demo():
+        """One answer for agents: models, controller choices, weather, engine health and active runs."""
+        return catalog.demo_bundle(adapter, default, (VIEWER / "index.html").is_file(), len(runner.threads), runner.max_runs, VERSION)
+
+    @app.post("/v1/runs/reset", tags=["runs"])
+    def reset_runs():
+        """Stop every active run so a new session can start clean."""
+        stopped = []
+        for run in repo.runs(active_only=True, limit=100):
+            try:
+                runner.stop(run["run_id"]).done.wait(8)
+                stopped.append(run["run_id"])
+            except Busy:
+                pass
+        return {"stopped": stopped}
 
     @app.post("/v1/runs", tags=["runs"], status_code=202)
     def create_run(body: RunCreate, key: Optional[str] = key_header):
         text = body.model_dump_json()
         old = repo.replay("runs", key, text)
         if old:
-            return repo.run(old["run_id"]) or old
+            stored = repo.run(old["run_id"]) or old
+            return enrich_run(stored) if stored.get("run_id") else stored
         if body.model_id is not None and str(body.model_id) != default["model_id"]:
             raise fail(422, "invalid", "no such model")
         if body.step_seconds != 60:
@@ -175,9 +206,10 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
         duration = body.duration_s or (None if body.clock_mode == "external" else DAY_S)
         run = runner.create({"model_id": default["model_id"], "asset_id": str(body.asset_id) if body.asset_id else None, "clock_mode": body.clock_mode,
                              "step_seconds": body.step_seconds, "duration_s": duration, "speed": speed, "steps_per_second": rate,
+                             "controller_id": body.controller_id, "fan_mode": body.fan_mode,
                              "inputs": {k: v for k, v in body.inputs.items() if v is not None}, "config": body.config}, default["artifact_uri"])
         repo.remember("runs", key, text, {"run_id": run["run_id"]})
-        return run
+        return enrich_run(run)
 
     @app.get("/v1/runs/{run_id}", tags=["runs"])
     def run_status(run: dict = Depends(get_run)):
@@ -241,9 +273,19 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
     @app.get("/health", tags=["service"])
     def health():
         h = adapter.health()
-        return JSONResponse({"ok": h.ok, "detail": h.detail, "version": VERSION, "engine": adapter.engine, "engine_version": adapter.engine_version,
-                             "model_sha256": default["sha256"], "active_runs": len(runner.threads), "max_runs": runner.max_runs,
-                             "viewer": (VIEWER / "index.html").is_file()}, 200 if h.ok else 503)
+        weather = catalog.weather_summary()
+        viewer = (VIEWER / "index.html").is_file()
+        return JSONResponse({
+            "ok": h.ok, "detail": h.detail, "version": VERSION, "engine": adapter.engine, "engine_version": adapter.engine_version,
+            "model_sha256": default["sha256"], "active_runs": len(runner.threads), "max_runs": runner.max_runs, "viewer": viewer,
+            "weather": weather,
+            "viewer_controllers": {
+                "twin_host_viewer": {"controller_id": "energyplus_builtin", "label": catalog.CONTROLLER_BY_ID["energyplus_builtin"]["label"]},
+                "edge_viewer": {"controller_id": "cdl_edge_hook", "label": catalog.CONTROLLER_BY_ID["cdl_edge_hook"]["label"]},
+            },
+            "demo": "/v1/demo",
+            "controllers": "/v1/controllers",
+        }, 200 if h.ok else 503)
 
     @app.get("/", include_in_schema=False)
     def smoke_page():

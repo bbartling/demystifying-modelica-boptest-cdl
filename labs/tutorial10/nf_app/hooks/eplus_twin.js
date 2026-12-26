@@ -4,7 +4,7 @@
 // command back and stores the result as Normal Framework points (ept_*). It never touches BACnet: bench relays are the
 // job of the page, behind its Arm button.
 //
-// Trigger:  POST /api/v1/apps/boptest-twin/hooks/eplus-twin   {"action": "start", "twin_url": "http://<pc>:5010", ...}
+// Trigger:  POST /api/v1/apps/eplus-twin/hooks/eplus-twin   {"action": "start", "twin_url": "http://<twin-host>:5010", ...}
 // Actions:
 //   start    clock = live (the server ticks once a minute) | fast (this hook asks for every minute), hours, start_at,
 //            heat_sp_c, cool_sp_c, fan = auto | on, owner, takeover
@@ -122,6 +122,7 @@ async function start(args) {
   Object.assign(session, fresh(), wanted, { url, clock, seq: session.seq, owner: args.owner ? String(args.owner) : null, status: 'starting' });
   try {
     const run = await call('POST', '/v1/runs', {
+      controller_id: 'cdl_edge_hook', fan_mode: wanted.fan || 'auto',
       clock_mode: clock === 'live' ? 'realtime' : 'external', duration_s: Math.round(hours * 3600), config: { start_at: String(args.start_at || 'now') },
       // On the live clock the server keeps the last command. On the fast clock every step brings its own.
       ...(clock === 'live' ? { inputs: { heating_setpoint_c: wanted.heatSpC, cooling_setpoint_c: wanted.coolSpC } } : {}),

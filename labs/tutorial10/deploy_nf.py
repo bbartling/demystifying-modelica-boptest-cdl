@@ -1,8 +1,8 @@
-"""Package and deploy the Lesson 10 app to Normal Framework, which then serves the 3D house.
+"""Package and deploy the EnergyPlus twin app to Normal Framework (React 3D viewer + eplus-twin hook).
 
-  python deploy_nf.py --package-only          # build results/nf_app/ (hooks + pages), no NF needed
-  NF_URL=http://<bosspi>:8090 python deploy_nf.py --engine energyplus --twin http://<twin-server>:5010 --zone-temp ai.12
-  NF_URL=http://<bosspi>:8090 python deploy_nf.py      # also the BOPTEST hook and the Unity page of Lesson 5
+  python deploy_nf.py --package-only          # build results/nf_app/ (hook + viewer), no NF needed
+  NF_URL=http://<edge>:8090 python deploy_nf.py --twin http://<twin-host>:5010 --zone-temp ai.12
+  python deploy_nf.py --package-only --engine legacy-boptest   # Lesson 10 BOPTEST + Unity package for teaching
 
 The EnergyPlus settings are kept in static/twin_config.json on Normal Framework and stay at the next deploy.
 
@@ -62,7 +62,8 @@ FRAMEWORK_GZ = 'frameworkUrl: buildUrl + "/webgl.framework.js.gz"'
 DOCUMENT_URL = "document.URL"
 UNITY_URL = "TwinUnityUrl(document.URL)"
 STREAMING = 'streamingAssetsUrl: "StreamingAssets"'
-BOPTEST_HOOK, TWIN_HOOK = "boptest-twin", "eplus-twin"
+LEGACY_MANIFEST = APP_DIR / "app.legacy-boptest.json"
+EPLUS_APP, BOPTEST_HOOK, TWIN_HOOK = "eplus-twin", "boptest-twin", "eplus-twin"
 POINT_FLAGS = {"zoneTemp": "zone_temp", "ductTemp": "supply_air_temp", "heatRelay": "heat_call", "coolRelay": "cool_call"}  # flag -> id in labs/tutorial14/bindings
 CONFIG = "twin_config.json"  # settings of the EnergyPlus page, so that its plain address works
 REVISION_LINE = "const HOOK_REVISION = 'source';"
@@ -130,9 +131,9 @@ def ensure_twin_built() -> Path:
     return dist
 
 
-def package(out: Path = OUT, engine: str = "all", settings: dict | None = None) -> list[Path]:
-    """Package the R3F page (static/), hooks and manifest; with engine "all" also BOPTEST and its Unity page (static/unity/)."""
-    if engine == "all" and not (WEBGL / "index.html").is_file():
+def package(out: Path = OUT, engine: str = "energyplus", settings: dict | None = None) -> list[Path]:
+    """Package the R3F page (static/) and hooks. Default is EnergyPlus only; legacy-boptest adds BOPTEST + Unity (Lesson 10 teaching)."""
+    if engine == "legacy-boptest" and not (WEBGL / "index.html").is_file():
         raise SystemExit(f"FAIL: Lesson 5 viewer missing at {WEBGL}")
     twin_dist = ensure_twin_built()
     if out.exists():
@@ -146,10 +147,8 @@ def package(out: Path = OUT, engine: str = "all", settings: dict | None = None) 
     twin_index.write_text(html, encoding="utf-8", newline="\n")
     (out / "static" / CONFIG).write_text(json.dumps(settings or {}, indent=1) + "\n", encoding="utf-8", newline="\n")
     if engine == "energyplus":
-        manifest = json.loads((APP_DIR / "app.json").read_text(encoding="utf-8"))
-        manifest["hooks"] = [h for h in manifest["hooks"] if h["id"] != BOPTEST_HOOK]
-        (out / "app.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
-        (out / "hooks" / "boptest_twin.js").unlink()
+        shutil.copy2(APP_DIR / "app.json", out / "app.json")
+        (out / "hooks" / "boptest_twin.js").unlink(missing_ok=True)
         return sorted(p for p in out.rglob("*") if p.is_file())
     unity_root = out / "static" / UNITY_DIR
     shutil.copytree(WEBGL, unity_root)
@@ -180,7 +179,7 @@ def package(out: Path = OUT, engine: str = "all", settings: dict | None = None) 
         raise SystemExit("FAIL: Lesson 5 index.html has no </head> for the bridge scripts")
     v = script_version(unity_root)
     unity_index.write_text(html.replace("</head>", HEAD_INJECT.format(v=v), 1).replace("</body>", INJECT.format(v=v), 1), encoding="utf-8")
-    shutil.copy2(APP_DIR / "app.json", out / "app.json")
+    shutil.copy2(LEGACY_MANIFEST, out / "app.json")
     return sorted(p for p in out.rglob("*") if p.is_file())
 
 
@@ -234,7 +233,7 @@ def stop_session(call, app_id: str, hook: str = BOPTEST_HOOK, wait_s: float = 90
 def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", settings: dict | None = None,
            bindings: dict | None = None) -> dict:
     try:  # settings of an earlier deploy stay unless they are given again
-        old = json.loads(request(base, "GET", f"/api/v1/apps/static/{BOPTEST_HOOK}/{CONFIG}", None, token, basic)[1])
+        old = json.loads(request(base, "GET", f"/api/v1/apps/static/{EPLUS_APP}/{CONFIG}", None, token, basic)[1])
     except (OSError, ValueError):
         old = {}
     options = {"engine": engine} if engine != "all" else {}
@@ -261,8 +260,11 @@ def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", set
             before = json.loads(request(base, "GET", static + MANIFEST.removeprefix("static/"), None, token, basic)[1])
         except (OSError, ValueError):
             pass  # deployed by an earlier version of this script: upload everything
-        states = [stop_session(call, app_id, hook) for hook, file in ((BOPTEST_HOOK, "boptest_twin.js"), (TWIN_HOOK, "eplus_twin.js"))
-                  if f"hooks/{file}" in before or (not before and hook == BOPTEST_HOOK)]
+        hooks = [(TWIN_HOOK, "eplus_twin.js")]
+        if engine == "legacy-boptest":
+            hooks.insert(0, (BOPTEST_HOOK, "boptest_twin.js"))
+        states = [stop_session(call, app_id, hook) for hook, file in hooks
+                  if f"hooks/{file}" in before or (not before and hook in (BOPTEST_HOOK, TWIN_HOOK))]
         stopped = ", ".join(states)
     else:
         call("POST", "/api/v1/apps", {k: manifest[k] for k in ("id", "name", "description", "runtime", "auth")})
@@ -297,11 +299,12 @@ def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", set
     for hook in manifest["hooks"]:
         call("POST", f"/api/v1/apps/{app_id}/hooks", hook)
     if engine == "energyplus":
-        try:
-            call("DELETE", f"/api/v1/apps/{app_id}/hooks/{BOPTEST_HOOK}")
-        except urllib.error.HTTPError as exc:
-            if exc.code not in (400, 404):
-                raise
+        for old_hook in (BOPTEST_HOOK,):
+            try:
+                call("DELETE", f"/api/v1/apps/{app_id}/hooks/{old_hook}")
+            except urllib.error.HTTPError as exc:
+                if exc.code not in (400, 404):
+                    raise
     call("PATCH", f"/api/v1/apps/{app_id}/restart", {})
     return {"app_id": app_id, "session_stop": stopped, "files_uploaded": len(changed), "files_unchanged": len(local) - len(changed),
             "old_files_removed": removed,
@@ -312,8 +315,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--url", default=os.environ.get("NF_URL", "http://127.0.0.1:8090"))
     ap.add_argument("--package-only", action="store_true")
-    ap.add_argument("--engine", choices=("all", "energyplus"), default="all",
-                    help="energyplus leaves out the BOPTEST hook and the Unity page; use it on a small device")
+    ap.add_argument("--engine", choices=("energyplus", "legacy-boptest"), default="energyplus",
+                    help="energyplus is the current demo; legacy-boptest packages BOPTEST + Unity for Lesson 10")
     ap.add_argument("--twin", help="address of the Lesson 14 twin server as browser and Normal Framework see it")
     ap.add_argument("--zone-temp", dest="zoneTemp", help="real zone sensor: point name, ai.<n> or UUID")
     ap.add_argument("--duct-temp", dest="ductTemp", help="real discharge air sensor, shown on the HVAC schematic")

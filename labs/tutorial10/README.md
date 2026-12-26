@@ -20,23 +20,22 @@
 
 Two names used below: **Caddy** is a reverse proxy, a web server that sits in front of another one, often to add HTTPS. **Open-FDD** is a separate open-source fault-detection project.
 
-## EnergyPlus twin: the page BOSSPI opens now
+## EnergyPlus twin (current demo)
 
-The app has a second hook, [`eplus-twin`](nf_app/hooks/eplus_twin.js), for the [Lesson 14 twin server](../tutorial14/README.md#run-the-energyplus-twin-server). The plant is the calibrated Lesson 0 house in EnergyPlus.
+The Normal Framework app **`eplus-twin`** serves the React 3D viewer and the [`eplus-twin`](nf_app/hooks/eplus_twin.js) hook for the [Lesson 14 twin server](../tutorial14/README.md#run-the-energyplus-twin-server). EnergyPlus runs only on the twin host; the edge device runs the viewer and the CDL hook.
 
 ~~~text
-Browser  <-->  Normal Framework on the Pi: page, CDL thermostat hook, ept_* points, BACnet  -->  twin server :5010 on a PC (EnergyPlus)
+Browser  <-->  Normal Framework (edge): React viewer + eplus-twin hook  --HTTP JSON-->  twin server :5010 (EnergyPlus + Chicago EPW)
 ~~~
 
-EnergyPlus does not run on the Pi. The Pi talks to the server over HTTP and JSON; [Lesson 14](../tutorial14/README.md#who-runs-what) has the diagram and a [comparison with BOPTEST](../tutorial14/README.md#this-server-or-boptest).
+[Lesson 14](../tutorial14/README.md#who-runs-what) has the full topology table. The BOPTEST + Unity split-host bench below is a **separate teaching path** (`deploy_nf.py --engine legacy-boptest`).
 
 | Part | Where it runs |
 | --- | --- |
-| House, heat pump, weather | Twin server. It knows nothing about Normal Framework |
-| CDL thermostat, check that the unit follows the call (from Lesson 8) | Hook on Normal Framework |
-
-The thermostat in the hook is the shared one of [Lesson 14](../tutorial14/README.md#one-controller-shared-by-every-client): the source loads `labs/tutorial14/controller/thermostat_core.js`, and `deploy_nf.py` bundles it into the packaged hook.
-| Real zone temperature, relays | BACnet points on Normal Framework |
+| House, heat pump, Chicago weather | Twin server (Docker on a separate host). It knows nothing about Normal Framework |
+| CDL thermostat, unit-follows-call check (Lesson 8) | Normal Framework `eplus-twin` hook on the edge device — shared [`thermostat_core.js`](../tutorial14/controller/thermostat_core.js) ([Lesson 14](../tutorial14/README.md#one-controller-shared-by-every-client)) |
+| Real zone temperature, bench relays | BACnet points on Normal Framework (optional) |
+| React 3D viewer | Normal Framework static app; talks to the twin server over HTTP |
 
 Deploy it from a PC:
 

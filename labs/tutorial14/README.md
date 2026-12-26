@@ -26,24 +26,88 @@ Open <http://127.0.0.1:5010/>. You need only Docker. The first build downloads E
 
 To use it from other computers, set `TWIN_BIND=0.0.0.0` first. **The server has no login. Keep it on a network you trust.**
 
+The plain page (`/`), the 3D viewer (`/viewer/` on the twin host), and Normal Framework (`eplus-twin` app) all use this same HTTP API. Open [`openapi.yaml`](openapi.yaml) or `/docs` for the full spec.
+
+### Demo HTTP API (agents and scripts)
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /v1/demo` | One JSON bundle: models, controller choices, Chicago weather, engine health, viewer hints |
+| `GET /v1/controllers` | Controller catalog and optional compose sidecar probe |
+| `GET /health` | Short health plus weather location and which thermostat each viewer uses |
+| `GET /v1/models` | List models (one built-in house) |
+| `POST /v1/runs` | Start a run; set `controller_id` and `fan_mode` |
+| `GET /v1/runs/{run_id}` | Status, progress, and `controller` (id, label, `runs_on`) |
+| `POST /v1/runs/{run_id}/stop` | Stop one run |
+| `POST /v1/runs/reset` | Stop every active run |
+| `GET /v1/runs/{run_id}/values` | Latest or ranged point values |
+| `POST /v1/runs/{run_id}/inputs` | Setpoints and overrides (`Idempotency-Key` required) |
+
+~~~bash
+# What can run, and where (including Chicago weather)
+curl -s http://127.0.0.1:5010/v1/demo | jq .
+
+# List controller options
+curl -s http://127.0.0.1:5010/v1/controllers | jq .
+
+# Fast day with EnergyPlus's own thermostat (twin host /viewer/ uses this)
+curl -s -X POST http://127.0.0.1:5010/v1/runs -H 'Content-Type: application/json' \
+  -d '{"clock_mode":"batch","duration_s":86400,"controller_id":"energyplus_builtin",
+       "inputs":{"heating_setpoint_c":21,"cooling_setpoint_c":24},"config":{"start_at":"01-15","steps_per_second":120}}'
+
+# Same house with CDL applied inside the server (Python copy of thermostat_core.js)
+curl -s -X POST http://127.0.0.1:5010/v1/runs -H 'Content-Type: application/json' \
+  -d '{"clock_mode":"batch","duration_s":86400,"controller_id":"cdl_python",
+       "inputs":{"heating_setpoint_c":21,"cooling_setpoint_c":24},"config":{"start_at":"01-15"}}'
+
+# Stop everything before a new recording take
+curl -s -X POST http://127.0.0.1:5010/v1/runs/reset | jq .
+~~~
+
+`controller_id` values: `energyplus_builtin`, `cdl_edge_hook` (edge hook owns the loop), `cdl_python` (server applies CDL each step), `fmu_compose` (metadata for the compose `controller-fmu` service).
+
 ### Who runs what
+
+The **twin host** is a computer that runs Docker and the `twin` service (EnergyPlus 26.1, port 5010). The **edge device** is where you open the browser twin and, in the bench setup, where Normal Framework runs the CDL hook. EnergyPlus never runs on the edge device; it only talks over HTTP and JSON.
+
+| Piece | Where it runs (implemented today) | Code |
+| --- | --- | --- |
+| Building physics, heat pump, fans | Twin host: EnergyPlus in the `twin` container | [`twin_server/eplus_worker.py`](twin_server/eplus_worker.py), [`model/house.idf`](model/house.idf) |
+| Weather | Twin host: Chicago O'Hare TMY3 EPW bundled with EnergyPlus in the image | [`data/guideline14.json`](data/guideline14.json) (`USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw`), [`Dockerfile`](Dockerfile) |
+| CDL thermostat (heat/cool call, margins, unit check) | Edge device: Normal Framework `eplus-twin` hook | [`controller/thermostat_core.js`](controller/thermostat_core.js), [`eplus_twin.js`](../tutorial10/nf_app/hooks/eplus_twin.js) |
+| React 3D house page | Edge device when served by Normal Framework; or the twin host at `/viewer/` | [`labs/twin_viewer`](../twin_viewer/README.md) |
+| Same CDL without Normal Framework | Optional second container (`controller-cdl`) or a script on any machine | [`examples/cdl_controller.py`](examples/cdl_controller.py), [`controller/controller_service.py`](controller/controller_service.py) |
+| Lesson 2 thermostat as an **FMU** (controller only) | Optional `controller-fmu` container: FMPy steps the FMU and writes HTTP inputs to the twin | [`fmu/README.md`](fmu/README.md), `--profile fmu` in [`docker-compose.yml`](docker-compose.yml) |
+| Twin server or viewer **without** a CDL client | Twin host: EnergyPlus's own dual-setpoint schedules in the IDF (21 °C / 24 °C); the page or API drives actuator setpoints only | [`model/house.idf`](model/house.idf), [`twin_viewer/src/lib/controllers.ts`](../twin_viewer/src/lib/controllers.ts) (`ServerController`) |
+
+**Not in Lesson 14:** [Lesson 3](../tutorial03/README.md) co-simulation, where Python runs the FMU inside the same process loop as EnergyPlus. Here the FMU profile is a separate HTTP client, like the hook.
+
+| Planned or optional | Status |
+| --- | --- |
+| Postgres job queue and multiple engine workers | Design only: [`schema.sql`](schema.sql), rest of this README below |
+| Live outdoor air from a weather service | Mentioned in [bindings](bindings/README.md); not implemented |
+| BACnet bench sensor and relays on the 3D page | Normal Framework only; wiring is [Lesson 10](../tutorial10/README.md) + viewer query parameters |
 
 ~~~mermaid
 flowchart LR
-    B[Browser] -->|page and points| NF
-    subgraph PI ["BOSSPI: Raspberry Pi"]
-        NF["Normal Framework<br/>3D page, CDL thermostat hook"]
+    B[Browser] -->|page and API calls| EDGE
+    subgraph EDGE ["Edge device (e.g. Normal Framework)"]
+        NF["3D viewer static app"]
+        HOOK["eplus-twin hook:<br/>CDL thermostat_core.js"]
+        NF --- HOOK
     end
-    subgraph PC ["PC: one Docker container, port 5010"]
-        T["Twin server<br/>EnergyPlus + model/house.idf"]
+    subgraph HOST ["Twin host (Docker, port 5010)"]
+        T["Twin server API"]
+        EP["EnergyPlus process<br/>house.idf + Chicago EPW"]
+        T --- EP
     end
-    NF <-->|"HTTP and JSON:<br/>sensors in, setpoints out"| T
-    NF <-->|BACnet| D["Real zone sensor<br/>and bench relays"]
-    B -->|"values, HTTP and JSON"| T
-    X["Any other client:<br/>script, notebook, BAS"] -.->|same HTTP API| T
+    HOOK <-->|"HTTP JSON:<br/>zone temp in, setpoints out"| T
+    EDGE -.->|optional BACnet| D["Bench sensor / relays"]
+    B -->|"direct demo:<br/>/ and /viewer/"| T
+    X["Script, Python controller,<br/>FMU container"] -.->|same /v1 API| T
 ~~~
 
-**EnergyPlus never runs on the Pi.** Normal Framework is one client of the server: it runs the CDL thermostat, reads the real BACnet points and switches the relays. The server knows none of that. Without Normal Framework the rest works the same.
+Normal Framework is one client of the twin server. The server does not load the hook or BACnet. Without Normal Framework, `docker compose up` and the built-in pages still run the same EnergyPlus model.
 
 ### Three clocks
 
@@ -74,27 +138,27 @@ The CDL thermostat is written once, in [`controller/thermostat_core.js`](control
 | [`examples/cdl_controller.py`](examples/cdl_controller.py) | Runs [`controller/controller_service.py`](controller/controller_service.py), the same loop in standard-library Python |
 | A compiled Modelica/CDL FMU | The same service with `--backend fmu`, in its own small container. The FMU decides the call; the margins and the unit check stay the shared ones |
 
-```bash
+~~~bash
 cd labs/tutorial14
 docker compose up --build                     # only the twin server, with the 3D viewer on port 5010
 docker compose --profile cdl up --build       # also controller-cdl: one fast day, then it prints PASS and stops
 docker compose --profile fmu up --build       # also controller-fmu: the same, decided by fmu/controller.fmu
-```
+~~~
 
 The controller containers are clients of the twin over HTTP, like any other. They are not part of the twin image, which keeps its one IDF and its size. Put a compiled controller FMU in [`fmu/`](fmu/README.md) as `controller.fmu`; FMU files are not kept in the repository. Without Normal Framework, `controller_service.py --serve` offers the same decisions over HTTP (`GET /health`, `POST /step`).
 
 **Drift check.** [`controller/vectors.json`](controller/vectors.json) holds golden steps: heating and cooling calls, holds inside the band, switching off, fan auto and on, and the unit check. From the repository root:
 
-```bash
+~~~bash
 python -m unittest tests.test_controller_parity -v
 node --test tests/js/controller_parity.test.js
-```
+~~~
 
 They run the vectors through `thermostat_core.js`, the source hook, the hook packaged by `deploy_nf.py --package-only` (and check that it holds the shared file once) and `controller_service.py`, also over `POST /step`. A change in one copy that the others do not follow fails here.
 
 ### One IDF, and only one
 
-**The server has a single EnergyPlus model: [`model/house.idf`](model/house.idf).** It is the calibrated [Lesson 0](../tutorial00/README.md) house. The container holds no other IDF. Please do not add a second one for a new controller, setpoint or client.
+**The server has a single EnergyPlus model: [`model/house.idf`](model/house.idf).** It is the calibrated [Lesson 0](../tutorial00/README.md) little house, solved with **Chicago O'Hare TMY3** weather (`USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw`, see [`data/guideline14.json`](data/guideline14.json)). The container holds no other IDF or EPW. Please do not add a second one for a new controller, setpoint or client.
 
 | You want to change | Change this, not the IDF |
 | --- | --- |

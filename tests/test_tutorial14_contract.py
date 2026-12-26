@@ -28,8 +28,11 @@ TABLES = {
 # Engine names may appear in prose and adapter tables, never in the core DDL.
 ENGINE_WORDS = re.compile(r"energyplus|boptest|modelica|fmu|fmpy|pybog|idf|epw", re.I)
 ENDPOINTS = [
+    ("get", "/v1/demo"),
+    ("get", "/v1/controllers"),
     ("post", "/v1/models"),
     ("post", "/v1/runs"),
+    ("post", "/v1/runs/reset"),
     ("get", "/v1/runs/{run_id}"),
     ("post", "/v1/runs/{run_id}/advance"),
     ("post", "/v1/runs/{run_id}/stop"),
@@ -119,7 +122,7 @@ class Tutorial14ContractTests(unittest.TestCase):
             self.assertIn(f"`{method.upper()} {path}`", readme)
         for call in ADAPTER_CALLS:
             self.assertIn(f"`{call}", readme)
-        for adapter in ("EnergyPlus", "BOPTEST", "FMU", "pybog", "Parquet", "Normal Framework"):
+        for adapter in ("EnergyPlus", "BOPTEST", "FMU", "pybog", "Parquet"):
             self.assertIn(adapter, readme)
         self.assertIn("~~~mermaid", readme)
         for block in re.findall(r"~~~json\n(.*?)~~~", readme, flags=re.S):

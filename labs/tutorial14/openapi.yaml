@@ -16,6 +16,28 @@ tags:
   - name: workers
   - name: service
 paths:
+  /v1/demo:
+    get:
+      tags: [service]
+      operationId: demo
+      summary: Models, controllers, weather and engine health in one response
+      responses:
+        '200':
+          description: Demo bundle for agents and UIs
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+  /v1/controllers:
+    get:
+      tags: [service]
+      operationId: listControllers
+      summary: Thermostat and controller options and where each runs
+      responses:
+        '200':
+          description: Controller catalog
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
   /health:
     get:
       tags: [service]
@@ -148,6 +170,20 @@ paths:
           $ref: '#/components/responses/Conflict'
         '422':
           $ref: '#/components/responses/Invalid'
+  /v1/runs/reset:
+    post:
+      tags: [runs]
+      operationId: resetRuns
+      summary: Stop every active run
+      responses:
+        '200':
+          description: Stopped run ids
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  stopped: {type: array, items: {type: string, format: uuid}}
   /v1/runs/{run_id}:
     parameters:
       - $ref: '#/components/parameters/RunId'

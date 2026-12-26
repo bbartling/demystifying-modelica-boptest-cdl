@@ -41,7 +41,7 @@ function nfLikeServer() {
 
 let server, base;
 test.before(async () => {
-  execFileSync(python(), [path.join(L10, 'deploy_nf.py'), '--package-only'], { stdio: 'ignore' });
+  execFileSync(python(), [path.join(L10, 'deploy_nf.py'), '--package-only', '--engine', 'legacy-boptest'], { stdio: 'ignore' });
   server = nfLikeServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = 'http://127.0.0.1:' + server.address().port + PREFIX;

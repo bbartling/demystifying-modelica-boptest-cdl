@@ -26,7 +26,7 @@ EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Sta
 
 ## Toolchain (Windows)
 
-Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, OpenModelica 1.26.3 + Buildings 13.0.1 (Lesson 2), FMPy, Node.js (Lesson 4), Unity 6 (Lesson 5 optional).
+Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, OpenModelica 1.26.3 + Buildings 13.0.1 (Lesson 2), FMPy, Node.js (Lesson 4), Unity 6 (Lesson 5 optional).
 
 ~~~powershell
 .\.venv\Scripts\python.exe run_all.py --smoke   # Lessons 0-5
@@ -49,6 +49,8 @@ Python 3.10+ (`.venv`), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, O
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-26 | this change | Lesson 14 demo API (`/v1/demo`, `/v1/controllers`, `controller_id` on runs, `/v1/runs/reset`); UI shows weather and controller; `eplus-twin` NF app (no BOPTEST/Unity in default deploy); docs and FMU build steps; verified on Python 3.14.11. |
+| 2026-12-26 | this change | Lesson 14 docs: generic edge/twin-host topology, table of where CDL, FMU, EnergyPlus and the R3F viewer run; Chicago EPW called out; root README Lesson 14 blurb; bindings/fmu/twin_viewer cross-links; fix Lesson 10 EnergyPlus twin markdown table. |
 | 2026-12-23 | this change | Replace the default Lesson 9/10 browser twin with `labs/twin_viewer` (React 19 + Vite + R3F): minimal HUD, heat-shaded Lesson 1 geometry, optional EP wall overlay, NF bench chart via `GET /api/v1/point/data`; Unity WebGL kept at `/unity/` (Flask) and `static/unity/` (NF). Attribution in `labs/twin_viewer/ATTRIBUTION.md`. |
 | 2026-12-23 | this change | Lesson 14 described as a generic engine-agnostic Postgres twin API; Lesson 11 per-system matrices and Lessons 9/10 shared `twin_ui.js` overlay noted; paper rebuilt with these updates. |
 | 2026-12-23 | this change | R3F twin (PR #55): camera animation only on focus transition; overview vs thermostat focus; honest Floor/outside-wall labels; NF `STAT ZN-T` on `default` layer with `DEG_F`→°C; distinct headless screenshots + orbit drag check. |

@@ -14,6 +14,8 @@ export type Decision = { runId: string | null; call: { heating: boolean; cooling
 
 export interface Controller {
   readonly name: string;
+  readonly controllerId: 'energyplus_builtin' | 'cdl_edge_hook';
+  readonly label: string;
   /** Normal Framework steps the fast clock itself; the server alone needs no help. */
   readonly drivesFastClock: boolean;
   start(clock: Clock, startAt: string, c: Command): Promise<Decision>;
@@ -32,6 +34,8 @@ type HookAnswer = { run_id: string | null; call: { heating: boolean; cooling: bo
 
 export class NfController implements Controller {
   readonly name = 'CDL';
+  readonly controllerId = 'cdl_edge_hook' as const;
+  readonly label = 'CDL (eplus-twin hook)';
   readonly drivesFastClock = true;
   private readonly server: string;
   private readonly owner: string;
@@ -65,6 +69,8 @@ export class NfController implements Controller {
 
 export class ServerController implements Controller {
   readonly name = 'EnergyPlus';
+  readonly controllerId = 'energyplus_builtin' as const;
+  readonly label = 'EnergyPlus built-in thermostat';
   readonly drivesFastClock = false;
   private readonly server: TwinServer;
   constructor(server: TwinServer) {
@@ -75,7 +81,8 @@ export class ServerController implements Controller {
 
   async start(clock: Clock, startAt: string, c: Command): Promise<Decision> {
     const run = await this.server.create({
-      clock_mode: clock === 'live' ? 'realtime' : 'batch', duration_s: 86400, inputs: this.inputs(c),
+      clock_mode: clock === 'live' ? 'realtime' : 'batch', duration_s: 86400, controller_id: this.controllerId,
+      fan_mode: c.fan, inputs: this.inputs(c),
       config: { start_at: startAt, ...(clock === 'fast' ? { steps_per_second: 72 } : {}) }, // 20 s for a day, so that it can be watched
     });
     return this.seen(run.run_id);

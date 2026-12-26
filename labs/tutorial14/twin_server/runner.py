@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
-from . import model
+from . import cdl_control, model
 from .store import ACTIVE, Repository, utc_now
 
 sys.path.insert(0, str(model.LAB))
@@ -60,6 +60,7 @@ class RunThread(threading.Thread):
         self.state = None
         self.busy_s = 0.0
         self.began = 0.0
+        self.cdl_memory = {"heating": False, "cooling": False}
 
     # --- clock ---------------------------------------------------------------------------------
     def model_time(self) -> str:
@@ -87,6 +88,8 @@ class RunThread(threading.Thread):
     # --- work ----------------------------------------------------------------------------------
     def step(self, inputs: Mapping[str, Any]) -> None:
         with self.lock:
+            zone = self.adapter.read_points(self.state).get("zone_temp_c") if self.state else None
+            inputs, self.cdl_memory = cdl_control.apply(self.cdl_memory, self.run_doc, zone, inputs)
             begin = time.perf_counter()
             result = self.adapter.advance(self.state, self.run_doc["step_seconds"], inputs)
             self.busy_s += time.perf_counter() - begin
