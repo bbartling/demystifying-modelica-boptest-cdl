@@ -105,7 +105,7 @@ def main() -> int:
 
     print("\nLESSON 15 STEP 5/8: synthetic Guideline 14 reference + calibration", flush=True)
     run_py("generate_synthetic_reference.py")
-    os.environ.setdefault("LESSON15_FAST_CALIBRATION", "1")  # 2 samples/day Modelica annual; full: set to 0
+    # Full annual calibration: unset LESSON15_FAST_CALIBRATION or set to 0. Smoke/CI may set LESSON15_FAST_CALIBRATION=1.
     run_py("calibrate_synthetic.py")
 
     print("\nLESSON 15 STEP 6/8: external CDL co-sim + detailed replay", flush=True)
@@ -115,8 +115,9 @@ def main() -> int:
     rows = simulate("LittleHouse.Stage06_ModelicaOnly", stop=255600, intervals=71)
     print(f"PASS: Modelica-only finale ({len(rows)} rows)")
 
-    print("\nLESSON 15 STEP 8/8: plots", flush=True)
+    print("\nLESSON 15 STEP 8/8: plots + validation", flush=True)
     run_py("make_plots.py")
+    run_py("validation.py")
 
     print("\nPASS: Lesson 15 complete.")
     return 0

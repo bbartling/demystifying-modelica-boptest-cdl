@@ -1,4 +1,4 @@
-"""Lesson 15: synthetic Guideline 14 target bills (generated here, not Lesson 0)."""
+"""Lesson 15: synthetic Guideline 14 target bills (course house IDF, not Lesson 0 box)."""
 from __future__ import annotations
 
 import json
@@ -13,7 +13,6 @@ LABS = ROOT.parent
 sys.path.insert(0, str(LABS / "tutorial00"))
 
 from make_idf import TRUTH_ACH, TRUTH_LIGHTS_W_M2  # noqa: E402
-from run_energyplus import simulate  # noqa: E402
 
 RESULTS = ROOT / "results"
 SEED = 15
@@ -23,12 +22,14 @@ HOLDOUT_MONTH = 12
 
 def main() -> dict:
     RESULTS.mkdir(parents=True, exist_ok=True)
-    truth = simulate("lesson15_truth", TRUTH_ACH, TRUTH_LIGHTS_W_M2)
+    from ep_annual import december_zone_series, run_case  # noqa: WPS433
+
+    truth_monthly, truth_csv = run_case("lesson15_truth", TRUTH_ACH, TRUTH_LIGHTS_W_M2)
     rng = np.random.default_rng(SEED)
-    noise = rng.normal(0.0, NOISE_FRACTION, size=len(truth))
-    bills = truth[["month"]].copy()
+    noise = rng.normal(0.0, NOISE_FRACTION, size=len(truth_monthly))
+    bills = truth_monthly[["month"]].copy()
     bills["electricity_kwh"] = np.maximum(
-        truth["electricity_kwh"].to_numpy() * (1.0 + noise),
+        truth_monthly["electricity_kwh"].to_numpy() * (1.0 + noise),
         0.0,
     )
     train = bills[bills["month"] != HOLDOUT_MONTH].reset_index(drop=True)
@@ -36,11 +37,15 @@ def main() -> dict:
     path_train = RESULTS / "synthetic_train_bills.csv"
     path_holdout = RESULTS / "synthetic_holdout_bill.csv"
     path_truth = RESULTS / "synthetic_truth_monthly.csv"
+    path_holdout_zone = RESULTS / "synthetic_holdout_zone_c.csv"
     train.to_csv(path_train, index=False)
     holdout.to_csv(path_holdout, index=False)
-    truth.to_csv(path_truth, index=False)
+    truth_monthly.to_csv(path_truth, index=False)
+    dec_zone = december_zone_series(truth_csv)
+    pd.DataFrame({"zone_c": dec_zone}).to_csv(path_holdout_zone, index=False)
     manifest = {
         "label": "SYNTHETIC_EXAMPLE_NOT_REAL_UTILITY_DATA",
+        "idf_source": "ep_house (Lesson 1 OpenStudio when available) else Lesson 0 writer",
         "truth_ach": TRUTH_ACH,
         "truth_lights_w_m2": TRUTH_LIGHTS_W_M2,
         "seed": SEED,
@@ -50,10 +55,14 @@ def main() -> dict:
             "train": path_train.name,
             "holdout": path_holdout.name,
             "truth": path_truth.name,
+            "holdout_zone_c": path_holdout_zone.name,
         },
     }
     (RESULTS / "synthetic_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    print(f"SYNTHETIC bills: truth {TRUTH_ACH} ACH, {TRUTH_LIGHTS_W_M2} W/m2 lights; train={len(train)} mo")
+    print(
+        f"SYNTHETIC bills: truth {TRUTH_ACH} ACH, {TRUTH_LIGHTS_W_M2} W/m2 lights; "
+        f"train={len(train)} mo; December holdout zone rows={len(dec_zone)}"
+    )
     return manifest
 
 

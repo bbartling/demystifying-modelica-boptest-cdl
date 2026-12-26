@@ -22,7 +22,7 @@ flowchart LR
     CAL["NMBE & CV(RMSE)\n+ hold-out month"]
   end
   CDL <-->|"600 s"| EP
-  CDL -.->|"same schedule replay"| MO
+  CDL <-->|"600 s"| MO
   BUILD --> EP
   BUILD --> MO
   EP --> CAL
@@ -30,7 +30,7 @@ flowchart LR
 ```
 
 - **CDL** reads **zone temperature from the simulator** and sends **heat/cool commands** every **600 s** (Lesson 2 band).
-- **EnergyPlus** runs **closed loop** with the python controller (Lesson 3). **Modelica** replays the recorded edge schedule on the detailed plant (same commands, separate engine).
+- **EnergyPlus** runs **closed loop** with the python controller (Lesson 3). **Modelica** runs the same **`cdl_edge`** logic in Python with **`Stage06_CosimStep`** (600 s chunks, `TAir_start` carry-over).
 - **Guideline 14** scores **both** engines against **synthetic** monthly electricity (`generate_synthetic_reference.py`), with **December** held out. Default monthly thresholds: **|NMBE| ≤ 10 %**, **CV(RMSE) ≤ 30 %** (ASHRAE Guideline 14 Table B-1, monthly electric).
 - **ASHRAE Standard 140** is only for published test cases when you doubt the *engine*; it does not replace site calibration.
 
@@ -53,7 +53,7 @@ flowchart LR
 | --- | --- |
 | 01–04 | Explicit lumped RC (teaching) |
 | 05 | Ideal limits + `Stage05_CDLStandalone` |
-| 06 | **`Buildings.ThermalZones.Detailed.MixedAir`**, free float, Guideline 14, CDL replay, **Modelica-only** finale |
+| 06 | **`Buildings.ThermalZones.Detailed.MixedAir`**, free float, Guideline 14, CDL closed loop, **Modelica-only** finale |
 
 ## Prerequisites
 
@@ -70,18 +70,20 @@ python labs/tutorial15/run_all.py
 ```
 
 Optional: `LESSON15_CI_SKIP=1` skips the lesson when `omc` is missing (CI only).  
-`LESSON15_FAST_CALIBRATION=1` (default) uses 2 Modelica output samples per day for the annual GL14 integral; set to `0` for 4 samples/day.
+`LESSON15_FAST_CALIBRATION=1` uses 2 Modelica output samples per day and a 120-day window for smoke runs; omit it (or set `0`) for a full annual calibration.
 
 ## Scripts
 
 | Script | Role |
 | --- | --- |
 | `derive_parameters.py` | `house.json` → `LittleHouse/Data.mo` |
-| `house_idf.py` | EnergyPlus IDF from Lesson 0 writer (no OpenStudio) |
+| `ep_house.py` / `house_idf.py` | Lesson 1 OpenStudio house when available; else Lesson 0 writer |
+| `ep_annual.py` | Annual EP runs and December zone series for GL14 |
 | `generate_synthetic_reference.py` | Synthetic train/holdout monthly bills |
 | `calibrate_synthetic.py` | GL14 before/after for EP + Modelica |
 | `compare_freefloat.py` | 3-day free float: EP vs `Stage06_DetailedFreeFloat` |
-| `cdl_cosim.py` | EP closed-loop CDL + detailed schedule replay |
+| `cdl_cosim.py` | EP and Modelica closed-loop CDL @ 600 s |
+| `validation.py` | Fail-loud checks on `results/*.json` |
 | `make_plots.py` | `results/images/*.png` |
 
 Default deployment remains [`energyplus-twin`](../../../energyplus-twin/) (Lesson 14); this lesson does not modify it.

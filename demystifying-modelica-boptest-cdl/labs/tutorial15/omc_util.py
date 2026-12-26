@@ -25,6 +25,7 @@ STAGE_FILES = (
     "Stage06_Plant.mo",
     "Stage06_DetailedFreeFloat.mo",
     "Stage06_Cosim.mo",
+    "Stage06_CosimStep.mo",
     "Stage06_ExternalSchedule.mo",
     "Stage06_ModelicaOnly.mo",
     "Stage06_MixedAirReference.mo",
@@ -65,8 +66,7 @@ def _override_flags(model: str, parameters: dict[str, float] | None) -> str:
         return ""
     assignments = []
     for key, value in parameters.items():
-        path = key if "." in key else f"{model}.{key}"
-        assignments.append(f"{path}={value}")
+        assignments.append(f"{key}={value}")
     return "-override " + ",".join(assignments)
 
 

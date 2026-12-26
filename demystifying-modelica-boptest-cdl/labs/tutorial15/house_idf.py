@@ -21,11 +21,37 @@ def _weather():
 
 
 def write_controlled_idf(*, ach: float, lights_w_m2: float, out: Path | None = None) -> Path:
-    sys.path.insert(0, str(LABS / "tutorial00"))
-    from make_idf import write_idf  # noqa: WPS433
+    from ep_house import openstudio_available  # noqa: WPS433
 
     RESULTS.mkdir(parents=True, exist_ok=True)
     target = out or (RESULTS / f"house_ach{ach}_lights{lights_w_m2}.idf")
+    if openstudio_available():
+        import shutil
+        import re
+        from ep_house import house_idf as os_house  # noqa: WPS433
+
+        base = os_house()
+        text = base.read_text(encoding="utf-8")
+        text = re.sub(
+            r"(ZoneInfiltration:DesignFlowRate,\s*\n\s*\S+,.*?AirChanges/Hour,\s*\n(?:\s*\S+,?\s*\n){5}\s*)([0-9.]+)",
+            rf"\g<1>{ach}",
+            text,
+            count=1,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        text = re.sub(
+            r"(Lights,\s*\n\s*\S+,.*?Watts per Zone Floor Area,\s*\n\s*)([0-9.]+)",
+            rf"\g<1>{lights_w_m2}",
+            text,
+            count=1,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        target.write_text(text, encoding="utf-8", newline="\n")
+        return target
+
+    sys.path.insert(0, str(LABS / "tutorial00"))
+    from make_idf import write_idf  # noqa: WPS433
+
     _, version, lat, lon, tz, elev = _weather()
     write_idf(target, ach, lights_w_m2, version, lat, lon, tz, elev)
     return target
@@ -33,6 +59,12 @@ def write_controlled_idf(*, ach: float, lights_w_m2: float, out: Path | None = N
 
 def write_freefloat_idf(*, days: int = 3, ach: float | None = None) -> Path:
     """January free float: infiltration only, no HVAC or internal gains."""
+    from ep_house import openstudio_available  # noqa: WPS433
+
+    if openstudio_available():
+        from ep_house import freefloat_idf  # noqa: WPS433
+
+        return freefloat_idf(days=days)
     RESULTS.mkdir(parents=True, exist_ok=True)
     target = RESULTS / f"freefloat_{days}d.idf"
     length = float(HOUSE["length_m"])

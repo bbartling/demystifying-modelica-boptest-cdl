@@ -41,7 +41,7 @@ def main() -> None:
         plt.savefig(IMAGES / "gl14_cvrmse.png", dpi=120)
         plt.close()
     ep_trace = RESULTS / "cdl_ep_trace.csv"
-    detailed = RESULTS / "cdl_detailed_trace.csv"
+    detailed = RESULTS / "cdl_modelica_closed_trace.csv"
     ff_ep = RESULTS / "freefloat_ep_hourly.csv"
     ff_mo = RESULTS / "freefloat_modelica.csv"
     if ff_ep.is_file() and ff_mo.is_file():
@@ -67,7 +67,7 @@ def main() -> None:
         time_col = "time_s" if "time_s" in a.columns else a.columns[0]
         n = min(len(a), len(b))
         plt.figure(figsize=(7, 3))
-        plt.plot(b["time_s"].iloc[:n] / 3600, b["TRoom_C"].iloc[:n], label="Modelica replay")
+        plt.plot(b["time_s"].iloc[:n] / 3600, b["TRoom_C"].iloc[:n], label="Modelica closed-loop CDL")
         if temp_col:
             plt.plot(
                 pd.to_numeric(a[time_col], errors="coerce").iloc[:n] / 3600,
@@ -82,7 +82,7 @@ def main() -> None:
         plt.tight_layout()
         plt.savefig(IMAGES / "cdl_temperature.png", dpi=120)
         plt.close()
-        if "QHvac_W" in b.columns:
+        if "QHvac_W" in b.columns and "heating" not in b.columns:
             plt.figure(figsize=(7, 3))
             plt.plot(b["time_s"].iloc[:n] / 3600, b["QHvac_W"].iloc[:n], label="QHvac")
             if "QInf_W" in b.columns:

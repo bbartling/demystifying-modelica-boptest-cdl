@@ -5,6 +5,8 @@ model Stage06_Plant
   parameter Real uaScale(min=0.5, max=1.5) = Data.uaScaleDefault
     "Scales envelope conductance and infiltration (1 = house.json defaults).";
   parameter Real internalGainScale(min=0.5, max=1.5) = Data.internalGainScaleDefault;
+  parameter Modelica.Units.SI.Temperature TAir_start = 293.15
+    "Initial zone air temperature (chunked external CDL).";
   parameter Boolean enableInternalGains = true;
   parameter Boolean enableHvac = true;
   Modelica.Blocks.Interfaces.BooleanInput uHeat;
@@ -107,7 +109,7 @@ protected
     nConBou=0,
     nSurBou=0,
     energyDynamics=Modelica.Fluid.Types.Dynamics.FixedInitial,
-    T_start=293.15);
+    T_start=TAir_start);
   Modelica.Blocks.Sources.RealExpression qRadGai_per_m2(
     y=if enableInternalGains then 0.75 * Data.internalGain_W * internalGainScale / AFlo else 0);
   Modelica.Blocks.Sources.RealExpression qConGai_per_m2(
