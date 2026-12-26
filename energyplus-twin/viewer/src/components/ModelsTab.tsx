@@ -79,10 +79,25 @@ export default function ModelsTab({ server, activeControllerId, activeController
   const w = config.weather;
   const b = { ...config.building, ...buildingExtra };
   const weatherPath = w?.epw_path?.trim() || w?.epw_file?.trim() || '';
-  const slash = Math.max(weatherPath.lastIndexOf('/'), weatherPath.lastIndexOf('\\'));
-  const weatherDir = slash >= 0 ? weatherPath.slice(0, slash + 1) : '';
-  const weatherFile = slash >= 0 ? weatherPath.slice(slash + 1) : weatherPath;
-  const weatherDirDisplay = weatherDir.replace(/([/\\])/g, '$1\u200b');
+  const loc = bundle.location;
+  const formatCoords = (lat?: number | null, lon?: number | null, tz?: number | null) => {
+    if (lat != null && lon != null) {
+      return `${lat}°, ${lon}°${tz != null ? ` · UTC${tz}` : ''}`;
+    }
+    return tz != null ? `UTC${tz}` : '';
+  };
+  const siteCoords = loc ? formatCoords(loc.latitude, loc.longitude, loc.time_zone_hours) : '';
+  const siteLine = loc ? `${loc.site_label}${siteCoords ? ` · ${siteCoords}` : ''}` : b.site_display ?? b.idf_site_name ?? 'Site';
+  const weatherStation = loc?.weather_station;
+  const wxCoords = weatherStation
+    ? formatCoords(weatherStation.latitude, weatherStation.longitude, weatherStation.time_zone_hours)
+    : '';
+  const weatherLine = weatherStation ? `${weatherStation.label}${wxCoords ? ` · ${wxCoords}` : ''}` : '';
+  const lede = loc?.idf_site_placeholder
+    ? 'Outdoor air comes from the EPW weather file below. The IDF Site:Location is a placeholder, so the site name and coordinates are taken from that EPW.'
+    : weatherStation
+      ? 'Site name and coordinates come from the IDF Site:Location. Outdoor air is still read from the EPW file; the weather station is listed separately when it differs.'
+      : 'Site name and coordinates come from the IDF Site:Location. Outdoor air is read from the EPW weather file in the twin image.';
 
   return (
     <main className="models-tab" data-testid="models-tab">
@@ -103,6 +118,7 @@ export default function ModelsTab({ server, activeControllerId, activeController
 
       {pane === 'topology' && (
         <section className="models-grid">
+          <div className="models-row">
           <article className="models-card">
             <h2>Simulation mode</h2>
             <p><strong>{MODE_LABEL[config.simulation_mode]}</strong></p>
@@ -132,23 +148,29 @@ export default function ModelsTab({ server, activeControllerId, activeController
               </ul>
             )}
           </article>
-          <article className="models-card">
+          <article className="models-card models-card-weather">
             <h2>Building &amp; weather</h2>
+            <p className="models-lede">{lede}</p>
             <dl className="models-dl-wrap">
               <dt>Building</dt><dd>{b.display_name}</dd>
               <dt>IDF object</dt><dd>{b.idf_building_name}</dd>
-              <dt>Site</dt>
-              <dd>
-                {b.site_display ?? b.idf_site_name} · {b.latitude}°, {b.longitude}° · UTC{b.time_zone_hours}
-              </dd>
-              <dt>EPW station</dt><dd>{w?.station_label}</dd>
-              <dt>Weather file</dt>
-              <dd className="weather-path" title={weatherPath || undefined}>
-                {weatherDirDisplay}
-                {weatherFile ? <span className="weather-file">{weatherFile}</span> : null}
-              </dd>
+              <dt>Location</dt><dd data-testid="site-location">{siteLine}</dd>
+              {weatherLine ? (
+                <>
+                  <dt>Weather station</dt><dd data-testid="weather-station">{weatherLine}</dd>
+                </>
+              ) : null}
+              {weatherPath ? (
+                <>
+                  <dt>Weather file</dt>
+                  <dd className="weather-path" title={weatherPath}>
+                    <span className="weather-path-text">{weatherPath}</span>
+                  </dd>
+                </>
+              ) : null}
             </dl>
           </article>
+          </div>
           <article className="models-card models-wide">
             <h2>Algorithms in this mode</h2>
             <table>

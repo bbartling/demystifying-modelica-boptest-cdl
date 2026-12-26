@@ -57,6 +57,20 @@ export type TwinProjectBundle = {
   algorithms: AlgorithmRow[];
   /** Enriched building row (includes `site_display`); merge over `config.building` in the UI. */
   building?: TwinProjectBundle['config']['building'];
+  location?: {
+    site_source: 'idf' | 'epw';
+    idf_site_placeholder: boolean;
+    site_label: string;
+    latitude?: number | null;
+    longitude?: number | null;
+    time_zone_hours?: number | null;
+    weather_station?: {
+      label: string;
+      latitude?: number | null;
+      longitude?: number | null;
+      time_zone_hours?: number | null;
+    } | null;
+  };
 };
 
 export const RUNS_ON_LABEL: Record<string, string> = {

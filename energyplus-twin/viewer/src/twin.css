@@ -148,8 +148,12 @@ figcaption i.before { height: 0; border-top: 2px dashed var(--bad); vertical-ali
 .models-subtabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .models-subtabs button { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
 .models-subtabs button[aria-selected='true'] { border-color: var(--accent); box-shadow: inset 0 -2px var(--sim); }
-.models-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
-.models-card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.models-grid { display: flex; flex-direction: column; gap: 12px; max-width: 100%; }
+.models-row { display: grid; gap: 12px; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); width: 100%; }
+@media (max-width: 720px) { .models-row { grid-template-columns: 1fr; } }
+.models-card { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.models-lede { margin: 0 0 10px; font-size: 12px; line-height: 1.45; color: var(--muted); }
+.models-lede code { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; }
 .models-card h2 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 .models-card dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; }
 .models-card dt { color: var(--muted); }
@@ -162,7 +166,7 @@ figcaption i.before { height: 0; border-top: 2px dashed var(--bad); vertical-ali
 .models-alert { margin-bottom: 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: color-mix(in srgb, var(--accent) 8%, var(--panel)); font-size: 13px; }
 .models-alert.bad { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, var(--panel)); }
 .models-issues { margin: 8px 0 0; padding-left: 18px; font-size: 12px; color: var(--muted); }
-.models-cdl .models-diagram { max-width: 680px; margin: 0 0 8px; padding: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.models-cdl .models-diagram { width: 100%; max-width: 960px; margin: 0 0 8px; padding: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-sizing: border-box; }
 .models-cdl .models-diagram svg { width: 100%; height: auto; display: block; }
 .code-panel { margin-top: 8px; }
 .code-panel-head h2 { margin: 0 0 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
@@ -178,12 +182,18 @@ figcaption i.before { height: 0; border-top: 2px dashed var(--bad); vertical-ali
   line-height: 1.45;
   text-align: left;
   grid-column: 1 / -1;
-  overflow-wrap: normal;
-  word-break: normal;
-  white-space: pre-wrap;
+  max-width: 100%;
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--text) 4%, var(--panel));
   color: var(--text);
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
 }
-.models-dl-wrap .weather-path .weather-file { white-space: nowrap; }
+.models-dl-wrap .weather-path-text { display: block; white-space: nowrap; }
 .models-card tr.status-active td:nth-child(3) { color: var(--ok); font-weight: 500; }
 .models-card tr.status-na { opacity: 0.72; }
 .models-cdl .note { font-size: 12px; color: var(--muted); margin: 0 0 10px; line-height: 1.45; }
