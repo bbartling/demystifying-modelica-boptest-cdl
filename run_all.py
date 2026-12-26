@@ -280,6 +280,16 @@ def exit_code(results: list[Result]) -> int:
     return 1 if any(result.status == "FAIL" for result in results) else 0
 
 
+def _resolve_tool(name: str) -> str | None:
+    """Full path to an executable; on Windows PATHEXT may require npm.cmd / node.exe."""
+    found = shutil.which(name)
+    if found:
+        return found
+    if os.name == "nt":
+        return shutil.which(f"{name}.cmd") or shutil.which(f"{name}.exe")
+    return None
+
+
 def _run(cmd: list[str], *, cwd: Path | None = None, label: str = "") -> int:
     print(f"\n=== {label or ' '.join(cmd[:3])} ===", flush=True)
     return int(subprocess.run(cmd, cwd=cwd or ROOT).returncode)
@@ -292,16 +302,16 @@ def verify_local(twin_url: str = "http://127.0.0.1:5010") -> int:
     steps.append(("unittest", code))
     if code:
         return code
-    node = shutil.which("node")
-    npm = shutil.which("npm")
+    node = _resolve_tool("node")
+    npm = _resolve_tool("npm")
     twin_viewer = ROOT / "labs" / "twin_viewer"
     if node and npm and (twin_viewer / "package.json").is_file():
         if not (twin_viewer / "node_modules").is_dir():
-            code = _run(["npm", "ci"], cwd=twin_viewer, label="npm ci (labs/twin_viewer)")
+            code = _run([npm, "ci"], cwd=twin_viewer, label="npm ci (labs/twin_viewer)")
             steps.append(("npm ci", code))
             if code:
                 return code
-        code = _run(["npm", "test"], cwd=twin_viewer, label="vitest (labs/twin_viewer)")
+        code = _run([npm, "test"], cwd=twin_viewer, label="vitest (labs/twin_viewer)")
         steps.append(("vitest", code))
         if code:
             return code

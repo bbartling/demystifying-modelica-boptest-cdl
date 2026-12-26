@@ -28,7 +28,7 @@ class DemoApiTests(unittest.TestCase):
         controllers = c.get("/v1/controllers").json()
         self.assertEqual(controllers["default"], "energyplus_builtin")
         self.assertEqual({x["id"] for x in controllers["controllers"]},
-                         {"energyplus_builtin", "cdl_edge_hook", "cdl_python", "cdl_compose", "fmu_compose"})
+                         {"energyplus_builtin", "cdl_edge_hook", "cdl_python", "cdl_compose", "fmu_native", "fmu_compose"})
         demo = c.get("/v1/demo").json()
         self.assertIn("O'Hare", demo["weather"]["location"])
         self.assertTrue(demo["models"])
@@ -42,8 +42,10 @@ class DemoApiTests(unittest.TestCase):
                                        "inputs": {"heating_setpoint_c": 21, "cooling_setpoint_c": 24}}).json()
         self.assertEqual(run["controller_id"], "cdl_python")
         self.assertEqual(run["controller"]["runs_on"], "twin_host")
-        fmu = c.post("/v1/runs", json={"clock_mode": "external", "controller_id": "fmu_compose"}).json()
-        self.assertEqual(fmu["controller"]["label"], "CDL FMU (compose sidecar)")
+        native = c.post("/v1/runs", json={"clock_mode": "external", "controller_id": "fmu_native"}).json()
+        self.assertEqual(native["controller"]["runs_on"], "client_host")
+        composed = c.post("/v1/runs", json={"clock_mode": "external", "controller_id": "fmu_compose"}).json()
+        self.assertEqual(composed["controller"]["runs_on"], "controller_fmu_container")
         status = c.get(f"/v1/runs/{run['run_id']}").json()
         self.assertEqual(status["controller"]["label"], run["controller"]["label"])
 
@@ -53,6 +55,8 @@ class DemoApiTests(unittest.TestCase):
         self.assertEqual(bad.status_code, 422)
         bad2 = c.post("/v1/runs", json={"clock_mode": "batch", "controller_id": "fmu_compose"})
         self.assertEqual(bad2.status_code, 422)
+        bad3 = c.post("/v1/runs", json={"clock_mode": "batch", "controller_id": "fmu_native"})
+        self.assertEqual(bad3.status_code, 422)
 
     def test_reset_stops_active_runs(self):
         c = self.client()

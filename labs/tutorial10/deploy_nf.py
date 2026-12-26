@@ -122,10 +122,10 @@ def ensure_twin_built() -> Path:
     dist = TWIN / "dist"
     if (dist / "index.html").is_file():
         return dist
-    node = shutil.which("npm")
+    node = shutil.which("node") or (shutil.which("node.exe") if os.name == "nt" else None)
     if not node:
-        raise SystemExit("FAIL: npm required to build labs/twin_viewer (run npm run build in that folder)")
-    subprocess.run(["node", str(TWIN / "scripts" / "build.mjs")], check=True)
+        raise SystemExit("FAIL: node required to build labs/twin_viewer (run npm run build in that folder)")
+    subprocess.run([node, str(TWIN / "scripts" / "build.mjs")], check=True)
     if not (dist / "index.html").is_file():
         raise SystemExit(f"FAIL: twin viewer build did not produce {dist / 'index.html'}")
     return dist

@@ -64,7 +64,7 @@ curl -s -X POST http://127.0.0.1:5010/v1/runs -H 'Content-Type: application/json
 curl -s -X POST http://127.0.0.1:5010/v1/runs/reset | jq .
 ~~~
 
-`controller_id` on `POST /v1/runs`: `energyplus_builtin`, `cdl_edge_hook` (edge hook), `cdl_python` (CDL inside the twin server), `cdl_compose` and `fmu_compose` (external-clock clients only — see [`fmu/README.md`](fmu/README.md)).
+`controller_id` on `POST /v1/runs`: `energyplus_builtin`, `cdl_edge_hook`, `cdl_python`, `cdl_compose`, `fmu_native` (host FMPy), `fmu_compose` (Docker sidecar) — external-clock clients only; see [`fmu/README.md`](fmu/README.md).
 
 ### Who runs what
 
@@ -78,7 +78,7 @@ The **twin host** is a computer that runs Docker and the `twin` service (EnergyP
 | React 3D house page | Edge device at `/api/v1/apps/static/boptest-twin/`; or the twin host at `/viewer/` | [`labs/twin_viewer`](../twin_viewer/README.md) |
 | **CDL (Python in twin server)** | Twin host: `controller_id cdl_python` on the run; thermostat stepped inside the API process | [`twin_server/cdl_control.py`](twin_server/cdl_control.py), [`/viewer/` controller picker](../twin_viewer/README.md) |
 | Same CDL as an **HTTP sidecar** | Optional `controller-cdl` container (`--profile cdl`): labels runs `cdl_compose` | [`controller/controller_service.py`](controller/controller_service.py), [`docker-compose.yml`](docker-compose.yml) |
-| Lesson 2 thermostat as an **FMU** | Optional `controller-fmu` container (Linux-built FMU) or **Windows** `controller_service.py --backend fmu` | [`fmu/README.md`](fmu/README.md) — `controller_id fmu_compose` + external clock |
+| Lesson 2 thermostat as an **FMU** | `controller-fmu` container (Linux FMU) or host **FMPy** (`fmu_native` on Windows) | [`fmu/README.md`](fmu/README.md) — external clock; id matches where FMPy runs |
 | EnergyPlus dual-setpoint thermostat only | Twin host: default `energyplus_builtin`; IDF schedules 21 °C / 24 °C; API setpoints drive actuators | [`model/house.idf`](model/house.idf), [`twin_viewer/src/lib/controllers.ts`](../twin_viewer/src/lib/controllers.ts) |
 
 **Not in Lesson 14:** [Lesson 3](../tutorial03/README.md) co-simulation, where Python runs the FMU inside the same process loop as EnergyPlus. Here the FMU profile is a separate HTTP client, like the hook.

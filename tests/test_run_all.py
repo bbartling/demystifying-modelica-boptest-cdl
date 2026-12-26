@@ -170,6 +170,11 @@ class ParseArgsTests(unittest.TestCase):
         args = run_all.parse_args(["--smoke"])
         self.assertTrue(args.smoke)
 
+    def test_resolve_tool_returns_which_path_for_subprocess(self):
+        from unittest import mock
+        with mock.patch.object(run_all.shutil, "which", return_value=r"C:\nodejs\npm.cmd"):
+            self.assertEqual(run_all._resolve_tool("npm"), r"C:\nodejs\npm.cmd")
+
 
 class ExecuteTests(unittest.TestCase):
     def setUp(self):

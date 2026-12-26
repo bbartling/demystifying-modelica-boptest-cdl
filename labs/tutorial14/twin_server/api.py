@@ -47,7 +47,7 @@ class RunCreate(BaseModel):
     step_seconds: int = Field(60, ge=1)
     clock_mode: Literal["external", "realtime", "batch"] = "external"
     duration_s: Optional[int] = Field(None, ge=60, le=30 * DAY_S, description="End of the run in simulated seconds; realtime and batch default to 24 h")
-    controller_id: Literal["energyplus_builtin", "cdl_edge_hook", "cdl_python", "cdl_compose", "fmu_compose"] = catalog.DEFAULT_CONTROLLER
+    controller_id: Literal["energyplus_builtin", "cdl_edge_hook", "cdl_python", "cdl_compose", "fmu_native", "fmu_compose"] = catalog.DEFAULT_CONTROLLER
     fan_mode: Literal["auto", "on"] = "auto"
     inputs: dict[str, Any] = Field({}, description="Overrides from the first step on")
     config: dict[str, Any] = Field({}, description="start_at: now, MM-DD or MM-DDTHH:MM · speed (realtime): simulated seconds per second, default 1 · "

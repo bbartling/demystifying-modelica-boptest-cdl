@@ -42,18 +42,26 @@ CONTROLLERS: list[dict[str, Any]] = [
         "compose_profile": "cdl",
     },
     {
+        "id": "fmu_native",
+        "label": "CDL FMU (host)",
+        "runs_on": "client_host",
+        "algorithm": "Lesson 2 HeatingThermostat.fmu via FMPy on the same machine that runs controller_service.py; HTTP client of the twin.",
+        "select_on": "controller_service.py --run --backend fmu on Windows or Linux (not inside the compose container); clock_mode external and controller_id fmu_native.",
+        "compose_profile": None,
+    },
+    {
         "id": "fmu_compose",
-        "label": "CDL FMU (compose sidecar)",
+        "label": "CDL FMU (compose container)",
         "runs_on": "controller_fmu_container",
-        "algorithm": "Lesson 2 HeatingThermostat.fmu via FMPy; decides heat/cool and writes twin inputs each minute.",
-        "select_on": "docker compose --profile fmu or Windows FMPy: POST /v1/runs with clock_mode external and controller_id fmu_compose; the client calls /advance each step.",
+        "algorithm": "Same FMU via FMPy in the controller-fmu Docker service; decides heat/cool and writes twin inputs each minute.",
+        "select_on": "docker compose --profile fmu; controller_id fmu_compose on the external-clock run the container creates.",
         "compose_profile": "fmu",
     },
 ]
 
 CONTROLLER_BY_ID = {c["id"]: c for c in CONTROLLERS}
 DEFAULT_CONTROLLER = "energyplus_builtin"
-EXTERNAL_CLIENT_IDS = frozenset({"cdl_compose", "fmu_compose"})
+EXTERNAL_CLIENT_IDS = frozenset({"cdl_compose", "fmu_compose", "fmu_native"})
 EDGE_CLIENT_IDS = frozenset({"cdl_edge_hook"})
 
 

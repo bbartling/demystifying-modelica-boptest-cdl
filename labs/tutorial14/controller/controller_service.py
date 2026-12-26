@@ -219,12 +219,16 @@ def request(url: str, body: dict | None = None, method: str | None = None) -> di
         return json.load(r)
 
 
+def _in_compose_container() -> bool:
+    return os.environ.get("CONTROLLER_COMPOSE", "").strip().lower() in ("1", "true", "yes")
+
+
 def twin_controller_id(backend) -> str:
     """How this process relates to the twin run. Sidecars use external clock + their controller_id; only the twin server applies cdl_python in-process."""
     if backend.name == "cdl":
         return "cdl_compose"
     if backend.name == "fmu":
-        return "fmu_compose"
+        return "fmu_compose" if _in_compose_container() else "fmu_native"
     return "energyplus_builtin"
 
 
