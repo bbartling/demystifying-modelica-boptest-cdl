@@ -24,8 +24,12 @@ protected
   parameter Modelica.Units.SI.Area AFlo = Data.floorArea_m2;
   parameter Modelica.Units.SI.Length hWin = Data.windowHeight_m;
   parameter Modelica.Units.SI.Length wWin = Data.windowWidth_m;
-  parameter Modelica.Units.SI.Area A_SouthOpaque = max(L*H - Data.windowArea_m2, 0.5);
-  parameter Modelica.Units.SI.Area A_NorthOpaque = max(L*H - Data.doorArea_m2, 0.5);
+  parameter Modelica.Units.SI.Length wDoor = Data.doorWidth_m;
+  parameter Modelica.Units.SI.Length hDoor = Data.doorHeight_m;
+  parameter Modelica.Units.SI.Area A_SouthWall = L*H "Full south facade (window area carved in datConExtWin).";
+  parameter Modelica.Units.SI.Area A_NorthWall = L*H "Full north facade (door opening in datConExtWin).";
+  parameter Modelica.Units.SI.Area A_EastWall = W*H;
+  parameter Modelica.Units.SI.Area A_WestWall = W*H;
   parameter Buildings.HeatTransfer.Data.Solids.Generic matInsWall(
     x=max(0.05, Data.wall_rsi_equiv_m) / uaScale,
     k=0.04,
@@ -66,10 +70,36 @@ protected
     final nLay=1,
     material={matFloorConc})
     "Floor slab to ground boundary.";
-  parameter Buildings.HeatTransfer.Data.GlazingSystems.DoubleClearAir13Clear glaSys(
+  parameter Buildings.HeatTransfer.Data.GlazingSystems.Generic glaSysSouth(
     haveExteriorShade=false,
-    haveInteriorShade=false)
-    "South window glazing (Buildings library; tune UFra/SHGC separately if needed).";
+    haveInteriorShade=false,
+    glass={Buildings.HeatTransfer.Data.Glasses.Generic(
+      x=6e-3,
+      k=1.0,
+      tauSol={Data.windowSHGC},
+      rhoSol_a={0.06},
+      rhoSol_b={0.06},
+      tauIR=0.02,
+      absIR_a=0.84,
+      absIR_b=0.84)},
+    gas={Buildings.HeatTransfer.Data.Gases.Air(x=12.7e-3)},
+    UFra=Data.uWin_Wm2K)
+    "South window matched to EP SimpleGlazing (U and SHGC from house.json).";
+  parameter Buildings.HeatTransfer.Data.GlazingSystems.Generic glaSysNorthDoor(
+    haveExteriorShade=false,
+    haveInteriorShade=false,
+    glass={Buildings.HeatTransfer.Data.Glasses.Generic(
+      x=45e-3,
+      k=0.2,
+      tauSol={0.0},
+      rhoSol_a={0.45},
+      rhoSol_b={0.45},
+      tauIR=0.0,
+      absIR_a=0.9,
+      absIR_b=0.9)},
+    gas={Buildings.HeatTransfer.Data.Gases.Air(x=1e-3)},
+    UFra=Data.uDoor_Wm2K)
+    "North door (opaque; U from door RSI in house.json).";
   Buildings.BoundaryConditions.WeatherData.ReaderTMY3 weaDat(
     filNam=Data.weatherMos,
     calTSky=Buildings.BoundaryConditions.Types.SkyTemperatureCalculation.HorizontalRadiation,
@@ -79,38 +109,38 @@ protected
     AFlo=AFlo,
     hRoo=H,
     linearizeRadiation=true,
-    nConExt=5,
+    nConExt=3,
     datConExt(
-      layers={conRoof, conExtWal, conExtWal, conExtWal, conExtWal},
-      A={AFlo, A_SouthOpaque, A_NorthOpaque, W*H, W*H},
+      layers={conRoof, conExtWal, conExtWal},
+      A={AFlo, A_EastWall, A_WestWall},
       til={
         Buildings.Types.Tilt.Ceiling,
-        Buildings.Types.Tilt.Wall,
-        Buildings.Types.Tilt.Wall,
         Buildings.Types.Tilt.Wall,
         Buildings.Types.Tilt.Wall},
       azi={
         Buildings.Types.Azimuth.S,
-        Buildings.Types.Azimuth.S,
-        Buildings.Types.Azimuth.N,
         Buildings.Types.Azimuth.E,
         Buildings.Types.Azimuth.W}),
-    nConExtWin=1,
+    nConExtWin=2,
     datConExtWin(
-      layers={conExtWal},
-      A={Data.windowArea_m2},
-      glaSys={glaSys},
-      wWin={wWin},
-      hWin={hWin},
-      fFra={0.08},
-      til={Buildings.Types.Tilt.Wall},
-      azi={Buildings.Types.Azimuth.S}),
-    nConPar=1,
-    datConPar(
+      layers={conExtWal, conExtWal},
+      A={A_SouthWall, A_NorthWall},
+      glaSys={glaSysSouth, glaSysNorthDoor},
+      wWin={wWin, wDoor},
+      hWin={hWin, hDoor},
+      fFra={0.08, 0.04},
+      til={
+        Buildings.Types.Tilt.Wall,
+        Buildings.Types.Tilt.Wall},
+      azi={
+        Buildings.Types.Azimuth.S,
+        Buildings.Types.Azimuth.N}),
+    nConPar=0,
+    nConBou=1,
+    datConBou(
       layers={conFlo},
       A={AFlo},
       til={Buildings.Types.Tilt.Floor}),
-    nConBou=0,
     nSurBou=0,
     energyDynamics=Modelica.Fluid.Types.Dynamics.FixedInitial,
     T_start=TAir_start);

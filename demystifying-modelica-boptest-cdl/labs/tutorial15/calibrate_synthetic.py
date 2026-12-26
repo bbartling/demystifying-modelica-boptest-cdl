@@ -21,8 +21,10 @@ from selection import best_pass_then_score  # noqa: E402
 HOLDOUT = 12
 NMBE_LIMIT = 10.0
 CVRMSE_LIMIT = 30.0
-ACH_GRID = (0.40, 0.80, 1.20)
-LIGHTS_GRID = (8.0, 11.0, 14.0)
+# Deliberately exclude house.json truth (0.4 ACH, 8 W/m2) — see synthetic_manifest reference_mode.
+ACH_GRID = (0.35, 0.55, 0.75, 0.95, 1.15)
+LIGHTS_GRID = (6.0, 9.0, 11.0, 13.0, 15.0)
+HOLDOUT_KWH_PCT_LIMIT = 25.0
 
 
 def passes_lesson15(nmbe: float, cvrmse: float) -> bool:
@@ -73,22 +75,34 @@ def ep_december_zone_c(ach: float, lights: float) -> pd.Series:
     return december_zone_series(csv_path)
 
 
-def modelica_december_zone_c(ua_scale: float, gain_scale: float) -> pd.Series:
+def modelica_annual_rows(
+    ua_scale: float,
+    gain_scale: float,
+    *,
+    period_days: int = 365,
+) -> list[dict[str, str]]:
     import modelica_monthly  # noqa: WPS433
-    from omc_util import simulate  # noqa: WPS433
 
-    dec = next(b for b in modelica_monthly.month_bounds() if b[0] == HOLDOUT)
     fast = os.environ.get("LESSON15_FAST_CALIBRATION", "0") == "1"
-    intervals = 24 if fast else 24
-    rows = simulate(
-        "LittleHouse.Stage06_ModelicaOnly",
-        start=dec[1],
-        stop=dec[2],
-        intervals=intervals * 31,
-        parameters={"plant.uaScale": ua_scale, "plant.internalGainScale": gain_scale},
+    return modelica_monthly.simulate_annual_rows(
+        ua_scale=ua_scale,
+        gain_scale=gain_scale,
+        period_days=period_days,
+        intervals_per_day=2 if fast else 4,
     )
-    t_key = next(c for c in rows[0] if c.endswith("TRoomSensor") or "heaPorAir" in c)
-    return pd.Series([float(r[t_key]) - 273.15 for r in rows])
+
+
+def december_zone_from_annual(rows: list[dict[str, str]]) -> pd.Series:
+    import modelica_monthly  # noqa: WPS433
+
+    return modelica_monthly.december_zone_c(rows)
+
+
+def december_kwh_from_monthly(monthly: pd.DataFrame) -> float:
+    row = monthly.loc[monthly["month"] == HOLDOUT]
+    if row.empty:
+        raise RuntimeError("December month missing from Modelica monthly frame")
+    return float(row["electricity_kwh"].iloc[0])
 
 
 def search_ep(targets: np.ndarray) -> tuple[dict, pd.DataFrame]:
@@ -166,21 +180,37 @@ def main() -> dict:
         targets_mo, mo_after_frame["electricity_kwh"].iloc[:modelica_months].to_numpy()
     )
 
-    ep_holdout_rmse = holdout_zone_rmse_c(
-        ep_december_zone_c(ep_best["ach"], ep_best["lights_w_m2"])
+    holdout_truth_kwh = float(
+        pd.read_csv(RESULTS / "synthetic_holdout_bill.csv")["electricity_kwh"].iloc[0]
     )
-    mo_holdout_rmse = holdout_zone_rmse_c(
-        modelica_december_zone_c(best_params[0], best_params[1])
+    ep_dec_zone = ep_december_zone_c(ep_best["ach"], ep_best["lights_w_m2"])
+    ep_holdout_rmse = holdout_zone_rmse_c(ep_dec_zone)
+    ep_holdout_kwh = float(
+        ep_after_frame.loc[ep_after_frame["month"] == HOLDOUT, "electricity_kwh"].iloc[0]
     )
+    ep_holdout_kwh_pct = 100.0 * abs(ep_holdout_kwh - holdout_truth_kwh) / max(holdout_truth_kwh, 1.0)
+
+    mo_annual = modelica_annual_rows(best_params[0], best_params[1], period_days=365)
+    mo_monthly_full = modelica_monthly.monthly_kwh_from_csv(mo_annual)
+    mo_holdout_rmse = holdout_zone_rmse_c(december_zone_from_annual(mo_annual))
+    mo_holdout_kwh = december_kwh_from_monthly(mo_monthly_full)
+    mo_holdout_kwh_pct = 100.0 * abs(mo_holdout_kwh - holdout_truth_kwh) / max(holdout_truth_kwh, 1.0)
 
     report = {
         "data_label": "SYNTHETIC_TRAIN_BILLS_Lesson15_generated",
+        "reference_mode": "ep_self_consistency",
+        "reference_note": (
+            "Monthly targets are EnergyPlus canonical IDF at house.json truth + 2% noise. "
+            "EnergyPlus calibration is a self-consistency check (grid excludes exact truth ACH/lights). "
+            "Modelica is tuned independently (uaScale/gainScale)."
+        ),
         "holdout_month": HOLDOUT,
         "gl14_thresholds": {
             "monthly_nmbe_pct": NMBE_LIMIT,
             "monthly_cvrmse_pct": CVRMSE_LIMIT,
             "hourly_cvrmse_pct": CVRMSE_LIMIT,
-            "note": "Lesson 15 monthly targets use 10% NMBE and 30% CV(RMSE); holdout scored on December zone temperature RMSE (C).",
+            "holdout_kwh_pct_error": HOLDOUT_KWH_PCT_LIMIT,
+            "note": "Monthly train uses 10% NMBE and 30% CV(RMSE); December hold-out uses zone RMSE and monthly kWh.",
         },
         "energyplus": {
             "before": {
@@ -199,6 +229,8 @@ def main() -> dict:
                 "selected_from_grid": True,
             },
             "holdout_zone_rmse_c": ep_holdout_rmse,
+            "holdout_kwh": ep_holdout_kwh,
+            "holdout_kwh_pct_error": ep_holdout_kwh_pct,
         },
         "modelica_stage06": {
             "period_days": 120 if fast else 365,
@@ -213,6 +245,8 @@ def main() -> dict:
                 "selected_from_grid": True,
             },
             "holdout_zone_rmse_c": mo_holdout_rmse,
+            "holdout_kwh": mo_holdout_kwh,
+            "holdout_kwh_pct_error": mo_holdout_kwh_pct,
         },
         "fast_calibration": fast,
     }
@@ -220,10 +254,13 @@ def main() -> dict:
     print(
         f"GL14 EP before CV={cv_ep_b:.1f}% after CV={cv_ep_a:.1f}% | "
         f"Modelica before CV={cv_mo_b:.1f}% after CV={cv_mo_a:.1f}% | "
-        f"holdout zone RMSE EP={ep_holdout_rmse:.2f} C Modelica={mo_holdout_rmse:.2f} C"
+        f"holdout zone RMSE EP={ep_holdout_rmse:.2f} C Modelica={mo_holdout_rmse:.2f} C | "
+        f"Dec kWh err EP={ep_holdout_kwh_pct:.1f}% Modelica={mo_holdout_kwh_pct:.1f}%"
     )
     if not passes_lesson15(nmbe_ep_a, cv_ep_a) or not passes_lesson15(nmbe_mo_a, cv_mo_a):
         raise SystemExit("FAIL: Guideline 14 monthly limits not met after calibration")
+    if ep_holdout_kwh_pct > HOLDOUT_KWH_PCT_LIMIT or mo_holdout_kwh_pct > HOLDOUT_KWH_PCT_LIMIT:
+        raise SystemExit(f"FAIL: December hold-out kWh error exceeds {HOLDOUT_KWH_PCT_LIMIT}%")
     return report
 
 

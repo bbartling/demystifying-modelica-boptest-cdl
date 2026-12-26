@@ -1,4 +1,4 @@
-"""External CDL (10 min): closed-loop EnergyPlus and continuous MixedAir replay."""
+"""External CDL (10 min): closed-loop EnergyPlus and continuous MixedAir edge replay."""
 from __future__ import annotations
 
 import json
@@ -14,6 +14,8 @@ RESULTS = ROOT / "results"
 DT = 600.0
 CDL_HOURS = 72
 CDL_RMSE_LIMIT_C = 6.0
+MAX_SCHEDULE_ITERATIONS = 12
+INITIAL_ZONE_K = 293.15
 
 
 def lesson15_energyplus_dir() -> Path:
@@ -68,19 +70,45 @@ def _zone_column(columns: list[str]) -> str:
     return next(c for c in columns if c.endswith("TRoomSensor") or "heaPorAir" in c)
 
 
-def _temperature_at(rows: list[dict[str, str]], time_s: float, t_key: str) -> float:
+def _time_column(columns: list[str]) -> str:
+    return next(c for c in columns if c == "time" or c.endswith(".time"))
+
+
+def _temperature_at(rows: list[dict[str, str]], time_s: float, t_key: str, time_key: str) -> float:
     best = rows[0]
     best_t = -1.0
     for row in rows:
-        t = float(row[next(c for c in row if c == "time" or c.endswith(".time")])])
+        t = float(row[time_key])
         if t <= time_s + 1.0 and t >= best_t:
             best_t = t
             best = row
     return float(best[t_key])
 
 
-def run_modelica_external_continuous(hours: int = CDL_HOURS) -> pd.DataFrame:
-    """Fixed-point edge schedule on one continuous ExternalSchedule run (states preserved)."""
+def run_modelica_cdl_causal(hours: int = CDL_HOURS) -> pd.DataFrame:
+    """In-plant CDL (HeatingThermostat): single continuous causal closed loop."""
+    from omc_util import simulate  # noqa: WPS433
+
+    stop_s = hours * 3600.0
+    intervals = max(6, int(hours * 6))
+    rows = simulate(
+        "LittleHouse.Stage06_ModelicaOnly",
+        stop=stop_s,
+        intervals=intervals,
+        work_name="cdl_modelica_causal",
+    )
+    t_key = _zone_column(list(rows[0].keys()))
+    time_key = _time_column(list(rows[0].keys()))
+    return pd.DataFrame(
+        {
+            "time_s": [float(r[time_key]) for r in rows],
+            "TRoom_C": [float(r[t_key]) - 273.15 for r in rows],
+        }
+    )
+
+
+def run_modelica_external_edge(hours: int = CDL_HOURS) -> tuple[pd.DataFrame, dict]:
+    """Edge CDL via converged schedule on one continuous ExternalSchedule run."""
     from cdl_edge import EdgeMemory, step  # noqa: WPS433
     from omc_util import simulate  # noqa: WPS433
     from write_edge_schedule import write  # noqa: WPS433
@@ -90,50 +118,53 @@ def run_modelica_external_continuous(hours: int = CDL_HOURS) -> pd.DataFrame:
     cool_sp = float(house["cooling_setpoint_c"]) + 273.15
     stop_s = hours * 3600.0
     n_steps = max(1, int(stop_s / DT))
-    boundaries = [i * DT for i in range(n_steps + 1)]
 
-    schedule: list[tuple[float, bool, bool]] = [(start, False, False) for start in boundaries]
+    mem0 = EdgeMemory()
+    uh0, uc0 = step(mem0, heat_sp_k=heat_sp, cool_sp_k=cool_sp, zone_k=INITIAL_ZONE_K)
+    schedule: list[tuple[float, bool, bool]] = [(0.0, uh0, uc0)]
 
-    prev_sig: list[tuple[bool, bool]] | None = None
     rows: list[dict[str, str]] = []
-    for _iteration in range(6):
+    iterations = 0
+    for iteration in range(1, MAX_SCHEDULE_ITERATIONS + 1):
         write(schedule)
         rows = simulate(
             "LittleHouse.Stage06_ExternalSchedule",
             stop=stop_s,
             intervals=n_steps * 6,
-            work_name="cdl_external_continuous",
+            work_name=f"cdl_external_{iteration}",
         )
+        iterations = iteration
         t_key = _zone_column(list(rows[0].keys()))
+        time_key = _time_column(list(rows[0].keys()))
         mem = EdgeMemory()
-        new_sched: list[tuple[float, bool, bool]] = [(0.0, False, False)]
-        sig: list[tuple[bool, bool]] = []
-        for start in boundaries[:-1]:
-            t_k = _temperature_at(rows, start, t_key)
+        new_sched: list[tuple[float, bool, bool]] = []
+        for i in range(n_steps):
+            t = i * DT
+            t_k = _temperature_at(rows, t, t_key, time_key)
             uh, uc = step(mem, heat_sp_k=heat_sp, cool_sp_k=cool_sp, zone_k=t_k)
-            new_sched.append((start, uh, uc))
-            sig.append((uh, uc))
-        if sig == prev_sig:
+            new_sched.append((t, uh, uc))
+        if new_sched == schedule:
+            meta = {"schedule_iterations": iterations, "schedule_converged": True}
             break
-        prev_sig = sig
         schedule = new_sched
+    else:
+        raise RuntimeError(
+            f"External CDL schedule did not converge in {MAX_SCHEDULE_ITERATIONS} iterations"
+        )
 
     t_key = _zone_column(list(rows[0].keys()))
-    time_key = next(c for c in rows[0] if c == "time" or c.endswith(".time"))
+    time_key = _time_column(list(rows[0].keys()))
     records: list[dict[str, float]] = []
     for row in rows:
         t = float(row[time_key])
-        if t < DT / 2 or t > stop_s + 1:
-            continue
-        if abs(t % DT) > 30 and abs(t - stop_s) > 30:
-            continue
-        records.append(
-            {
-                "time_s": t,
-                "TRoom_C": float(row[t_key]) - 273.15,
-            }
-        )
-    return pd.DataFrame(records)
+        if t <= stop_s + 1:
+            records.append(
+                {
+                    "time_s": t,
+                    "TRoom_C": float(row[t_key]) - 273.15,
+                }
+            )
+    return pd.DataFrame(records), meta
 
 
 def _ep_zone_frame(ep_frame: pd.DataFrame) -> pd.DataFrame:
@@ -151,41 +182,55 @@ def _ep_zone_frame(ep_frame: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def _aligned_rmse(a: pd.DataFrame, b: pd.DataFrame, *, tolerance: float) -> tuple[float, int]:
+    merged = pd.merge_asof(
+        a.sort_values("time_s"),
+        b.sort_values("time_s"),
+        on="time_s",
+        direction="nearest",
+        tolerance=tolerance,
+        suffixes=("_a", "_b"),
+    ).dropna()
+    if merged.empty:
+        raise RuntimeError("No overlapping CDL timesteps for RMSE")
+    rmse = float(np.sqrt(np.mean((merged["TRoom_C_a"] - merged["TRoom_C_b"]) ** 2)))
+    return rmse, int(len(merged))
+
+
 def main() -> dict:
     ep_frame = run_energyplus_cdl(hours=CDL_HOURS)
-    mo_frame = run_modelica_external_continuous(hours=CDL_HOURS)
+    causal_frame = run_modelica_cdl_causal(hours=CDL_HOURS)
+    edge_frame, edge_meta = run_modelica_external_edge(hours=CDL_HOURS)
 
     RESULTS.mkdir(parents=True, exist_ok=True)
     ep_frame.to_csv(RESULTS / "cdl_ep_trace.csv", index=False, encoding="utf-8")
-    mo_frame.to_csv(RESULTS / "cdl_modelica_closed_trace.csv", index=False, encoding="utf-8")
+    causal_frame.to_csv(RESULTS / "cdl_modelica_causal_trace.csv", index=False, encoding="utf-8")
+    edge_frame.to_csv(RESULTS / "cdl_modelica_closed_trace.csv", index=False, encoding="utf-8")
 
-    ep_t = _ep_zone_frame(ep_frame).sort_values("time_s")
-    mo_t = mo_frame[["time_s", "TRoom_C"]].sort_values("time_s")
-    merged = pd.merge_asof(
-        ep_t,
-        mo_t,
-        on="time_s",
-        direction="nearest",
-        tolerance=DT / 2,
-        suffixes=("_ep", "_mo"),
-    ).dropna()
-    if merged.empty:
-        raise RuntimeError("No overlapping CDL timesteps between EnergyPlus and Modelica closed loop")
-    rmse = float(np.sqrt(np.mean((merged["TRoom_C_ep"] - merged["TRoom_C_mo"]) ** 2)))
+    ep_t = _ep_zone_frame(ep_frame)
+    rmse_ep_edge, aligned = _aligned_rmse(ep_t, edge_frame, tolerance=DT / 2)
+    rmse_causal_edge, _ = _aligned_rmse(causal_frame, edge_frame, tolerance=DT / 2)
 
     report = {
-        "label": "External CDL @ 600 s: EnergyPlus python controller vs continuous MixedAir schedule replay",
+        "label": "External CDL @ 600 s: EP python vs MixedAir edge schedule (converged) + causal cross-check",
         "dt_s": DT,
-        "temperature_rmse_ep_vs_modelica_closed_loop_c": rmse,
+        "temperature_rmse_ep_vs_modelica_closed_loop_c": rmse_ep_edge,
+        "temperature_rmse_causal_vs_edge_c": rmse_causal_edge,
         "rmse_limit_c": CDL_RMSE_LIMIT_C,
-        "passes_rmse_limit": rmse <= CDL_RMSE_LIMIT_C,
-        "aligned_steps": int(len(merged)),
+        "passes_rmse_limit": rmse_ep_edge <= CDL_RMSE_LIMIT_C,
+        "aligned_steps": aligned,
         "ep_rows": len(ep_frame),
-        "modelica_rows": len(mo_frame),
-        "modelica_model": "LittleHouse.Stage06_ExternalSchedule",
+        "modelica_causal_rows": len(causal_frame),
+        "modelica_edge_rows": len(edge_frame),
+        "modelica_edge_model": "LittleHouse.Stage06_ExternalSchedule",
+        "modelica_causal_model": "LittleHouse.Stage06_ModelicaOnly",
+        **edge_meta,
     }
     (RESULTS / "cdl_cosim.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"CDL co-sim: EP vs Modelica RMSE={rmse:.2f} C ({len(merged)} aligned steps)")
+    print(
+        f"CDL: EP vs edge RMSE={rmse_ep_edge:.2f} C | causal vs edge {rmse_causal_edge:.2f} C "
+        f"({edge_meta['schedule_iterations']} schedule iterations)"
+    )
     if not report["passes_rmse_limit"]:
         raise SystemExit(f"FAIL: CDL closed-loop RMSE exceeds {CDL_RMSE_LIMIT_C} C")
     return report

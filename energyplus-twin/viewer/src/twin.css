@@ -22,6 +22,17 @@
   border-color: var(--stop-border);
   color: var(--stop-fg);
 }
+[data-theme='light'] .twin .start:not(:disabled):hover,
+[data-theme='light'] .twin .stop:not(:disabled):hover {
+  background: var(--start-border);
+  border-color: var(--start-border);
+  color: #ffffff;
+}
+[data-theme='light'] .twin .stop:not(:disabled):hover {
+  background: var(--stop-border);
+  border-color: var(--stop-border);
+  color: #ffffff;
+}
 .twin button:disabled, .twin select:disabled { opacity: 0.5; cursor: not-allowed; }
 .twin :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .twin small { font-size: 11px; opacity: 0.8; font-weight: 400; }

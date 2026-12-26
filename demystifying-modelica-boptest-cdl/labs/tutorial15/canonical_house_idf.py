@@ -79,14 +79,36 @@ def _surfaces(length: float, width: float, height: float) -> str:
     wx1 = wx0 + ww
     dx0 = (length - dw) / 2.0
     dx1 = dx0 + dw
+
+    def _fen(name: str, surf_type: str, constr: str, parent: str, verts: str) -> str:
+        # EnergyPlus 26+: View Factor, Frame/Divider, Multiplier, then vertex count (IDD min-fields 18).
+        return f"""FenestrationSurface:Detailed,
+  {name},
+  {surf_type},
+  {constr},
+  {parent},
+  ,
+  Autocalculate,
+  ,
+  1,
+  4,
+  {verts};
+
+"""
+
     return f"""
 Zone, {ZONE}, 0, 0, 0, 0, 1, 1, autocalculate, autocalculate;
 
 BuildingSurface:Detailed, SouthWall, Wall, Wall, {ZONE}, , Outdoors, , SunExposed, WindExposed, 0.5, 4,
   0,0,{height}, 0,0,0, {length},0,0, {length},0,{height};
 
-FenestrationSurface:Detailed, SouthWindow, Window, SouthWindow, SouthWall, , , , , , , , ,
-  {wx0},0,{sill}, {wx0},0,{sill + wh}, {wx1},0,{sill + wh}, {wx1},0,{sill};
+{_fen(
+    "SouthWindow",
+    "Window",
+    "SouthWindow",
+    "SouthWall",
+    f"{wx0},0,{sill}, {wx1},0,{sill}, {wx1},0,{sill + wh}, {wx0},0,{sill + wh}",
+)}
 
 BuildingSurface:Detailed, EastWall, Wall, Wall, {ZONE}, , Outdoors, , SunExposed, WindExposed, 0.5, 4,
   {length},0,{height}, {length},0,0, {length},{width},0, {length},{width},{height};
@@ -95,8 +117,14 @@ BuildingSurface:Detailed, WestWall, Wall, Wall, {ZONE}, , Outdoors, , SunExposed
 BuildingSurface:Detailed, NorthWall, Wall, Wall, {ZONE}, , Outdoors, , SunExposed, WindExposed, 0.5, 4,
   {length},{width},{height}, {length},{width},0, 0,{width},0, 0,{width},{height};
 
-FenestrationSurface:Detailed, NorthDoor, Door, Door, NorthWall, , , , , , , , ,
-  {dx0},{width},{door_bottom}, {dx0},{width},{door_bottom + dh}, {dx1},{width},{door_bottom + dh}, {dx1},{width},{door_bottom};
+{_fen(
+    "NorthDoor",
+    "Door",
+    "Door",
+    "NorthWall",
+    f"{dx1},{width},{door_bottom}, {dx0},{width},{door_bottom}, "
+    f"{dx0},{width},{door_bottom + dh}, {dx1},{width},{door_bottom + dh}",
+)}
 
 BuildingSurface:Detailed, Floor, Floor, Floor, {ZONE}, , Ground, , NoSun, NoWind, 1, 4,
   {length},0,0, 0,0,0, 0,{width},0, {length},{width},0;

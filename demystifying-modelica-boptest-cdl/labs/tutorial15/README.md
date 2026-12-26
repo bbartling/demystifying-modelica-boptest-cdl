@@ -30,7 +30,7 @@ flowchart LR
 ```
 
 - **CDL** reads **zone temperature from the simulator** and sends **heat/cool commands** every **600 s** (Lesson 2 band).
-- **EnergyPlus** runs **closed loop** with the python controller (Lesson 3). **Modelica** at the **IoT edge** replays a **single continuous** `Stage06_ExternalSchedule` run (states preserved); `cdl_edge` updates the `uHeat`/`uCool` table with a short fixed-point iteration. **In-plant CDL** is `Stage06_ModelicaOnly` (`HeatingThermostat` inside the model).
+- **EnergyPlus** runs **closed loop** with the python controller (Lesson 3). **Modelica — in-plant CDL** is `Stage06_ModelicaOnly` (causal). **Modelica — IoT edge** uses `Stage06_ExternalSchedule` with a converged `cdl_edge` schedule on **one** continuous plant run (fixed-point; must converge). Guideline 14 targets are **EP self-consistency** (see `synthetic_manifest.json`); calibration grids omit exact truth ACH/lights.
 - **Guideline 14** scores **both** engines against **synthetic** monthly electricity (`generate_synthetic_reference.py`), with **December** held out. Default monthly thresholds: **|NMBE| ≤ 10 %**, **CV(RMSE) ≤ 30 %** (ASHRAE Guideline 14 Table B-1, monthly electric).
 - **ASHRAE Standard 140** is only for published test cases when you doubt the *engine*; it does not replace site calibration.
 
@@ -42,7 +42,8 @@ flowchart LR
 | Thermal capacitance | 02 RC | Wall/roof/floor layer states |
 | Convection (int/ext) | 02–04 | MixedAir + weather bus |
 | Solar + IR radiation | 04 RC, 06 | `weaBus`, window glazing, `linearizeRadiation` |
-| Windows | 04 | `datConExtWin` (south) |
+| Windows / north door | 04 | `datConExtWin` (full south/north wall areas; U/SHGC from `house.json`) |
+| Slab to ground | — | EP `Ground` floor; Modelica `nConBou` slab (not interior partition) |
 | Infiltration | 03 | Prescribed ACH-style air heat exchange |
 | Internal gains | 03–05 | `qGai_flow` (conv/rad/latent split) |
 | Heat pump / HVAC | 05 ideal | Ideal limits + metered `PeleFacility` |
@@ -78,7 +79,7 @@ Optional: `LESSON15_CI_SKIP=1` skips the lesson when `omc` is missing (CI only).
 | --- | --- |
 | `derive_parameters.py` | `house.json` → `LittleHouse/Data.mo` |
 | `canonical_house_idf.py` / `house_idf.py` | One **ZONE ONE** IDF from `house.json` (south window, north door, PTHP); **no OpenStudio** |
-| `sync_viewer_sources.py` | Copy `Stage06_Plant.mo` + `Data.mo` into `energyplus-twin/data/sources/` |
+| `sync_viewer_sources.py` | Copy `Stage06_Plant.mo` (only) into `energyplus-twin/data/sources/` for the Models tab |
 | `ep_annual.py` | Annual EP runs and December zone series for GL14 |
 | `generate_synthetic_reference.py` | Synthetic train/holdout monthly bills |
 | `calibrate_synthetic.py` | GL14 before/after for EP + Modelica |

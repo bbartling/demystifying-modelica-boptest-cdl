@@ -11,7 +11,7 @@ Timestep,4;
 
 Site:Location,
   WeatherFileLocation,
-  41.978, -87.905, -6.0, 205.0;
+  41.98, -87.92, -6.0, 201.0;
 
 RunPeriod,
   Annual, 1, 1, , 12, 31, , Monday, Yes, Yes, No, Yes, Yes;
@@ -50,8 +50,19 @@ Zone, ZONE ONE, 0, 0, 0, 0, 1, 1, autocalculate, autocalculate;
 BuildingSurface:Detailed, SouthWall, Wall, Wall, ZONE ONE, , Outdoors, , SunExposed, WindExposed, 0.5, 4,
   0,0,3.0, 0,0,0, 10.0,0,0, 10.0,0,3.0;
 
-FenestrationSurface:Detailed, SouthWindow, Window, SouthWindow, SouthWall, , , , , , , , ,
-  3.5,0,0.9, 3.5,0,2.4, 6.5,0,2.4, 6.5,0,0.9;
+FenestrationSurface:Detailed,
+  SouthWindow,
+  Window,
+  SouthWindow,
+  SouthWall,
+  ,
+  Autocalculate,
+  ,
+  1,
+  4,
+  3.5,0,0.9, 6.5,0,0.9, 6.5,0,2.4, 3.5,0,2.4;
+
+
 
 BuildingSurface:Detailed, EastWall, Wall, Wall, ZONE ONE, , Outdoors, , SunExposed, WindExposed, 0.5, 4,
   10.0,0,3.0, 10.0,0,0, 10.0,8.0,0, 10.0,8.0,3.0;
@@ -60,8 +71,19 @@ BuildingSurface:Detailed, WestWall, Wall, Wall, ZONE ONE, , Outdoors, , SunExpos
 BuildingSurface:Detailed, NorthWall, Wall, Wall, ZONE ONE, , Outdoors, , SunExposed, WindExposed, 0.5, 4,
   10.0,8.0,3.0, 10.0,8.0,0, 0,8.0,0, 0,8.0,3.0;
 
-FenestrationSurface:Detailed, NorthDoor, Door, Door, NorthWall, , , , , , , , ,
-  4.5,8.0,0.02, 4.5,8.0,2.12, 5.5,8.0,2.12, 5.5,8.0,0.02;
+FenestrationSurface:Detailed,
+  NorthDoor,
+  Door,
+  Door,
+  NorthWall,
+  ,
+  Autocalculate,
+  ,
+  1,
+  4,
+  5.5,8.0,0.02, 4.5,8.0,0.02, 4.5,8.0,2.12, 5.5,8.0,2.12;
+
+
 
 BuildingSurface:Detailed, Floor, Floor, Floor, ZONE ONE, , Ground, , NoSun, NoWind, 1, 4,
   10.0,0,0, 0,0,0, 0,8.0,0, 10.0,8.0,0;

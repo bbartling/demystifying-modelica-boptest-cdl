@@ -45,6 +45,11 @@ def main() -> dict:
     pd.DataFrame({"zone_c": dec_zone}).to_csv(path_holdout_zone, index=False)
     manifest = {
         "label": "SYNTHETIC_EXAMPLE_NOT_REAL_UTILITY_DATA",
+        "reference_mode": "ep_self_consistency",
+        "reference_note": (
+            "Targets are canonical EnergyPlus at house.json truth + 2% Gaussian noise. "
+            "They are not independent utility data; the EnergyPlus calibrator checks self-consistency."
+        ),
         "idf_source": "canonical_house_idf (single-zone ZONE ONE, no OpenStudio)",
         "truth_ach": TRUTH_ACH,
         "truth_lights_w_m2": TRUTH_LIGHTS_W_M2,

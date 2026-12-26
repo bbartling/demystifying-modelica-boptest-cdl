@@ -39,8 +39,8 @@ jobs:
           print("Docker BOPTEST: skipped in CI. Live Normal Framework: skipped in CI.")
           PY
 
-  lesson15:
-    name: Lesson 15 (OpenModelica + EnergyPlus when installed)
+  lesson15-canonical-idf:
+    name: Lesson 15 canonical IDF tests (no OMC/EP required)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -49,19 +49,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: python -m pip install -r requirements.txt
-      - name: Lesson 15 smoke (skip if toolchain missing)
-        env:
-          LESSON15_FAST_CALIBRATION: "1"
-          LESSON15_CI_SKIP: "1"
-        run: |
-          python -m unittest discover -s tests -p 'test_lesson15_canonical.py' -v
-          python demystifying-modelica-boptest-cdl/labs/tutorial15/run_all.py || true
-          if command -v omc >/dev/null && command -v EnergyPlus >/dev/null; then
-            unset LESSON15_CI_SKIP
-            python demystifying-modelica-boptest-cdl/labs/tutorial15/run_all.py
-          else
-            echo "SKIP full Lesson 15 run: install OpenModelica + EnergyPlus 26.1 on the runner to enforce end-to-end." | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
+      - run: python -m unittest discover -s tests -p 'test_lesson15_canonical.py' -v
 
   twin-server:
     name: Twin server container with EnergyPlus

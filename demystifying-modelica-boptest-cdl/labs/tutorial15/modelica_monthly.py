@@ -49,18 +49,18 @@ def monthly_kwh_from_csv(rows: list[dict[str, str]]) -> pd.DataFrame:
     return pd.DataFrame(out)
 
 
-def simulate_monthly(
-  *,
+def simulate_annual_rows(
+    *,
     ua_scale: float,
     gain_scale: float,
     intervals_per_day: int = 4,
-    period_days: int | None = None,
-) -> pd.DataFrame:
+    period_days: int = 365,
+) -> list[dict[str, str]]:
     from omc_util import simulate  # noqa: WPS433
 
-    days = period_days or 365
+    days = period_days
     stop = days * 86400.0 - 3600.0
-    rows = simulate(
+    return simulate(
         "LittleHouse.Stage06_ModelicaOnly",
         start=0.0,
         stop=stop,
@@ -69,5 +69,34 @@ def simulate_monthly(
             "plant.uaScale": ua_scale,
             "plant.internalGainScale": gain_scale,
         },
+    )
+
+
+def december_zone_c(rows: list[dict[str, str]]) -> pd.Series:
+    frame = pd.DataFrame(rows)
+    time_col = "time" if "time" in frame.columns else next(c for c in frame.columns if c.lower() == "time")
+    t_key = next(c for c in frame.columns if c.endswith("TRoomSensor") or "heaPorAir" in c)
+    t = pd.to_numeric(frame[time_col], errors="coerce")
+    dec = next(b for b in month_bounds() if b[0] == 12)
+    mask = (t >= dec[1]) & (t <= dec[2])
+    temps = pd.to_numeric(frame.loc[mask, t_key], errors="coerce") - 273.15
+    if temps.empty:
+        raise RuntimeError("No December samples in annual Modelica run")
+    return temps.reset_index(drop=True)
+
+
+def simulate_monthly(
+    *,
+    ua_scale: float,
+    gain_scale: float,
+    intervals_per_day: int = 4,
+    period_days: int | None = None,
+) -> pd.DataFrame:
+    days = period_days or 365
+    rows = simulate_annual_rows(
+        ua_scale=ua_scale,
+        gain_scale=gain_scale,
+        intervals_per_day=intervals_per_day,
+        period_days=days,
     )
     return monthly_kwh_from_csv(rows)

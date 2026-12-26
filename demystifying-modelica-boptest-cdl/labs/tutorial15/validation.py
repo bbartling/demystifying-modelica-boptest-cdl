@@ -13,6 +13,7 @@ CDL_RMSE_LIMIT_C = 6.0
 NMBE_LIMIT = 10.0
 CVRMSE_LIMIT = 30.0
 HOLDOUT_ZONE_RMSE_LIMIT_C = 8.0
+HOLDOUT_KWH_PCT_LIMIT = 25.0
 
 
 def _load_json(name: str) -> dict:
@@ -68,6 +69,14 @@ def check_calibration() -> None:
                 f"calibration {engine} holdout zone RMSE {float(hold):.2f} C "
                 f"exceeds {HOLDOUT_ZONE_RMSE_LIMIT_C} C"
             )
+        kwh_err = block.get("holdout_kwh_pct_error")
+        if kwh_err is None or not math.isfinite(float(kwh_err)):
+            raise RuntimeError(f"calibration {engine} holdout_kwh_pct_error invalid")
+        if float(kwh_err) > HOLDOUT_KWH_PCT_LIMIT:
+            raise RuntimeError(
+                f"calibration {engine} December kWh error {float(kwh_err):.1f}% "
+                f"exceeds {HOLDOUT_KWH_PCT_LIMIT}%"
+            )
     ep_after = data["energyplus"]["after"]
     if ep_after.get("selected_from_grid") is not True:
         raise RuntimeError("EnergyPlus after case must come from grid search, not truth injection")
@@ -86,6 +95,8 @@ def check_cdl() -> None:
     aligned = int(data.get("aligned_steps", 0))
     if aligned < 12:
         raise RuntimeError(f"cdl_cosim too few aligned steps: {aligned}")
+    if data.get("schedule_converged") is not True:
+        raise RuntimeError("cdl_cosim external schedule did not converge")
 
 
 def main() -> None:

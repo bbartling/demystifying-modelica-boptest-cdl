@@ -251,12 +251,6 @@ end Data;
         f"(gross walls={gross_walls:.1f} m2, window south={window_area:.1f} m2, "
         f"weather={weather_mos.name})"
     )
-    try:
-        from sync_viewer_sources import main as sync_sources  # noqa: WPS433
-
-        sync_sources()
-    except OSError as exc:
-        print(f"Note: could not sync energyplus-twin sources: {exc}")
 
 
 if __name__ == "__main__":

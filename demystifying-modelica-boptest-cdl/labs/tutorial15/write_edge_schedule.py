@@ -8,11 +8,9 @@ OUT = ROOT / "LittleHouse" / "EdgeScheduleImpl.mo"
 
 
 def write(rows: list[tuple[float, bool, bool]]) -> None:
+    if not rows:
+        raise ValueError("CDL schedule must have at least one row")
     matrix_rows = [f"{t:.1f}, {1 if h else 0}, {1 if c else 0}" for t, h, c in rows]
-    if rows:
-        t_end = rows[-1][0] + 600.0
-        h_end, c_end = rows[-1][1], rows[-1][2]
-        matrix_rows.append(f"{t_end:.1f}, {1 if h_end else 0}, {1 if c_end else 0}")
     body = ";\n    ".join(matrix_rows)
     text = f"""within LittleHouse;
 model EdgeScheduleImpl "Generated edge uHeat/uCool schedule (10-minute CDL steps)."
