@@ -17,7 +17,10 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-L10 = ROOT / "labs" / "tutorial10"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
+L10 = LABS / "tutorial10"
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(L10))
 

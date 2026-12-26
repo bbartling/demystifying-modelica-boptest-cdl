@@ -14,7 +14,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LAB = ROOT / "labs" / "tutorial14"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
+LAB = EPLUS_APP
 README = LAB / "README.md"
 SCHEMA = LAB / "schema.sql"
 OPENAPI = LAB / "openapi.yaml"

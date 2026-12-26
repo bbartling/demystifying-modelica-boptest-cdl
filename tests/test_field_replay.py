@@ -13,7 +13,10 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-LAB = ROOT / "labs" / "tutorial12"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
+LAB = LABS / "tutorial12"
 sys.path.insert(0, str(LAB))
 import replay  # noqa: E402
 

@@ -9,7 +9,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LAB = ROOT / "labs" / "tutorial14"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
+LAB = EPLUS_APP
 sys.path.insert(0, str(LAB / "bindings"))
 sys.path.insert(0, str(LAB))
 
@@ -23,7 +26,7 @@ SIM = {*VARIABLES, "heating_power_w", "heating_setpoint_c", "cooling_setpoint_c"
 class BindingTests(unittest.TestCase):
     def setUp(self):
         self.bindings = load(LAB / "bindings" / "house_bindings.json")
-        self.schematic = load(ROOT / "labs" / "twin_viewer" / "public" / "schematic.json")
+        self.schematic = load(EPLUS_APP / "viewer" / "public" / "schematic.json")
 
     def test_the_example_and_the_deployed_schematic_fit(self):
         self.assertEqual(check.problems(self.bindings, self.schematic, SIM), [])

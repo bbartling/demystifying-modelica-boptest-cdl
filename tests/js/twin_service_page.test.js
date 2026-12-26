@@ -5,7 +5,7 @@ const path = require('node:path');
 
 const { twinJsonEnvelope, twinFetch } = require(path.join(
   __dirname,
-  '../../labs/tutorial14/twin_server/static/service_page.js',
+  '../../energyplus-twin/twin_server/static/service_page.js',
 ));
 
 test('twinJsonEnvelope keeps arrays iterable', () => {

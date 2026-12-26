@@ -14,7 +14,10 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "labs" / "tutorial10"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
+sys.path.insert(0, str(LABS / "tutorial10"))
 
 import deploy_nf  # noqa: E402
 
@@ -206,7 +209,7 @@ class PointSettingsTests(unittest.TestCase):
         self.assertEqual(deploy_nf.point_settings(out, {}), out, "a plain redeploy changes nothing")
 
     def test_a_bindings_file_fills_in_and_flags_win(self):
-        template = json.loads((ROOT / "labs/tutorial14/bindings/house_bindings.json").read_text(encoding="utf-8"))
+        template = json.loads((ROOT / "energyplus-twin/bindings/house_bindings.json").read_text(encoding="utf-8"))
         self.assertEqual(deploy_nf.point_settings({}, {}, template)["bindings"], [], "the example is not wired")
         template["bindings"][0].update(real_point="ZN-T", real_unit="degF")
         out = deploy_nf.point_settings({}, {}, template)

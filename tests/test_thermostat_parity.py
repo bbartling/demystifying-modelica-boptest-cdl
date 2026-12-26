@@ -10,7 +10,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LABS = ROOT / "labs"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
+LABS = LABS
 for folder in ("tutorial02", "tutorial03", "tutorial09", "tutorial10"):
     sys.path.insert(0, str(LABS / folder))
 

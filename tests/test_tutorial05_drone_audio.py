@@ -6,13 +6,17 @@ waveforms, the runtime AudioListener, and the WebGL gesture path by executing
 the sample math and reading the scripts the viewer compiles.
 """
 import math
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / "labs" / "tutorial05" / "UnityViewer" / "Assets" / "Scripts"
-SCENE = ROOT / "labs" / "tutorial05" / "UnityViewer" / "Assets" / "Scenes" / "Viewer.unity"
-README = ROOT / "labs" / "tutorial05" / "README.md"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
+SCRIPTS = LABS / "tutorial05" / "UnityViewer" / "Assets" / "Scripts"
+SCENE = LABS / "tutorial05" / "UnityViewer" / "Assets" / "Scenes" / "Viewer.unity"
+README = LABS / "tutorial05" / "README.md"
 JSLIB = (
     ROOT
     / "labs"

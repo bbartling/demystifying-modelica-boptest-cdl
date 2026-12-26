@@ -4,25 +4,25 @@ Guide for AI agents and contributors. Read before changing lessons; add an enhan
 
 ## Purpose
 
-EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Standard 231 CDL thermostat and its test. The shared [house inputs](labs/house.json) define a box and a more detailed house. Keep synthetic calibration, setpoint tuning and closed-loop simulation distinct.
+EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Standard 231 CDL thermostat and its test. The shared [house inputs](demystifying-modelica-boptest-cdl/labs/house.json) define a box and a more detailed house. Keep synthetic calibration, setpoint tuning and closed-loop simulation distinct.
 
 | Folder | Lesson | Runner |
 | --- | --- | --- |
-| [labs/tutorial00](labs/tutorial00/README.md) | Synthetic monthly bill fit, then limited setpoint search | `run_all.py` |
-| [labs/tutorial01](labs/tutorial01/README.md) | OpenStudio box comparison and house | `run_all.py` |
-| [labs/tutorial02](labs/tutorial02/README.md) | CDL thermostat FMU export and bench test (no EnergyPlus) | `run_all.py` |
-| [labs/tutorial03](labs/tutorial03/README.md) | CDL FMU co-sim with EnergyPlus heat-pump actuators | `run_all.py` |
-| [labs/tutorial04](labs/tutorial04/README.md) | Graph JSONL, pybog/Niagara and NF hook (`graph_pipeline/`) | `run_all.py` / `verify_cxf.py` |
-| [labs/tutorial05](labs/tutorial05/README.md) | Optional Unity viewer and UDP self-test | `run_all.py` |
-| [labs/tutorial06](labs/tutorial06/README.md) | Walk through generated `.bog` and NF hook | `run_all.py` |
-| [labs/tutorial07](labs/tutorial07/README.md) | Two-instance FMU memory check and scalability notes | `run_all.py` |
-| [labs/tutorial08](labs/tutorial08/README.md) | Optional CDL functional performance testing (`blast.py`, EnergyPlus actuators, deployable NF hook `cdl-fpt-demo`) | `run_all.py` |
-| [labs/tutorial09](labs/tutorial09/README.md) | BOPTEST 0.9 Docker + Flask + Unity digital twin (`simulate.py`, `flask_app.py`, shared overlay `twin_ui.js` also packaged by Lesson 10); SKIP when BOPTEST is unreachable | `run_all.py` |
-| [labs/tutorial10](labs/tutorial10/README.md) | Normal Framework serves the Unity twin; NF hook drives BOPTEST; FPT (`fpt.py`); bench diagram; shared `twin_ui.js` overlay with optional live bench sensor vs BOPTEST twin delta | `run_all.py` |
-| [labs/tutorial11](labs/tutorial11/README.md) | Standalone EnergyPlus BAS points list (`inventory.py` writes `POINTS_LIST.md`) plus six per-system matrices verified on EnergyPlus 26.1.0 (`vav_box.md`, `ahu.md`, `central_plant.md`, `chiller.md`, `cooling_tower.md`, `heat_pump.md`; 155 readable, 78 writable rows) | run separately |
-| [labs/tutorial12](labs/tutorial12/README.md) | Offline field-comparison pilot (`replay.py`, synthetic log); `--publish` refreshes `REPORT.md` and the figure | `run_all.py` |
-| [labs/tutorial13](labs/tutorial13/README.md) | Upstream Alfalfa: strengths and limits (reading) | none |
-| [labs/tutorial14](labs/tutorial14/README.md) | Lean FastAPI + EnergyPlus twin server (`twin_server/`, Docker, port 5010) that names no building platform and has exactly one IDF, `model/house.idf` (never add a second; control and setpoints go through the API), plus the engine-agnostic Postgres design: `schema.sql`, `openapi.yaml`, `adapter_contract.py` | Docker, or EnergyPlus 26.1 |
+| [labs/tutorial00](demystifying-modelica-boptest-cdl/labs/tutorial00/README.md) | Synthetic monthly bill fit, then limited setpoint search | `run_all.py` |
+| [labs/tutorial01](demystifying-modelica-boptest-cdl/labs/tutorial01/README.md) | OpenStudio box comparison and house | `run_all.py` |
+| [labs/tutorial02](demystifying-modelica-boptest-cdl/labs/tutorial02/README.md) | CDL thermostat FMU export and bench test (no EnergyPlus) | `run_all.py` |
+| [labs/tutorial03](demystifying-modelica-boptest-cdl/labs/tutorial03/README.md) | CDL FMU co-sim with EnergyPlus heat-pump actuators | `run_all.py` |
+| [labs/tutorial04](demystifying-modelica-boptest-cdl/labs/tutorial04/README.md) | Graph JSONL, pybog/Niagara and NF hook (`graph_pipeline/`) | `run_all.py` / `verify_cxf.py` |
+| [labs/tutorial05](demystifying-modelica-boptest-cdl/labs/tutorial05/README.md) | Optional Unity viewer and UDP self-test | `run_all.py` |
+| [labs/tutorial06](demystifying-modelica-boptest-cdl/labs/tutorial06/README.md) | Walk through generated `.bog` and NF hook | `run_all.py` |
+| [labs/tutorial07](demystifying-modelica-boptest-cdl/labs/tutorial07/README.md) | Two-instance FMU memory check and scalability notes | `run_all.py` |
+| [labs/tutorial08](demystifying-modelica-boptest-cdl/labs/tutorial08/README.md) | Optional CDL functional performance testing (`blast.py`, EnergyPlus actuators, deployable NF hook `cdl-fpt-demo`) | `run_all.py` |
+| [labs/tutorial09](demystifying-modelica-boptest-cdl/labs/tutorial09/README.md) | BOPTEST 0.9 Docker + Flask + Unity digital twin (`simulate.py`, `flask_app.py`, shared overlay `twin_ui.js` also packaged by Lesson 10); SKIP when BOPTEST is unreachable | `run_all.py` |
+| [labs/tutorial10](demystifying-modelica-boptest-cdl/labs/tutorial10/README.md) | Normal Framework serves the Unity twin; NF hook drives BOPTEST; FPT (`fpt.py`); bench diagram; shared `twin_ui.js` overlay with optional live bench sensor vs BOPTEST twin delta | `run_all.py` |
+| [labs/tutorial11](demystifying-modelica-boptest-cdl/labs/tutorial11/README.md) | Standalone EnergyPlus BAS points list (`inventory.py` writes `POINTS_LIST.md`) plus six per-system matrices verified on EnergyPlus 26.1.0 (`vav_box.md`, `ahu.md`, `central_plant.md`, `chiller.md`, `cooling_tower.md`, `heat_pump.md`; 155 readable, 78 writable rows) | run separately |
+| [labs/tutorial12](demystifying-modelica-boptest-cdl/labs/tutorial12/README.md) | Offline field-comparison pilot (`replay.py`, synthetic log); `--publish` refreshes `REPORT.md` and the figure | `run_all.py` |
+| [labs/tutorial13](demystifying-modelica-boptest-cdl/labs/tutorial13/README.md) | Upstream Alfalfa: strengths and limits (reading) | none |
+| [energyplus-twin](energyplus-twin/README.md) | Lean FastAPI + EnergyPlus twin server (`twin_server/`, Docker, port 5010) that names no building platform and has exactly one IDF, `model/house.idf` (never add a second; control and setpoints go through the API), plus the engine-agnostic Postgres design: `schema.sql`, `openapi.yaml`, `adapter_contract.py` | Docker, or EnergyPlus 26.1 |
 
 ## Toolchain (Windows)
 
@@ -39,7 +39,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 - Plain operator language. No Modelica room / tau / ODE lessons.
 - CDL: sensor/setpoint in, commands out — never heat-balance inputs.
-- Numbers from actual runs. One house file: `labs/house.json`.
+- Numbers from actual runs. One house file: `demystifying-modelica-boptest-cdl/labs/house.json`.
 - Standalone Lesson 2 requires the FMU. Keep any Python shim explicit and separate from CDL evidence.
 - Name the evidence: test double, Docker BOPTEST, offline replay or live. Never commit site data. Offline comparisons do not write to a BAS.
 - Fail loudly. Generated outputs gitignored. Public repo: no secrets.
@@ -50,7 +50,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
-| 2026-12-26 | this change | Lesson 14 container: drop bundled `/viewer/` (NF `energyplus-twin` only); HVAC schematic side panels removed; digital twin callouts restored; Docker slimmer. |
+| 2026-12-26 | this change | Twin viewer UI: bundled `/viewer/` on Lesson 14 container, schematic strip layout, idle surface-type colours, light/dark theme, `createHouseViewer` embed library. |
 | 2026-12-26 | this change | Twin control: comfort vs CDL actuators (`control_run.py`), optional `control_owner` + `X-Control-Owner`, `TWIN_API_KEY` bearer auth, `heat_call`/`cool_call` inputs; viewer `controlPolicy` and `?control=bacnet`; hook passes owner to twin API. |
 | 2026-12-26 | this change | Digital twin tab: no 3D callouts; clickable wall thermostat; deploy_nf `energyplus-twin` app id fix; twin service page model summary and layout. |
 | 2026-12-26 | this change | Weather labels (Chicago O'Hare), honest controller_id for FMU/CDL clients, `run_all.py --verify`, stale demo wording cleanup. |
@@ -58,7 +58,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 | 2026-12-26 | this change | PR #65 follow-up: keep NF app id `boptest-twin` (URLs + twin_config.json); twin host controller picker; accurate FMU/controller_id docs; Windows Python discovery in JS tests; weather on outdoor callout. |
 | 2026-12-26 | this change | Lesson 14 demo API (`/v1/demo`, `/v1/controllers`, `controller_id` on runs, `/v1/runs/reset`); UI shows weather and controller; `eplus-twin` NF app (no BOPTEST/Unity in default deploy); docs and FMU build steps; verified on Python 3.14.11. |
 | 2026-12-26 | this change | Lesson 14 docs: generic edge/twin-host topology, table of where CDL, FMU, EnergyPlus and the R3F viewer run; Chicago EPW called out; root README Lesson 14 blurb; bindings/fmu/twin_viewer cross-links; fix Lesson 10 EnergyPlus twin markdown table. |
-| 2026-12-23 | this change | Replace the default Lesson 9/10 browser twin with `labs/twin_viewer` (React 19 + Vite + R3F): minimal HUD, heat-shaded Lesson 1 geometry, optional EP wall overlay, NF bench chart via `GET /api/v1/point/data`; Unity WebGL kept at `/unity/` (Flask) and `static/unity/` (NF). Attribution in `labs/twin_viewer/ATTRIBUTION.md`. |
+| 2026-12-23 | this change | Replace the default Lesson 9/10 browser twin with `energyplus-twin/viewer` (React 19 + Vite + R3F): minimal HUD, heat-shaded Lesson 1 geometry, optional EP wall overlay, NF bench chart via `GET /api/v1/point/data`; Unity WebGL kept at `/unity/` (Flask) and `static/unity/` (NF). Attribution in `energyplus-twin/viewer/ATTRIBUTION.md`. |
 | 2026-12-23 | this change | Lesson 14 described as a generic engine-agnostic Postgres twin API; Lesson 11 per-system matrices and Lessons 9/10 shared `twin_ui.js` overlay noted; paper rebuilt with these updates. |
 | 2026-12-23 | this change | R3F twin (PR #55): camera animation only on focus transition; overview vs thermostat focus; honest Floor/outside-wall labels; NF `STAT ZN-T` on `default` layer with `DEG_F`→°C; distinct headless screenshots + orbit drag check. |
 | 2026-12-23 | this change | Critique fixes: Lesson 10 answers travel as run-log events because NF drops return values; viewer loads from the Pi over plain HTTP; honest stopped, paused and stale states; first `live_nf` test, 10/10; Lesson 0 rerun; Lesson 9 live start no longer restarts a session; docs and paper updated. |
@@ -93,7 +93,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 | 2026-12-19 | this change | All-electric PTHP little house: Lesson 3 co-sim drives thermostat setpoints + CDLHeatPumpAvail; Lesson 0 GL14 on electricity only; blast and viewer outputs updated. |
 | 2026-12-24 | twin viewer controls | Named session states with elapsed time and plain errors, run length and step size, simulation clock and progress, one zone setpoint with ±1 degree, fan override (`oveFan_u`), heating-unit drawing adapted from kelva-bms (MIT), fail after 30 s when the BOPTEST worker is busy. |
 | 2026-12-24 | EnergyPlus twin server | Lesson 14 ships a server for the calibrated Lesson 0 house (live minute clock, fast day, Guideline 14 JSON, SQLite behind a repository interface). Lesson 10 adds the `eplus-twin` hook with the CDL thermostat and the unit check from Lesson 8. The viewer opens this twin on Normal Framework and on the server itself: callouts orbit with the house, real and simulated values have their own font and colour, relays show their read-back, Guideline 14 has a tab. The house is no longer drawn mirrored. |
-| 2026-12-24 | HVAC schematic and bindings | New tab that draws `schematic.json` (typed nodes, ducts and pipes) from the shared run. Vendor-neutral `labs/tutorial14/bindings` with schemas and `check.py`; `deploy_nf.py` keeps device points in one `bindings` list. Outdoor and Real zone callouts moved clear of the side panels. |
+| 2026-12-24 | HVAC schematic and bindings | New tab that draws `schematic.json` (typed nodes, ducts and pipes) from the shared run. Vendor-neutral `energyplus-twin/bindings` with schemas and `check.py`; `deploy_nf.py` keeps device points in one `bindings` list. Outdoor and Real zone callouts moved clear of the side panels. |
 
 ## Planned
 

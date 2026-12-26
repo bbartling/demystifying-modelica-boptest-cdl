@@ -2,10 +2,14 @@
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
 LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 SKIP_SCHEME_PREFIXES = ("http://", "https://", "mailto:")
 
@@ -14,7 +18,7 @@ def markdown_files() -> list[Path]:
     paths = [ROOT / "README.md", ROOT / "AGENTS.md"]
     # Limit the scan to course sources. Unity imports third-party documentation
     # into Library/PackageCache, and runners create local Markdown reports.
-    for lesson_dir in sorted((ROOT / "labs").glob("tutorial[0-9][0-9]")):
+    for lesson_dir in sorted((LABS).glob("tutorial[0-9][0-9]")):
         paths.extend(sorted(lesson_dir.glob("*.md")))
         paths.extend(sorted((lesson_dir / "graph_pipeline").glob("*.md")))
     seen: set[Path] = set()

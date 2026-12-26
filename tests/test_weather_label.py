@@ -3,7 +3,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "labs" / "tutorial14"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
+sys.path.insert(0, str(EPLUS_APP))
 from twin_server.weather_label import friendly_weather_location, from_epw_header  # noqa: E402
 
 

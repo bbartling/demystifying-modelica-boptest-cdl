@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-NOTES = [ROOT / "labs" / "tutorial13" / "README.md", ROOT / "labs" / "tutorial14" / "README.md"]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
+NOTES = [LABS / "tutorial13" / "README.md", EPLUS_APP / "README.md", EPLUS_APP / "AGENTS.md"]
 # Private names, funding-program terms, local paths and placeholder markers, built from parts
 # so this test file does not itself contain them.
 FORBIDDEN_WORDS = ["ac" + "me", "slip" + "stream", "do" + "e", "sb" + "ir", "st" + "tr", "red" + "acted"]
@@ -19,10 +23,11 @@ def sql_blocks(text: str) -> list[str]:
 
 class TwinNotesTests(unittest.TestCase):
     def test_notes_exist_and_are_linked_from_course_home(self):
-        home = (ROOT / "README.md").read_text(encoding="utf-8")
+        homes = (ROOT / "README.md", COURSE / "README.md")
         for note in NOTES:
             self.assertTrue(note.is_file(), note)
-            self.assertIn(f"]({note.relative_to(ROOT).as_posix()})", home)
+            rel = note.relative_to(ROOT).as_posix()
+            self.assertTrue(any(f"]({rel})" in h.read_text(encoding="utf-8") for h in homes), rel)
 
     def test_no_private_or_local_wording(self):
         for note in NOTES:
@@ -34,14 +39,14 @@ class TwinNotesTests(unittest.TestCase):
                 self.assertNotIn(path, lower, f"{note.name}: local path")
 
     def test_lesson14_queue_sql_and_residuals(self):
-        # Lesson 14 keeps its DDL in labs/tutorial14/schema.sql (checked by
+        # Lesson 14 keeps its DDL in energyplus-twin/schema.sql (checked by
         # tests/test_tutorial14_contract.py); the README shows queue and residual SQL.
         blocks = sql_blocks(NOTES[1].read_text(encoding="utf-8"))
         self.assertEqual(len(blocks), 4)
         self.assertIn("FOR UPDATE SKIP LOCKED", blocks[0])
         self.assertIn("lease_token", blocks[1])  # a heartbeat only extends a lease the worker still holds
         self.assertIn("lease_expires_at < now()", blocks[2])  # a dead worker's job is queued again
-        schema = (ROOT / "labs" / "tutorial14" / "schema.sql").read_text(encoding="utf-8")
+        schema = (EPLUS_APP / "schema.sql").read_text(encoding="utf-8")
         for table in ("assets", "models", "runs", "run_jobs", "point_values", "overrides"):
             self.assertIn(f"CREATE TABLE {table} (", schema)
         self.assertIn("CREATE VIEW residuals AS", schema)

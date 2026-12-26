@@ -1,4 +1,4 @@
-"""Lesson 14 control policy: comfort vs actuator inputs, owner header, optional API key."""
+"""EnergyPlus twin: input shaping, owner header, optional API key."""
 from __future__ import annotations
 
 import os
@@ -7,8 +7,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LAB = ROOT / "labs" / "tutorial14"
-sys.path.insert(0, str(LAB))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
+sys.path.insert(0, str(EPLUS_APP))
 
 from adapter_contract import FirstOrderLagAdapter  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -18,15 +20,10 @@ from twin_server.store import SqliteRepository  # noqa: E402
 
 
 class ControlRunTests(unittest.TestCase):
-    def test_cdl_python_splits_comfort_from_actuators(self):
-        comfort, actuator = control_run.split_inputs("cdl_python", {"heating_setpoint_c": 20, "cooling_setpoint_c": 24, "fan_override": 1})
-        self.assertEqual(comfort, {"heating_setpoint_c": 20, "cooling_setpoint_c": 24})
-        self.assertEqual(actuator, {"fan_override": 1})
-
-    def test_builtin_keeps_setpoints_as_actuators(self):
-        comfort, actuator = control_run.split_inputs("energyplus_builtin", {"heating_setpoint_c": 20, "heat_call": 1})
+    def test_split_maps_writable_inputs_to_actuators(self):
+        comfort, actuator = control_run.split_inputs("energyplus_builtin", {"heating_setpoint_c": 20, "cooling_setpoint_c": 24, "fan_override": 1})
         self.assertEqual(comfort, {})
-        self.assertEqual(actuator, {"heating_setpoint_c": 20, "heat_call": 1})
+        self.assertEqual(actuator, {"heating_setpoint_c": 20, "cooling_setpoint_c": 24, "fan_override": 1})
 
     def test_expand_heat_call(self):
         out = control_run.expand_equipment_calls({"heat_call": 1}, {"heating_setpoint_c": 21, "cooling_setpoint_c": 24})
@@ -52,7 +49,7 @@ class ControlApiTests(unittest.TestCase):
 
     def test_control_owner_blocks_a_second_client(self):
         c = self.client()
-        run = c.post("/api/runs", json={"clock_mode": "external", "control_owner": "alice", "controller_id": "cdl_edge_hook"},
+        run = c.post("/api/runs", json={"clock_mode": "external", "control_owner": "alice", "step_seconds": 60},
                        headers={"X-Control-Owner": "alice"}).json()
         rid = run["run_id"]
         bad = c.post(f"/api/runs/{rid}/advance", json={"steps": 1, "wait": True}, headers={"X-Control-Owner": "bob"})
@@ -63,8 +60,8 @@ class ControlApiTests(unittest.TestCase):
     def test_optional_api_key(self):
         os.environ["TWIN_API_KEY"] = "secret"
         c = self.client()
-        self.assertEqual(c.post("/api/runs", json={"clock_mode": "external"}).status_code, 401)
-        self.assertEqual(c.post("/api/runs", json={"clock_mode": "external"}, headers={"Authorization": "Bearer secret"}).status_code, 202)
+        self.assertEqual(c.post("/api/runs", json={"clock_mode": "external", "step_seconds": 60}).status_code, 401)
+        self.assertEqual(c.post("/api/runs", json={"clock_mode": "external", "step_seconds": 60}, headers={"Authorization": "Bearer secret"}).status_code, 202)
 
 
 if __name__ == "__main__":

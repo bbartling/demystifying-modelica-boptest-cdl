@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "name": "Little house (Lesson 0 calibrated IDF)",
+  "inputs": {
+    "heating_setpoint_c": {
+      "kind": "actuator",
+      "type": "Zone Temperature Control",
+      "control": "Heating Setpoint",
+      "key": "ZONE ONE",
+      "unit": "degC",
+      "low": 5,
+      "high": 35
+    },
+    "cooling_setpoint_c": {
+      "kind": "actuator",
+      "type": "Zone Temperature Control",
+      "control": "Cooling Setpoint",
+      "key": "ZONE ONE",
+      "unit": "degC",
+      "low": 10,
+      "high": 45
+    },
+    "unit_enable": {
+      "kind": "actuator",
+      "type": "Schedule:Constant",
+      "control": "Schedule Value",
+      "key": "CDLHeatPumpAvail",
+      "unit": null,
+      "low": 0,
+      "high": 1,
+      "integer": true
+    },
+    "fan_override": {
+      "kind": "actuator",
+      "type": "Schedule:Constant",
+      "control": "Schedule Value",
+      "key": "CDLHeatPumpAvail",
+      "unit": null,
+      "low": 0,
+      "high": 1,
+      "integer": true,
+      "note": "When 1 with unit_enable 0, circulates air without coil calls"
+    },
+    "heat_call": {
+      "kind": "actuator",
+      "expand": {
+        "heating_setpoint_c_margin_k": 2,
+        "unit_enable": 1
+      },
+      "integer": true,
+      "low": 0,
+      "high": 1
+    },
+    "cool_call": {
+      "kind": "actuator",
+      "expand": {
+        "cooling_setpoint_c_margin_k": -2,
+        "unit_enable": 1
+      },
+      "integer": true,
+      "low": 0,
+      "high": 1
+    }
+  },
+  "outputs": {
+    "zone_temp_c": { "variable": "Zone Mean Air Temperature", "key": "ZONE ONE", "unit": "degC" },
+    "outdoor_temp_c": { "variable": "Site Outdoor Air Drybulb Temperature", "key": "Environment", "unit": "degC" },
+    "supply_air_temp_c": { "variable": "System Node Temperature", "key": "LittleHousePTHPSupplyOutletNode", "unit": "degC" },
+    "supply_air_flow_kg_s": { "variable": "System Node Mass Flow Rate", "key": "LittleHousePTHPSupplyOutletNode", "unit": "kg/s" },
+    "compressor_heating_w": { "variable": "Heating Coil Electricity Rate", "key": "LittleHousePTHP DXHeatCoil", "unit": "W" },
+    "backup_heating_w": { "variable": "Heating Coil Electricity Rate", "key": "LittleHousePTHP SuppHeatCoil", "unit": "W" },
+    "cooling_power_w": { "variable": "Cooling Coil Electricity Rate", "key": "LittleHousePTHP CoolCoil", "unit": "W" },
+    "fan_power_w": { "variable": "Fan Electricity Rate", "key": "LittleHousePTHP SupplyFan", "unit": "W" },
+    "building_power_w": { "variable": "Facility Total Electricity Demand Rate", "key": "Whole Building", "unit": "W" },
+    "south_wall_in_c": { "variable": "Surface Inside Face Temperature", "key": "SouthWall", "unit": "degC" },
+    "south_wall_out_c": { "variable": "Surface Outside Face Temperature", "key": "SouthWall", "unit": "degC" },
+    "north_wall_in_c": { "variable": "Surface Inside Face Temperature", "key": "NorthWall", "unit": "degC" },
+    "north_wall_out_c": { "variable": "Surface Outside Face Temperature", "key": "NorthWall", "unit": "degC" },
+    "east_wall_in_c": { "variable": "Surface Inside Face Temperature", "key": "EastWall", "unit": "degC" },
+    "east_wall_out_c": { "variable": "Surface Outside Face Temperature", "key": "EastWall", "unit": "degC" },
+    "west_wall_in_c": { "variable": "Surface Inside Face Temperature", "key": "WestWall", "unit": "degC" },
+    "west_wall_out_c": { "variable": "Surface Outside Face Temperature", "key": "WestWall", "unit": "degC" },
+    "roof_in_c": { "variable": "Surface Inside Face Temperature", "key": "Roof", "unit": "degC" },
+    "floor_in_c": { "variable": "Surface Inside Face Temperature", "key": "Floor", "unit": "degC" }
+  }
+}

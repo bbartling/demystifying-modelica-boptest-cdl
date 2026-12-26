@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <title>House viewer embed example</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: var(--scene-bg, #0c1118); }
+      #house { width: 100%; height: 100%; }
+    </style>
+    <link rel="stylesheet" href="../src/theme.css" />
+  </head>
+  <body>
+    <div id="house"></div>
+    <script type="module">
+      import { createHouseViewer, emptySignals } from '../dist/embed/house-viewer.js';
+      const viewer = await createHouseViewer({ container: document.getElementById('house') });
+      viewer.setSignals({ ...emptySignals('running'), zoneC: 22, outdoorC: -3 });
+    </script>
+  </body>
+</html>

@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const zlib = require('node:zlib');
-const BRIDGE = path.resolve(__dirname, '../../labs/tutorial10/nf_app/static/unity_bridge.js');
+const BRIDGE = path.resolve(__dirname, '../../demystifying-modelica-boptest-cdl/labs/tutorial10/nf_app/static/unity_bridge.js');
 const PAGE = 'http://192.0.2.10:8090/api/v1/apps/static/boptest-twin/unity/index.html';
 const T0 = new Date().toISOString();
 

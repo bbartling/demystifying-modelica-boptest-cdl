@@ -12,7 +12,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LAB = ROOT / "labs" / "tutorial14"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
+LAB = EPLUS_APP
 sys.path.insert(0, str(LAB))
 
 from adapter_contract import EngineAdapter, FirstOrderLagAdapter, RunConfig  # noqa: E402
@@ -224,7 +227,7 @@ class ModelTests(unittest.TestCase):
         found = [p for p in LAB.rglob("*") if p.suffix.lower() in (".idf", ".epjson", ".osm")]
         self.assertEqual(found, [model.IDF])
         self.assertEqual(model.sha256(model.calibrated_idf()), model.calibration()["model"]["idf_sha256"])
-        sys.path.insert(0, str(ROOT / "labs" / "tutorial00"))
+        sys.path.insert(0, str(LABS / "tutorial00"))
         from make_idf import write_idf
         import tempfile
         inputs = model.calibration()["model"]["inputs"]

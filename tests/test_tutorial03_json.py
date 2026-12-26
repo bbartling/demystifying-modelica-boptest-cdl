@@ -9,7 +9,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-GRAPH_PIPELINE = ROOT / "labs" / "tutorial04" / "graph_pipeline"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
+GRAPH_PIPELINE = LABS / "tutorial04" / "graph_pipeline"
 sys.path.insert(0, str(GRAPH_PIPELINE))
 
 from check_fixture import compare  # noqa: E402
@@ -21,7 +24,7 @@ from json_to_graph import (  # noqa: E402
     write_graph_jsonl,
 )
 
-MO = ROOT / "labs" / "tutorial02" / "models" / "HeatingThermostat.mo"
+MO = LABS / "tutorial02" / "models" / "HeatingThermostat.mo"
 
 
 class FixtureTests(unittest.TestCase):
@@ -146,7 +149,7 @@ class GraphConversionTests(unittest.TestCase):
 
 class RunAllTests(unittest.TestCase):
     def test_run_all_writes_graph(self):
-        t04_results = ROOT / "labs" / "tutorial04" / "results"
+        t04_results = LABS / "tutorial04" / "results"
         completed = subprocess.run(
             [sys.executable, str(GRAPH_PIPELINE / "run_all.py")],
             cwd=GRAPH_PIPELINE,
