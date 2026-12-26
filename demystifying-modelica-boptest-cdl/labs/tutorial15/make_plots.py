@@ -40,15 +40,41 @@ def main() -> None:
         plt.tight_layout()
         plt.savefig(IMAGES / "gl14_cvrmse.png", dpi=120)
         plt.close()
-    lumped = RESULTS / "cdl_lumped_trace.csv"
+    ep_trace = RESULTS / "cdl_ep_trace.csv"
     detailed = RESULTS / "cdl_detailed_trace.csv"
-    if lumped.is_file() and detailed.is_file():
-        a = pd.read_csv(lumped)
-        b = pd.read_csv(detailed)
+    ff_ep = RESULTS / "freefloat_ep_hourly.csv"
+    ff_mo = RESULTS / "freefloat_modelica.csv"
+    if ff_ep.is_file() and ff_mo.is_file():
+        a = pd.read_csv(ff_ep)
+        b = pd.read_csv(ff_mo)
         n = min(len(a), len(b))
         plt.figure(figsize=(7, 3))
-        plt.plot(a["time_s"].iloc[:n] / 3600, a["TRoom_C"].iloc[:n], label="Lumped + external CDL")
-        plt.plot(b["time_s"].iloc[:n] / 3600, b["TRoom_C"].iloc[:n], label="Detailed + replay")
+        plt.plot(a["time_s"].iloc[:n] / 3600, a["T_C"].iloc[:n], label="EnergyPlus free float")
+        plt.plot(b["time_s"].iloc[:n] / 3600, b["T_C"].iloc[:n], label="Modelica MixedAir free float")
+        plt.xlabel("hours")
+        plt.ylabel("zone temp (C)")
+        plt.title("Free-float comparison (January)")
+        plt.legend()
+        plt.tight_layout()
+        plt.savefig(IMAGES / "freefloat_temperature.png", dpi=120)
+        plt.close()
+    if ep_trace.is_file() and detailed.is_file():
+        a = pd.read_csv(ep_trace)
+        b = pd.read_csv(detailed)
+        temp_col = "zone_C" if "zone_C" in a.columns else None
+        if temp_col is None:
+            temp_col = next((c for c in a.columns if "Zone" in c and "Temperature" in c), a.columns[-1])
+        time_col = "time_s" if "time_s" in a.columns else a.columns[0]
+        n = min(len(a), len(b))
+        plt.figure(figsize=(7, 3))
+        plt.plot(b["time_s"].iloc[:n] / 3600, b["TRoom_C"].iloc[:n], label="Modelica replay")
+        if temp_col:
+            plt.plot(
+                pd.to_numeric(a[time_col], errors="coerce").iloc[:n] / 3600,
+                pd.to_numeric(a[temp_col], errors="coerce").iloc[:n],
+                label="EnergyPlus closed-loop CDL",
+                alpha=0.85,
+            )
         plt.xlabel("hours")
         plt.ylabel("zone temp (C)")
         plt.title("CDL co-sim temperatures")

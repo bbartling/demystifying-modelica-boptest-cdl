@@ -23,9 +23,11 @@ def month_bounds() -> list[tuple[int, float, float]]:
 
 def pele_key(columns: list[str]) -> str:
     for key in columns:
+        if key.endswith("PeleFacility") or key.endswith(".PeleFacility"):
+            return key
         if key.endswith("Pele") or key.endswith(".Pele"):
             return key
-    raise KeyError(f"No Pele column in {columns[:12]}...")
+    raise KeyError(f"No PeleFacility column in {columns[:12]}...")
 
 
 def monthly_kwh_from_csv(rows: list[dict[str, str]]) -> pd.DataFrame:
@@ -52,15 +54,17 @@ def simulate_monthly(
     ua_scale: float,
     gain_scale: float,
     intervals_per_day: int = 4,
+    period_days: int | None = None,
 ) -> pd.DataFrame:
     from omc_util import simulate  # noqa: WPS433
 
-    stop = 31536000.0 - 3600.0
+    days = period_days or 365
+    stop = days * 86400.0 - 3600.0
     rows = simulate(
         "LittleHouse.Stage06_ModelicaOnly",
         start=0.0,
         stop=stop,
-        intervals=365 * intervals_per_day,
+        intervals=days * intervals_per_day,
         parameters={
             "plant.uaScale": ua_scale,
             "plant.internalGainScale": gain_scale,

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import csv
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -17,6 +16,7 @@ THERMOSTAT = LESSON02 / "models" / "HeatingThermostat.mo"
 
 STAGE_FILES = (
     "FluxFromVariable.mo",
+    "EdgeSchedule.mo",
     "Stage01_LumpedFreeFloat.mo",
     "Stage02_WallCapacitance.mo",
     "Stage03_InfiltrationGains.mo",
@@ -25,6 +25,8 @@ STAGE_FILES = (
     "Stage06_Plant.mo",
     "Stage06_DetailedFreeFloat.mo",
     "Stage06_Cosim.mo",
+    "Stage06_ExternalSchedule.mo",
+    "Stage06_ModelicaOnly.mo",
     "Stage06_MixedAirReference.mo",
 )
 
@@ -37,21 +39,35 @@ def model_sources(model: str | None = None) -> tuple[Path, ...]:
     if model is None or "CDLStandalone" in (model or ""):
         extras = [THERMOSTAT, MODELS / "Stage05_CDLStandalone.mo"]
         return tuple(base + [MODELS / n for n in STAGE_FILES] + extras)
+    if model and "ExternalSchedule" in model:
+        impl = MODELS / "EdgeScheduleImpl.mo"
+        if impl.is_file():
+            base.append(impl)
     for name in STAGE_FILES:
         base.append(MODELS / name)
         if name.endswith(".mo") and name[:-3] in (model or ""):
             break
-    return tuple(base)
+    if model and ("ModelicaOnly" in model or "CDLStandalone" in model):
+        base.append(THERMOSTAT)
+    if model and "ModelicaOnly" in model:
+        path = MODELS / "Stage06_ModelicaOnly.mo"
+        if path not in base:
+            base.append(path)
+    if model and "ExternalSchedule" in model:
+        path = MODELS / "Stage06_ExternalSchedule.mo"
+        if path not in base:
+            base.append(path)
+    return tuple(dict.fromkeys(base))
 
 
 def _override_flags(model: str, parameters: dict[str, float] | None) -> str:
     if not parameters:
         return ""
-    parts = []
+    assignments = []
     for key, value in parameters.items():
         path = key if "." in key else f"{model}.{key}"
-        parts.append(f"-override {path}={value}")
-    return " ".join(parts)
+        assignments.append(f"{path}={value}")
+    return "-override " + ",".join(assignments)
 
 
 def simulate(
@@ -73,7 +89,8 @@ def simulate(
     loads = "".join(f'loadFile("{p.as_posix()}");\ngetErrorString();\n' for p in model_sources(model))
     float_params = {k: float(v) for k, v in (parameters or {}).items()}
     flags = _override_flags(model, float_params or None)
-    simflags = flags or ""
+    extras = "-alarm=0"
+    simflags = f"{flags} {extras}".strip() if flags else extras
     script = f"""loadModel(Buildings, {{"13.0.1"}});
 getErrorString();
 {loads}simulate({model}, startTime={start}, stopTime={stop},

@@ -1,6 +1,5 @@
 build/
 results/
 LittleHouse/Data.mo
-LittleHouse/EdgeScheduleImpl.mo
 __pycache__/
 *.pyc

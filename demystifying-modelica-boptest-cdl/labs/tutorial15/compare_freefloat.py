@@ -15,13 +15,13 @@ RESULTS = ROOT / "results"
 
 
 def run_energyplus_freefloat() -> pd.DataFrame:
-    from ep_house import freefloat_idf  # noqa: WPS433
+    from house_idf import write_freefloat_idf  # noqa: WPS433
 
     sys.path.insert(0, str(LABS / "tutorial00"))
     from run_energyplus import find_install, find_weather  # noqa: WPS433
 
     eplus, exe = find_install()
-    idf = freefloat_idf(days=3)
+    idf = write_freefloat_idf(days=3)
     out = RESULTS / "ep_freefloat"
     out.mkdir(parents=True, exist_ok=True)
     epw = find_weather(eplus)
@@ -32,10 +32,19 @@ def run_energyplus_freefloat() -> pd.DataFrame:
     frame = pd.read_csv(csv_path)
     col = next(c for c in frame.columns if "Zone Mean Air Temperature" in c)
     stamps = frame["Date/Time"].astype(str).str.strip()
-    parsed = pd.to_datetime(stamps, format="%m/%d %H:%M:%S", errors="coerce")
-    if parsed.isna().any():
+    cleaned = stamps.str.strip().str.replace(r"\s+", " ", regex=True)
+    parsed = pd.to_datetime("2020/" + cleaned, format="%Y/%m/%d %H:%M:%S", errors="coerce")
+    ok = parsed.notna()
+    if not ok.any():
         raise RuntimeError("Could not parse EnergyPlus Date/Time stamps for alignment")
-    return pd.DataFrame({"time_s": (parsed - parsed.iloc[0]).dt.total_seconds(), "T_C": pd.to_numeric(frame[col], errors="coerce")})
+    parsed = parsed[ok].reset_index(drop=True)
+    temps = pd.to_numeric(frame.loc[ok, col], errors="coerce").reset_index(drop=True)
+    return pd.DataFrame(
+        {
+            "time_s": (parsed - parsed.iloc[0]).dt.total_seconds(),
+            "T_C": temps,
+        }
+    )
 
 
 def run_modelica_freefloat() -> pd.DataFrame:

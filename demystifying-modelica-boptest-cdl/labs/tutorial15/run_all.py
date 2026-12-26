@@ -87,7 +87,9 @@ def main() -> int:
     rows = simulate("LittleHouse.Stage05_CDLStandalone", stop=255600, intervals=71)
     print(f"PASS: Stage05_CDLStandalone ({len(rows)} rows)")
     rows = simulate("LittleHouse.Stage06_ModelicaOnly", stop=255600, intervals=71)
-    print(f"PASS: Stage06_ModelicaOnly detailed ({len(rows)} rows)")
+    print(f"PASS: Stage06_ModelicaOnly MixedAir ({len(rows)} rows)")
+    simulate("LittleHouse.Stage06_MixedAirReference", stop=86400, intervals=24)
+    print("PASS: Stage06_MixedAirReference (Buildings example smoke)")
     simulate_buildings_carnot()
     print("PASS: Buildings.Fluid.HeatPumps.Examples.Carnot_y smoke")
 
@@ -103,7 +105,7 @@ def main() -> int:
 
     print("\nLESSON 15 STEP 5/8: synthetic Guideline 14 reference + calibration", flush=True)
     run_py("generate_synthetic_reference.py")
-    os.environ.setdefault("LESSON15_FAST_CALIBRATION", "1")
+    os.environ.setdefault("LESSON15_FAST_CALIBRATION", "1")  # 2 samples/day Modelica annual; full: set to 0
     run_py("calibrate_synthetic.py")
 
     print("\nLESSON 15 STEP 6/8: external CDL co-sim + detailed replay", flush=True)

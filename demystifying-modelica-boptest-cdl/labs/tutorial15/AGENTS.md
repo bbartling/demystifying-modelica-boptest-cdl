@@ -28,7 +28,7 @@ omc labs/tutorial02/install.mos
 python labs/tutorial15/run_all.py
 ```
 
-Skip-open: without `omc`, the lesson prints `SKIP` and exits 0 for CI.
+Without `omc` or EnergyPlus, set `LESSON15_CI_SKIP=1` so `run_all.py` exits 0 (CI only).
 
 ## Evidence to return
 

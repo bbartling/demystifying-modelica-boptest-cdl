@@ -49,7 +49,7 @@ def main() -> None:
     house = json.loads(HOUSE_PATH.read_text(encoding="utf-8"))
     epw = resolve_epw()
     weather_mos = chicago_weather_mos()
-    tout_rows, _solar_avg = resolve_epw_snippet(epw, COMPARE_DAYS * 24)
+    tout_rows, solar_avg = resolve_epw_snippet(epw, COMPARE_DAYS * 24)
 
     length = float(house["length_m"])
     width = float(house["width_m"])
@@ -77,6 +77,10 @@ def main() -> None:
     u_roof = 1.0 / (float(house["ceiling_rsi"]) + float(house["roof_deck_rsi"]))
     u_win = float(win["u_w_m2k"])
     u_door = 1.0 / float(house["door_rsi"])
+    wall_rsi = float(house["wall_rsi"])
+    roof_rsi = float(house["ceiling_rsi"]) + float(house["roof_deck_rsi"])
+    wall_rsi_equiv_m = wall_rsi * 0.04
+    roof_rsi_equiv_m = roof_rsi * 0.04
 
     wall_net = max(gross_walls - window_area - door_area, 0.1)
     ua_envelope = (
@@ -111,6 +115,7 @@ def main() -> None:
     fan_power_w = 200.0
     q_heat_cap = HEATING_DX_CAPACITY_W + SUPPLEMENTAL_HEAT_W
     q_cool_cap = COOLING_CAPACITY_W
+    q_hvac_max_w = max(q_heat_cap, q_cool_cap)
 
     table_block = format_table(tout_rows)
 
@@ -121,6 +126,9 @@ def main() -> None:
     wall_thickness = 0.12
     rho = 1800.0
     cp_wall = 900.0
+    c_air_jk = volume * 1.2 * 1005.0
+    c_wall_jk = gross_walls * wall_thickness * rho * cp_wall
+    solar_gain_w = float(solar_avg) * window_area * shgc
 
     def wall_layers(
         area_m2: float, rsi: float, *, n: int = n_ext
@@ -172,12 +180,18 @@ package Data "Shared geometry and HVAC constants from labs/house.json (Lesson 1 
   constant Real doorArea_m2 = {door_area};
   constant Real wallNetArea_m2 = {wall_net};
   constant Real AWallGross[4] = {fmt4((wall_south, wall_north, wall_east, wall_west))};
+  constant Real cAir_JK = {c_air_jk:.6g};
+  constant Real cWall_JK = {c_wall_jk:.6g};
+  constant Real solarGain_W = {solar_gain_w:.6g};
+  constant Real qHvacMax_W = {q_hvac_max_w:.6g};
   constant Real uaEnvelope_WK = {ua_envelope:.6g};
   constant Real uaInfiltration_WK = {ua_inf:.6g};
   constant Real ach = {ach};
   constant Real uFloor_Wm2K = {u_floor:.6g};
   constant Real uWall_Wm2K = {u_wall:.6g};
   constant Real uRoof_Wm2K = {u_roof:.6g};
+  constant Real wall_rsi_equiv_m = {wall_rsi_equiv_m:.6g};
+  constant Real roof_rsi_equiv_m = {roof_rsi_equiv_m:.6g};
   constant Real uWin_Wm2K = {u_win:.6g};
   constant Real uDoor_Wm2K = {u_door:.6g};
   constant Real internalGain_W = {internal_w:.6g};

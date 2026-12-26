@@ -2,45 +2,63 @@
 
 [Course home](../../README.md) | [Previous: Lesson 14](../tutorial14/README.md) | [Root twin app](../../../energyplus-twin/README.md)
 
-**Goal:** Build a staged **Modelica** `LittleHouse` that ends in a **Buildings library** envelope, compare it to **EnergyPlus**, and run **ASHRAE 231 CDL** on the **IoT edge** (Python thermostat, 10-minute steps; no FMU required).
+**Goal:** Build a staged **Modelica** `LittleHouse` that ends in **`Buildings.ThermalZones.Detailed.MixedAir`**, compare it to **EnergyPlus**, and run **ASHRAE 231 CDL** on the **IoT edge** (Python thermostat, 10-minute steps; no FMU required).
 
 ## Architecture
 
 ```mermaid
-flowchart TB
+flowchart LR
   subgraph edge["IoT edge"]
-    CDL["External CDL controller\n(zone temp in, heat/cool out)"]
+    CDL["External CDL\n(zone temp → heat/cool)"]
   end
-  subgraph sim["Simulation engines (same weather + house.json)"]
-    EP["EnergyPlus\nheat-pump IDF"]
-    MO["Modelica Stage06\nBuildings RC + solar/IR + moisture + metered HVAC"]
+  subgraph sim["Building simulation (one at a time)"]
+    EP["EnergyPlus\ncourse house IDF"]
+    MO["Modelica Stage06\nBuildings MixedAir"]
   end
-  subgraph gl14["Guideline 14 (synthetic bills only)"]
-    B["Train months NMBE / CV(RMSE)"]
-    H["Hold-out month kWh check"]
+  subgraph agent["Agent workflow"]
+    BUILD["Build / compare / tune"]
   end
-  EP <-->|"zone temp / heat flows"| CDL
-  MO <-->|"same schedule / I/O"| CDL
-  EP --> gl14
-  MO --> gl14
+  subgraph gl14["Guideline 14 (synthetic bills)"]
+    CAL["NMBE & CV(RMSE)\n+ hold-out month"]
+  end
+  CDL <-->|"600 s"| EP
+  CDL -.->|"same schedule replay"| MO
+  BUILD --> EP
+  BUILD --> MO
+  EP --> CAL
+  MO --> CAL
 ```
 
-- **CDL** reads **zone temperature from the simulator** and returns **heat/cool commands** every **600 s** (Lesson 2 band, same as `thermostat_core.js`).
-- **Guideline 14** scores **both** engines against **synthetic** monthly electricity generated in this lesson (`generate_synthetic_reference.py`), with a **held-out December** bill.
-- Stages **01–04** stay **explicit RC** teaching models; **Stage 06** uses **LBNL Buildings** components (`ReducedOrder.RC.ThreeElements`, `VDI6007`, `DiffusePerez` / `DirectTilted`, infiltration, **moisture** via `use_moisture_balance`, and **compressor electricity** `Pele` with a Carnot-shaped COP). A separate smoke step runs `Buildings.Fluid.HeatPumps.Examples.Carnot_y`.
+- **CDL** reads **zone temperature from the simulator** and sends **heat/cool commands** every **600 s** (Lesson 2 band).
+- **EnergyPlus** runs **closed loop** with the python controller (Lesson 3). **Modelica** replays the recorded edge schedule on the detailed plant (same commands, separate engine).
+- **Guideline 14** scores **both** engines against **synthetic** monthly electricity (`generate_synthetic_reference.py`), with **December** held out. Default monthly thresholds: **|NMBE| ≤ 10 %**, **CV(RMSE) ≤ 30 %** (ASHRAE Guideline 14 Table B-1, monthly electric).
+- **ASHRAE Standard 140** is only for published test cases when you doubt the *engine*; it does not replace site calibration.
+
+### EnergyPlus heat balance map (Engineering Reference)
+
+| Term | Stages | Modelica Stage06 |
+| --- | --- | --- |
+| Multilayer conduction | 02–04 RC | MixedAir opaque constructions |
+| Thermal capacitance | 02 RC | Wall/roof/floor layer states |
+| Convection (int/ext) | 02–04 | MixedAir + weather bus |
+| Solar + IR radiation | 04 RC, 06 | `weaBus`, window glazing, `linearizeRadiation` |
+| Windows | 04 | `datConExtWin` (south) |
+| Infiltration | 03 | Prescribed ACH-style air heat exchange |
+| Internal gains | 03–05 | `qGai_flow` (conv/rad/latent split) |
+| Heat pump / HVAC | 05 ideal | Ideal limits + metered `PeleFacility` |
 
 ## Stages
 
 | Stage | Content |
 | --- | --- |
-| 01–04 | Lumped RC introduction (unchanged) |
-| 05 | Ideal limits + `Stage05_CDLStandalone` (CDL wired in Modelica for smoke) |
-| 06 | Detailed Buildings plant, free float, external schedule replay, **Modelica-only** finale |
+| 01–04 | Explicit lumped RC (teaching) |
+| 05 | Ideal limits + `Stage05_CDLStandalone` |
+| 06 | **`Buildings.ThermalZones.Detailed.MixedAir`**, free float, Guideline 14, CDL replay, **Modelica-only** finale |
 
 ## Prerequisites
 
 - OpenModelica **1.26+** with **Buildings 13.0.1** (`labs/tutorial02/install.mos`)
-- EnergyPlus **26.1** + Chicago EPW from `labs/house.json`
+- EnergyPlus **26.1** + Chicago EPW (`labs/house.json` or `ENERGYPLUS_DIR`)
 - Python **3.10+** (repo `.venv`)
 
 ## Run
@@ -51,19 +69,19 @@ From `demystifying-modelica-boptest-cdl/`:
 python labs/tutorial15/run_all.py
 ```
 
-CI without EnergyPlus/OpenModelica: set `LESSON15_CI_SKIP=1` (optional skip only).
-
-Optional faster GL14 Modelica path: `LESSON15_FAST_CALIBRATION=1` (January integral scaled to train months).
+Optional: `LESSON15_CI_SKIP=1` skips the lesson when `omc` is missing (CI only).  
+`LESSON15_FAST_CALIBRATION=1` (default) uses 2 Modelica output samples per day for the annual GL14 integral; set to `0` for 4 samples/day.
 
 ## Scripts
 
 | Script | Role |
 | --- | --- |
-| `derive_parameters.py` | `house.json` + EPW → `LittleHouse/Data.mo` |
+| `derive_parameters.py` | `house.json` → `LittleHouse/Data.mo` |
+| `house_idf.py` | EnergyPlus IDF from Lesson 0 writer (no OpenStudio) |
 | `generate_synthetic_reference.py` | Synthetic train/holdout monthly bills |
 | `calibrate_synthetic.py` | GL14 before/after for EP + Modelica |
 | `compare_freefloat.py` | 3-day free float: EP vs `Stage06_DetailedFreeFloat` |
-| `cdl_cosim.py` | External CDL + EP (Lesson 3 python controller) + detailed replay |
+| `cdl_cosim.py` | EP closed-loop CDL + detailed schedule replay |
 | `make_plots.py` | `results/images/*.png` |
 
-Default deployment path remains [`energyplus-twin`](../../../energyplus-twin/) (Lesson 14); this lesson does not modify it.
+Default deployment remains [`energyplus-twin`](../../../energyplus-twin/) (Lesson 14); this lesson does not modify it.
