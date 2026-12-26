@@ -36,6 +36,8 @@ COPY tutorial14/data ./data
 # The one and only IDF of the server.
 COPY tutorial14/model ./model
 COPY tutorial14/twin_server ./twin_server
+# cdl_python applies the shared CDL in-process (cdl_control imports controller_service).
+COPY tutorial14/controller/controller_service.py ./controller/
 COPY --from=viewer /labs/twin_viewer/dist /app/labs/twin_viewer/dist
 RUN useradd --create-home twin && mkdir /data && chown twin /data
 USER twin
