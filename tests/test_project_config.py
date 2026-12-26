@@ -83,7 +83,7 @@ class ProjectConfigTests(unittest.TestCase):
         mo = c.get("/api/sources/modelica")
         self.assertEqual(mo.status_code, 200)
         self.assertIn("Stage06_Plant", mo.text)
-        self.assertIn("FourElements", mo.text)
+        self.assertIn("MixedAir", mo.text)
         svg = c.get("/api/sources/cdl_diagram")
         self.assertIn("<svg", svg.text)
         self.assertGreaterEqual(svg.text.count("diagram-wire"), 8)
