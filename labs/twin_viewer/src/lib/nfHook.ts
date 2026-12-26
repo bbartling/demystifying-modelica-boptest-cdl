@@ -56,7 +56,7 @@ async function findRun(hook: string, pid: string, requestId: string, results = f
 export async function runHookOnce(
   args: Record<string, string | boolean | number>,
   onQueued?: () => void,
-  hookId = 'boptest-twin',
+  hookId = 'eplus-twin',
 ): Promise<{ ok: boolean; result?: unknown; error?: string }> {
   const hook = HOOKS + hookId;
   // randomUUID exists only on HTTPS and localhost; a Normal Framework box on the LAN is plain HTTP.

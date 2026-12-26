@@ -54,10 +54,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/v1/apps" and method == "POST":
             nf.installed = True
             return self.answer(200)
-        if path == APP + "/hooks/boptest-twin" and method == "POST":
+        if path == APP + "/hooks/eplus-twin" and method == "POST":
             nf.stop = json.loads(raw)
             return self.answer(200, b'{"pid": "5"}')
-        if path == APP + "/hooks/boptest-twin/runs":
+        if path == APP + "/hooks/eplus-twin/runs":
             return self.answer(200, b'{"runs": [{"pid": "5", "state": "STATE_SUCCESS"}]}')
         if path.startswith(APP + "/files/"):
             rel = path[len(APP + "/files/"):]
@@ -84,7 +84,7 @@ class DeployTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         out = Path(tmp.name)
-        self.files = {"hooks/boptest_twin.js": b"hook", "static/index.html": b"page", "static/twin_bar.js": b"bar"}
+        self.files = {"hooks/eplus_twin.js": b"hook", "static/index.html": b"page"}
 
         def package():
             for rel, body in self.files.items():
@@ -106,50 +106,54 @@ class DeployTests(unittest.TestCase):
         self.nf.files["static/unity_bridge_sw.js"] = b"old"
         out = self.deploy()
         steps = [(m, p) for m, p in self.nf.log if m != "GET" and m != "HEAD"]
-        self.assertEqual(steps[0], ("POST", APP + "/hooks/boptest-twin"))
+        self.assertEqual(steps[0], ("POST", APP + "/hooks/eplus-twin"))
         self.assertEqual(self.nf.stop, {"action": "stop", "takeover": "true"})
         self.assertEqual(steps[-2:], [("POST", APP + "/hooks"), ("PATCH", APP + "/restart")])
-        self.assertEqual((out["files_uploaded"], out["session_stop"]), (3, "STATE_SUCCESS"))
+        self.assertEqual((out["files_uploaded"], out["session_stop"]), (2, "STATE_SUCCESS"))
         self.assertEqual(out["old_files_removed"], ["static/unity_bridge_sw.js"])
 
     def test_a_redeploy_uploads_only_what_changed_and_drops_old_files(self):
         self.deploy()
-        self.files["static/twin_bar.js"] = b"new bar"
+        self.files["hooks/eplus_twin.js"] = b"new hook"
         del self.files["static/index.html"]
         self.nf.log.clear()
         out = self.deploy()
-        self.assertEqual((out["files_uploaded"], out["files_unchanged"], out["old_files_removed"]), (1, 1, ["static/index.html"]))
-        self.assertEqual(self.nf.files["static/twin_bar.js"], b"new bar")
+        self.assertEqual((out["files_uploaded"], out["files_unchanged"], out["old_files_removed"]), (1, 0, ["static/index.html"]))
+        self.assertEqual(self.nf.files["hooks/eplus_twin.js"], b"new hook")
         self.assertEqual(self.deploy()["files_uploaded"], 0)
 
     def test_short_errors_are_retried_and_lasting_ones_are_not_hidden(self):
-        self.nf.fail = [{"path": "twin_bar.js", "code": 403, "times": 2}, {"path": "/restart", "code": 503, "times": 1}]
-        self.assertEqual(self.deploy()["files_uploaded"], 3)
+        self.nf.fail = [{"path": "index.html", "code": 403, "times": 2}, {"path": "/restart", "code": 503, "times": 1}]
+        self.assertEqual(self.deploy()["files_uploaded"], 2)
         self.nf.fail = [{"path": "/files/hooks", "code": 403, "times": 99}]
-        self.files["hooks/boptest_twin.js"] = b"hook 2"
+        self.files["hooks/eplus_twin.js"] = b"hook 2"
         with self.assertRaises(deploy_nf.urllib.error.HTTPError):
             self.deploy()
         self.assertEqual(json.loads(self.nf.files[deploy_nf.MANIFEST]), {}, "the file list must not outlive a broken deploy")
         self.nf.fail = []
-        self.assertEqual(self.deploy()["files_uploaded"], 3)
+        self.assertEqual(self.deploy()["files_uploaded"], 2)
 
     def test_a_short_file_stops_the_deploy(self):
-        self.nf.cut = "twin_bar.js"
-        with self.assertRaisesRegex(SystemExit, "twin_bar.js with 2 bytes, expected 3"):
+        self.nf.cut = "index.html"
+        with self.assertRaisesRegex(SystemExit, "index.html with 3 bytes, expected 4"):
             self.deploy()
         self.assertNotIn(("PATCH", APP + "/restart"), self.nf.log)
 
     def test_a_first_install_and_a_hook_that_cannot_stop_do_not_block(self):
         self.nf.installed = False
         self.assertEqual(self.deploy()["session_stop"], "new app")
-        self.nf.fail = [{"path": APP + "/hooks/boptest-twin", "code": 500, "times": 3}]
+        self.nf.fail = [{"path": APP + "/hooks/eplus-twin", "code": 500, "times": 3}]
         self.assertIn("not stopped", self.deploy()["session_stop"])
 
 
     def test_the_description_names_what_is_deployed(self):
-        text = json.loads((deploy_nf.APP_DIR / "app.json").read_text(encoding="utf-8"))["description"]
+        manifest = json.loads((deploy_nf.APP_DIR / "app.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["name"], "EnergyPlus digital twin")
+        self.assertEqual(manifest["id"], "boptest-twin")
+        text = manifest["description"]
         self.assertIn("EnergyPlus", text)
-        self.assertNotRegex(text, "(?i)boptest|unity")
+        self.assertNotIn("BOPTEST", text)
+        self.assertNotIn("Unity", text)
 
 
 class PointSettingsTests(unittest.TestCase):

@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { execFileSync } = require('node:child_process');
+const { findPython, pythonArgs } = require('./find_python');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const CONTROLLER = path.join(ROOT, 'labs', 'tutorial14', 'controller');
@@ -21,19 +22,14 @@ function packagedHook() {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'controller-parity-'));
   const code = 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import deploy_nf; deploy_nf.package(out=Path(sys.argv[2]))';
   const lab = path.join(ROOT, 'labs', 'tutorial10');
-  for (const python of ['python3', 'python']) {
-    try {
-      execFileSync(python, ['-c', code, lab, out], { stdio: 'pipe' });
-      const file = path.join(out, 'hooks', 'eplus_twin.js');
-      const copy = out + '-eplus_twin.js';
-      fs.copyFileSync(file, copy);
-      fs.rmSync(out, { recursive: true, force: true });
-      return copy;
-    } catch (e) {
-      if (e.code !== 'ENOENT') throw e;
-    }
-  }
-  throw new Error('python3 or python is needed to package the app');
+  const python = findPython();
+  const exe = python === 'py' ? 'py' : python;
+  execFileSync(exe, pythonArgs(python, ['-c', code, lab, out]), { stdio: 'pipe' });
+  const file = path.join(out, 'hooks', 'eplus_twin.js');
+  const copy = out + '-eplus_twin.js';
+  fs.copyFileSync(file, copy);
+  fs.rmSync(out, { recursive: true, force: true });
+  return copy;
 }
 
 function answers(impl) {

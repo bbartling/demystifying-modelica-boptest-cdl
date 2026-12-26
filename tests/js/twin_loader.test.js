@@ -10,6 +10,7 @@ const vm = require('node:vm');
 const http = require('node:http');
 const zlib = require('node:zlib');
 const { execFileSync } = require('node:child_process');
+const { findPython, pythonArgs } = require('./find_python');
 
 const ROOT = path.resolve(__dirname, '../..');
 const L10 = path.join(ROOT, 'labs', 'tutorial10');
@@ -19,10 +20,12 @@ const PREFIX = '/api/v1/apps/static/boptest-twin/';
 const UNITY = 'unity/';
 
 function python() {
-  for (const exe of [process.env.PYTHON, 'python3', 'python'].filter(Boolean)) {
-    try { execFileSync(exe, ['--version'], { stdio: 'ignore' }); return exe; } catch (e) { /* next */ }
-  }
-  throw new Error('python not found');
+  return findPython();
+}
+
+function runPython(scriptArgs) {
+  const exe = python();
+  execFileSync(exe, pythonArgs(exe, scriptArgs), { stdio: 'inherit' });
 }
 
 // Serve like NF: .gz is application/x-gzip and nothing carries Content-Encoding.
@@ -41,7 +44,7 @@ function nfLikeServer() {
 
 let server, base;
 test.before(async () => {
-  execFileSync(python(), [path.join(L10, 'deploy_nf.py'), '--package-only'], { stdio: 'ignore' });
+  runPython([path.join(L10, 'deploy_nf.py'), '--package-only', '--engine', 'legacy-boptest']);
   server = nfLikeServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = 'http://127.0.0.1:' + server.address().port + PREFIX;

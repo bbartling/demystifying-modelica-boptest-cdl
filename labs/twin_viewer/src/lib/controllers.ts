@@ -1,7 +1,7 @@
 /**
  * Who runs the thermostat. The page treats both the same:
  *   - NfController: the Lesson 2 CDL thermostat in a Normal Framework hook, which reads and writes the twin server;
- *   - ServerController: no other platform; EnergyPlus's own thermostat follows the setpoints of the page.
+ *   - TwinHostController: direct twin API (built-in EnergyPlus schedules or server-side cdl_python).
  */
 import { runHookOnce } from './nfHook';
 import type { Setpoints } from './setpoints';
@@ -12,8 +12,13 @@ export type Command = { sp: Setpoints; fan: 'auto' | 'on' };
 export type Check = { state: 'waiting' | 'pass' | 'fail'; text: string; passed: number; failed: number };
 export type Decision = { runId: string | null; call: { heating: boolean; cooling: boolean } | null; check: Check | null; finished: boolean; published: boolean | null };
 
+export type TwinHostControllerId = 'energyplus_builtin' | 'cdl_python';
+
 export interface Controller {
   readonly name: string;
+  readonly controllerId: TwinHostControllerId | 'cdl_edge_hook';
+  readonly label: string;
+  readonly runsOn: string;
   /** Normal Framework steps the fast clock itself; the server alone needs no help. */
   readonly drivesFastClock: boolean;
   start(clock: Clock, startAt: string, c: Command): Promise<Decision>;
@@ -24,6 +29,12 @@ export interface Controller {
   stop(runId: string | null): Promise<void>;
 }
 
+/** Controllers a person can pick on the twin host viewer (not the edge hook). */
+export const TWIN_HOST_CONTROLLERS: { id: TwinHostControllerId; label: string; runsOn: string }[] = [
+  { id: 'energyplus_builtin', label: 'EnergyPlus built-in thermostat', runsOn: 'Twin host (schedules in IDF + API setpoints)' },
+  { id: 'cdl_python', label: 'CDL (Python on twin server)', runsOn: 'Twin host (thermostat_core logic each step)' },
+];
+
 /** Simulated minutes in one hook call: short enough to take a new setpoint soon, long enough to hide its overhead. */
 export const FAST_BATCH = 120;
 const round = (x: number) => Math.round(x * 1000) / 1000;
@@ -32,6 +43,9 @@ type HookAnswer = { run_id: string | null; call: { heating: boolean; cooling: bo
 
 export class NfController implements Controller {
   readonly name = 'CDL';
+  readonly controllerId = 'cdl_edge_hook' as const;
+  readonly label = 'CDL (edge hook)';
+  readonly runsOn = 'Edge device (Normal Framework hook)';
   readonly drivesFastClock = true;
   private readonly server: string;
   private readonly owner: string;
@@ -63,20 +77,28 @@ export class NfController implements Controller {
   stop = async (runId: string | null) => void (await this.hook({ action: 'stop', ...(runId ? { run_id: runId } : {}) }));
 }
 
-export class ServerController implements Controller {
-  readonly name = 'EnergyPlus';
+export class TwinHostController implements Controller {
+  readonly name: string;
+  readonly runsOn: string;
+  readonly controllerId: TwinHostControllerId;
+  readonly label: string;
   readonly drivesFastClock = false;
   private readonly server: TwinServer;
-  constructor(server: TwinServer) {
+  constructor(server: TwinServer, controllerId: TwinHostControllerId, label: string, runsOn: string) {
     this.server = server;
+    this.controllerId = controllerId;
+    this.label = label;
+    this.name = controllerId === 'cdl_python' ? 'CDL' : 'EnergyPlus';
+    this.runsOn = runsOn;
   }
   private inputs = (c: Command): Sample => ({ heating_setpoint_c: round(c.sp.heat), cooling_setpoint_c: round(c.sp.cool), fan_override: c.fan === 'on' ? 1 : null });
   private seen = (runId: string | null): Decision => ({ runId, call: null, check: null, finished: false, published: null });
 
   async start(clock: Clock, startAt: string, c: Command): Promise<Decision> {
     const run = await this.server.create({
-      clock_mode: clock === 'live' ? 'realtime' : 'batch', duration_s: 86400, inputs: this.inputs(c),
-      config: { start_at: startAt, ...(clock === 'fast' ? { steps_per_second: 72 } : {}) }, // 20 s for a day, so that it can be watched
+      clock_mode: clock === 'live' ? 'realtime' : 'batch', duration_s: 86400, controller_id: this.controllerId,
+      fan_mode: c.fan, inputs: this.inputs(c),
+      config: { start_at: startAt, ...(clock === 'fast' ? { steps_per_second: 72 } : {}) },
     });
     return this.seen(run.run_id);
   }
@@ -89,3 +111,6 @@ export class ServerController implements Controller {
     if (runId) await this.server.stop(runId);
   };
 }
+
+/** @deprecated use TwinHostController — kept for imports */
+export const ServerController = TwinHostController;

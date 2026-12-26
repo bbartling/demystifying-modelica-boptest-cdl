@@ -13,11 +13,34 @@ export type Run = {
   finished: boolean;
   step_ms: number | null;
   error_text: string | null;
+  controller_id?: string;
+  controller?: { controller_id: string; label: string; runs_on: string; algorithm?: string; compose_profile?: string | null };
 };
 export type Sample = Record<string, number | null>;
 export type TracePoint = { step: number; c: number };
 type Score = { nmbe_pct: number; cvrmse_pct: number; pass: boolean };
 type Limits = { nmbe_pct: number; cvrmse_pct: number };
+export type WeatherInfo = { file: string; location: string; kind: string; source: string };
+export type ControllerOption = {
+  id: string;
+  label: string;
+  runs_on: string;
+  algorithm: string;
+  select_on: string;
+  compose_profile: string | null;
+};
+export type HealthResponse = {
+  ok: boolean;
+  detail: string;
+  weather?: WeatherInfo;
+  viewer_controllers?: Record<string, { controller_id: string; label: string }>;
+};
+export type DemoResponse = {
+  weather: WeatherInfo;
+  controllers: ControllerOption[];
+  viewer: { available: boolean; builtin_page_thermostat: string; edge_page_thermostat: string };
+};
+
 export type Guideline14 = {
   same_model_as_live_twin: boolean;
   simulated_days: number;
@@ -60,7 +83,10 @@ export class TwinServer {
     return answer as T;
   }
 
-  health = () => this.call<{ ok: boolean; detail: string }>('/health');
+  health = () => this.call<HealthResponse>('/health');
+  demo = () => this.call<DemoResponse>('/v1/demo');
+  controllers = () => this.call<{ controllers: ControllerOption[]; default: string }>('/v1/controllers');
+  resetAll = () => this.call<{ stopped: string[] }>('/v1/runs/reset', {});
   guideline14 = () => this.call<Guideline14>('/v1/calibration/guideline14');
   run = (id: string) => this.call<Run>(`/v1/runs/${id}`);
   create = (body: unknown) => this.call<Run>('/v1/runs', body);

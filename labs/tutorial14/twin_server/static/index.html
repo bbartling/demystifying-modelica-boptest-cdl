@@ -15,8 +15,10 @@
   small, .grid span { color: #93a7bd; } svg { width: 100%; height: 160px; background: #16212d; border-radius: 8px; margin-top: 8px; } progress { flex: 1; min-width: 120px; }
 </style>
 <h1>EnergyPlus twin</h1>
+<p id="meta" style="color:#93a7bd;font-size:13px;margin:-8px 0 12px">Loading weather and controller…</p>
 <div class="row">
   <button id="live">Live, 1 min per min</button><button id="fast">Fast 24 h</button><button id="stop" disabled>Stop</button>
+  <label>Controller <select id="ctrl"><option value="energyplus_builtin">EnergyPlus built-in</option><option value="cdl_python">CDL (Python on server)</option></select></label>
   <progress id="bar" max="100" value="0"></progress><span id="state">loading</span>
 </div>
 <div class="row"><label>Heat <input id="heat" type="number" step="0.5" value="21" /> °C</label><label>Cool <input id="cool" type="number" step="0.5" value="24" /> °C</label><button id="set">Set</button></div>
@@ -37,7 +39,11 @@
   const say = (e) => { $('state').textContent = e.message || e; };
   const inputs = () => ({ heating_setpoint_c: Number($('heat').value), cooling_setpoint_c: Number($('cool').value) });
   const start = async (body) => {
-    try { if (run) await api('v1/runs/' + run + '/stop', {}); run = (await api('v1/runs', { ...body, inputs: inputs() })).run_id; await poll(); } catch (e) { say(e); }
+    try {
+      if (run) await api('v1/runs/' + run + '/stop', {});
+      run = (await api('v1/runs', { ...body, controller_id: $('ctrl').value, fan_mode: 'auto', inputs: inputs() })).run_id;
+      await poll();
+    } catch (e) { say(e); }
   };
   $('live').onclick = () => start({ clock_mode: 'realtime', config: { start_at: 'now' } });
   $('fast').onclick = () => start({ clock_mode: 'batch', duration_s: 86400, config: { start_at: 'now', steps_per_second: 120 } });
@@ -49,7 +55,8 @@
     const active = ['created', 'starting', 'ready', 'running'].includes(r.status);
     $('stop').disabled = !active;
     $('bar').value = r.progress_pct || 0;
-    say((r.finished ? 'finished' : r.error_text || r.status) + (r.model_time ? ' · ' + r.model_time.slice(5, 16).replace('T', ' ') : '') + ' · ' + (r.progress_pct ?? 0) + '%' + (active && r.eta_s ? ' · ' + Math.ceil(r.eta_s) + ' s left' : ''));
+    const ctrl = r.controller && r.controller.label ? ' · ' + r.controller.label : '';
+    say((r.finished ? 'finished' : r.error_text || r.status) + ctrl + (r.model_time ? ' · ' + r.model_time.slice(5, 16).replace('T', ' ') : '') + ' · ' + (r.progress_pct ?? 0) + '%' + (active && r.eta_s ? ' · ' + Math.ceil(r.eta_s) + ' s left' : ''));
     const last = Object.fromEntries((await api('v1/runs/' + run + '/values?source=engine')).map((v) => [v.point_name, v.value]));
     $('now').innerHTML = Object.entries(show).map(([k, [n, u]]) => '<div><span>' + n + '</span><b>' + (last[k] === undefined ? '-' : last[k].toFixed(u === 'W' ? 0 : 1) + ' ' + u) + '</b></div>').join('');
     const trace = (await api('v1/runs/' + run + '/values?point=zone_temp_c&source=engine&from=2000&limit=1440')).map((v) => v.value);
@@ -57,7 +64,11 @@
     $('chart').innerHTML = '<polyline fill="none" stroke="#5bb8ff" stroke-width="2" vector-effect="non-scaling-stroke" points="' + trace.map((v, i) => (700 * i / Math.max(trace.length - 1, 1)).toFixed(1) + ',' + (155 - 150 * (v - low) / (high - low)).toFixed(1)).join(' ') + '" />';
   }
   setInterval(() => poll().catch(say), 1000);
-  api('health').then((h) => { say(h.detail); $('viewer').hidden = !h.viewer; }, say);
+  api('health').then((h) => {
+    say(h.detail);
+    $('viewer').hidden = !h.viewer;
+    if (h.weather) $('meta').textContent = 'Weather: ' + h.weather.location + ' · ' + h.weather.kind + '. Pick built-in EnergyPlus or CDL on the server; hook deployments use the edge app instead.';
+  }, say);
   api('v1/calibration/guideline14').then((g) => { $('gl14').textContent = 'Guideline 14, monthly, 365 days: NMBE ' + g.monthly.nmbe_pct.toFixed(2) + ' %, CV(RMSE) ' + g.monthly.cvrmse_pct.toFixed(2) + ' %, ' + (g.monthly.pass ? 'pass' : 'fail'); }, say);
 </script>
 </html>

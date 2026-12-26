@@ -30,7 +30,7 @@ For a controls-first introduction, run `python run_all.py --only 2 3` after setu
 | [11](labs/tutorial11/README.md) | EnergyPlus BAS points list for six stock HVAC systems, six per-system readable/writable matrices verified on EnergyPlus 26.1.0 (155 readable, 78 writable rows), and a [VAV reheat box](labs/tutorial11/VAV_REHEAT.md) driven from its boundaries in EnergyPlus and BOPTEST |
 | [12](labs/tutorial12/README.md) | **Offline field-comparison pilot:** replay a synthetic, anonymized heating log against the CDL sequence and a BOPTEST twin |
 | [13](labs/tutorial13/README.md) | Upstream Alfalfa: what it does well and its hard limitations (reading lesson) |
-| [14](labs/tutorial14/README.md) | **A twin server for any platform:** the Lesson 0 house in EnergyPlus behind plain HTTP and JSON (`docker compose up`), and the Postgres design it can grow into |
+| [14](labs/tutorial14/README.md) | **EnergyPlus digital twin:** Chicago TMY3, Lesson 0 house in Docker (`docker compose up`, port 5010); CDL thermostat on an edge Normal Framework hook; React 3D viewer over HTTP; optional Python or FMU controller clients; Postgres design for later |
 
 ## What has been tested, and on what
 
@@ -53,6 +53,7 @@ No lesson has commanded equipment in a building.
 | Normal Framework hook (tracked; `house.json` 21/24 °C defaults) | [`labs/tutorial04/normal_hook.js`](labs/tutorial04/normal_hook.js) |
 | Lesson 8 CDL schedule | [`labs/tutorial08/models/BlastTest.mo`](labs/tutorial08/models/BlastTest.mo) |
 | Lesson 8 runner, NF hook & app package | [`labs/tutorial08/blast.py`](labs/tutorial08/blast.py), [`labs/tutorial08/normal_hook.js`](labs/tutorial08/normal_hook.js), [`labs/tutorial08/nf_app/app.json`](labs/tutorial08/nf_app/app.json) |
+| Lesson 14 twin server & shared CDL core | [`labs/tutorial14/twin_server/`](labs/tutorial14/twin_server), [`labs/tutorial14/controller/thermostat_core.js`](labs/tutorial14/controller/thermostat_core.js), [`labs/tutorial10/nf_app/hooks/eplus_twin.js`](labs/tutorial10/nf_app/hooks/eplus_twin.js) |
 
 ![Lesson 8 blast test — zone temperature follows heat-pump actuator overrides, then native thermostat](labs/tutorial08/images/blast.png)
 
@@ -65,13 +66,13 @@ No lesson has commanded equipment in a building.
 | Tool | Needed for |
 | --- | --- |
 | Windows, PowerShell, or Linux/macOS shell, Git | All |
-| Python 3.10+ (`.venv`, `requirements.txt`) | All |
+| Python 3.10+ (`.venv`, `requirements.txt`; course tests pass on 3.12 and **3.14.11**) | All |
 | EnergyPlus 26.1 (`ENERGYPLUS_DIR`, Chicago EPW in install `WeatherData`) | 0, 1, 3, 5, 11 |
 | OpenStudio SDK 3.11 (`OPENSTUDIO_DIR`; it brings its own EnergyPlus 25.2, which runs the OpenStudio models) | 1, 3, 5, 8 |
 | OpenModelica + Buildings 13.0.1 | 2 (CDL / FMU), 8 |
 | FMPy | 2, 3, 7, 8; optional FMU comparison in 4 |
 | Node.js | 4, 8; hook and viewer tests for 10 and 12 |
-| Docker with about 10 GB free (BOPTEST 0.9.0, x86 only) | 9, 10, the VAV box in 11; optional |
+| Docker (Lesson 14 twin: linux/amd64, ~175 MB EnergyPlus on first build; BOPTEST 0.9.0: ~10 GB free, x86 only) | 14; 9, 10, VAV box in 11 optional |
 | A Normal Framework server | 10; optional live step in 8 |
 | modelica-json + pybog (optional) | 4 primary `.bog` path — see Lesson 4 |
 | Unity 6 | 5 optional |
@@ -132,6 +133,7 @@ Lesson 4 targets Normal Framework JavaScript hooks by default.
 
 ~~~bash
 ./.venv/bin/python run_all.py --smoke
+./.venv/bin/python run_all.py --verify
 ~~~
 
 `--smoke` runs Lessons 0–5. For Lessons 9–11, first start BOPTEST as shown in [Lesson 9](labs/tutorial09/README.md). [Lesson 8](labs/tutorial08/README.md) is optional (EnergyPlus + FMU + Node + Normal Framework hook); the root runner executes it when tools are present and skips cleanly when they are not. [Lesson 9](labs/tutorial09/README.md) runs BOPTEST when the Docker service is reachable and otherwise reports **SKIP**; [Lesson 10](labs/tutorial10/README.md) packages the Normal Framework app and runs its FPT when `NF_URL` is set (otherwise **SKIP**). [Lesson 12](labs/tutorial12/README.md) needs no service and always runs. [Lesson 13](labs/tutorial13/README.md) is a reading lesson, and the server of [Lesson 14](labs/tutorial14/README.md) starts with `docker compose`; the root runner has neither. Lesson 5 Unity/WebGL extras are listed by `--list` but not started by the root runner.
@@ -139,6 +141,7 @@ Lesson 4 targets Normal Framework JavaScript hooks by default.
 Unit tests (no EnergyPlus):
 
 ~~~powershell
+.\.venv\Scripts\python.exe run_all.py --verify
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ~~~
 

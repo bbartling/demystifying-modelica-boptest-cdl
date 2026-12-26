@@ -5,6 +5,7 @@
 !tutorial14/data
 !tutorial14/model
 !tutorial14/twin_server
+!tutorial14/controller/controller_service.py
 !twin_viewer
 twin_viewer/node_modules
 twin_viewer/dist

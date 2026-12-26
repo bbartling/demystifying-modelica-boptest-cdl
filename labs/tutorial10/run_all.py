@@ -1,4 +1,4 @@
-"""Lesson 10 runner: package the NF app + Unity bundle, then run the FPT when Normal Framework is configured.
+"""Lesson 10 runner: package the EnergyPlus NF app (boptest-twin id), optional BOPTEST FPT when NF_URL is set.
 
 results/runner_status.txt holds RUNNING while the FPT runs and PASS, FAIL, INCONCLUSIVE or SKIP afterwards.
 results/runner_status.json adds the reason and the evidence tier:
@@ -66,7 +66,7 @@ def report_tier() -> str:
 
 def main(argv: list[str] | None = None) -> int:
     files = deploy_nf.package()
-    print(f"Lesson 10: packaged {len(files)} NF app files (hook, static Unity viewer, in-page Unity bridge)")
+    print(f"Lesson 10: packaged {len(files)} NF app files (eplus-twin hook + React viewer, app id boptest-twin)")
     nf = os.environ.get("NF_URL", "")
     state, detail = preflight(nf)
     if state == "unconfigured":

@@ -113,7 +113,7 @@ describe('relay controller', () => {
     await relay.sync(HEAT);
     expect(relay.state().relays[0]).toMatchObject({ on: true, slot: 12 });
     expect(nf.log.map((l) => `${l.method} ${l.path}`)).toEqual(['POST /api/v2/command', 'POST /api/v2/command/write']);
-    expect(nf.log[0].body).toEqual({ name: 'boptest-twin-heat-relay', duration: `${LEASE_S}s` });
+    expect(nf.log[0].body).toEqual({ name: 'eplus-twin-heat-relay', duration: `${LEASE_S}s` });
     expect(nf.log[1].body).toEqual({
       command_id: '1', cancel_on_conflict: true, writes: [{ point: { uuid: 'uuid-bo.1', layer: 'default' }, value: { real: 1 } }],
     });
@@ -187,7 +187,7 @@ describe('relay controller', () => {
     expect(nf.commands.size).toBe(0);
   });
   it('refuses a relay that another page drives', async () => {
-    nf.commands.set('99', { name: 'boptest-twin-heat-relay', objects: [] });
+    nf.commands.set('99', { name: 'eplus-twin-heat-relay', objects: [] });
     await relay.arm();
     await relay.sync(HEAT);
     expect(relay.state().message).toMatch(/another page/);

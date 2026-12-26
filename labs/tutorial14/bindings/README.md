@@ -48,6 +48,6 @@ Types with a drawing: `air_handler`, `fan`, `heating_coil`, `cooling_coil`, `ele
 ## Limits and next steps
 
 - The twin server still runs one locked house, so another `.idf` needs its own model and points first.
-- The twin uses typical-year weather. Real weather from a web service, written to the EnergyPlus outdoor-air actuators, is a future step. Until then a difference between real and simulated temperature also contains the difference in weather.
+- The shipped house uses **Chicago O'Hare TMY3** weather inside the EnergyPlus Docker image (see [Lesson 14](../README.md#one-idf-and-only-one)). Real weather from a web service, written to the outdoor-air actuators, is a future step. Until then a gap between real and simulated temperature also reflects weather mismatch, not only the model.
 - The example twin simulates the furnace call. It does not drive a real furnace.
 - Upload and parse checks for `.idf` and `.mo` files are not built yet.
