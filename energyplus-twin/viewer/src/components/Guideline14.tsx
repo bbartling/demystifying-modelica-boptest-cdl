@@ -37,6 +37,14 @@ export default function Guideline14({ server }: { server: TwinServer }) {
               <tr><th>Monthly</th><td>±{m.limits.nmbe_pct} %</td><td>{m.limits.cvrmse_pct} %</td><td className={m.pass ? 'good' : 'bad'}>{m.pass ? 'pass' : 'fail'}</td></tr>
               <tr><th>Hourly</th><td>±{h.limits.nmbe_pct} %</td><td>{h.limits.cvrmse_pct} %</td><td>{h.scored ? (h.pass ? 'pass' : 'fail') : 'not scored'}</td></tr>
               <tr><th>Live 60 s model</th><td>{signed(doc.live_step_check.nmbe_pct, 2)} %</td><td>{doc.live_step_check.cvrmse_pct.toFixed(2)} %</td><td className={doc.live_step_check.pass ? 'good' : 'bad'}>{doc.live_step_check.pass ? 'pass' : 'fail'}</td></tr>
+              {doc.holdout?.scored && (
+                <tr data-testid="gl14-holdout">
+                  <th>{doc.holdout.label || 'Held-out months'}</th>
+                  <td>{signed(doc.holdout.nmbe_pct ?? 0, 2)} %</td>
+                  <td>{(doc.holdout.cvrmse_pct ?? 0).toFixed(2)} %</td>
+                  <td className={doc.holdout.pass ? 'good' : 'bad'}>{doc.holdout.pass ? 'pass' : 'fail'}</td>
+                </tr>
+              )}
             </tbody>
           </table>
           <p>{doc.simulated_days} days, EnergyPlus {doc.model.engine_version}, all electric. {doc.target.note} {h.note}</p>

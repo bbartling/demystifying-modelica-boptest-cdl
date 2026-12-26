@@ -19,6 +19,7 @@ Open <http://127.0.0.1:5010/>. You need only Docker. The first build downloads E
 | Address | What it is |
 | --- | --- |
 | `/` | Service page: engine health, model summary, simulation log |
+| `/viewer/` | React twin: digital twin, HVAC schematic, **Models & sources**, Guideline 14 |
 | `/docs` | Every endpoint, ready to try |
 | `/health` | Engine state and active runs |
 | `/api/calibration/guideline14` | The 365-day result of the same model as JSON |

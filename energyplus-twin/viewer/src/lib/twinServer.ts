@@ -1,4 +1,6 @@
-/** Client of the Lesson 14 twin server. Plain HTTP and JSON, the same for every platform. */
+/** Client of the EnergyPlus twin server. Plain HTTP and JSON, the same for every platform. */
+
+import type { TwinProjectBundle } from './projectConfig';
 
 export type Run = {
   run_id: string;
@@ -60,6 +62,7 @@ export type Guideline14 = {
   fuel: { electricity: boolean; gas: boolean };
   annual: { bill_kwh: number; model_kwh: number; heating_kwh: number; cooling_kwh: number; fans_kwh: number };
   months: { month: number; bill_kwh: number; model_kwh: number; baseline_kwh: number; error_pct: number; heating_kwh: number; cooling_kwh: number; fans_kwh: number }[];
+  holdout?: { scored: boolean; months: number[]; label?: string; nmbe_pct?: number; cvrmse_pct?: number; limits?: Limits; pass?: boolean; note?: string };
 };
 
 export const ACTIVE: Run['status'][] = ['created', 'starting', 'ready', 'running'];
@@ -105,6 +108,23 @@ export class TwinServer {
   controllers = () => this.call<{ controllers: ControllerOption[]; default: string }>('/api/controllers');
   resetAll = () => this.call<{ stopped: string[] }>('/api/runs/reset', {});
   guideline14 = () => this.call<Guideline14>('/api/calibration/guideline14');
+  projectConfig = (activeController?: string) => {
+    const q = activeController ? `?active_controller=${encodeURIComponent(activeController)}` : '';
+    return this.call<TwinProjectBundle>(`/api/config${q}`);
+  };
+  sourceText = async (sourceId: string) => {
+    let r: Response;
+    try {
+      r = await fetch(`${this.url}/api/sources/${sourceId}`, { cache: 'no-store', signal: AbortSignal.timeout(15000) });
+    } catch {
+      throw new Error(`No answer from ${this.url || 'the twin server'}`);
+    }
+    if (!r.ok) {
+      const answer = await r.json().catch(() => ({}));
+      throw new Error(answer.detail || answer.error || `HTTP ${r.status}`);
+    }
+    return r.text();
+  };
   run = (id: string) => this.call<Run>(`/api/runs/${id}`);
   create = (body: unknown) => this.call<Run>('/api/runs', body);
   write = (id: string, inputs: Sample) => this.call(`/api/runs/${id}/inputs`, { inputs });

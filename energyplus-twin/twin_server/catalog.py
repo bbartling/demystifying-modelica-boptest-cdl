@@ -118,4 +118,6 @@ def demo_bundle(adapter, default_model: dict, viewer_ok: bool, active_runs: int,
         "active_runs": active_runs,
         "max_runs": max_runs,
         "agent": "/api/agent",
+        "config": "/api/config",
+        "sources": "/api/sources",
     }
