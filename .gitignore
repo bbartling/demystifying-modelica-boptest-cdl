@@ -118,3 +118,6 @@ labs/tutorial09/results/
 labs/tutorial10/results/
 
 labs/tutorial08/results/
+
+# Lesson 14 twin — generated IDF workspace (created at runtime)
+energyplus-twin/data/model_workspace/
