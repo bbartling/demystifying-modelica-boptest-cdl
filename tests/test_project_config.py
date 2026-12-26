@@ -92,7 +92,7 @@ class ProjectConfigTests(unittest.TestCase):
         self.assertEqual(thermostat["runs_on"], "energyplus")
         self.assertIn("display_name", bundle["config"]["building"])
 
-    def test_modelica_only_thermostat_on_modelica(self):
+    def test_modelica_only_thermostat_on_edge(self):
         project_config.CONFIG_PATH.write_text(
             json.dumps({"simulation_mode": "modelica_only", "handoff": {"mode": "monitor_readonly", "writes_equipment": False}}),
             encoding="utf-8",
@@ -100,8 +100,26 @@ class ProjectConfigTests(unittest.TestCase):
         c = self.client()
         bundle = c.get("/api/config", params={"active_controller": "energyplus_builtin"}).json()
         th = next(r for r in bundle["algorithms"] if r["role"] == "zone_thermostat")
-        self.assertEqual(th["runs_on"], "modelica")
+        self.assertEqual(th["runs_on"], "iot_edge")
+        self.assertEqual(th["runtime_status"], "not_implemented")
+        self.assertIn("uHeat", th["implementation"])
+        self.assertIn("uCool", th["implementation"])
+        self.assertIn("not runnable", th["implementation"].lower())
+        session = next(r for r in bundle["algorithms"] if r["role"] == "active_controller")
+        self.assertIn("EnergyPlus", session["label"])
+        self.assertIn("Modelica-only", session["implementation"])
         self.assertIn("site_display", bundle["building"])
+
+    def test_mixed_mode_thermostat_on_edge(self):
+        project_config.CONFIG_PATH.write_text(
+            json.dumps({"simulation_mode": "mixed", "handoff": {"mode": "monitor_readonly", "writes_equipment": False}}),
+            encoding="utf-8",
+        )
+        c = self.client()
+        bundle = c.get("/api/config", params={"active_controller": "energyplus_builtin"}).json()
+        th = next(r for r in bundle["algorithms"] if r["role"] == "zone_thermostat")
+        self.assertEqual(th["runs_on"], "iot_edge")
+        self.assertEqual(th["runtime_status"], "not_implemented")
 
     def test_mixed_mode_reports_fmu_issue(self):
         project_config.CONFIG_PATH.write_text(

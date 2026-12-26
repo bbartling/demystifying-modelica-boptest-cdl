@@ -348,7 +348,9 @@ def _algorithm_rows(cfg: TwinProjectConfig, active_controller: str | None) -> li
             runtime = "not_implemented" if not _fmu_profile_configured() else "available"
         elif a.role == "zone_thermostat":
             if mode == SimulationMode.modelica_only:
-                runtime = "not_implemented" if not cfg.modelica_solver_available else "active"
+                runtime = "not_implemented"
+            elif mode == SimulationMode.mixed:
+                runtime = "not_implemented" if not _fmu_profile_configured() else "available"
             elif active in ("cdl_edge_hook", "cdl_python"):
                 runtime = "active"
             elif active == "energyplus_builtin":
@@ -368,27 +370,51 @@ def _algorithm_rows(cfg: TwinProjectConfig, active_controller: str | None) -> li
                 }[runtime if runtime in ("active", "not_implemented", "not_applicable") else "available"],
         }
         if a.role == "zone_thermostat" and mode == SimulationMode.modelica_only:
-            row["runs_on"] = AlgorithmHost.modelica.value
+            row["runs_on"] = AlgorithmHost.iot_edge.value
             row["implementation"] = (
-                "HeatingThermostat in the Modelica plant (Lesson 15); EnergyPlus schedules are not used in this mode."
+                "ASHRAE CDL thermostat on the IoT edge (Lesson 2); publishes Boolean uHeat and uCool to "
+                "Stage06_Plant (no HeatingThermostat in the plant). Modelica-only is not runnable in the "
+                "default twin image."
             )
-        elif a.role == "zone_thermostat" and active == "energyplus_builtin":
+            row["status_label"] = "Planned (Lesson 15); not runnable in this image"
+        elif a.role == "zone_thermostat" and mode == SimulationMode.mixed:
+            row["runs_on"] = AlgorithmHost.iot_edge.value
+            row["implementation"] = (
+                "CDL thermostat on the IoT edge drives heat/cool through the FMU co-simulation sidecar; "
+                "EnergyPlus keeps the envelope on the twin host."
+            )
+        elif a.role == "zone_thermostat" and active == "energyplus_builtin" and mode == SimulationMode.energyplus_only:
             row["runs_on"] = AlgorithmHost.energyplus.value
             row["implementation"] = "EnergyPlus dual-setpoint schedules in the IDF; API overrides each step."
         elif a.role == "zone_thermostat" and active == "cdl_edge_hook":
             row["runs_on"] = AlgorithmHost.iot_edge.value
         rows.append(row)
-    rows.append(
-        {
-            "role": "active_controller",
-            "label": "Active controller (this session)",
-            "runs_on": active_meta["host"],
-            "implementation": f"{active_meta['label']}: {active_meta['algorithm']}",
-            "controller_id": active,
-            "runtime_status": "active",
-            "status_label": "Reported by the viewer or latest run",
-        }
-    )
+
+    session: dict[str, Any] = {
+        "role": "active_controller",
+        "runs_on": active_meta["host"],
+        "controller_id": active,
+        "runtime_status": "active",
+    }
+    if mode == SimulationMode.modelica_only:
+        session["label"] = "Twin viewer session (EnergyPlus twin)"
+        session["implementation"] = (
+            f"{active_meta['label']} in this browser — runs the EnergyPlus twin API for the viewer only; "
+            "it does not execute Modelica-only mode or drive Stage06_Plant."
+        )
+        session["status_label"] = "Current EnergyPlus session (orthogonal to selected mode)"
+    elif mode == SimulationMode.mixed:
+        session["label"] = "Twin viewer session (active controller)"
+        session["implementation"] = (
+            f"{active_meta['label']}: {active_meta['algorithm']} "
+            "(mixed mode target uses CDL on the edge + FMU; this session may differ until co-sim is wired)."
+        )
+        session["status_label"] = "Reported by the viewer or latest run"
+    else:
+        session["label"] = "Active controller (this session)"
+        session["implementation"] = f"{active_meta['label']}: {active_meta['algorithm']}"
+        session["status_label"] = "Reported by the viewer or latest run"
+    rows.append(session)
     return rows
 
 

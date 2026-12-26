@@ -79,7 +79,10 @@ export default function ModelsTab({ server, activeControllerId, activeController
   const w = config.weather;
   const b = { ...config.building, ...buildingExtra };
   const weatherPath = w?.epw_path?.trim() || w?.epw_file?.trim() || '';
-  const weatherPathDisplay = weatherPath.replace(/([/\\])/g, '$1\u200b');
+  const slash = Math.max(weatherPath.lastIndexOf('/'), weatherPath.lastIndexOf('\\'));
+  const weatherDir = slash >= 0 ? weatherPath.slice(0, slash + 1) : '';
+  const weatherFile = slash >= 0 ? weatherPath.slice(slash + 1) : weatherPath;
+  const weatherDirDisplay = weatherDir.replace(/([/\\])/g, '$1\u200b');
 
   return (
     <main className="models-tab" data-testid="models-tab">
@@ -141,7 +144,8 @@ export default function ModelsTab({ server, activeControllerId, activeController
               <dt>EPW station</dt><dd>{w?.station_label}</dd>
               <dt>Weather file</dt>
               <dd className="weather-path" title={weatherPath || undefined}>
-                {weatherPathDisplay}
+                {weatherDirDisplay}
+                {weatherFile ? <span className="weather-file">{weatherFile}</span> : null}
               </dd>
             </dl>
           </article>
