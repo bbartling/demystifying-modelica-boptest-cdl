@@ -1,4 +1,4 @@
-"""External CDL (10 min): closed-loop EnergyPlus and closed-loop detailed Modelica."""
+"""External CDL (10 min): closed-loop EnergyPlus and continuous MixedAir replay."""
 from __future__ import annotations
 
 import json
@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parent
 LABS = ROOT.parent
 RESULTS = ROOT / "results"
 DT = 600.0
+CDL_HOURS = 72
+CDL_RMSE_LIMIT_C = 6.0
 
 
 def lesson15_energyplus_dir() -> Path:
@@ -28,7 +30,7 @@ def lesson15_house_idf() -> Path:
     return write_controlled_idf(ach=0.4, lights_w_m2=8.0)
 
 
-def run_energyplus_cdl(hours: int = 72) -> pd.DataFrame:
+def run_energyplus_cdl(hours: int = CDL_HOURS) -> pd.DataFrame:
     sys.path.insert(0, str(LABS / "tutorial03"))
     import cosim_lib  # noqa: WPS433
     import cosim_runtime  # noqa: WPS433
@@ -56,7 +58,7 @@ def run_energyplus_cdl(hours: int = 72) -> pd.DataFrame:
         end_day=end_day,
         steps_per_hour=6,
     )
-    frame = pd.read_csv(csv_path)
+    frame = pd.read_csv(csv_path, encoding="utf-8")
     if frame.empty:
         raise RuntimeError("EnergyPlus CDL co-sim returned no rows")
     return frame
@@ -66,41 +68,69 @@ def _zone_column(columns: list[str]) -> str:
     return next(c for c in columns if c.endswith("TRoomSensor") or "heaPorAir" in c)
 
 
-def run_modelica_cdl_closed(hours: int = 72) -> pd.DataFrame:
+def _temperature_at(rows: list[dict[str, str]], time_s: float, t_key: str) -> float:
+    best = rows[0]
+    best_t = -1.0
+    for row in rows:
+        t = float(row[next(c for c in row if c == "time" or c.endswith(".time")])])
+        if t <= time_s + 1.0 and t >= best_t:
+            best_t = t
+            best = row
+    return float(best[t_key])
+
+
+def run_modelica_external_continuous(hours: int = CDL_HOURS) -> pd.DataFrame:
+    """Fixed-point edge schedule on one continuous ExternalSchedule run (states preserved)."""
     from cdl_edge import EdgeMemory, step  # noqa: WPS433
     from omc_util import simulate  # noqa: WPS433
+    from write_edge_schedule import write  # noqa: WPS433
 
     house = json.loads((LABS / "house.json").read_text(encoding="utf-8"))
     heat_sp = float(house["heating_setpoint_c"]) + 273.15
     cool_sp = float(house["cooling_setpoint_c"]) + 273.15
-    mem = EdgeMemory()
-    T = 293.15
-    n_steps = max(1, int(hours * 3600 / DT))
-    records: list[dict[str, float]] = []
-    for i in range(n_steps):
-        uh, uc = step(mem, heat_sp_k=heat_sp, cool_sp_k=cool_sp, zone_k=T)
+    stop_s = hours * 3600.0
+    n_steps = max(1, int(stop_s / DT))
+    boundaries = [i * DT for i in range(n_steps + 1)]
+
+    schedule: list[tuple[float, bool, bool]] = [(start, False, False) for start in boundaries]
+
+    prev_sig: list[tuple[bool, bool]] | None = None
+    rows: list[dict[str, str]] = []
+    for _iteration in range(6):
+        write(schedule)
         rows = simulate(
-            "LittleHouse.Stage06_CosimStep",
-            start=0.0,
-            stop=DT,
-            intervals=6,
-            work_name=f"cdl_mo_{i}",
-            parameters={
-                "uHeatCmd": 1.0 if uh else 0.0,
-                "uCoolCmd": 1.0 if uc else 0.0,
-                "TAir_start": T,
-            },
+            "LittleHouse.Stage06_ExternalSchedule",
+            stop=stop_s,
+            intervals=n_steps * 6,
+            work_name="cdl_external_continuous",
         )
         t_key = _zone_column(list(rows[0].keys()))
-        last = rows[-1]
-        T = float(last[t_key])
-        t_end = (i + 1) * DT
+        mem = EdgeMemory()
+        new_sched: list[tuple[float, bool, bool]] = [(0.0, False, False)]
+        sig: list[tuple[bool, bool]] = []
+        for start in boundaries[:-1]:
+            t_k = _temperature_at(rows, start, t_key)
+            uh, uc = step(mem, heat_sp_k=heat_sp, cool_sp_k=cool_sp, zone_k=t_k)
+            new_sched.append((start, uh, uc))
+            sig.append((uh, uc))
+        if sig == prev_sig:
+            break
+        prev_sig = sig
+        schedule = new_sched
+
+    t_key = _zone_column(list(rows[0].keys()))
+    time_key = next(c for c in rows[0] if c == "time" or c.endswith(".time"))
+    records: list[dict[str, float]] = []
+    for row in rows:
+        t = float(row[time_key])
+        if t < DT / 2 or t > stop_s + 1:
+            continue
+        if abs(t % DT) > 30 and abs(t - stop_s) > 30:
+            continue
         records.append(
             {
-                "time_s": t_end,
-                "TRoom_C": T - 273.15,
-                "heating": float(uh),
-                "cooling": float(uc),
+                "time_s": t,
+                "TRoom_C": float(row[t_key]) - 273.15,
             }
         )
     return pd.DataFrame(records)
@@ -122,12 +152,12 @@ def _ep_zone_frame(ep_frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def main() -> dict:
-    ep_frame = run_energyplus_cdl(hours=72)
-    mo_frame = run_modelica_cdl_closed(hours=72)
+    ep_frame = run_energyplus_cdl(hours=CDL_HOURS)
+    mo_frame = run_modelica_external_continuous(hours=CDL_HOURS)
 
     RESULTS.mkdir(parents=True, exist_ok=True)
     ep_frame.to_csv(RESULTS / "cdl_ep_trace.csv", index=False, encoding="utf-8")
-    mo_frame.to_csv(RESULTS / "cdl_modelica_closed_trace.csv", index=False)
+    mo_frame.to_csv(RESULTS / "cdl_modelica_closed_trace.csv", index=False, encoding="utf-8")
 
     ep_t = _ep_zone_frame(ep_frame).sort_values("time_s")
     mo_t = mo_frame[["time_s", "TRoom_C"]].sort_values("time_s")
@@ -144,16 +174,20 @@ def main() -> dict:
     rmse = float(np.sqrt(np.mean((merged["TRoom_C_ep"] - merged["TRoom_C_mo"]) ** 2)))
 
     report = {
-        "label": "External CDL @ 600 s: closed-loop EnergyPlus (python) and closed-loop MixedAir (cdl_edge + CosimStep)",
+        "label": "External CDL @ 600 s: EnergyPlus python controller vs continuous MixedAir schedule replay",
         "dt_s": DT,
         "temperature_rmse_ep_vs_modelica_closed_loop_c": rmse,
+        "rmse_limit_c": CDL_RMSE_LIMIT_C,
+        "passes_rmse_limit": rmse <= CDL_RMSE_LIMIT_C,
         "aligned_steps": int(len(merged)),
         "ep_rows": len(ep_frame),
         "modelica_rows": len(mo_frame),
-        "modelica_model": "LittleHouse.Stage06_CosimStep",
+        "modelica_model": "LittleHouse.Stage06_ExternalSchedule",
     }
     (RESULTS / "cdl_cosim.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"CDL co-sim: EP vs Modelica closed-loop RMSE={rmse:.2f} C ({len(merged)} aligned steps)")
+    print(f"CDL co-sim: EP vs Modelica RMSE={rmse:.2f} C ({len(merged)} aligned steps)")
+    if not report["passes_rmse_limit"]:
+        raise SystemExit(f"FAIL: CDL closed-loop RMSE exceeds {CDL_RMSE_LIMIT_C} C")
     return report
 
 

@@ -1,0 +1,42 @@
+"""Lesson 15 canonical IDF writer and validation limits (no EnergyPlus / OMC required)."""
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+LESSON = ROOT / "demystifying-modelica-boptest-cdl" / "labs" / "tutorial15"
+sys.path.insert(0, str(LESSON))
+
+
+class Lesson15CanonicalTests(unittest.TestCase):
+    def test_canonical_idf_has_single_zone_and_hourly_outputs(self) -> None:
+        from canonical_house_idf import write_annual_idf, write_freefloat_idf, ZONE  # noqa: WPS433
+
+        out = LESSON / "build" / "test_house.idf"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        write_annual_idf(ach=0.4, lights_w_m2=8.0, path=out)
+        text = out.read_text(encoding="utf-8")
+        self.assertIn(f"Zone, {ZONE},", text)
+        self.assertIn("FenestrationSurface:Detailed, SouthWindow", text)
+        self.assertIn("Electricity:Facility,Hourly", text)
+        self.assertIn("Zone Mean Air Temperature,Hourly", text)
+        self.assertNotIn("Attic", text)
+
+        ff = LESSON / "build" / "test_freefloat.idf"
+        write_freefloat_idf(days=3, path=ff)
+        fft = ff.read_text(encoding="utf-8")
+        self.assertNotIn("ZoneHVAC:PackagedTerminalHeatPump", fft)
+        self.assertNotIn("Lights,", fft)
+
+    def test_validation_thresholds_documented(self) -> None:
+        import validation  # noqa: WPS433
+
+        self.assertLessEqual(validation.FREEFLOAT_RMSE_LIMIT_C, 6.0)
+        self.assertLessEqual(validation.CDL_RMSE_LIMIT_C, 8.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

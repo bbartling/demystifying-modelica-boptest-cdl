@@ -24,6 +24,8 @@ protected
   parameter Modelica.Units.SI.Area AFlo = Data.floorArea_m2;
   parameter Modelica.Units.SI.Length hWin = Data.windowHeight_m;
   parameter Modelica.Units.SI.Length wWin = Data.windowWidth_m;
+  parameter Modelica.Units.SI.Area A_SouthOpaque = max(L*H - Data.windowArea_m2, 0.5);
+  parameter Modelica.Units.SI.Area A_NorthOpaque = max(L*H - Data.doorArea_m2, 0.5);
   parameter Buildings.HeatTransfer.Data.Solids.Generic matInsWall(
     x=max(0.05, Data.wall_rsi_equiv_m) / uaScale,
     k=0.04,
@@ -77,16 +79,18 @@ protected
     AFlo=AFlo,
     hRoo=H,
     linearizeRadiation=true,
-    nConExt=4,
+    nConExt=5,
     datConExt(
-      layers={conRoof, conExtWal, conExtWal, conExtWal},
-      A={AFlo, L*H, W*H, W*H},
+      layers={conRoof, conExtWal, conExtWal, conExtWal, conExtWal},
+      A={AFlo, A_SouthOpaque, A_NorthOpaque, W*H, W*H},
       til={
         Buildings.Types.Tilt.Ceiling,
         Buildings.Types.Tilt.Wall,
         Buildings.Types.Tilt.Wall,
+        Buildings.Types.Tilt.Wall,
         Buildings.Types.Tilt.Wall},
       azi={
+        Buildings.Types.Azimuth.S,
         Buildings.Types.Azimuth.S,
         Buildings.Types.Azimuth.N,
         Buildings.Types.Azimuth.E,
@@ -94,7 +98,7 @@ protected
     nConExtWin=1,
     datConExtWin(
       layers={conExtWal},
-      A={L*H},
+      A={Data.windowArea_m2},
       glaSys={glaSys},
       wWin={wWin},
       hWin={hWin},

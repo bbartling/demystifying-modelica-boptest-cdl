@@ -1,6 +1,6 @@
 within LittleHouse;
 model Stage06_ModelicaOnly
-  "Annual Chicago weather: external CDL thermostat drives detailed MixedAir plant (Modelica-only)."
+  "Annual Chicago weather: CDL HeatingThermostat inside the model (in-plant controller; contrast with Stage06_ExternalSchedule at the IoT edge)."
   HeatingThermostat ctl;
   Stage06_Plant plant;
   Modelica.Blocks.Sources.Constant tHeat(k=Data.THeatSet);

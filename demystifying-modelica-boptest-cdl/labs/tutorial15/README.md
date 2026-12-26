@@ -30,7 +30,7 @@ flowchart LR
 ```
 
 - **CDL** reads **zone temperature from the simulator** and sends **heat/cool commands** every **600 s** (Lesson 2 band).
-- **EnergyPlus** runs **closed loop** with the python controller (Lesson 3). **Modelica** runs the same **`cdl_edge`** logic in Python with **`Stage06_CosimStep`** (600 s chunks, `TAir_start` carry-over).
+- **EnergyPlus** runs **closed loop** with the python controller (Lesson 3). **Modelica** at the **IoT edge** replays a **single continuous** `Stage06_ExternalSchedule` run (states preserved); `cdl_edge` updates the `uHeat`/`uCool` table with a short fixed-point iteration. **In-plant CDL** is `Stage06_ModelicaOnly` (`HeatingThermostat` inside the model).
 - **Guideline 14** scores **both** engines against **synthetic** monthly electricity (`generate_synthetic_reference.py`), with **December** held out. Default monthly thresholds: **|NMBE| ≤ 10 %**, **CV(RMSE) ≤ 30 %** (ASHRAE Guideline 14 Table B-1, monthly electric).
 - **ASHRAE Standard 140** is only for published test cases when you doubt the *engine*; it does not replace site calibration.
 
@@ -77,7 +77,8 @@ Optional: `LESSON15_CI_SKIP=1` skips the lesson when `omc` is missing (CI only).
 | Script | Role |
 | --- | --- |
 | `derive_parameters.py` | `house.json` → `LittleHouse/Data.mo` |
-| `ep_house.py` / `house_idf.py` | Lesson 1 OpenStudio house when available; else Lesson 0 writer |
+| `canonical_house_idf.py` / `house_idf.py` | One **ZONE ONE** IDF from `house.json` (south window, north door, PTHP); **no OpenStudio** |
+| `sync_viewer_sources.py` | Copy `Stage06_Plant.mo` + `Data.mo` into `energyplus-twin/data/sources/` |
 | `ep_annual.py` | Annual EP runs and December zone series for GL14 |
 | `generate_synthetic_reference.py` | Synthetic train/holdout monthly bills |
 | `calibrate_synthetic.py` | GL14 before/after for EP + Modelica |
@@ -86,4 +87,4 @@ Optional: `LESSON15_CI_SKIP=1` skips the lesson when `omc` is missing (CI only).
 | `validation.py` | Fail-loud checks on `results/*.json` |
 | `make_plots.py` | `results/images/*.png` |
 
-Default deployment remains [`energyplus-twin`](../../../energyplus-twin/) (Lesson 14); this lesson does not modify it.
+The twin viewer **Models** tab reads the bundled **`Stage06_Plant.mo`** (MixedAir) synced from this lesson. Default deployment remains [`energyplus-twin`](../../../energyplus-twin/) (Lesson 14).

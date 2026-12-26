@@ -15,7 +15,7 @@ RESULTS = ROOT / "results"
 sys.path.insert(0, str(LABS / "tutorial00"))
 
 from calibrate import gl14  # noqa: E402
-from make_idf import BASELINE_ACH, BASELINE_LIGHTS_W_M2  # noqa: E402
+from canonical_house_idf import BASELINE_ACH, BASELINE_LIGHTS_W_M2  # noqa: E402
 from selection import best_pass_then_score  # noqa: E402
 
 HOLDOUT = 12
@@ -141,17 +141,27 @@ def main() -> dict:
         targets, ep_after_frame["electricity_kwh"].iloc[: len(targets)].to_numpy()
     )
 
-    best_cv = float("inf")
+    best_pass_score = float("inf")
+    best_any_score = float("inf")
     mo_after_frame = mo_before
     best_params = (1.0, 1.0)
-    for ua in (0.85, 1.0, 1.15):
-        for gain in (0.85, 1.0, 1.15):
+    ua_grid = (0.75, 0.85, 0.95, 1.0, 1.05, 1.15, 1.25)
+    gain_grid = (0.75, 0.85, 0.95, 1.0, 1.05, 1.15, 1.25)
+    for ua in ua_grid:
+        for gain in gain_grid:
             trial = modelica_monthly(ua, gain)
-            _, cv = gl14(targets_mo, trial["electricity_kwh"].iloc[:modelica_months].to_numpy())
-            if cv < best_cv:
-                best_cv = cv
+            modeled = trial["electricity_kwh"].iloc[:modelica_months].to_numpy()
+            nmbe, cv = gl14(targets_mo, modeled)
+            score = abs(nmbe) + cv
+            if passes_lesson15(nmbe, cv) and score < best_pass_score:
+                best_pass_score = score
                 mo_after_frame = trial
                 best_params = (ua, gain)
+            elif score < best_any_score:
+                best_any_score = score
+                if best_pass_score == float("inf"):
+                    mo_after_frame = trial
+                    best_params = (ua, gain)
     nmbe_mo_a, cv_mo_a = gl14(
         targets_mo, mo_after_frame["electricity_kwh"].iloc[:modelica_months].to_numpy()
     )
@@ -199,6 +209,8 @@ def main() -> dict:
                 "gain_scale": best_params[1],
                 "nmbe_pct": nmbe_mo_a,
                 "cvrmse_pct": cv_mo_a,
+                "gl14_pass": passes_lesson15(nmbe_mo_a, cv_mo_a),
+                "selected_from_grid": True,
             },
             "holdout_zone_rmse_c": mo_holdout_rmse,
         },
@@ -210,6 +222,8 @@ def main() -> dict:
         f"Modelica before CV={cv_mo_b:.1f}% after CV={cv_mo_a:.1f}% | "
         f"holdout zone RMSE EP={ep_holdout_rmse:.2f} C Modelica={mo_holdout_rmse:.2f} C"
     )
+    if not passes_lesson15(nmbe_ep_a, cv_ep_a) or not passes_lesson15(nmbe_mo_a, cv_mo_a):
+        raise SystemExit("FAIL: Guideline 14 monthly limits not met after calibration")
     return report
 
 

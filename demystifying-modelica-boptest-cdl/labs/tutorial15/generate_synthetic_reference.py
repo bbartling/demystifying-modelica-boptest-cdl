@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent
 LABS = ROOT.parent
 sys.path.insert(0, str(LABS / "tutorial00"))
 
-from make_idf import TRUTH_ACH, TRUTH_LIGHTS_W_M2  # noqa: E402
+from canonical_house_idf import TRUTH_ACH, TRUTH_LIGHTS_W_M2  # noqa: E402
 
 RESULTS = ROOT / "results"
 SEED = 15
@@ -45,7 +45,7 @@ def main() -> dict:
     pd.DataFrame({"zone_c": dec_zone}).to_csv(path_holdout_zone, index=False)
     manifest = {
         "label": "SYNTHETIC_EXAMPLE_NOT_REAL_UTILITY_DATA",
-        "idf_source": "ep_house (Lesson 1 OpenStudio when available) else Lesson 0 writer",
+        "idf_source": "canonical_house_idf (single-zone ZONE ONE, no OpenStudio)",
         "truth_ach": TRUTH_ACH,
         "truth_lights_w_m2": TRUTH_LIGHTS_W_M2,
         "seed": SEED,

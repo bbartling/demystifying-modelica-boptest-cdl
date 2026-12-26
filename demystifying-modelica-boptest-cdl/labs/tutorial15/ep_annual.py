@@ -43,8 +43,10 @@ def run_case(tag: str, ach: float, lights_w_m2: float) -> tuple[pd.DataFrame, Pa
 
 
 def december_zone_series(csv_path: Path) -> pd.Series:
-    frame = pd.read_csv(csv_path)
-    temp_col = next(c for c in frame.columns if "Zone Mean Air Temperature" in c)
+    from ep_zone import zone_mean_air_column  # noqa: WPS433
+
+    frame = pd.read_csv(csv_path, encoding="utf-8")
+    temp_col = zone_mean_air_column(list(frame.columns))
     stamps = frame["Date/Time"].astype(str).str.strip()
     parsed = pd.to_datetime(stamps, format="%m/%d %H:%M:%S", errors="coerce")
     if parsed.isna().any():

@@ -1,4 +1,4 @@
-"""Fail-loud checks on Lesson 15 result JSON and key CSV merges."""
+"""Fail-loud checks on Lesson 15 result JSON and Guideline 14 / free-float limits."""
 from __future__ import annotations
 
 import json
@@ -7,6 +7,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 RESULTS = ROOT / "results"
+
+FREEFLOAT_RMSE_LIMIT_C = 5.0
+CDL_RMSE_LIMIT_C = 6.0
+NMBE_LIMIT = 10.0
+CVRMSE_LIMIT = 30.0
+HOLDOUT_ZONE_RMSE_LIMIT_C = 8.0
 
 
 def _load_json(name: str) -> dict:
@@ -22,8 +28,13 @@ def _load_json(name: str) -> dict:
 def check_freefloat() -> None:
     data = _load_json("freefloat_compare.json")
     rmse = float(data.get("temperature_rmse_c", float("nan")))
-    if not math.isfinite(rmse) or rmse <= 0:
+    limit = float(data.get("rmse_limit_c", FREEFLOAT_RMSE_LIMIT_C))
+    if not math.isfinite(rmse):
         raise RuntimeError(f"Invalid freefloat RMSE: {rmse!r}")
+    if rmse > limit:
+        raise RuntimeError(f"free-float RMSE {rmse:.2f} C exceeds limit {limit} C")
+    if data.get("passes_rmse_limit") is False:
+        raise RuntimeError("freefloat_compare.json reports passes_rmse_limit=false")
     aligned = int(data.get("hours_aligned", data.get("aligned_steps", 0)))
     if aligned < 24:
         raise RuntimeError(f"freefloat_compare too few aligned samples: {aligned}")
@@ -31,17 +42,32 @@ def check_freefloat() -> None:
 
 def check_calibration() -> None:
     data = _load_json("calibration_synthetic.json")
+    thresholds = data.get("gl14_thresholds", {})
+    nmbe_lim = float(thresholds.get("monthly_nmbe_pct", NMBE_LIMIT))
+    cv_lim = float(thresholds.get("monthly_cvrmse_pct", CVRMSE_LIMIT))
     for engine in ("energyplus", "modelica_stage06"):
         block = data[engine]
-        for phase in ("before", "after"):
-            if phase not in block:
-                continue
-            cv = float(block[phase].get("cvrmse_pct", float("nan")))
-            if not math.isfinite(cv):
-                raise RuntimeError(f"calibration {engine}.{phase} CV is not finite")
+        after = block.get("after")
+        if not after:
+            raise RuntimeError(f"calibration missing {engine}.after")
+        nmbe = float(after.get("nmbe_pct", float("nan")))
+        cv = float(after.get("cvrmse_pct", float("nan")))
+        if not math.isfinite(nmbe) or not math.isfinite(cv):
+            raise RuntimeError(f"calibration {engine}.after metrics not finite")
+        if abs(nmbe) > nmbe_lim or cv > cv_lim:
+            raise RuntimeError(
+                f"calibration {engine} after fails GL14 monthly: NMBE={nmbe:.1f}% CV(RMSE)={cv:.1f}%"
+            )
+        if after.get("gl14_pass") is False:
+            raise RuntimeError(f"calibration {engine} after gl14_pass=false")
         hold = block.get("holdout_zone_rmse_c")
-        if hold is not None and not math.isfinite(float(hold)):
+        if hold is None or not math.isfinite(float(hold)):
             raise RuntimeError(f"calibration {engine} holdout_zone_rmse_c invalid")
+        if float(hold) > HOLDOUT_ZONE_RMSE_LIMIT_C:
+            raise RuntimeError(
+                f"calibration {engine} holdout zone RMSE {float(hold):.2f} C "
+                f"exceeds {HOLDOUT_ZONE_RMSE_LIMIT_C} C"
+            )
     ep_after = data["energyplus"]["after"]
     if ep_after.get("selected_from_grid") is not True:
         raise RuntimeError("EnergyPlus after case must come from grid search, not truth injection")
@@ -50,8 +76,13 @@ def check_calibration() -> None:
 def check_cdl() -> None:
     data = _load_json("cdl_cosim.json")
     rmse = float(data.get("temperature_rmse_ep_vs_modelica_closed_loop_c", float("nan")))
+    limit = float(data.get("rmse_limit_c", CDL_RMSE_LIMIT_C))
     if not math.isfinite(rmse):
         raise RuntimeError(f"Invalid CDL closed-loop RMSE: {rmse!r}")
+    if rmse > limit:
+        raise RuntimeError(f"CDL closed-loop RMSE {rmse:.2f} C exceeds limit {limit} C")
+    if data.get("passes_rmse_limit") is False:
+        raise RuntimeError("cdl_cosim.json reports passes_rmse_limit=false")
     aligned = int(data.get("aligned_steps", 0))
     if aligned < 12:
         raise RuntimeError(f"cdl_cosim too few aligned steps: {aligned}")

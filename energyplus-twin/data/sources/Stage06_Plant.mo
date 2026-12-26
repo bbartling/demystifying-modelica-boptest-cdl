@@ -1,9 +1,12 @@
 within LittleHouse;
 model Stage06_Plant
-  "Stage 6: Buildings RC envelope (4 facades + roof), solar/IR, infiltration, PTHP-sized HVAC + facility electricity."
+  "Stage 6: Buildings.ThermalZones.Detailed.MixedAir (10x8x3 m), infiltration, internal gains, ideal PTHP limits."
   extends Modelica.Icons.Example;
-  parameter Real uaScale(min=0.5, max=1.5) = Data.uaScaleDefault;
+  parameter Real uaScale(min=0.5, max=1.5) = Data.uaScaleDefault
+    "Scales envelope conductance and infiltration (1 = house.json defaults).";
   parameter Real internalGainScale(min=0.5, max=1.5) = Data.internalGainScaleDefault;
+  parameter Modelica.Units.SI.Temperature TAir_start = 293.15
+    "Initial zone air temperature (chunked external CDL).";
   parameter Boolean enableInternalGains = true;
   parameter Boolean enableHvac = true;
   Modelica.Blocks.Interfaces.BooleanInput uHeat;
@@ -12,176 +15,155 @@ model Stage06_Plant
   Modelica.Blocks.Interfaces.RealOutput PeleFacility(unit="W");
   Modelica.Blocks.Interfaces.RealOutput QHvac(unit="W");
   Modelica.Blocks.Interfaces.RealOutput QInf(unit="W");
-  Modelica.Blocks.Interfaces.RealOutput QInternal(unit="W");
 protected
-  parameter Modelica.Units.SI.Area ATotWall = sum(Data.AExt);
-  parameter Modelica.Units.SI.Area ATotWin = sum(Data.AWin);
+  package MediumA = Buildings.Media.Air "Medium model";
+  parameter Integer nStaRef = 3;
+  parameter Modelica.Units.SI.Length L = Data.length_m;
+  parameter Modelica.Units.SI.Length W = Data.width_m;
+  parameter Modelica.Units.SI.Height H = Data.height_m;
+  parameter Modelica.Units.SI.Area AFlo = Data.floorArea_m2;
+  parameter Modelica.Units.SI.Length hWin = Data.windowHeight_m;
+  parameter Modelica.Units.SI.Length wWin = Data.windowWidth_m;
+  parameter Modelica.Units.SI.Area A_SouthOpaque = max(L*H - Data.windowArea_m2, 0.5);
+  parameter Modelica.Units.SI.Area A_NorthOpaque = max(L*H - Data.doorArea_m2, 0.5);
+  parameter Buildings.HeatTransfer.Data.Solids.Generic matInsWall(
+    x=max(0.05, Data.wall_rsi_equiv_m) / uaScale,
+    k=0.04,
+    c=900,
+    d=200,
+    nStaRef=nStaRef)
+    "Insulation layer matching wall RSI (simplified multilayer).";
+  parameter Buildings.HeatTransfer.Data.Solids.Generic matInsRoof(
+    x=max(0.08, Data.roof_rsi_equiv_m) / uaScale,
+    k=0.04,
+    c=900,
+    d=200,
+    nStaRef=nStaRef)
+    "Insulation layer matching roof RSI.";
+  parameter Buildings.HeatTransfer.Data.Solids.Generic matGyp(
+    x=0.012,
+    k=0.16,
+    c=830,
+    d=784,
+    nStaRef=2)
+    "Interior gypsum board.";
+  parameter Buildings.HeatTransfer.Data.Solids.Generic matFloorConc(
+    x=Data.floorConcreteThickness_m,
+    k=Data.floorConcreteCond_WmK,
+    c=837,
+    d=2240,
+    nStaRef=nStaRef)
+    "Course floor slab.";
+  parameter Buildings.HeatTransfer.Data.OpaqueConstructions.Generic conExtWal(
+    final nLay=2,
+    material={matInsWall, matGyp})
+    "Opaque exterior wall (no mass door lumped into north wall).";
+  parameter Buildings.HeatTransfer.Data.OpaqueConstructions.Generic conRoof(
+    final nLay=2,
+    material={matInsRoof, matGyp})
+    "Roof / ceiling assembly.";
+  parameter Buildings.HeatTransfer.Data.OpaqueConstructions.Generic conFlo(
+    final nLay=1,
+    material={matFloorConc})
+    "Floor slab to ground boundary.";
+  parameter Buildings.HeatTransfer.Data.GlazingSystems.DoubleClearAir13Clear glaSys(
+    haveExteriorShade=false,
+    haveInteriorShade=false)
+    "South window glazing (Buildings library; tune UFra/SHGC separately if needed).";
   Buildings.BoundaryConditions.WeatherData.ReaderTMY3 weaDat(
     filNam=Data.weatherMos,
     calTSky=Buildings.BoundaryConditions.Types.SkyTemperatureCalculation.HorizontalRadiation,
     computeWetBulbTemperature=false);
-  Buildings.BoundaryConditions.WeatherData.Bus weaBus;
-  Buildings.BoundaryConditions.SolarIrradiation.DiffusePerez HDifTil[4](
-    each outSkyCon=true,
-    each outGroCon=true,
-    each til=1.5707963267949,
-    azi={0, 3.1415926535898, 1.5707963267949, -1.5707963267949});
-  Buildings.BoundaryConditions.SolarIrradiation.DirectTiltedSurface HDirTil[4](
-    each til=1.5707963267949,
-    azi={0, 3.1415926535898, 1.5707963267949, -1.5707963267949});
-  Buildings.ThermalZones.ReducedOrder.SolarGain.CorrectionGDoublePane corGDouPan(
-    n=4,
-    UWin=Data.uWin_Wm2K);
-  Buildings.ThermalZones.ReducedOrder.RC.FourElements zone(
-    VAir=Data.volume_m3,
-    hConExt=2.7,
-    hConWin=2.7,
-    gWin=1,
-    ratioWinConRad=0.35,
-    nExt=Data.nExt,
-    RExt=Data.RExt/uaScale,
-    CExt=Data.CExt,
-    hRad=5,
-    AInt=Data.AInt,
-    hConInt=2.12,
-    nInt=Data.nInt,
-    RInt=Data.RInt,
-    CInt=Data.CInt,
-    RWin=Data.RWin/uaScale,
-    RExtRem=Data.RExtRem/uaScale,
-    AFloor=Data.AFloor,
-    hConFloor=2.7,
-    nFloor=Data.nFloor,
-    RFloor=Data.RFloor/uaScale,
-    RFloorRem=Data.RFloorRem/uaScale,
-    CFloor=Data.CFloor,
-    ARoof=Data.ARoof,
-    nRoof=Data.nRoof,
-    RRoof=Data.RRoof/uaScale,
-    CRoof=Data.CRoof,
-    RRoofRem=Data.RRoofRem/uaScale,
-    hConRoof=2.7,
-    AWin=Data.AWin,
-    ATransparent=Data.ATransparent,
-    AExt=Data.AExt,
-    nOrientations=Data.nOrientations,
-    use_moisture_balance=true,
-    redeclare package Medium = Modelica.Media.Air.SimpleAir,
+  Buildings.ThermalZones.Detailed.MixedAir roo(
+    redeclare package Medium = MediumA,
+    AFlo=AFlo,
+    hRoo=H,
+    linearizeRadiation=true,
+    nConExt=5,
+    datConExt(
+      layers={conRoof, conExtWal, conExtWal, conExtWal, conExtWal},
+      A={AFlo, A_SouthOpaque, A_NorthOpaque, W*H, W*H},
+      til={
+        Buildings.Types.Tilt.Ceiling,
+        Buildings.Types.Tilt.Wall,
+        Buildings.Types.Tilt.Wall,
+        Buildings.Types.Tilt.Wall,
+        Buildings.Types.Tilt.Wall},
+      azi={
+        Buildings.Types.Azimuth.S,
+        Buildings.Types.Azimuth.S,
+        Buildings.Types.Azimuth.N,
+        Buildings.Types.Azimuth.E,
+        Buildings.Types.Azimuth.W}),
+    nConExtWin=1,
+    datConExtWin(
+      layers={conExtWal},
+      A={Data.windowArea_m2},
+      glaSys={glaSys},
+      wWin={wWin},
+      hWin={hWin},
+      fFra={0.08},
+      til={Buildings.Types.Tilt.Wall},
+      azi={Buildings.Types.Azimuth.S}),
+    nConPar=1,
+    datConPar(
+      layers={conFlo},
+      A={AFlo},
+      til={Buildings.Types.Tilt.Floor}),
+    nConBou=0,
+    nSurBou=0,
     energyDynamics=Modelica.Fluid.Types.Dynamics.FixedInitial,
-    T_start=293.15);
-  Buildings.ThermalZones.ReducedOrder.EquivalentAirTemperature.VDI6007WithWindow eqAirTemp(
-    n=4,
-    wfGro=0,
-    wfWall={0.25, 0.25, 0.25, 0.25},
-    wfWin={0.25, 0.25, 0.25, 0.25},
-    withLongwave=true,
-    aExt=0.7,
-    hConWallOut=20,
-    hRad=5,
-    hConWinOut=20,
-    TGro=285.15);
-  Buildings.HeatTransfer.Sources.PrescribedTemperature preTemWall;
-  Buildings.HeatTransfer.Sources.PrescribedTemperature preTemWin;
-  Buildings.HeatTransfer.Sources.PrescribedTemperature preTemFloor;
-  Modelica.Thermal.HeatTransfer.Components.Convection theConWall;
-  Modelica.Thermal.HeatTransfer.Components.Convection theConWin;
-  Modelica.Blocks.Math.Add solRad[4];
-  Modelica.Blocks.Sources.Constant sunBlind[4](each k=0);
-  Modelica.Blocks.Sources.Constant TSoil(k=283.15);
-  Modelica.Blocks.Sources.Constant hConWall(k=25 * ATotWall);
-  Modelica.Blocks.Sources.Constant hConWin(k=20 * ATotWin);
-  Modelica.Blocks.Sources.RealExpression intRad(
-    y=if enableInternalGains then 0.75 * Data.internalGain_W * internalGainScale else 0);
-  Modelica.Blocks.Sources.RealExpression intConv(
-    y=if enableInternalGains then 0.25 * Data.internalGain_W * internalGainScale else 0);
-  Modelica.Blocks.Sources.RealExpression latQ(
-    y=if enableInternalGains then Data.latentGain_W * internalGainScale else 0);
-  Modelica.Thermal.HeatTransfer.Sources.PrescribedHeatFlow gainRad;
-  Modelica.Thermal.HeatTransfer.Sources.PrescribedHeatFlow gainConv;
-  Modelica.Thermal.HeatTransfer.Sources.PrescribedHeatFlow infil;
+    T_start=TAir_start);
+  Modelica.Blocks.Sources.RealExpression qRadGai_per_m2(
+    y=if enableInternalGains then 0.75 * Data.internalGain_W * internalGainScale / AFlo else 0);
+  Modelica.Blocks.Sources.RealExpression qConGai_per_m2(
+    y=if enableInternalGains then 0.25 * Data.internalGain_W * internalGainScale / AFlo else 0);
+  Modelica.Blocks.Sources.RealExpression qLatGai_per_m2(
+    y=if enableInternalGains then Data.latentGain_W * internalGainScale / AFlo else 0);
+  Modelica.Blocks.Routing.Multiplex3 multiplexGains;
+  Modelica.Blocks.Sources.Constant uSha(k=0);
+  Modelica.Blocks.Routing.Replicator replicatorSha(nout=1);
   Modelica.Thermal.HeatTransfer.Sources.PrescribedHeatFlow hvac;
-  Modelica.Blocks.Sources.RealExpression qInternal(y=Data.internalGain_W * internalGainScale);
-  Real COP_inst(start=Data.copNominal)
-    "Part-load COP shaped like Buildings.Fluid.HeatPumps.Carnot_y (compressor on when uHeat or uCool).";
+  Modelica.Thermal.HeatTransfer.Sensors.HeatFlowSensor senHvac;
+  Modelica.Thermal.HeatTransfer.Sources.PrescribedHeatFlow infilHeat;
+  Buildings.BoundaryConditions.WeatherData.Bus weaBus;
+  Real COP_inst(start=Data.copNominal);
   Real etaCar = 0.35;
+  Real infiltration_W;
 equation
+  connect(weaDat.weaBus, weaBus);
+  infiltration_W = Data.uaInfiltration_WK * uaScale * (weaBus.TDryBul - roo.heaPorAir.T);
+  QInf = infiltration_W;
+  infilHeat.Q_flow = infiltration_W;
+  connect(infilHeat.port, roo.heaPorAir);
   COP_inst = max(
     1.5,
     etaCar
-      * max(1 - (weaBus.TDryBul - 3) / max(zone.TAir + 12, 260),
-        0.1)
+      * max(1 - (weaDat.weaBus.TDryBul - 3) / max(roo.heaPorAir.T + 12, 260), 0.1)
       * Data.copNominal);
-  connect(weaDat.weaBus, weaBus);
-  connect(weaBus.TDryBul, eqAirTemp.TDryBul);
-  connect(weaBus.TBlaSky, eqAirTemp.TBlaSky);
-  connect(weaDat.weaBus, HDifTil[1].weaBus);
-  connect(weaDat.weaBus, HDifTil[2].weaBus);
-  connect(weaDat.weaBus, HDifTil[3].weaBus);
-  connect(weaDat.weaBus, HDifTil[4].weaBus);
-  connect(weaDat.weaBus, HDirTil[1].weaBus);
-  connect(weaDat.weaBus, HDirTil[2].weaBus);
-  connect(weaDat.weaBus, HDirTil[3].weaBus);
-  connect(weaDat.weaBus, HDirTil[4].weaBus);
-  connect(HDirTil[1].H, solRad[1].u1);
-  connect(HDifTil[1].H, solRad[1].u2);
-  connect(HDirTil[2].H, solRad[2].u1);
-  connect(HDifTil[2].H, solRad[2].u2);
-  connect(HDirTil[3].H, solRad[3].u1);
-  connect(HDifTil[3].H, solRad[3].u2);
-  connect(HDirTil[4].H, solRad[4].u1);
-  connect(HDifTil[4].H, solRad[4].u2);
-  connect(solRad[1].y, eqAirTemp.HSol[1]);
-  connect(solRad[2].y, eqAirTemp.HSol[2]);
-  connect(solRad[3].y, eqAirTemp.HSol[3]);
-  connect(solRad[4].y, eqAirTemp.HSol[4]);
-  connect(sunBlind[1].y, eqAirTemp.sunblind[1]);
-  connect(sunBlind[2].y, eqAirTemp.sunblind[2]);
-  connect(sunBlind[3].y, eqAirTemp.sunblind[3]);
-  connect(sunBlind[4].y, eqAirTemp.sunblind[4]);
-  connect(HDirTil[1].H, corGDouPan.HDirTil[1]);
-  connect(HDirTil[2].H, corGDouPan.HDirTil[2]);
-  connect(HDirTil[3].H, corGDouPan.HDirTil[3]);
-  connect(HDirTil[4].H, corGDouPan.HDirTil[4]);
-  connect(HDirTil[1].inc, corGDouPan.inc[1]);
-  connect(HDirTil[2].inc, corGDouPan.inc[2]);
-  connect(HDirTil[3].inc, corGDouPan.inc[3]);
-  connect(HDirTil[4].inc, corGDouPan.inc[4]);
-  connect(HDifTil[1].HSkyDifTil, corGDouPan.HSkyDifTil[1]);
-  connect(HDifTil[2].HSkyDifTil, corGDouPan.HSkyDifTil[2]);
-  connect(HDifTil[3].HSkyDifTil, corGDouPan.HSkyDifTil[3]);
-  connect(HDifTil[4].HSkyDifTil, corGDouPan.HSkyDifTil[4]);
-  connect(HDifTil[1].HGroDifTil, corGDouPan.HGroDifTil[1]);
-  connect(HDifTil[2].HGroDifTil, corGDouPan.HGroDifTil[2]);
-  connect(HDifTil[3].HGroDifTil, corGDouPan.HGroDifTil[3]);
-  connect(HDifTil[4].HGroDifTil, corGDouPan.HGroDifTil[4]);
-  connect(eqAirTemp.TEqAir, preTemWall.T);
-  connect(eqAirTemp.TEqAirWin, preTemWin.T);
-  connect(preTemWall.port, theConWall.fluid);
-  connect(preTemWin.port, theConWin.fluid);
-  connect(theConWall.solid, zone.extWall);
-  connect(theConWin.solid, zone.window);
-  connect(hConWall.y, theConWall.Gc);
-  connect(hConWin.y, theConWin.Gc);
-  connect(TSoil.y, preTemFloor.T);
-  connect(preTemFloor.port, zone.floor);
-  connect(corGDouPan.solarRadWinTrans, zone.solRad);
-  connect(intRad.y, gainRad.Q_flow);
-  connect(intConv.y, gainConv.Q_flow);
-  connect(gainRad.port, zone.intGainsRad);
-  connect(gainConv.port, zone.intGainsConv);
-  connect(latQ.y, zone.QLat_flow);
-  infil.Q_flow = Data.uaInfiltration_WK * (weaBus.TDryBul - zone.TAir);
-  connect(infil.port, zone.intGainsConv);
-  connect(zone.TAir, TRoomSensor);
+  connect(qRadGai_per_m2.y, multiplexGains.u1[1]);
+  connect(qConGai_per_m2.y, multiplexGains.u2[1]);
+  connect(qLatGai_per_m2.y, multiplexGains.u3[1]);
+  connect(multiplexGains.y, roo.qGai_flow);
+  connect(weaDat.weaBus, roo.weaBus);
+  connect(uSha.y, replicatorSha.u);
+  connect(roo.uSha, replicatorSha.y);
   hvac.Q_flow = if enableHvac then (if uHeat then Data.qHeatCap_W elseif uCool then -Data.qCoolCap_W else 0) else 0;
-  connect(hvac.port, zone.intGainsConv);
-  PeleFacility = (if enableInternalGains then (Data.lights_W + Data.equipment_W) * internalGainScale else 0)
+  connect(hvac.port, senHvac.port_a);
+  connect(senHvac.port_b, roo.heaPorAir);
+  QHvac = senHvac.Q_flow;
+  TRoomSensor = roo.heaPorAir.T;
+  PeleFacility =
+    (if enableInternalGains then (Data.lights_W + Data.equipment_W) * internalGainScale else 0)
     + (if enableHvac and (uHeat or uCool) then Data.fanPower_W else 0)
     + (if enableHvac and (uHeat or uCool) then abs(hvac.Q_flow) / max(COP_inst, 1.2) else 0)
     + (if enableHvac and uHeat and abs(hvac.Q_flow) > Data.qHeatDx_W then abs(hvac.Q_flow) - Data.qHeatDx_W else 0);
-  QHvac = hvac.Q_flow;
-  QInf = infil.Q_flow;
-  QInternal = qInternal.y;
   annotation(
-    experiment(StopTime=Data.compareStop_s, Interval=600, Tolerance=1e-5));
+    experiment(StopTime=Data.compareStop_s, Interval=600, Tolerance=1e-5),
+    Documentation(info="<html>
+<p>Detailed zone model using <code>Buildings.ThermalZones.Detailed.MixedAir</code>
+with the Lesson 1 footprint (10 m x 8 m x 3 m), south glazing, multilayer opaque envelope,
+slab-on-grade boundary, Chicago TMY3 weather, ACH infiltration applied to the air node,
+and ideal heat/cool limits sized like the course PTHP.</p>
+</html>"));
 end Stage06_Plant;
