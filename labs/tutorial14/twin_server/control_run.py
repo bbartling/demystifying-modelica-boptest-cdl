@@ -22,10 +22,8 @@ def split_inputs(controller_id: str, inputs: Mapping[str, Any]) -> tuple[dict[st
     comfort: dict[str, Any] = {}
     actuator: dict[str, Any] = {}
     for name, value in inputs.items():
-        if value is None:
-            continue
         if name in EQUIPMENT_KEYS:
-            if controller_id == BUILTIN:
+            if controller_id == BUILTIN and value is not None:
                 actuator[name] = value
             continue
         if uses_comfort_store(controller_id) and name in CDL_ACTUATOR_KEYS:
@@ -37,7 +35,7 @@ def split_inputs(controller_id: str, inputs: Mapping[str, Any]) -> tuple[dict[st
 
 def expand_equipment_calls(actuator: Mapping[str, Any], comfort: Mapping[str, Any]) -> dict[str, Any]:
     """Map explicit heat/cool commands into the same actuator shape as CDL commands()."""
-    out = {k: v for k, v in actuator.items() if v is not None}
+    out = dict(actuator)
     heat_c = float(comfort.get("heating_setpoint_c", 21))
     cool_c = float(comfort.get("cooling_setpoint_c", 24))
     if out.pop("heat_call", None) == 1:

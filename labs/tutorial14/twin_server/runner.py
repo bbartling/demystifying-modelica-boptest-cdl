@@ -249,10 +249,19 @@ class Runner:
         with thread.lock:
             if actuator:
                 self.adapter.write_points(thread.state, actuator)
-            overrides = dict(thread.state.data.get("overrides") or {})
             step, ts = thread.state.step_index, thread.model_time()
+            data = thread.state.data
+            if "overrides" in data:
+                overrides = dict(data.get("overrides") or {})
+            elif "override" in data:
+                ov = data["override"]
+                overrides = {} if ov is None else {"u": ov}
+            else:
+                overrides = {k: v for k, v in actuator.items() if v is not None}
         if actuator:
-            self.repo.add_values(run_id, step, ts, "override", actuator)
+            logged = {k: v for k, v in actuator.items() if v is not None}
+            if logged:
+                self.repo.add_values(run_id, step, ts, "override", logged)
             thread.run_doc = self.repo.update_run(run_id, inputs=thread.run_doc.get("inputs") or {})
         return {
             "run_id": run_id,
