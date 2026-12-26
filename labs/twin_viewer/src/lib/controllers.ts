@@ -80,10 +80,14 @@ export class NfController implements Controller {
 export class TwinHostController implements Controller {
   readonly name: string;
   readonly runsOn: string;
+  readonly controllerId: TwinHostControllerId;
+  readonly label: string;
   readonly drivesFastClock = false;
   private readonly server: TwinServer;
-  constructor(server: TwinServer, readonly controllerId: TwinHostControllerId, readonly label: string, runsOn: string) {
+  constructor(server: TwinServer, controllerId: TwinHostControllerId, label: string, runsOn: string) {
     this.server = server;
+    this.controllerId = controllerId;
+    this.label = label;
     this.name = controllerId === 'cdl_python' ? 'CDL' : 'EnergyPlus';
     this.runsOn = runsOn;
   }
