@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import '@fontsource/outfit/latin-400.css';
 import '@fontsource/outfit/latin-600.css';
 import '@fontsource/jetbrains-mono/latin-500.css';
@@ -14,6 +14,7 @@ import { emptySignals, type TwinSignals } from './lib/liveTypes';
 import { type Clock, type Command, type Controller, type Decision, type TwinHostControllerId, NfController, TWIN_HOST_CONTROLLERS, TwinHostController } from './lib/controllers';
 import { gateCalls, RelayController, type RelayState } from './lib/relay';
 import { aroundSetpoint, centerOf, moveSetpoint, type Setpoints } from './lib/setpoints';
+import { pageControlSource, resolveControlPolicy } from './lib/controlPolicy';
 import { loadConfig, type TwinConfig } from './lib/twinConfig';
 import { isActive, type Run, type Sample, TwinServer } from './lib/twinServer';
 import { callOf, pinsOf, surfacesOf } from './lib/twinView';
@@ -70,11 +71,12 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
   });
   const [outdoorPinLabel, setOutdoorPinLabel] = useState('Outdoor');
 
-  const server = useMemo(() => new TwinServer(config.twin), [config.twin]);
+  const owner = useMemo(() => ownerId(), []);
+  const server = useMemo(() => new TwinServer(config.twin, owner), [config.twin, owner]);
   const hostMeta = TWIN_HOST_CONTROLLERS.find((c) => c.id === hostCtrl) ?? TWIN_HOST_CONTROLLERS[0];
   const controller = useMemo<Controller>(
-    () => (onNf ? new NfController(config.twin, ownerId()) : new TwinHostController(server, hostMeta.id, hostMeta.label, hostMeta.runsOn)),
-    [config.twin, server, hostMeta.id, hostMeta.label, hostMeta.runsOn],
+    () => (onNf ? new NfController(config.twin, owner) : new TwinHostController(server, hostMeta.id, hostMeta.label, hostMeta.runsOn)),
+    [config.twin, server, owner, hostMeta.id, hostMeta.label, hostMeta.runsOn],
   );
   const sensors = useMemo(() => (onNf ? config.bindings.filter((b) => !isRelay(b.id)) : []), [config.bindings]);
   const points = useRealPoints(sensors);
@@ -141,6 +143,18 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
     };
   }, [run?.run_id, server]);
 
+  const [relays, setRelays] = useState<RelayState>(NO_RELAY);
+  const relay = useMemo(() => {
+    const wanted = { ...(config.heatRelay ? { heat: config.heatRelay } : {}), ...(config.coolRelay ? { cool: config.coolRelay } : {}) };
+    return onNf && Object.keys(wanted).length ? new RelayController(wanted, setRelays) : null;
+  }, [config.heatRelay, config.coolRelay]);
+  const fresh = now - decidedAt < 150000;
+  const controlPolicy = useMemo(
+    () => resolveControlPolicy(pageControlSource(onNf, hostCtrl, config.basMirror), run, active && clock === 'live' && !fresh),
+    [run, active, clock, fresh, hostCtrl, config.basMirror],
+  );
+  const mayWrite = controlPolicy.mayWriteInputs;
+
   const decide = useCallback(async (job: () => Promise<Decision>, used: string) => {
     try {
       const d = await job();
@@ -157,7 +171,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
 
   // Live clock: decide once a minute, and soon after a changed setpoint.
   useEffect(() => {
-    if (!runId || clock !== 'live') return;
+    if (!runId || clock !== 'live' || !controlPolicy.mayWriteInputs) return;
     const tick = () => void decide(() => controller.control(runId, 'live', command), key);
     const soon = setTimeout(tick, 600);
     const id = controller.drivesFastClock ? setInterval(tick, 60000) : 0;
@@ -165,7 +179,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
       clearTimeout(soon);
       clearInterval(id);
     };
-  }, [runId, clock, key, controller, decide]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [runId, clock, key, controller, decide, controlPolicy.mayWriteInputs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Fast clock: batch after batch, each with the newest setpoint. Without a platform the server runs by itself.
   useEffect(() => {
@@ -191,13 +205,6 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
     return () => clearTimeout(id);
   }, [runId, clock, key, controller, decide]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Relays: real outputs follow the call in live time only, and only while the decision is fresh.
-  const [relays, setRelays] = useState<RelayState>(NO_RELAY);
-  const relay = useMemo(() => {
-    const wanted = { ...(config.heatRelay ? { heat: config.heatRelay } : {}), ...(config.coolRelay ? { cool: config.coolRelay } : {}) };
-    return onNf && Object.keys(wanted).length ? new RelayController(wanted, setRelays) : null;
-  }, [config.heatRelay, config.coolRelay]);
-  const fresh = now - decidedAt < 150000;
   const calls = gateCalls({
     status: active && clock === 'live' && fresh ? 'running' : 'stopped',
     cdlMode: controller.name === 'CDL',
@@ -283,9 +290,22 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
   const onZone = (c: number) => setSp(aroundSetpoint(c, unit));
   const onSide = (which: 'heat' | 'cool', c: number) => setSp((s) => moveSetpoint(s, which, c));
 
+  const twinRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const bar = barRef.current;
+    const root = twinRef.current;
+    if (!bar || !root) return;
+    const sync = () => root.style.setProperty('--twin-bar', `${bar.offsetHeight}px`);
+    sync();
+    const watch = new ResizeObserver(sync);
+    watch.observe(bar);
+    return () => watch.disconnect();
+  }, [tab, error, active, clock, separate, hostCtrl, onNf]);
+
   return (
-    <div className="twin" data-tab={tab}>
-      <header className="bar">
+    <div className="twin" data-tab={tab} ref={twinRef}>
+      <header className="bar" ref={barRef}>
         <div className="tabs" role="tablist">
           <button type="button" role="tab" aria-selected={tab === 'live'} data-testid="tab-live" onClick={() => setTab('live')}>Digital twin</button>
           <button type="button" role="tab" aria-selected={tab === 'schematic'} data-testid="tab-schematic" onClick={() => setTab('schematic')}>HVAC schematic</button>
@@ -323,6 +343,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
             )}
             <ProgressBar run={run} />
             <span className="note" data-testid="controller-label" title={runCtrl.runsOn}>{runCtrl.label}</span>
+            {controlPolicy.lockReason && <span className="note" data-testid="control-lock" title={controlPolicy.lockReason}>Controls locked</span>}
           </>
         )}
         <span className="gap" />
@@ -354,8 +375,8 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
           <SchematicTab values={values}>
             {separate ? (
               <>
-                <SetpointStepper id="plant-heat-sp" label="Heat to" color="#ff8a4c" unit={unit} valueC={sp.heat} onChange={(c) => onSide('heat', c)} />
-                <SetpointStepper id="plant-cool-sp" label="Cool to" color="#5bd0ff" unit={unit} valueC={sp.cool} onChange={(c) => onSide('cool', c)} />
+                <SetpointStepper id="plant-heat-sp" label="Heat to" color="#ff8a4c" unit={unit} valueC={sp.heat} disabled={active && !mayWrite} onChange={(c) => onSide('heat', c)} />
+                <SetpointStepper id="plant-cool-sp" label="Cool to" color="#5bd0ff" unit={unit} valueC={sp.cool} disabled={active && !mayWrite} onChange={(c) => onSide('cool', c)} />
               </>
             ) : (
               <SetpointStepper id="plant-zone-sp" label="Set to" color="#3dba9d" unit={unit} valueC={centerOf(sp)} onChange={onZone} />

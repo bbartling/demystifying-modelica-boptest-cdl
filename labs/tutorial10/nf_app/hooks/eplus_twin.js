@@ -11,6 +11,8 @@
 //   run      fast clock only: steps minutes, one decision per minute
 //   control  live clock only: read, decide, write. Called every minute and right after a setpoint change
 //   stop | status
+// Live clock: something must call action control about once a minute (this page does; for unattended runs use a
+// scheduled hook invocation on the edge device — the twin server does not run CDL for cdl_edge_hook by itself).
 // heat_sp_c, cool_sp_c and fan may come with run and control too. Session state lives in this process; after a restart
 // run and control can adopt the run again when they carry twin_url, run_id and clock.
 'use strict';
@@ -42,7 +44,11 @@ async function call(method, path, body, timeoutMs = 30000) {
   try {
     res = await fetch(session.url + path, {
       method,
-      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) },
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': Date.now().toString(36) + '-' + Math.random().toString(36).slice(2),
+        ...(session.owner ? { 'X-Control-Owner': session.owner } : {}),
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -124,8 +130,8 @@ async function start(args) {
     const run = await call('POST', '/api/runs', {
       controller_id: 'cdl_edge_hook', fan_mode: wanted.fan || 'auto',
       clock_mode: clock === 'live' ? 'realtime' : 'external', duration_s: Math.round(hours * 3600), config: { start_at: String(args.start_at || 'now') },
-      // On the live clock the server keeps the last command. On the fast clock every step brings its own.
-      ...(clock === 'live' ? { inputs: { heating_setpoint_c: wanted.heatSpC, cooling_setpoint_c: wanted.coolSpC } } : {}),
+      ...(session.owner ? { control_owner: session.owner } : {}),
+      inputs: { heating_setpoint_c: wanted.heatSpC, cooling_setpoint_c: wanted.coolSpC },
     });
     session.runId = run.run_id;
     const until = Date.now() + 120000;

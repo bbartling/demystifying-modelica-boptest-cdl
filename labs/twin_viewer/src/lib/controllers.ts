@@ -98,6 +98,7 @@ export class TwinHostController implements Controller {
     const run = await this.server.create({
       clock_mode: clock === 'live' ? 'realtime' : 'batch', duration_s: 86400, controller_id: this.controllerId,
       fan_mode: c.fan, inputs: this.inputs(c),
+      ...(this.server.controlOwner ? { control_owner: this.server.controlOwner } : {}),
       config: { start_at: startAt, ...(clock === 'fast' ? { steps_per_second: 72 } : {}) },
     });
     return this.seen(run.run_id);

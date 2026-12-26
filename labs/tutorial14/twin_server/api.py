@@ -13,18 +13,21 @@ from typing import Any, Literal, Optional
 
 from . import catalog
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import model
 from .eplus_adapter import EnergyPlusAdapter
+from . import control_run
 from .runner import DAY_S, Busy, Runner
 from .store import Conflict, Repository, SqliteRepository, utc_now
 
 STATIC = Path(__file__).parent / "static"
+VIEWER = Path(os.environ.get("TWIN_VIEWER_DIR", model.LABS / "twin_viewer" / "dist"))
 VERSION = "0.2.0"
 
 
@@ -47,7 +50,8 @@ class RunCreate(BaseModel):
     duration_s: Optional[int] = Field(None, ge=60, le=30 * DAY_S, description="End of the run in simulated seconds; realtime and batch default to 24 h")
     controller_id: Literal["energyplus_builtin", "cdl_edge_hook", "cdl_python", "cdl_compose", "fmu_native", "fmu_compose"] = catalog.DEFAULT_CONTROLLER
     fan_mode: Literal["auto", "on"] = "auto"
-    inputs: dict[str, Any] = Field({}, description="Overrides from the first step on")
+    inputs: dict[str, Any] = Field({}, description="Comfort setpoints and fan for CDL controllers; actuator overrides for built-in thermostat")
+    control_owner: Optional[str] = Field(None, max_length=120, description="Optional client id; mutating calls must send matching X-Control-Owner")
     config: dict[str, Any] = Field({}, description="start_at: now, MM-DD or MM-DDTHH:MM · speed (realtime): simulated seconds per second, default 1 · "
                                                    "steps_per_second (batch): default as fast as possible")
     model_config = {"json_schema_extra": {"examples": [{"clock_mode": "batch", "duration_s": 86400, "controller_id": "energyplus_builtin",
@@ -130,6 +134,14 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
 
     key_header = Header(None, alias="Idempotency-Key", max_length=255)
     version_header = Header(None, alias="If-Match-Version", ge=0)
+    owner_header = Header(None, alias="X-Control-Owner", max_length=120)
+    auth_header = Header(None, alias="Authorization", max_length=300)
+
+    def require_mutating_auth(authorization: Optional[str] = auth_header) -> None:
+        try:
+            control_run.assert_api_auth(authorization)
+        except Busy as exc:
+            raise fail(401, "unauthorized", str(exc)) from exc
 
     # --- models ----------------------------------------------------------------------------------
     @app.get("/api/models", tags=["models"])
@@ -167,10 +179,10 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
     @app.get("/api/demo", tags=["service"])
     def demo():
         """One answer for agents: models, controller choices, weather, engine health and active runs."""
-        return catalog.demo_bundle(adapter, default, len(runner.threads), runner.max_runs, VERSION)
+        return catalog.demo_bundle(adapter, default, (VIEWER / "index.html").is_file(), len(runner.threads), runner.max_runs, VERSION)
 
     @app.post("/api/runs/reset", tags=["runs"])
-    def reset_runs():
+    def reset_runs(_auth: None = Depends(require_mutating_auth)):
         """Stop every active run so a new session can start clean."""
         stopped = []
         for run in repo.runs(active_only=True, limit=100):
@@ -182,7 +194,8 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
         return {"stopped": stopped}
 
     @app.post("/api/runs", tags=["runs"], status_code=202)
-    def create_run(body: RunCreate, key: Optional[str] = key_header):
+    def create_run(body: RunCreate, key: Optional[str] = key_header, control_owner_h: Optional[str] = owner_header,
+                   _auth: None = Depends(require_mutating_auth)):
         text = body.model_dump_json()
         old = repo.replay("runs", key, text)
         if old:
@@ -205,9 +218,10 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
         except (TypeError, ValueError) as exc:
             raise fail(422, "invalid", str(exc)) from exc
         duration = body.duration_s or (None if body.clock_mode == "external" else DAY_S)
+        owner = (body.control_owner or control_owner_h or "").strip() or None
         run = runner.create({"model_id": default["model_id"], "asset_id": str(body.asset_id) if body.asset_id else None, "clock_mode": body.clock_mode,
                              "step_seconds": body.step_seconds, "duration_s": duration, "speed": speed, "steps_per_second": rate,
-                             "controller_id": body.controller_id, "fan_mode": body.fan_mode,
+                             "controller_id": body.controller_id, "fan_mode": body.fan_mode, "control_owner": owner,
                              "inputs": {k: v for k, v in body.inputs.items() if v is not None}, "config": body.config}, default["artifact_uri"])
         repo.remember("runs", key, text, {"run_id": run["run_id"]})
         return enrich_run(run)
@@ -217,14 +231,15 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
         return run
 
     @app.post("/api/runs/{run_id}/advance", tags=["runs"], status_code=202)
-    def advance(body: Advance, run: dict = Depends(get_run), key: Optional[str] = key_header, version: Optional[int] = version_header):
+    def advance(body: Advance, run: dict = Depends(get_run), key: Optional[str] = key_header, version: Optional[int] = version_header,
+                control_owner: Optional[str] = owner_header, _auth: None = Depends(require_mutating_auth)):
         scope, text = "advance/" + run["run_id"], body.model_dump_json()
         old = repo.replay(scope, key, text)
         if old:
             return old
         check_version(run, version)
         check_inputs(body.inputs)
-        job = runner.advance(run["run_id"], body.steps, body.inputs)
+        job = runner.advance(run["run_id"], body.steps, body.inputs, control_owner)
         if body.wait:
             job.done.wait(120)
             if job.state == "failed":
@@ -234,10 +249,14 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
         return JSONResponse(answer, 200 if job.state == "done" else 202)
 
     @app.post("/api/runs/{run_id}/stop", tags=["runs"], status_code=202)
-    def stop(run: dict = Depends(get_run), wait: bool = True):
+    def stop(run: dict = Depends(get_run), wait: bool = True, control_owner: Optional[str] = owner_header, _auth: None = Depends(require_mutating_auth)):
         """Safe to repeat: a run that has already ended answers with its state."""
         if run["run_id"] not in runner.threads:
             return {"run_id": run["run_id"], "job_id": 0, "kind": "stop", "state": "done"}
+        try:
+            control_run.assert_control_owner(run, control_owner)
+        except Busy as exc:
+            raise fail(409, "conflict", str(exc)) from exc
         job = runner.stop(run["run_id"])
         if wait:
             job.done.wait(10)
@@ -254,7 +273,8 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
         return repo.values(run["run_id"], point, source, start, end, limit)
 
     @app.post("/api/runs/{run_id}/inputs", tags=["runs"])
-    def write_inputs(body: Inputs, run: dict = Depends(get_run), key: Optional[str] = key_header, version: Optional[int] = version_header):
+    def write_inputs(body: Inputs, run: dict = Depends(get_run), key: Optional[str] = key_header, version: Optional[int] = version_header,
+                     control_owner: Optional[str] = owner_header, _auth: None = Depends(require_mutating_auth)):
         if not key:
             raise fail(422, "invalid", "the Idempotency-Key header is required")
         scope, text = "inputs/" + run["run_id"], json.dumps(body.inputs, sort_keys=True)
@@ -264,7 +284,7 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
         check_version(run, version)
         check_inputs(body.inputs)
         try:
-            answer = runner.write(run["run_id"], body.inputs)
+            answer = runner.write(run["run_id"], body.inputs, control_owner)
         except (KeyError, ValueError) as exc:
             raise fail(422, "invalid", str(exc).strip("'\"")) from exc
         repo.remember(scope, key, text, answer)
@@ -275,13 +295,14 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
     def health():
         h = adapter.health()
         weather = catalog.weather_summary()
+        viewer = (VIEWER / "index.html").is_file()
         return JSONResponse({
             "ok": h.ok, "detail": h.detail, "version": VERSION, "engine": adapter.engine, "engine_version": adapter.engine_version,
-            "model_sha256": default["sha256"], "active_runs": len(runner.threads), "max_runs": runner.max_runs,
+            "model_sha256": default["sha256"], "active_runs": len(runner.threads), "max_runs": runner.max_runs, "viewer": viewer,
             "weather": weather,
             "viewer_controllers": {
+                "twin_host_viewer": {"controller_id": "energyplus_builtin", "label": catalog.CONTROLLER_BY_ID["energyplus_builtin"]["label"]},
                 "edge_viewer": {"controller_id": "cdl_edge_hook", "label": catalog.CONTROLLER_BY_ID["cdl_edge_hook"]["label"]},
-                "api_builtin": {"controller_id": "energyplus_builtin", "label": catalog.CONTROLLER_BY_ID["energyplus_builtin"]["label"]},
             },
             "demo": "/api/demo",
             "controllers": "/api/controllers",
@@ -295,6 +316,18 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
     def service_page_script():
         return FileResponse(STATIC / "service_page.js", media_type="application/javascript")
 
+    if (VIEWER / "index.html").is_file():
+        @app.get("/viewer", include_in_schema=False)
+        def viewer_root(request: Request):
+            return RedirectResponse("/viewer/" + (f"?{request.url.query}" if request.url.query else ""))
+
+        @app.get("/viewer/", include_in_schema=False)
+        @app.get("/viewer/index.html", include_in_schema=False)
+        def viewer_page():
+            html = (VIEWER / "index.html").read_text(encoding="utf-8")
+            return PlainTextResponse(html.replace('name="twin-backend" content="flask"', 'name="twin-backend" content="server"'), media_type="text/html")
+
+        app.mount("/viewer", StaticFiles(directory=VIEWER))
     return app
 
 

@@ -15,6 +15,7 @@ import {
   epToThree,
 } from '../lib/geometry';
 import { tempColorC } from '../lib/colors';
+import { surfaceTypeColor } from '../lib/surfaceColors';
 import type { EpResults } from '../lib/epResults';
 import { epValue, simHourToEpIndex } from '../lib/epResults';
 import type { TwinSignals } from '../lib/liveTypes';
@@ -68,6 +69,16 @@ function tempForSurface(
   return null;
 }
 
+function heatMapped(signals: TwinSignals, ep: EpResults | null, epHour: number, meshes: MeshSurf[]): boolean {
+  if (signals.status !== 'running') return false;
+  if (signals.zoneC !== null || signals.surfByName.size > 0) return true;
+  if (!ep?.surfTemps) return false;
+  return meshes.some((m) => {
+    const idx = ep.surfIndex.get(normName(m.surface.name)) ?? -1;
+    return epValue(ep.surfTemps, idx, epHour, ep.meta.hours) !== null;
+  });
+}
+
 function shellFade(surface: SurfaceJson, zoneFocus: boolean): number {
   if (!zoneFocus) return 1;
   if (surface.type === 'Roof' || surface.type === 'Ceiling') return 0.12;
@@ -90,21 +101,23 @@ function Shell({
 }) {
   const group = useRef<THREE.Group>(null);
   const zoneFocus = focus === 'thermostat';
+  const mapped = heatMapped(signals, ep, epHour, meshes);
   useFrame(() => {
     if (!group.current) return;
     group.current.children.forEach((child, i) => {
       const mesh = meshes[i];
       if (!mesh) return;
-      const t = tempForSurface(mesh.surface, mesh.zoneName, signals, ep, epHour);
+      const t = mapped ? tempForSurface(mesh.surface, mesh.zoneName, signals, ep, epHour) : null;
       const mat = (child as THREE.Mesh).material as THREE.MeshStandardMaterial;
       const fade = shellFade(mesh.surface, zoneFocus);
       if (t === null) {
-        mat.color.set('#4a5668');
-        mat.opacity = 0.78 * fade;
+        const base = surfaceTypeColor(mesh.surface);
+        mat.color.copy(base.color);
+        mat.opacity = base.opacity * fade;
       } else {
         mat.color.copy(tempColorC(t));
         const glass = mesh.surface.type === 'Window';
-        mat.opacity = (glass ? 0.45 : 0.82) * fade + (glass ? 0.15 : 0.12);
+        mat.opacity = (glass ? 0.45 : 0.88) * fade + (glass ? 0.12 : 0.08);
       }
     });
   });
@@ -426,7 +439,7 @@ export function HouseScene({
       onPointerMissed={() => onBackgroundClick()}
       style={{ width: '100%', height: '100%' }}
     >
-      <color attach="background" args={['#0f1419']} />
+      <color attach="background" args={[getComputedStyle(document.documentElement).getPropertyValue('--scene-bg').trim() || '#0f1419']} />
       <ambientLight intensity={0.5} />
       <directionalLight position={[cx - 6, cy + sy + 6, cz + 8]} intensity={1.15} castShadow />
       <Grid

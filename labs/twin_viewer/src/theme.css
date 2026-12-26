@@ -1,5 +1,6 @@
 /* Calm dark slate palette inspired by kelva-bms workspace-theme (see ATTRIBUTION.md). */
-:root {
+:root,
+[data-theme='dark'] {
   --bg: #0f1419;
   --panel: #151c26;
   --line: #2a3544;
@@ -10,8 +11,25 @@
   --warn: #e5a84b;
   --bad: #e05c5c;
   --ok: #4ade80;
+  --scene-bg: #0f1419;
+  --pin-bg: #0c121a;
   --header: 104px; /* kept equal to the height of the control bar by App.tsx */
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+[data-theme='light'] {
+  --bg: #e8edf3;
+  --panel: #ffffff;
+  --line: #c5d0dc;
+  --text: #1a2430;
+  --muted: #5a6b7d;
+  --accent: #2a7aba;
+  --accent-2: #2a9d7a;
+  --warn: #b8860b;
+  --bad: #c43c3c;
+  --ok: #228b4a;
+  --scene-bg: #dce4ee;
+  --pin-bg: #f7f9fc;
 }
 
 * {
@@ -58,7 +76,7 @@ body,
 }
 
 /* Callouts of the 3D house, used by both pages. */
-.pin { padding: 3px 8px; border: 1px solid currentColor; border-radius: 999px; background: #0c121a; font-size: 12px; white-space: nowrap; text-align: center; }
+.pin { padding: 3px 8px; border: 1px solid currentColor; border-radius: 999px; background: var(--pin-bg); font-size: 12px; white-space: nowrap; text-align: center; }
 .pin-sim { color: var(--sim, #6db3ff); font-family: Outfit, system-ui, sans-serif; }
 .pin-real { color: var(--real, #ffb020); font-family: 'JetBrains Mono', ui-monospace, monospace; border-radius: 3px; border-width: 2px; }
 .pin strong { color: #fff; font-size: 14px; }

@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
-from . import cdl_control, model
+from . import cdl_control, control_run, model
 from .store import ACTIVE, Repository, utc_now
 
 sys.path.insert(0, str(model.LAB))
@@ -102,8 +102,12 @@ class RunThread(threading.Thread):
             self.repo.update_run(self.run_id, status="starting")
             self.state = self.adapter.start(RunConfig(self.run_id, self.artifact, self.adapter.engine, self.adapter.engine_version,
                                                       run["step_seconds"], run["clock_mode"], run["config"]))
-            if run["inputs"]:
-                self.adapter.write_points(self.state, run["inputs"])
+            comfort, actuator = control_run.split_inputs(run["controller_id"], run.get("inputs") or {})
+            if comfort:
+                self.run_doc = self.repo.update_run(self.run_id, inputs=control_run.merge_comfort(self.run_doc.get("inputs") or {}, comfort))
+            actuator = control_run.expand_equipment_calls(actuator, self.run_doc.get("inputs") or {})
+            if actuator:
+                self.adapter.write_points(self.state, actuator)
             self.repo.add_values(self.run_id, 0, self.model_time(), "engine", self.adapter.read_points(self.state))
             external = run["clock_mode"] == "external"
             self.began = time.monotonic()
@@ -213,8 +217,9 @@ class Runner:
             raise Busy("the run is not active")
         return thread
 
-    def advance(self, run_id: str, steps: int, inputs: Mapping[str, Any]) -> Job:
+    def advance(self, run_id: str, steps: int, inputs: Mapping[str, Any], control_owner: str | None = None) -> Job:
         thread = self.thread(run_id)
+        control_run.assert_control_owner(thread.run_doc, control_owner)
         if thread.run_doc["clock_mode"] != "external":
             raise Busy("this run keeps its own clock; only clock_mode external can be advanced")
         thread.started.wait(START_WAIT_S)
@@ -222,23 +227,40 @@ class Runner:
             raise Busy("the run is not ready yet" if thread.state is None else "the run is stopping")
         if not thread.jobs.empty():
             raise Busy("another advance is still open")
-        job = Job(next(self.ids), run_id, "advance", steps, inputs)
+        comfort, actuator = control_run.split_inputs(thread.run_doc["controller_id"], inputs)
+        if comfort:
+            thread.run_doc = self.repo.update_run(run_id, inputs=control_run.merge_comfort(thread.run_doc.get("inputs") or {}, comfort))
+        actuator = control_run.expand_equipment_calls(actuator, thread.run_doc.get("inputs") or {})
+        job = Job(next(self.ids), run_id, "advance", steps, actuator)
         thread.jobs.put(job)
         return job
 
-    def write(self, run_id: str, inputs: Mapping[str, Any]) -> dict:
+    def write(self, run_id: str, inputs: Mapping[str, Any], control_owner: str | None = None) -> dict:
         """Store overrides. The engine uses them from the next step on."""
         thread = self.thread(run_id)
+        control_run.assert_control_owner(thread.run_doc, control_owner)
         thread.started.wait(START_WAIT_S)  # a setpoint may arrive while the engine is still starting
         if thread.state is None:
             raise Busy("the run is not ready yet")
+        comfort, actuator = control_run.split_inputs(thread.run_doc["controller_id"], inputs)
+        if comfort:
+            thread.run_doc = self.repo.update_run(run_id, inputs=control_run.merge_comfort(thread.run_doc.get("inputs") or {}, comfort))
+        actuator = control_run.expand_equipment_calls(actuator, thread.run_doc.get("inputs") or {})
         with thread.lock:
-            self.adapter.write_points(thread.state, inputs)
-            overrides = dict(thread.state.data.get("overrides") or {n: v for n, v in inputs.items() if v is not None})
+            if actuator:
+                self.adapter.write_points(thread.state, actuator)
+            overrides = dict(thread.state.data.get("overrides") or {})
             step, ts = thread.state.step_index, thread.model_time()
-        self.repo.add_values(run_id, step, ts, "override", inputs)
-        run = self.repo.update_run(run_id, inputs=overrides)
-        return {"run_id": run_id, "version": run["version"], "overrides": overrides, "applies_from_step": step + 1}
+        if actuator:
+            self.repo.add_values(run_id, step, ts, "override", actuator)
+            thread.run_doc = self.repo.update_run(run_id, inputs=thread.run_doc.get("inputs") or {})
+        return {
+            "run_id": run_id,
+            "version": thread.run_doc["version"],
+            "comfort": thread.run_doc.get("inputs") or {},
+            "overrides": overrides,
+            "applies_from_step": step + 1,
+        }
 
     def stop(self, run_id: str) -> Job:
         thread = self.thread(run_id)

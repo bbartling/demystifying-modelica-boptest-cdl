@@ -42,6 +42,8 @@ The service page (`/`) and the Normal Framework [`energyplus-twin`](../tutorial1
 | `GET /api/runs/{run_id}/values` | Latest or ranged point values |
 | `POST /api/runs/{run_id}/inputs` | Setpoints and overrides (`Idempotency-Key` required) |
 
+For `cdl_python` and `cdl_edge_hook`, `heating_setpoint_c` / `cooling_setpoint_c` on a run are **comfort** targets stored on the run; the CDL loop writes **actuator** setpoints each step. They are not left as permanent overrides. Optional `control_owner` on create plus header `X-Control-Owner` on `inputs`, `advance`, and `stop` gives one controlling client per run. Remote hosting can set env `TWIN_API_KEY`; mutating routes then need `Authorization: Bearer …`. Built-in thermostat runs also accept `heat_call` / `cool_call` (0/1) as explicit equipment commands.
+
 ~~~bash
 # What can run, and where (including Chicago weather)
 curl -s http://127.0.0.1:5010/api/demo | jq .

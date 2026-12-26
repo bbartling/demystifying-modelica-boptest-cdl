@@ -67,8 +67,19 @@ export const isActive = (run: Run | null) => run !== null && ACTIVE.includes(run
 
 export class TwinServer {
   readonly url: string;
-  constructor(url: string) {
+  readonly controlOwner: string;
+  constructor(url: string, controlOwner = '') {
     this.url = url;
+    this.controlOwner = controlOwner;
+  }
+
+  private headers(mutating: boolean): Record<string, string> | undefined {
+    if (!mutating) return undefined;
+    return {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      ...(this.controlOwner ? { 'X-Control-Owner': this.controlOwner } : {}),
+    };
   }
 
   private async call<T>(path: string, body?: unknown): Promise<T> {
@@ -77,7 +88,7 @@ export class TwinServer {
       r = await fetch(this.url + path, {
         method: body === undefined ? 'GET' : 'POST',
         cache: 'no-store',
-        headers: body === undefined ? undefined : { 'Content-Type': 'application/json', 'Idempotency-Key': `${Date.now()}-${Math.random().toString(36).slice(2)}` },
+        headers: this.headers(body !== undefined),
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(10000),
       });

@@ -27,7 +27,7 @@ def main() -> int:
         print("FAIL: no answer from", base)
         return 1
     print("health", health)
-    for page in ("/", "/docs"):
+    for page in ("/", "/docs", "/viewer/"):
         print(page, len(call(base + page)), "bytes")
     scores = json.loads(call(base + "/api/calibration/guideline14"))["monthly"]
     print("Guideline 14 monthly", scores)

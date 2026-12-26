@@ -9,11 +9,12 @@ type Props = {
   unit: UnitMode;
   color: string;
   large?: boolean;
+  disabled?: boolean;
   onChange: (c: number) => void;
 };
 
 /** − value + with a typed value in the unit on screen. */
-export function SetpointStepper({ id, label, valueC, unit, color, large, onChange }: Props) {
+export function SetpointStepper({ id, label, valueC, unit, color, large, disabled, onChange }: Props) {
   const [draft, setDraft] = useState<string | null>(null);
   const commit = () => {
     if (draft !== null && draft.trim() !== '' && Number.isFinite(Number(draft))) onChange(fromUnit(Number(draft), unit));
@@ -35,7 +36,7 @@ export function SetpointStepper({ id, label, valueC, unit, color, large, onChang
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: large ? 8 : 4 }}>
       <span style={{ color: 'var(--muted)', width: large ? 58 : undefined, fontSize: 12, textAlign: 'left', whiteSpace: 'nowrap' }}>{label}</span>
-      <button type="button" style={button} aria-label={`${label} down`} data-testid={`${id}-down`} onClick={() => onChange(stepSetpoint(valueC, -1, unit))}>
+      <button type="button" style={button} disabled={disabled} aria-label={`${label} down`} data-testid={`${id}-down`} onClick={() => onChange(stepSetpoint(valueC, -1, unit))}>
         −
       </button>
       <input
@@ -45,6 +46,7 @@ export function SetpointStepper({ id, label, valueC, unit, color, large, onChang
         value={draft ?? toUnit(valueC, unit).toFixed(1)}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
+        disabled={disabled}
         onKeyDown={(e) => {
           if (e.key === 'Enter') e.currentTarget.blur();
           if (e.key === 'Escape') setDraft(null);
@@ -62,7 +64,7 @@ export function SetpointStepper({ id, label, valueC, unit, color, large, onChang
         }}
       />
       <span style={{ color: 'var(--muted)', fontSize: 12 }}>°{unit}</span>
-      <button type="button" style={button} aria-label={`${label} up`} data-testid={`${id}-up`} onClick={() => onChange(stepSetpoint(valueC, 1, unit))}>
+      <button type="button" style={button} disabled={disabled} aria-label={`${label} up`} data-testid={`${id}-up`} onClick={() => onChange(stepSetpoint(valueC, 1, unit))}>
         +
       </button>
     </div>

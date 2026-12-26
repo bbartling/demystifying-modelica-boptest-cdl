@@ -23,6 +23,8 @@ INPUTS = {
     "cooling_setpoint_c": ("number", "degC", 10.0, 45.0),
     "unit_enable": ("integer", None, 0, 1),
     "fan_override": ("integer", None, 0, 1),
+    "heat_call": ("integer", None, 0, 1),
+    "cool_call": ("integer", None, 0, 1),
 }
 MIN_GAP_K = 0.5
 

@@ -15,6 +15,8 @@ export type TwinConfig = {
   startAt: string;
   /** Every real point of the page by binding id, zone sensor and relays included. Empty: the page shows the simulator only. */
   bindings: PointBinding[];
+  /** ?control=bacnet: read BACnet for comparison only; do not write twin setpoints from this page. */
+  basMirror: boolean;
 };
 
 /** Older files name three points one by one; these are their binding ids. */
@@ -34,6 +36,7 @@ export function mergeConfig(search: string, file: Partial<TwinConfig>, lastTwin:
     coolRelay: pick('coolRelay') || bound('cool_call'),
     startAt: pick('startAt') || 'now',
     bindings: [],
+    basMirror: q.get('control') === 'bacnet',
   };
   const named = Object.entries(NAMED).filter(([, key]) => config[key]).map(([id, key]) => ({
     ...bindings.find((b) => b.id === id && b.real_point === config[key]), id, real_point: config[key], ...(id === 'zone_temp' && config.zoneTempUnit ? { real_unit: config.zoneTempUnit } : {}),

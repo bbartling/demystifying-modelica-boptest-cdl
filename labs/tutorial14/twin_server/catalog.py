@@ -118,7 +118,7 @@ def controller_public(controller_id: str) -> dict[str, Any]:
     return {"controller_id": controller_id, **{k: row[k] for k in ("label", "runs_on", "algorithm", "compose_profile")}}
 
 
-def demo_bundle(adapter, default_model: dict, active_runs: int, max_runs: int, version: str) -> dict[str, Any]:
+def demo_bundle(adapter, default_model: dict, viewer_ok: bool, active_runs: int, max_runs: int, version: str) -> dict[str, Any]:
     h = adapter.health()
     return {
         "version": version,
@@ -128,12 +128,19 @@ def demo_bundle(adapter, default_model: dict, active_runs: int, max_runs: int, v
         "controllers": CONTROLLERS,
         "sidecars": sidecar_status(),
         "viewer": {
-            "hosted_on": "edge_device",
+            "available_on_twin_host": viewer_ok,
+            "twin_host_path": "/viewer/",
             "edge_app": "energyplus-twin",
-            "available_on_twin_host": False,
+            "builtin_page_thermostat": "energyplus_builtin",
             "edge_page_thermostat": "cdl_edge_hook",
-            "api_builtin_thermostat": "energyplus_builtin",
         },
+        "control_sources": [
+            {"id": "energyplus_builtin", "summary": "Twin host schedules plus HTTP setpoint actuators."},
+            {"id": "cdl_python", "summary": "CDL on the twin host inside the API process."},
+            {"id": "cdl_edge_hook", "summary": "CDL on an edge device; calls the twin API (remote twin URL supported)."},
+            {"id": "bacnet_mirror", "summary": "Field BAS owns equipment; viewer reads BACnet only (page control=bacnet)."},
+            {"id": "api_external", "summary": "External-clock client owns /advance; browser is view-only for that run."},
+        ],
         "active_runs": active_runs,
         "max_runs": max_runs,
     }
