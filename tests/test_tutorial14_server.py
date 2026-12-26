@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 import unittest
@@ -73,6 +75,18 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(c.get("/docs").status_code, 200)
         self.assertIn("text/html", c.get("/").headers["content-type"])
         self.assertEqual(c.get("/health", headers={"Origin": "http://elsewhere"}).headers["access-control-allow-origin"], "*")
+        home = c.get("/").text
+        self.assertIn("service_page.js", home)
+        self.assertIn("twinFetch", home)
+        self.assertEqual(c.get("/service_page.js").status_code, 200)
+
+    def test_service_page_script_tests(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        script = ROOT / "tests" / "js" / "twin_service_page.test.js"
+        done = subprocess.run([node, "--test", str(script)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def test_a_setpoint_sent_while_the_engine_starts_is_kept(self):
         c = self.client(SlowStartAdapter())

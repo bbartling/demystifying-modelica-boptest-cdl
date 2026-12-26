@@ -64,14 +64,10 @@
 
   <p class="note">Guideline 14 (365-day calibration): <span id="gl14">…</span> · <a href="api/calibration/guideline14">JSON</a></p>
 </div>
+<script src="service_page.js"></script>
 <script>
   const $ = (id) => document.getElementById(id);
-  const api = async (path, body, allowBad = false) => {
-    const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: body ? { 'Content-Type': 'application/json', 'Idempotency-Key': String(Date.now()) } : {}, body: body && JSON.stringify(body) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok && !allowBad) throw new Error(j.detail || j.error || r.statusText);
-    return { ...j, _http: r.status };
-  };
+  const api = (path, body, allowBad = false) => twinFetch(path, { body, allowBad });
   let modelId = '';
   const facts = (health, demo) => {
     const w = health.weather || demo?.weather || {};
@@ -109,7 +105,8 @@
       modelId = models[0]?.model_id || '';
     }
     if (modelId) await loadIdf().catch((e) => { $('idf').textContent = String(e.message || e); });
-    const runs = await api('api/runs?active=true').catch(() => []);
+    const runsRaw = await api('api/runs?active=true').catch(() => []);
+    const runs = Array.isArray(runsRaw) ? runsRaw : [];
     const lines = [health.detail || ''];
     for (const r of runs) {
       if (r.error_text) lines.push(`Run ${r.run_id.slice(0, 8)}: ${r.error_text}`);

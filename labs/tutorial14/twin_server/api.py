@@ -294,6 +294,10 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
     def smoke_page():
         return FileResponse(STATIC / "index.html")
 
+    @app.get("/service_page.js", include_in_schema=False)
+    def service_page_script():
+        return FileResponse(STATIC / "service_page.js", media_type="application/javascript")
+
     if (VIEWER / "index.html").is_file():
         @app.get("/viewer", include_in_schema=False)
         def viewer_root(request: Request):
