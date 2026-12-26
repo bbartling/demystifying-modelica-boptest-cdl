@@ -30,6 +30,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 ~~~powershell
 .\.venv\Scripts\python.exe run_all.py --smoke   # Lessons 0-5
+.\.venv\Scripts\python.exe run_all.py --verify  # unittest + twin_viewer + tests/js (+ twin smoke if :5010 is up)
 .\.venv\Scripts\python.exe run_all.py --list
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ~~~
@@ -49,6 +50,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-26 | this change | Weather labels (Chicago O'Hare), honest controller_id for FMU/CDL clients, `run_all.py --verify`, stale demo wording cleanup. |
 | 2026-12-26 | this change | PR #65 follow-up: keep NF app id `boptest-twin` (URLs + twin_config.json); twin host controller picker; accurate FMU/controller_id docs; Windows Python discovery in JS tests; weather on outdoor callout. |
 | 2026-12-26 | this change | Lesson 14 demo API (`/v1/demo`, `/v1/controllers`, `controller_id` on runs, `/v1/runs/reset`); UI shows weather and controller; `eplus-twin` NF app (no BOPTEST/Unity in default deploy); docs and FMU build steps; verified on Python 3.14.11. |
 | 2026-12-26 | this change | Lesson 14 docs: generic edge/twin-host topology, table of where CDL, FMU, EnergyPlus and the R3F viewer run; Chicago EPW called out; root README Lesson 14 blurb; bindings/fmu/twin_viewer cross-links; fix Lesson 10 EnergyPlus twin markdown table. |

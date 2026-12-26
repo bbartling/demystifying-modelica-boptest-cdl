@@ -263,6 +263,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
     surfByName: surfacesOf(sample),
   }), [sample, active]);
   const outdoorLabel = demo?.weather.location ? `Outdoor · ${demo.weather.location}` : 'Outdoor';
+  const runCtrl = active && run?.controller ? { label: run.controller.label, runsOn: run.controller.runs_on } : { label: controller.label, runsOn: controller.runsOn };
   const pins = useMemo(
     () => pinsOf(sample, config.zoneTemp && onNf ? { c: real.c, label: 'Real zone' } : null, outdoorLabel),
     [sample, real.c, config.zoneTemp, outdoorLabel],
@@ -382,7 +383,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
           <aside className="left">
             <ThermostatPanel
               simC={sample?.zone_temp_c ?? null} real={onNf && config.zoneTemp ? real : null} comparable={active && clock === 'live'} trace={trace} runStart={clock === 'live' ? run : null}
-              unit={unit} sp={sp} separate={separate} active={active} applied={applied === key} call={call} controller={controller.label} runsOn={controller.runsOn}
+              unit={unit} sp={sp} separate={separate} active={active} applied={applied === key} call={call} controller={runCtrl.label} runsOn={runCtrl.runsOn}
               onZone={onZone} onSide={onSide}
               onSeparate={(on) => {
                 setSeparate(on);
@@ -400,7 +401,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
           <footer className="legend" data-testid="legend">
             <span className="sim"><i />EnergyPlus Digital Twin</span>
             {demo && <span className="note" data-testid="weather">{demo.weather.location} · {demo.weather.kind}</span>}
-            <span className="note" data-testid="controller-label">{controller.label} · {controller.runsOn}</span>
+            <span className="note" data-testid="controller-label">{runCtrl.label} · {runCtrl.runsOn}</span>
             {onNf && config.zoneTemp && <span className="real"><i />Real BACnet</span>}
             <button type="button" aria-pressed={spin} data-testid="spin" onClick={() => setSpin((s) => !s)}>Orbit</button>
             <button type="button" data-testid="overview" onClick={() => { setSpin(false); setFocus('overview'); setResets((n) => n + 1); }}>Reset view</button>

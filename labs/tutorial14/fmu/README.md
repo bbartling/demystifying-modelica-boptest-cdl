@@ -18,7 +18,7 @@ Lesson 3 **co-simulates** FMU + EnergyPlus in one Python loop. Lesson 14 keeps E
 
 OpenModelica on Windows typically exports **win64** FMU binaries. Those run with FMPy on Windows but **fail inside the Linux `controller-fmu` container**. For Docker on Linux you need an FMU built on Linux (same `export_fmu.py` flow on a Linux host with OpenModelica), or skip compose and drive the twin from Windows (below).
 
-The twin run created by `controller_service.py --backend fmu` uses `controller_id: energyplus_builtin` with `clock_mode: external`. The FMU decides heat/cool each step and posts actuator setpoints; **`fmu_compose` is catalog metadata only** — do not pass it to `POST /v1/runs` expecting in-server FMU stepping.
+`controller_service.py --backend fmu` creates a twin run with `controller_id: fmu_compose` and `clock_mode: external`. The FMU decides heat/cool each step and posts actuator setpoints via `/advance`. Batch or realtime runs with `fmu_compose` are rejected (no in-server FMU).
 
 ## 1. Build the FMU (Windows)
 
@@ -32,7 +32,7 @@ copy labs\tutorial02\build\HeatingThermostat.fmu labs\tutorial14\fmu\controller.
   --fmu labs\tutorial14\fmu\controller.fmu --url http://127.0.0.1:5010 --minutes 1440
 ~~~
 
-The final line prints `twin controller_id energyplus_builtin` (physics on the twin; algorithm in the FMU). OpenModelica writes `labs/tutorial02/build/HeatingThermostat.fmu` (gitignored). The export needs **co-simulation** (`fmuType="cs"`); see [FMU.md](../../tutorial02/FMU.md).
+The final line prints `twin controller_id fmu_compose`. OpenModelica writes `labs/tutorial02/build/HeatingThermostat.fmu` (gitignored). The export needs **co-simulation** (`fmuType="cs"`); see [FMU.md](../../tutorial02/FMU.md).
 
 ## 2. Build the FMU (Linux / macOS)
 

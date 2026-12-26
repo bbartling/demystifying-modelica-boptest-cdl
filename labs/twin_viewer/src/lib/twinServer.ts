@@ -13,6 +13,8 @@ export type Run = {
   finished: boolean;
   step_ms: number | null;
   error_text: string | null;
+  controller_id?: string;
+  controller?: { controller_id: string; label: string; runs_on: string; algorithm?: string; compose_profile?: string | null };
 };
 export type Sample = Record<string, number | null>;
 export type TracePoint = { step: number; c: number };

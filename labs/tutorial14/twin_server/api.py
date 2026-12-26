@@ -47,7 +47,7 @@ class RunCreate(BaseModel):
     step_seconds: int = Field(60, ge=1)
     clock_mode: Literal["external", "realtime", "batch"] = "external"
     duration_s: Optional[int] = Field(None, ge=60, le=30 * DAY_S, description="End of the run in simulated seconds; realtime and batch default to 24 h")
-    controller_id: Literal["energyplus_builtin", "cdl_edge_hook", "cdl_python", "cdl_compose"] = catalog.DEFAULT_CONTROLLER
+    controller_id: Literal["energyplus_builtin", "cdl_edge_hook", "cdl_python", "cdl_compose", "fmu_compose"] = catalog.DEFAULT_CONTROLLER
     fan_mode: Literal["auto", "on"] = "auto"
     inputs: dict[str, Any] = Field({}, description="Overrides from the first step on")
     config: dict[str, Any] = Field({}, description="start_at: now, MM-DD or MM-DDTHH:MM · speed (realtime): simulated seconds per second, default 1 · "
@@ -195,6 +195,9 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
         if body.step_seconds != 60:
             raise fail(422, "invalid", "this model runs in steps of 60 seconds")
         check_inputs(body.inputs)
+        bad = catalog.validate_controller_clock(body.controller_id, body.clock_mode)
+        if bad:
+            raise fail(422, "invalid", bad)
         try:
             speed = float(body.config.get("speed", 1))
             rate = float(body.config.get("steps_per_second") or 0)

@@ -220,11 +220,11 @@ def request(url: str, body: dict | None = None, method: str | None = None) -> di
 
 
 def twin_controller_id(backend) -> str:
-    """How this process relates to the twin run. FMU/CDL clients drive external-clock runs; only the twin server applies cdl_python in-process."""
+    """How this process relates to the twin run. Sidecars use external clock + their controller_id; only the twin server applies cdl_python in-process."""
     if backend.name == "cdl":
         return "cdl_compose"
     if backend.name == "fmu":
-        return "energyplus_builtin"  # physics on the twin; the FMU decides each step and POSTs inputs
+        return "fmu_compose"
     return "energyplus_builtin"
 
 

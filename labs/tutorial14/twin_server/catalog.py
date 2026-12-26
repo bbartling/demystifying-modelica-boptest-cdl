@@ -5,6 +5,7 @@ import os
 from typing import Any
 
 from . import model
+from .weather_label import from_epw_header
 
 # id is stored on each run (controller_id). runs_on tells humans and agents where the algorithm executes.
 CONTROLLERS: list[dict[str, Any]] = [
@@ -45,13 +46,25 @@ CONTROLLERS: list[dict[str, Any]] = [
         "label": "CDL FMU (compose sidecar)",
         "runs_on": "controller_fmu_container",
         "algorithm": "Lesson 2 HeatingThermostat.fmu via FMPy; decides heat/cool and writes twin inputs each minute.",
-        "select_on": "docker compose --profile fmu; the sidecar posts controller_id energyplus_builtin on an external-clock run (do not pass fmu_compose to POST /v1/runs).",
+        "select_on": "docker compose --profile fmu or Windows FMPy: POST /v1/runs with clock_mode external and controller_id fmu_compose; the client calls /advance each step.",
         "compose_profile": "fmu",
     },
 ]
 
 CONTROLLER_BY_ID = {c["id"]: c for c in CONTROLLERS}
 DEFAULT_CONTROLLER = "energyplus_builtin"
+EXTERNAL_CLIENT_IDS = frozenset({"cdl_compose", "fmu_compose"})
+EDGE_CLIENT_IDS = frozenset({"cdl_edge_hook"})
+
+
+def validate_controller_clock(controller_id: str, clock_mode: str) -> str | None:
+    if controller_id in EXTERNAL_CLIENT_IDS and clock_mode != "external":
+        return f"controller_id {controller_id} needs clock_mode external (the client calls /advance)"
+    if controller_id == "cdl_python" and clock_mode == "external":
+        return "controller_id cdl_python runs on the twin host; use batch or realtime"
+    if controller_id in EDGE_CLIENT_IDS and clock_mode == "batch":
+        return "controller_id cdl_edge_hook runs on the edge device; use external or realtime"
+    return None
 
 
 def weather_summary() -> dict[str, str]:
@@ -61,11 +74,8 @@ def weather_summary() -> dict[str, str]:
     try:
         epw = model.weather_file()
         if epw.is_file():
-            fields = epw.read_text(encoding="utf-8", errors="replace").splitlines()[0].split(",")
-            if fields[0] == "LOCATION" and len(fields) > 3:
-                city, state = fields[1].strip(), fields[3].strip()
-                city = city.replace(" Intl AP", "").replace(" International Airport", "")
-                location = f"{city}, {state}" if state else city
+            first = epw.read_text(encoding="utf-8", errors="replace").splitlines()[0]
+            location = from_epw_header(first)
     except (OSError, RuntimeError, ValueError):
         pass
     return {

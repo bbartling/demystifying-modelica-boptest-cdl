@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run every lesson runner under labs/ in numeric order.
+"""Run every lesson runner under labs/ in numeric order, or --verify for full local checks.
 
 Each lesson is started with this interpreter (sys.executable) and with the
 lesson directory as the working directory, so the same command works in
@@ -7,15 +7,22 @@ PowerShell, Command Prompt, and a Unix shell.
 
 --smoke runs Lessons 0-5. Lessons 9 and 10 report SKIP when BOPTEST or Normal Framework is not reachable.
 Lesson 5 Unity/WebGL extras (build_viewer, WebGL) are listed by --list and not started.
+
+--verify runs the unittest suite, Node controller/viewer tests, and an optional twin-server smoke
+when http://127.0.0.1:5010/health answers (exits non-zero on any failure).
 """
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -273,6 +280,56 @@ def exit_code(results: list[Result]) -> int:
     return 1 if any(result.status == "FAIL" for result in results) else 0
 
 
+def _run(cmd: list[str], *, cwd: Path | None = None, label: str = "") -> int:
+    print(f"\n=== {label or ' '.join(cmd[:3])} ===", flush=True)
+    return int(subprocess.run(cmd, cwd=cwd or ROOT).returncode)
+
+
+def verify_local(twin_url: str = "http://127.0.0.1:5010") -> int:
+    """Full local verification for the EnergyPlus demo and course tests (Windows 3.14+ and Linux)."""
+    steps: list[tuple[str, int]] = []
+    code = _run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], label="Python unittest (tests/)")
+    steps.append(("unittest", code))
+    if code:
+        return code
+    node = shutil.which("node")
+    npm = shutil.which("npm")
+    twin_viewer = ROOT / "labs" / "twin_viewer"
+    if node and npm and (twin_viewer / "package.json").is_file():
+        if not (twin_viewer / "node_modules").is_dir():
+            code = _run(["npm", "ci"], cwd=twin_viewer, label="npm ci (labs/twin_viewer)")
+            steps.append(("npm ci", code))
+            if code:
+                return code
+        code = _run(["npm", "test"], cwd=twin_viewer, label="vitest (labs/twin_viewer)")
+        steps.append(("vitest", code))
+        if code:
+            return code
+        js_tests = sorted((ROOT / "tests" / "js").glob("*.test.js"))
+        if js_tests:
+            code = _run([node, "--test", *[str(p) for p in js_tests]], label="node --test tests/js")
+            steps.append(("node js", code))
+            if code:
+                return code
+    else:
+        print("SKIP: node/npm not found; JavaScript viewer tests omitted", flush=True)
+    try:
+        with urllib.request.urlopen(twin_url.rstrip("/") + "/health", timeout=2) as resp:
+            health = json.loads(resp.read())
+        if health.get("ok"):
+            code = _run([sys.executable, str(ROOT / "labs" / "tutorial14" / "examples" / "smoke.py"), twin_url],
+                        label=f"twin smoke ({twin_url})")
+            steps.append(("twin smoke", code))
+            if code:
+                return code
+        else:
+            print(f"SKIP: twin at {twin_url} health not ok", flush=True)
+    except (OSError, urllib.error.URLError, ValueError, json.JSONDecodeError):
+        print(f"SKIP: no twin server at {twin_url} (start labs/tutorial14 docker compose for smoke)", flush=True)
+    print("\nVERIFY PASS:", ", ".join(name for name, c in steps if c == 0), flush=True)
+    return 0
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="run_all.py",
@@ -287,6 +344,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "  python run_all.py --list\n"
             "  python run_all.py --dry-run\n"
             "  python run_all.py --continue-on-error\n"
+            "  python run_all.py --verify\n"
             "\n"
             "Selectors accept a lesson number (2 or 02), tutorial02, tutorial2, or lesson2.\n"
             "--smoke runs Lessons 0-5.\n"
@@ -331,6 +389,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Run later lessons after one exits non-zero. The default is to stop.",
     )
+    parser.add_argument(
+        "--verify",
+        action="store_true",
+        help="Run unittest, viewer/JS tests, and optional twin smoke (see module docstring).",
+    )
+    parser.add_argument(
+        "--twin-url",
+        default=os.environ.get("TWIN_URL", "http://127.0.0.1:5010"),
+        help="Twin server base URL for --verify smoke (default: http://127.0.0.1:5010 or TWIN_URL).",
+    )
     args = parser.parse_args(argv)
     args.skip = [] if args.skip is None else args.skip
     args.only = [] if args.only is None else args.only
@@ -339,6 +407,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.verify:
+        if args.list or args.dry_run or args.smoke or args.skip or args.only:
+            print("error: pass --verify alone, not with lesson selectors", file=sys.stderr)
+            return 2
+        return verify_local(args.twin_url)
     lessons = discover_lessons(LABS)
     if not lessons:
         print("No lesson runners found under labs/.", file=sys.stderr)

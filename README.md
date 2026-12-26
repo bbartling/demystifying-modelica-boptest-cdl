@@ -133,6 +133,7 @@ Lesson 4 targets Normal Framework JavaScript hooks by default.
 
 ~~~bash
 ./.venv/bin/python run_all.py --smoke
+./.venv/bin/python run_all.py --verify
 ~~~
 
 `--smoke` runs Lessons 0–5. For Lessons 9–11, first start BOPTEST as shown in [Lesson 9](labs/tutorial09/README.md). [Lesson 8](labs/tutorial08/README.md) is optional (EnergyPlus + FMU + Node + Normal Framework hook); the root runner executes it when tools are present and skips cleanly when they are not. [Lesson 9](labs/tutorial09/README.md) runs BOPTEST when the Docker service is reachable and otherwise reports **SKIP**; [Lesson 10](labs/tutorial10/README.md) packages the Normal Framework app and runs its FPT when `NF_URL` is set (otherwise **SKIP**). [Lesson 12](labs/tutorial12/README.md) needs no service and always runs. [Lesson 13](labs/tutorial13/README.md) is a reading lesson, and the server of [Lesson 14](labs/tutorial14/README.md) starts with `docker compose`; the root runner has neither. Lesson 5 Unity/WebGL extras are listed by `--list` but not started by the root runner.
@@ -140,6 +141,7 @@ Lesson 4 targets Normal Framework JavaScript hooks by default.
 Unit tests (no EnergyPlus):
 
 ~~~powershell
+.\.venv\Scripts\python.exe run_all.py --verify
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ~~~
 

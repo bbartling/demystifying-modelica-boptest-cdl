@@ -55,7 +55,8 @@
     const active = ['created', 'starting', 'ready', 'running'].includes(r.status);
     $('stop').disabled = !active;
     $('bar').value = r.progress_pct || 0;
-    say((r.finished ? 'finished' : r.error_text || r.status) + (r.model_time ? ' · ' + r.model_time.slice(5, 16).replace('T', ' ') : '') + ' · ' + (r.progress_pct ?? 0) + '%' + (active && r.eta_s ? ' · ' + Math.ceil(r.eta_s) + ' s left' : ''));
+    const ctrl = r.controller && r.controller.label ? ' · ' + r.controller.label : '';
+    say((r.finished ? 'finished' : r.error_text || r.status) + ctrl + (r.model_time ? ' · ' + r.model_time.slice(5, 16).replace('T', ' ') : '') + ' · ' + (r.progress_pct ?? 0) + '%' + (active && r.eta_s ? ' · ' + Math.ceil(r.eta_s) + ' s left' : ''));
     const last = Object.fromEntries((await api('v1/runs/' + run + '/values?source=engine')).map((v) => [v.point_name, v.value]));
     $('now').innerHTML = Object.entries(show).map(([k, [n, u]]) => '<div><span>' + n + '</span><b>' + (last[k] === undefined ? '-' : last[k].toFixed(u === 'W' ? 0 : 1) + ' ' + u) + '</b></div>').join('');
     const trace = (await api('v1/runs/' + run + '/values?point=zone_temp_c&source=engine&from=2000&limit=1440')).map((v) => v.value);
