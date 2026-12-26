@@ -118,15 +118,59 @@ def _parse_idf_building(idf: str) -> str:
     return m.group(1).strip() if m else "Building"
 
 
-def _site_display_name(site: BuildingSite, weather: WeatherRef | None) -> str:
+def _idf_site_is_placeholder(site: BuildingSite) -> bool:
     raw = (site.idf_site_name or "").strip()
-    if raw and raw.lower() not in _PLACEHOLDER_SITES:
-        return raw
+    return not raw or raw.lower() in _PLACEHOLDER_SITES
+
+
+def _site_display_name(site: BuildingSite, weather: WeatherRef | None) -> str:
+    if not _idf_site_is_placeholder(site):
+        return (site.idf_site_name or "").strip()
     if weather and weather.station_label:
         return f"{weather.station_label} (from EPW; IDF Site:Location is a placeholder)"
     if site.latitude is not None and site.longitude is not None:
         return f"Site {site.latitude:.2f}°, {site.longitude:.2f}°"
     return "Site (see EPW station)"
+
+
+def _epw_station_differs_from_idf_site(site: BuildingSite, weather: WeatherRef) -> bool:
+    if _idf_site_is_placeholder(site):
+        return False
+    if _site_weather_mismatch(site, weather) is not None:
+        return True
+    idf = (site.idf_site_name or "").strip().lower()
+    label = (weather.station_label or "").strip().lower()
+    if not idf or not label:
+        return False
+    return label not in idf and idf not in label
+
+
+def _location_presentation(site: BuildingSite, weather: WeatherRef) -> dict[str, Any]:
+    """Name and coordinates for the UI — always from the same source (IDF site or EPW)."""
+    placeholder = _idf_site_is_placeholder(site)
+    if placeholder:
+        source, label = "epw", (weather.station_label or "EPW station").strip()
+        lat, lon, tz = weather.latitude, weather.longitude, weather.time_zone_hours
+    else:
+        source, label = "idf", (site.idf_site_name or "").strip()
+        lat, lon, tz = site.latitude, site.longitude, site.time_zone_hours
+    weather_station: dict[str, Any] | None = None
+    if _epw_station_differs_from_idf_site(site, weather):
+        weather_station = {
+            "label": weather.station_label,
+            "latitude": weather.latitude,
+            "longitude": weather.longitude,
+            "time_zone_hours": weather.time_zone_hours,
+        }
+    return {
+        "site_source": source,
+        "idf_site_placeholder": placeholder,
+        "site_label": label,
+        "latitude": lat,
+        "longitude": lon,
+        "time_zone_hours": tz,
+        "weather_station": weather_station,
+    }
 
 
 def _building_display_name(site: BuildingSite) -> str:
@@ -437,6 +481,7 @@ def public_bundle(active_controller: str | None = None) -> dict[str, Any]:
             **cfg.building.model_dump(),
             "site_display": _site_display_name(cfg.building, weather),
         },
+        "location": _location_presentation(cfg.building, weather),
         "site_weather_mismatch": mismatch,
         "simulation_mode_status": {
             "selected": cfg.simulation_mode.value,

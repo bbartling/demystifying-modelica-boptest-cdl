@@ -52,7 +52,7 @@ Full contract: `openapi.yaml`, `/docs`, `GET /api/demo`, and `GET /api/config` (
 
 The React viewer loads **Models & sources** from:
 
-- `GET /api/config` — simulation mode (`energyplus_only` default), site and EPW derived from the active IDF/EPW on disk, calibration vs validation, `model_revision` (IDF SHA) for polling, optional `active_controller` query for algorithm rows
+- `GET /api/config` — simulation mode (`energyplus_only` default), site and EPW derived from the active IDF/EPW on disk, `location` block (name + coordinates from IDF when explicit, else EPW; separate `weather_station` when they differ), calibration vs validation, `model_revision` (IDF SHA) for polling, optional `active_controller` query for algorithm rows
 - `GET /api/sources` and `GET /api/sources/{id}` — working IDF, **Lesson 15 LittleHouse** Modelica `.mo` + overview diagram, **CDL thermostat** fixture JSON + signal-flow SVG
 
 Bundled files live under `data/sources/`. Offline diagrams: `twin_server/diagram_svg.py` (shared wires/layout), `cdl_diagram.py` (thermostat), `modelica_diagram.py` (house). Source panes: Prism for JSON; lightweight IDF/Modelica highlighters in `viewer/src/lib/highlight.ts` (theme-aware via `--code-*` CSS variables). Do not ship ModelScript (AGPL).

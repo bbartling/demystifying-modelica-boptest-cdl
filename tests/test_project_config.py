@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from twin_server import model, model_workspace  # noqa: E402
 from twin_server.api import create_app  # noqa: E402
 from twin_server import calibration_metrics, project_config, sources  # noqa: E402
+from twin_server.project_config import BuildingSite, WeatherRef  # noqa: E402
 from twin_server.store import SqliteRepository  # noqa: E402
 
 
@@ -120,6 +121,45 @@ class ProjectConfigTests(unittest.TestCase):
         th = next(r for r in bundle["algorithms"] if r["role"] == "zone_thermostat")
         self.assertEqual(th["runs_on"], "iot_edge")
         self.assertEqual(th["runtime_status"], "not_implemented")
+
+    def test_denver_idf_with_chicago_epw_pairs_site_coords_and_lists_weather_station(self):
+        site = BuildingSite(
+            idf_site_name="Denver Intl Ap CO USA TMY3 WMO#=725650",
+            idf_building_name="SmallOfficeBox",
+            latitude=39.77,
+            longitude=-104.87,
+            time_zone_hours=-7.0,
+        )
+        weather = WeatherRef(
+            epw_file="USA_IL_Chicago-OHare.epw",
+            station_label="Chicago O'Hare, IL",
+            latitude=41.98,
+            longitude=-87.92,
+            time_zone_hours=-6.0,
+        )
+        loc = project_config._location_presentation(site, weather)
+        self.assertEqual(loc["site_source"], "idf")
+        self.assertFalse(loc["idf_site_placeholder"])
+        self.assertIn("Denver", loc["site_label"])
+        self.assertAlmostEqual(loc["latitude"], 39.77)
+        self.assertAlmostEqual(loc["longitude"], -104.87)
+        self.assertIn("Chicago", loc["weather_station"]["label"])
+        self.assertAlmostEqual(loc["weather_station"]["latitude"], 41.98)
+
+        idf = model.IDF.read_text(encoding="utf-8")
+        idf = idf.replace(
+            "Site:Location,\n  WeatherFileLocation,\n  41.98, -87.92, -6.0, 201.0;",
+            "Site:Location,\n  Denver Intl Ap CO USA TMY3 WMO#=725650,\n  39.77, -104.87, -7.0, 1610.0;",
+        )
+        model.IDF.write_text(idf, encoding="utf-8")
+        model.calibration.cache_clear()
+        bundle = project_config.public_bundle()
+        loc = bundle["location"]
+        self.assertEqual(loc["site_source"], "idf")
+        self.assertIn("Denver", loc["site_label"])
+        self.assertAlmostEqual(loc["latitude"], 39.77)
+        self.assertIsNotNone(loc["weather_station"])
+        self.assertIn("Chicago", loc["weather_station"]["label"])
 
     def test_mixed_mode_reports_fmu_issue(self):
         project_config.CONFIG_PATH.write_text(

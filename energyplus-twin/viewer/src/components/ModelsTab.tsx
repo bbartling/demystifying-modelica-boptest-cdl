@@ -79,16 +79,25 @@ export default function ModelsTab({ server, activeControllerId, activeController
   const w = config.weather;
   const b = { ...config.building, ...buildingExtra };
   const weatherPath = w?.epw_path?.trim() || w?.epw_file?.trim() || '';
-  const lat = b.latitude ?? w?.latitude;
-  const lon = b.longitude ?? w?.longitude;
-  const tz = b.time_zone_hours ?? w?.time_zone_hours;
-  const coords =
-    lat != null && lon != null
-      ? `${lat}°, ${lon}°${tz != null ? ` · UTC${tz}` : ''}`
-      : tz != null
-        ? `UTC${tz}`
-        : '';
-  const locationName = w?.station_label?.trim() || b.site_display?.trim() || b.idf_site_name?.trim() || 'Site';
+  const loc = bundle.location;
+  const formatCoords = (lat?: number | null, lon?: number | null, tz?: number | null) => {
+    if (lat != null && lon != null) {
+      return `${lat}°, ${lon}°${tz != null ? ` · UTC${tz}` : ''}`;
+    }
+    return tz != null ? `UTC${tz}` : '';
+  };
+  const siteCoords = loc ? formatCoords(loc.latitude, loc.longitude, loc.time_zone_hours) : '';
+  const siteLine = loc ? `${loc.site_label}${siteCoords ? ` · ${siteCoords}` : ''}` : b.site_display ?? b.idf_site_name ?? 'Site';
+  const weatherStation = loc?.weather_station;
+  const wxCoords = weatherStation
+    ? formatCoords(weatherStation.latitude, weatherStation.longitude, weatherStation.time_zone_hours)
+    : '';
+  const weatherLine = weatherStation ? `${weatherStation.label}${wxCoords ? ` · ${wxCoords}` : ''}` : '';
+  const lede = loc?.idf_site_placeholder
+    ? 'Outdoor air comes from the EPW weather file below. The IDF Site:Location is a placeholder, so the site name and coordinates are taken from that EPW.'
+    : weatherStation
+      ? 'Site name and coordinates come from the IDF Site:Location. Outdoor air is still read from the EPW file; the weather station is listed separately when it differs.'
+      : 'Site name and coordinates come from the IDF Site:Location. Outdoor air is read from the EPW weather file in the twin image.';
 
   return (
     <main className="models-tab" data-testid="models-tab">
@@ -141,14 +150,16 @@ export default function ModelsTab({ server, activeControllerId, activeController
           </article>
           <article className="models-card models-card-weather">
             <h2>Building &amp; weather</h2>
-            <p className="models-lede">
-              Outdoor air and site coordinates come from the EPW weather file in the twin image; the IDF{' '}
-              <code>Site:Location</code> may be a placeholder.
-            </p>
+            <p className="models-lede">{lede}</p>
             <dl className="models-dl-wrap">
               <dt>Building</dt><dd>{b.display_name}</dd>
               <dt>IDF object</dt><dd>{b.idf_building_name}</dd>
-              <dt>Location</dt><dd>{coords ? `${locationName} · ${coords}` : locationName}</dd>
+              <dt>Location</dt><dd data-testid="site-location">{siteLine}</dd>
+              {weatherLine ? (
+                <>
+                  <dt>Weather station</dt><dd data-testid="weather-station">{weatherLine}</dd>
+                </>
+              ) : null}
               {weatherPath ? (
                 <>
                   <dt>Weather file</dt>
