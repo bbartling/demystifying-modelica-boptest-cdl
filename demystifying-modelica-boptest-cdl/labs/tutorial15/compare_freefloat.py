@@ -1,4 +1,4 @@
-"""Three-day January free-float: EnergyPlus vs Modelica Stage03 zone temperature."""
+"""Three-day January free float: Lesson 1 house in EnergyPlus vs Modelica Stage06 (time-aligned)."""
 from __future__ import annotations
 
 import json
@@ -7,74 +7,83 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 ROOT = Path(__file__).resolve().parent
 LABS = ROOT.parent
-sys.path.insert(0, str(LABS / "tutorial00"))
-sys.path.insert(0, str(ROOT))
-
-from derive_parameters import main as write_params  # noqa: E402
-from make_idf import write_idf  # noqa: E402
-from omc_util import simulate  # noqa: E402
-from run_energyplus import find_install, find_weather, weather_location  # noqa: E402
-
 RESULTS = ROOT / "results"
 
 
-def patch_idf_three_day_freefloat(text: str) -> str:
-    text = text.replace(
-        "RunPeriod,\n  Annual, 1, 1, , 12, 31, , Monday, Yes, Yes, No, Yes, Yes;",
-        "RunPeriod,\n  JanFF, 1, 1, , 1, 3, , Monday, Yes, Yes, No, Yes, Yes;",
-    )
-  # Turn off zone HVAC at the thermostat; ideal HP stays but setpoints are extreme.
-    text = text.replace("Schedule:Constant, HeatSetpoint, Temperature, 21;", "Schedule:Constant, HeatSetpoint, Temperature, 10;")
-    text = text.replace("Schedule:Constant, CoolSetpoint, Temperature, 24;", "Schedule:Constant, CoolSetpoint, Temperature, 35;")
-    return text
+def run_energyplus_freefloat() -> pd.DataFrame:
+    from ep_house import freefloat_idf  # noqa: WPS433
 
+    sys.path.insert(0, str(LABS / "tutorial00"))
+    from run_energyplus import find_install, find_weather  # noqa: WPS433
 
-def run_energyplus_freefloat() -> list[float]:
-    eplus_dir, exe = find_install()
-    lat, lon, tz, elev = weather_location(eplus_dir)
-    idf = RESULTS / "freefloat.idf"
-    write_idf(idf, ach=0.4, lights_w_m2=8.0, version="26.1", latitude=lat, longitude=lon, timezone=tz, elevation=elev)
-    idf.write_text(patch_idf_three_day_freefloat(idf.read_text(encoding="utf-8")), encoding="utf-8")
+    eplus, exe = find_install()
+    idf = freefloat_idf(days=3)
     out = RESULTS / "ep_freefloat"
     out.mkdir(parents=True, exist_ok=True)
-    epw = find_weather(eplus_dir)
+    epw = find_weather(eplus)
     subprocess.run([str(exe), "-w", str(epw), "-d", str(out), "-r", str(idf)], check=True, capture_output=True, text=True)
-    import pandas as pd
-
-    frame = pd.read_csv(out / "eplusout.csv")
+    csv_path = out / "eplusout.csv"
+    if not csv_path.is_file():
+        raise RuntimeError(f"EnergyPlus did not write {csv_path}")
+    frame = pd.read_csv(csv_path)
     col = next(c for c in frame.columns if "Zone Mean Air Temperature" in c)
-    return pd.to_numeric(frame[col], errors="coerce").dropna().to_numpy()[:72].tolist()
+    stamps = frame["Date/Time"].astype(str).str.strip()
+    parsed = pd.to_datetime(stamps, format="%m/%d %H:%M:%S", errors="coerce")
+    if parsed.isna().any():
+        raise RuntimeError("Could not parse EnergyPlus Date/Time stamps for alignment")
+    return pd.DataFrame({"time_s": (parsed - parsed.iloc[0]).dt.total_seconds(), "T_C": pd.to_numeric(frame[col], errors="coerce")})
 
 
-def run_modelica_freefloat() -> list[float]:
-    rows = simulate("LittleHouse.Stage06_DetailedFreeFloat", stop=255600, intervals=71)
-    key = next(
-        k for k in rows[0]
-        if k.endswith("TRoomSensor") or k.endswith("TRoom") or k.endswith(".TAir")
+def run_modelica_freefloat() -> pd.DataFrame:
+    from derive_parameters import main as write_params  # noqa: WPS433
+    from omc_util import simulate  # noqa: WPS433
+
+    write_params()
+    rows = simulate("LittleHouse.Stage06_DetailedFreeFloat", stop=259200, intervals=72)
+    tkey = next(c for c in rows[0] if c == "time" or c.endswith(".time"))
+    ykey = next(c for c in rows[0] if c.endswith("TRoomSensor"))
+    return pd.DataFrame(
+        {
+            "time_s": [float(r[tkey]) for r in rows],
+            "T_C": [float(r[ykey]) - 273.15 for r in rows],
+        }
     )
-    return [float(r[key]) - 273.15 for r in rows]
+
+
+def align_and_score(ep: pd.DataFrame, mo: pd.DataFrame) -> dict:
+    merged = pd.merge_asof(
+        ep.sort_values("time_s"),
+        mo.sort_values("time_s"),
+        on="time_s",
+        direction="nearest",
+        tolerance=1800,
+        suffixes=("_ep", "_mo"),
+    ).dropna()
+    if merged.empty:
+        raise RuntimeError("No overlapping timestamps between EnergyPlus and Modelica free-float runs")
+    err = merged["T_C_mo"] - merged["T_C_ep"]
+    return {
+        "label": "3-day January free float (Lesson 1 house, HVAC and internal gains off)",
+        "hours_aligned": int(len(merged)),
+        "modelica_model": "LittleHouse.Stage06_DetailedFreeFloat",
+        "temperature_bias_c": float(err.mean()),
+        "temperature_rmse_c": float(np.sqrt(np.mean(err**2))),
+    }
 
 
 def main() -> dict:
-    write_params()
+    RESULTS.mkdir(parents=True, exist_ok=True)
     ep = run_energyplus_freefloat()
     mo = run_modelica_freefloat()
-    n = min(len(ep), len(mo))
-    ep_arr = np.asarray(ep[:n], dtype=float)
-    mo_arr = np.asarray(mo[:n], dtype=float)
-    report = {
-        "label": "3-day January free float (synthetic compare, not Guideline 14)",
-        "hours": n,
-        "modelica_model": "LittleHouse.Stage06_DetailedFreeFloat",
-        "temperature_bias_c": float(np.mean(mo_arr - ep_arr)),
-        "temperature_rmse_c": float(np.sqrt(np.mean((mo_arr - ep_arr) ** 2))),
-    }
-    RESULTS.mkdir(parents=True, exist_ok=True)
+    ep.to_csv(RESULTS / "freefloat_ep_hourly.csv", index=False)
+    mo.to_csv(RESULTS / "freefloat_modelica.csv", index=False)
+    report = align_and_score(ep, mo)
     (RESULTS / "freefloat_compare.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"Free float RMSE={report['temperature_rmse_c']:.2f} C over {n} hours")
+    print(f"Free float RMSE={report['temperature_rmse_c']:.2f} C ({report['hours_aligned']} aligned samples)")
     return report
 
 

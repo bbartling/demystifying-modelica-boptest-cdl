@@ -1,12 +1,12 @@
 within LittleHouse;
 model Stage06_DetailedFreeFloat
-  "Detailed plant with HVAC / edge calls disabled (free float)."
-  Stage06_DetailedBuildings plant;
-  Modelica.Blocks.Sources.BooleanConstant uHeatFalse(k=false);
-  Modelica.Blocks.Sources.BooleanConstant uCoolFalse(k=false);
-
+  "Three-day January free float: no HVAC and no internal gains."
+  Stage06_Plant plant(enableInternalGains=false, enableHvac=false);
+  Modelica.Blocks.Sources.BooleanConstant uHeatOff(k=false);
+  Modelica.Blocks.Sources.BooleanConstant uCoolOff(k=false);
+  Modelica.Blocks.Interfaces.RealOutput TRoomSensor = plant.TRoomSensor;
 equation
-  connect(uHeatFalse.y, plant.uHeat);
-  connect(uCoolFalse.y, plant.uCool);
-  annotation(experiment(StopTime=Data.compareStop_s, Interval=600));
+  connect(uHeatOff.y, plant.uHeat);
+  connect(uCoolOff.y, plant.uCool);
+  annotation(experiment(StopTime=Data.compareStop_s, Interval=3600, Tolerance=1e-5));
 end Stage06_DetailedFreeFloat;

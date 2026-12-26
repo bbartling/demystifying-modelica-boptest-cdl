@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import csv
-import glob
 import os
 import shutil
 import subprocess
 from pathlib import Path
+
+from openmodelica_paths import find_omc
 
 ROOT = Path(__file__).resolve().parent
 MODELS = ROOT / "LittleHouse"
@@ -14,29 +15,17 @@ BUILD = ROOT / "build"
 LESSON02 = ROOT.parent / "tutorial02"
 THERMOSTAT = LESSON02 / "models" / "HeatingThermostat.mo"
 
-
-def find_omc() -> str:
-    executable = os.environ.get("OMC_EXE") or shutil.which("omc")
-    if executable and Path(executable).exists():
-        return str(executable)
-    for pattern in ("/usr/bin/omc", "/usr/local/bin/omc"):
-        if Path(pattern).is_file():
-            return pattern
-    raise FileNotFoundError("OpenModelica (omc) not found. Set OMC_EXE or install OpenModelica.")
-
-
 STAGE_FILES = (
+    "FluxFromVariable.mo",
     "Stage01_LumpedFreeFloat.mo",
     "Stage02_WallCapacitance.mo",
     "Stage03_InfiltrationGains.mo",
     "Stage04_SolarWindow.mo",
     "Stage05_IdealHVAC.mo",
-    "Stage06_DetailedBuildings.mo",
+    "Stage06_Plant.mo",
     "Stage06_DetailedFreeFloat.mo",
-    "EdgeSchedule.mo",
-    "EdgeScheduleImpl.mo",
-    "Stage06_ExternalSchedule.mo",
-    "Stage06_ModelicaOnly.mo",
+    "Stage06_Cosim.mo",
+    "Stage06_MixedAirReference.mo",
 )
 
 
@@ -44,21 +33,25 @@ def model_sources(model: str | None = None) -> tuple[Path, ...]:
     params = MODELS / "Data.mo"
     if not params.is_file():
         raise FileNotFoundError(f"Run derive_parameters.py first ({params})")
-    base = [MODELS / "package.mo", MODELS / "Data.mo"]
-    if model is None or any(
-        tag in model for tag in ("CDLStandalone", "ModelicaOnly", "LittleHouseEdgeStandalone")
-    ):
-        stages = [MODELS / name for name in STAGE_FILES]
-        extras = (
-            THERMOSTAT,
-            MODELS / "Stage05_CDLStandalone.mo",
-        )
-        return tuple(base + stages + list(extras))
+    base: list[Path] = [MODELS / "package.mo", MODELS / "Data.mo"]
+    if model is None or "CDLStandalone" in (model or ""):
+        extras = [THERMOSTAT, MODELS / "Stage05_CDLStandalone.mo"]
+        return tuple(base + [MODELS / n for n in STAGE_FILES] + extras)
     for name in STAGE_FILES:
         base.append(MODELS / name)
-        if name[:-3] in model:
+        if name.endswith(".mo") and name[:-3] in (model or ""):
             break
     return tuple(base)
+
+
+def _override_flags(model: str, parameters: dict[str, float] | None) -> str:
+    if not parameters:
+        return ""
+    parts = []
+    for key, value in parameters.items():
+        path = key if "." in key else f"{model}.{key}"
+        parts.append(f"-override {path}={value}")
+    return " ".join(parts)
 
 
 def simulate(
@@ -68,7 +61,7 @@ def simulate(
     intervals: int,
     start: float = 0.0,
     work_name: str | None = None,
-    parameters: dict[str, float] | None = None,
+    parameters: dict[str, float | bool] | None = None,
 ) -> list[dict[str, str]]:
     omc = find_omc()
     work = BUILD / (work_name or model.replace(".", "_"))
@@ -78,16 +71,13 @@ def simulate(
     alt = work / f"{model}_res.csv"
     result.unlink(missing_ok=True)
     loads = "".join(f'loadFile("{p.as_posix()}");\ngetErrorString();\n' for p in model_sources(model))
-    param_lines = ""
-    if parameters:
-        param_lines = "".join(
-            f'setParameterValue({model}, "{key}", {value});\ngetErrorString();\n'
-            for key, value in parameters.items()
-        )
+    float_params = {k: float(v) for k, v in (parameters or {}).items()}
+    flags = _override_flags(model, float_params or None)
+    simflags = flags or ""
     script = f"""loadModel(Buildings, {{"13.0.1"}});
 getErrorString();
-{loads}{param_lines}simulate({model}, startTime={start}, stopTime={stop},
-  numberOfIntervals={intervals}, outputFormat="csv", tolerance=1e-6);
+{loads}simulate({model}, startTime={start}, stopTime={stop},
+  numberOfIntervals={intervals}, outputFormat="csv", tolerance=1e-6{f', simflags="{simflags}"' if simflags else ""});
 getErrorString();
 """
     (work / "simulate.mos").write_text(script, encoding="utf-8", newline="\n")
