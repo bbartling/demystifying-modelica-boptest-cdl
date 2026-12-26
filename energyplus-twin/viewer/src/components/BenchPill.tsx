@@ -16,13 +16,13 @@ export function BenchPill({ name, benchC, twinC, unit, visible }: Props) {
       : null;
   return (
     <div
+      className="surface-float"
       style={{
         position: 'fixed',
         top: 'calc(var(--header) + 8px)',
         right: 12,
         zIndex: 20,
-        background: 'rgba(21,28,38,.92)',
-        border: '1px solid #e5a84b',
+        border: '1px solid var(--warn)',
         borderRadius: 999,
         padding: '4px 12px',
         fontSize: 11,
@@ -31,7 +31,7 @@ export function BenchPill({ name, benchC, twinC, unit, visible }: Props) {
         alignItems: 'center',
       }}
     >
-      <span style={{ color: '#e5a84b', fontWeight: 600 }}>{name}</span>
+      <span style={{ color: 'var(--warn)', fontWeight: 600 }}>{name}</span>
       <span>{formatTemp(benchC, unit)}</span>
       <span style={{ color: 'var(--muted)' }}>Δ</span>
       <span>{delta !== null ? `${delta >= 0 ? '+' : ''}${(unit === 'F' ? delta * (9 / 5) : delta).toFixed(1)}${unit === 'F' ? '°F' : ' K'}` : '—'}</span>

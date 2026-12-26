@@ -67,7 +67,7 @@ export function UnitDrawing({ turning, heat, cool }: { turning: boolean; heat: n
           <feGaussianBlur stdDeviation="6" />
         </filter>
       </defs>
-      <rect x="1" y="1" width="266" height="158" rx="8" fill="#1b2532" stroke={line} strokeWidth="1.5" />
+      <rect x="1" y="1" width="266" height="158" rx="8" fill="var(--sch-cabinet)" stroke={line} strokeWidth="1.5" />
       <FanWheel turning={turning} />
       <g data-testid="heat-coil" data-on={heat > 0}>
         <Coil x={134} color="#ff6a2b" strength={heat} sign="M26 9.5H34M30 5.5V13.5" />
@@ -93,8 +93,8 @@ export function UnitWidget({ active, call, hpKw, fan, fanBusy, fanPending, onFan
       </div>
       <UnitDrawing turning={turning} heat={heat} cool={cooling ? 0.7 : 0} />
       <Row name="Fan" value={!active ? 'off' : !known ? 'no reading' : `${fan?.on ? 'ON' : 'OFF'}${fan?.power_w != null ? ` · ${Math.round(fan.power_w)} W` : ''}`} color={turning ? 'var(--ok)' : undefined} testid="fan-value" />
-      <Row name="Heating" value={!active ? 'off' : hpKw === null ? 'no reading' : heat > 0 ? `${hpKw.toFixed(2)} kW` : call === 'heat' ? 'called, not running yet' : 'off'} color={heat > 0 ? '#ff8a4c' : undefined} testid="heat-value" />
-      <Row name="Cooling" value={cooling ? 'called, no cooling here' : 'no call'} color={cooling ? '#5bb8ff' : undefined} testid="cool-value" />
+      <Row name="Heating" value={!active ? 'off' : hpKw === null ? 'no reading' : heat > 0 ? `${hpKw.toFixed(2)} kW` : call === 'heat' ? 'called, not running yet' : 'off'} color={heat > 0 ? 'var(--call-heat)' : undefined} testid="heat-value" />
+      <Row name="Cooling" value={cooling ? 'called, no cooling here' : 'no call'} color={cooling ? 'var(--call-cool)' : undefined} testid="cool-value" />
       {fan?.supported ? (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
           <div role="group" aria-label="Fan" style={{ display: 'flex', border: '1px solid var(--line)', borderRadius: 6, overflow: 'hidden' }}>
@@ -108,7 +108,7 @@ export function UnitWidget({ active, call, hpKw, fan, fanBusy, fanPending, onFan
                   aria-pressed={chosen}
                   disabled={!active || fanBusy}
                   onClick={() => onFan(c)}
-                  style={{ border: 0, padding: '5px 10px', font: 'inherit', whiteSpace: 'nowrap', cursor: active ? 'pointer' : 'not-allowed', background: chosen ? '#0369a1' : 'transparent', color: 'var(--text)', opacity: active ? 1 : 0.5 }}
+                  style={{ border: 0, padding: '5px 10px', font: 'inherit', whiteSpace: 'nowrap', cursor: active ? 'pointer' : 'not-allowed', background: chosen ? 'var(--accent)' : 'transparent', color: chosen ? 'var(--start-fg)' : 'var(--text)', opacity: active ? 1 : 0.5 }}
                 >
                   {c === 'auto' ? 'Fan auto' : 'Fan on'}
                 </button>
@@ -146,9 +146,10 @@ const shell: React.CSSProperties = {
   right: 12,
   zIndex: 20,
   width: 236,
-  background: 'rgba(21,28,38,.95)',
+  background: 'var(--float-bg)',
   border: '1px solid var(--line)',
   borderRadius: 10,
   padding: '9px 12px',
   fontSize: 11.5,
+  color: 'var(--text)',
 };
