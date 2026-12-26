@@ -50,6 +50,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-26 | this change | Digital twin tab: no 3D callouts; clickable wall thermostat; deploy_nf `energyplus-twin` app id fix; twin service page model summary and layout. |
 | 2026-12-26 | this change | Weather labels (Chicago O'Hare), honest controller_id for FMU/CDL clients, `run_all.py --verify`, stale demo wording cleanup. |
 | 2026-12-26 | this change | EnergyPlus twin UI polish, NF app `energyplus-twin`, unversioned twin HTTP API (`/api/…`), thin twin-host service page, Digital twin tab shows 3D only with thermostat zoom. |
 | 2026-12-26 | this change | PR #65 follow-up: keep NF app id `boptest-twin` (URLs + twin_config.json); twin host controller picker; accurate FMU/controller_id docs; Windows Python discovery in JS tests; weather on outdoor callout. |

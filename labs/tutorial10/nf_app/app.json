@@ -1,6 +1,6 @@
 {
   "id": "energyplus-twin",
-  "name": "EnergyPlus digital twin",
+  "name": "energyplus-twin",
   "description": "EnergyPlus digital twin of the little house: React 3D viewer, HVAC schematic and Guideline 14 check. The CDL thermostat runs in the eplus-twin hook on this Normal Framework device; EnergyPlus runs on a separate twin server over HTTP. Optional BACnet points appear beside BACnet-backed real values in the viewer.",
   "runtime": "RUNTIME_NODE_JS",
   "auth": {

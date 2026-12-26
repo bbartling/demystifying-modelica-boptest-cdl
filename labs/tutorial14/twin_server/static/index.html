@@ -10,7 +10,7 @@
   * { box-sizing: border-box; }
   body { font: 14px/1.5 Outfit, system-ui, sans-serif; margin: 0; color: var(--text); background: var(--bg); }
   a { color: var(--link); }
-  .wrap { max-width: 920px; margin: 0 auto; padding: 20px 16px 32px; }
+  .wrap { max-width: min(1200px, 96vw); margin: 0 auto; padding: 20px 20px 36px; }
   header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; margin-bottom: 20px; }
   h1 { font-size: 1.25rem; font-weight: 600; margin: 0; }
   .pill { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); }
@@ -21,7 +21,9 @@
   .card h2 { margin: 0 0 8px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
   .card dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; }
   .card dt { color: var(--muted); }
-  .card dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; word-break: break-word; }
+  .card dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  .card dd.weather-file { font: 11px/1.35 ui-monospace, monospace; overflow-wrap: anywhere; text-align: left; grid-column: 1 / -1; margin-top: 2px; }
+  .model-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); margin-bottom: 12px; }
   pre { margin: 0; padding: 12px; background: #0a0e14; border: 1px solid var(--line); border-radius: 8px; font: 12px/1.45 ui-monospace, monospace; overflow: auto; max-height: 42vh; white-space: pre-wrap; }
   .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0; }
   button { font: inherit; cursor: pointer; padding: 6px 12px; border-radius: 7px; border: 1px solid var(--line); background: #1a2634; color: inherit; }
@@ -42,6 +44,8 @@
   <p class="note" id="lead">Thin service UI for the simulation the edge <code>energyplus-twin</code> viewer app calls over HTTP. Run and control the house in the 3D viewer.</p>
 
   <div class="grid" id="facts"></div>
+
+  <div class="model-grid" id="model-summary" hidden></div>
 
   <section class="card" style="margin-bottom: 12px">
     <h2>Model (IDF)</h2>
@@ -74,7 +78,7 @@
     const ctrl = (demo?.controllers || []).find((c) => c.id === demo?.default_controller) || {};
   return `<div class="card"><h2>Weather</h2><dl>
     <dt>Location</dt><dd>${w.location || '—'}</dd>
-    <dt>File</dt><dd>${w.file || '—'}</dd>
+    <dt>EPW file</dt><dd class="weather-file" title="${w.file || ''}">${w.file || '—'}</dd>
     <dt>Kind</dt><dd>${w.kind || '—'}</dd>
   </dl></div><div class="card"><h2>Engine</h2><dl>
     <dt>EnergyPlus</dt><dd>${health.engine || '—'} ${health.engine_version || ''}</dd>
@@ -86,6 +90,29 @@
     <dt>House model</dt><dd title="${health.model_sha256 || ''}">${(health.model_sha256 || '').slice(0, 12)}…</dd>
   </dl></div>`;
   };
+  const modelSummary = (model, gl14) => {
+    if (!model) return '';
+    const cfg = model.config || {};
+    const inputs = cfg.inputs || gl14?.model?.inputs || {};
+    const heat = gl14?.model?.heating_setpoint_c;
+    const cool = gl14?.model?.cooling_setpoint_c;
+    const fmt = (v, d = 2) => (v === undefined || v === null ? '—' : Number(v).toFixed(d));
+    return `<div class="card"><h2>House model</h2><dl>
+      <dt>Name</dt><dd>${model.name || '—'}</dd>
+      <dt>Engine</dt><dd>${model.engine || '—'} ${model.engine_version || ''}</dd>
+      <dt>Step size</dt><dd>60 s (fixed)</dd>
+      <dt>IDF SHA-256</dt><dd title="${model.sha256 || ''}">${(model.sha256 || '').slice(0, 16)}…</dd>
+    </dl></div><div class="card"><h2>Calibrated inputs</h2><dl>
+      <dt>Infiltration</dt><dd>${fmt(inputs.infiltration_ach, 3)} ACH</dd>
+      <dt>Lighting</dt><dd>${fmt(inputs.lighting_w_per_m2, 2)} W/m²</dd>
+      <dt>Heat setpoint</dt><dd>${heat != null ? `${fmt(heat, 1)} °C` : '—'}</dd>
+      <dt>Cool setpoint</dt><dd>${cool != null ? `${fmt(cool, 1)} °C` : '—'}</dd>
+    </dl></div><div class="card"><h2>Run control</h2><dl>
+      <dt>Live clock</dt><dd>1 sim minute per real minute</dd>
+      <dt>Fast clock</dt><dd>24 h simulated day per run</dd>
+      <dt>Weather in image</dt><dd>${cfg.weather_file || gl14?.model?.weather_file || '—'}</dd>
+    </dl></div>`;
+  };
   const loadIdf = async () => {
     if (!modelId) return;
     $('idf-meta').textContent = 'Loading…';
@@ -94,12 +121,24 @@
     $('idf-meta').textContent = `${text.split(/\r?\n/).length} lines`;
   };
   const refresh = async () => {
-    const [health, demo] = await Promise.all([api('health', null, true), api('api/demo').catch(() => ({}))]);
+    const [health, demo, gl14] = await Promise.all([
+      api('health', null, true),
+      api('api/demo').catch(() => ({})),
+      api('api/calibration/guideline14').catch(() => null),
+    ]);
     $('viewer').hidden = !health.viewer;
-    $('status').textContent = health.ok ? 'Engine OK' : 'Engine unavailable';
+    $('status').textContent = health.ok ? 'Engine OK' : (health.detail ? `Engine issue` : 'Engine unavailable');
     $('status').className = 'pill ' + (health.ok ? 'ok' : 'bad');
+    $('status').title = health.detail || '';
     $('facts').innerHTML = facts(health, demo);
-    modelId = demo.models?.[0]?.model_id || '';
+    const model = demo.models?.[0];
+    const summary = modelSummary(model, gl14);
+    $('model-summary').innerHTML = summary;
+    $('model-summary').hidden = !summary;
+    if (gl14?.monthly) {
+      $('gl14').textContent = `NMBE ${gl14.monthly.nmbe_pct.toFixed(2)}%, CV(RMSE) ${gl14.monthly.cvrmse_pct.toFixed(2)}%, ${gl14.monthly.pass ? 'pass' : 'fail'}`;
+    }
+    modelId = model?.model_id || '';
     if (!modelId) {
       const models = await api('api/models').catch(() => []);
       modelId = models[0]?.model_id || '';
@@ -112,15 +151,12 @@
       if (r.error_text) lines.push(`Run ${r.run_id.slice(0, 8)}: ${r.error_text}`);
       else lines.push(`Run ${r.run_id.slice(0, 8)}: ${r.status} · ${r.progress_pct ?? 0}%`);
     }
-    $('log').textContent = lines.filter(Boolean).join('\n') || 'No messages.';
+    $('log').textContent = lines.filter(Boolean).join('\n') || (health.ok ? 'Logs OK — no active runs.' : 'Engine not ready.');
     $('reset-runs').disabled = !(runs && runs.length);
     $('runs-note').textContent = runs.length ? `${runs.length} active` : 'No active runs';
   };
   $('reload-idf').onclick = () => loadIdf().catch((e) => { $('idf').textContent = String(e.message || e); });
   $('reset-runs').onclick = () => api('api/runs/reset', {}).then(refresh).catch((e) => { $('log').textContent = String(e.message || e); });
-  api('api/calibration/guideline14').then((g) => {
-    $('gl14').textContent = `NMBE ${g.monthly.nmbe_pct.toFixed(2)}%, CV(RMSE) ${g.monthly.cvrmse_pct.toFixed(2)}%, ${g.monthly.pass ? 'pass' : 'fail'}`;
-  }).catch(() => { $('gl14').textContent = 'unavailable'; });
   refresh().catch((e) => { $('status').textContent = 'Error'; $('status').className = 'pill bad'; $('log').textContent = String(e.message || e); });
   setInterval(() => refresh().catch(() => {}), 8000);
 </script>
