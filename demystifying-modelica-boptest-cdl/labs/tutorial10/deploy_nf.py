@@ -121,17 +121,52 @@ def point_settings(old: dict, given: dict, bindings: dict | None = None) -> dict
     return {**plain, "bindings": list(rows.values())}
 
 
+VIEWER_BUILD_INPUTS = ("index.html", "package.json", "package-lock.json", "vite.config.ts", "vite.embed.config.ts", "scripts/build.mjs")
+
+
+def _viewer_source_mtime() -> float:
+    """Newest mtime among viewer sources that affect dist/."""
+    latest = 0.0
+    for name in VIEWER_BUILD_INPUTS:
+        path = TWIN / name
+        if path.is_file():
+            latest = max(latest, path.stat().st_mtime)
+    for folder in ("src", "public"):
+        root = TWIN / folder
+        if not root.is_dir():
+            continue
+        for path in root.rglob("*"):
+            if path.is_file() and not path.name.startswith("."):
+                latest = max(latest, path.stat().st_mtime)
+    return latest
+
+
+def twin_viewer_dist_stale(dist: Path | None = None) -> bool:
+    """True when dist/index.html is missing or older than energyplus-twin/viewer sources."""
+    dist = dist or (TWIN / "dist")
+    built = dist / "index.html"
+    if not built.is_file():
+        return True
+    return _viewer_source_mtime() > built.stat().st_mtime + 0.5
+
+
 def ensure_twin_built() -> Path:
-    """Build energyplus-twin/viewer if dist/ is missing (React Three Fiber default viewer)."""
+    """Build energyplus-twin/viewer when dist/ is missing or older than sources."""
     dist = TWIN / "dist"
-    if (dist / "index.html").is_file():
+    if not twin_viewer_dist_stale(dist):
         return dist
+    stale = (dist / "index.html").is_file()
     node = shutil.which("node") or (shutil.which("node.exe") if os.name == "nt" else None)
     if not node:
-        raise SystemExit("FAIL: node required to build energyplus-twin/viewer (run npm run build in that folder)")
+        reason = "dist/ is older than viewer sources" if stale else "dist/ is missing"
+        raise SystemExit(f"FAIL: node required to build energyplus-twin/viewer ({reason}; run npm run build in that folder)")
+    if stale:
+        print("energyplus-twin/viewer: dist/ is older than sources — rebuilding…", flush=True)
     subprocess.run([node, str(TWIN / "scripts" / "build.mjs")], check=True)
     if not (dist / "index.html").is_file():
         raise SystemExit(f"FAIL: twin viewer build did not produce {dist / 'index.html'}")
+    if twin_viewer_dist_stale(dist):
+        raise SystemExit("FAIL: viewer dist/ is still older than sources after build (check npm run build in energyplus-twin/viewer)")
     return dist
 
 

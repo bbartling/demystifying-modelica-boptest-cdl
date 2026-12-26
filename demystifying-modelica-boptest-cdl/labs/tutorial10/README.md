@@ -124,7 +124,7 @@ From BOSSPI, verify: `curl http://<WINDOWS_LAN_IP>:5000/version`.
 ~~~powershell
 # On the Windows PC, from the repository root
 $env:NF_URL = "http://<bosspi>:8090"
-.\.venv\Scripts\python.exe labs\tutorial10\deploy_nf.py --package-only   # builds labs/tutorial10/results/nf_app
+.\.venv\Scripts\python.exe labs\tutorial10\deploy_nf.py --package-only   # builds results/nf_app; rebuilds energyplus-twin/viewer when dist/ is stale
 .\.venv\Scripts\python.exe labs\tutorial10\deploy_nf.py
 ~~~
 

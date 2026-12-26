@@ -79,10 +79,16 @@ export default function ModelsTab({ server, activeControllerId, activeController
   const w = config.weather;
   const b = { ...config.building, ...buildingExtra };
   const weatherPath = w?.epw_path?.trim() || w?.epw_file?.trim() || '';
-  const slash = Math.max(weatherPath.lastIndexOf('/'), weatherPath.lastIndexOf('\\'));
-  const weatherDir = slash >= 0 ? weatherPath.slice(0, slash + 1) : '';
-  const weatherFile = slash >= 0 ? weatherPath.slice(slash + 1) : weatherPath;
-  const weatherDirDisplay = weatherDir.replace(/([/\\])/g, '$1\u200b');
+  const lat = b.latitude ?? w?.latitude;
+  const lon = b.longitude ?? w?.longitude;
+  const tz = b.time_zone_hours ?? w?.time_zone_hours;
+  const coords =
+    lat != null && lon != null
+      ? `${lat}°, ${lon}°${tz != null ? ` · UTC${tz}` : ''}`
+      : tz != null
+        ? `UTC${tz}`
+        : '';
+  const locationName = w?.station_label?.trim() || b.site_display?.trim() || b.idf_site_name?.trim() || 'Site';
 
   return (
     <main className="models-tab" data-testid="models-tab">
@@ -103,6 +109,7 @@ export default function ModelsTab({ server, activeControllerId, activeController
 
       {pane === 'topology' && (
         <section className="models-grid">
+          <div className="models-row">
           <article className="models-card">
             <h2>Simulation mode</h2>
             <p><strong>{MODE_LABEL[config.simulation_mode]}</strong></p>
@@ -132,23 +139,27 @@ export default function ModelsTab({ server, activeControllerId, activeController
               </ul>
             )}
           </article>
-          <article className="models-card">
+          <article className="models-card models-card-weather">
             <h2>Building &amp; weather</h2>
+            <p className="models-lede">
+              Outdoor air and site coordinates come from the EPW weather file in the twin image; the IDF{' '}
+              <code>Site:Location</code> may be a placeholder.
+            </p>
             <dl className="models-dl-wrap">
               <dt>Building</dt><dd>{b.display_name}</dd>
               <dt>IDF object</dt><dd>{b.idf_building_name}</dd>
-              <dt>Site</dt>
-              <dd>
-                {b.site_display ?? b.idf_site_name} · {b.latitude}°, {b.longitude}° · UTC{b.time_zone_hours}
-              </dd>
-              <dt>EPW station</dt><dd>{w?.station_label}</dd>
-              <dt>Weather file</dt>
-              <dd className="weather-path" title={weatherPath || undefined}>
-                {weatherDirDisplay}
-                {weatherFile ? <span className="weather-file">{weatherFile}</span> : null}
-              </dd>
+              <dt>Location</dt><dd>{coords ? `${locationName} · ${coords}` : locationName}</dd>
+              {weatherPath ? (
+                <>
+                  <dt>Weather file</dt>
+                  <dd className="weather-path" title={weatherPath}>
+                    <span className="weather-path-text">{weatherPath}</span>
+                  </dd>
+                </>
+              ) : null}
             </dl>
           </article>
+          </div>
           <article className="models-card models-wide">
             <h2>Algorithms in this mode</h2>
             <table>
