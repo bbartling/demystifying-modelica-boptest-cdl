@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import agent_catalog, model, model_workspace
+from . import agent_catalog, calibration_metrics, model, model_workspace, project_config, sources
 from .eplus_adapter import EnergyPlusAdapter
 from . import control_run
 from .runner import DAY_S, Busy, Runner
@@ -176,7 +176,37 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
         """The 365-day Lesson 0 result of the same model: monthly bills, model, NMBE and CV(RMSE)."""
         on_disk = model.sha256(model_workspace.current_idf())
         scored = model.calibration()["model"]["idf_sha256"]
-        return {"model_id": default["model_id"], "same_model_as_live_twin": on_disk == scored, "active_idf_sha256": on_disk, **model.calibration()}
+        base = model.calibration()
+        return {
+            "model_id": default["model_id"],
+            "same_model_as_live_twin": on_disk == scored,
+            "active_idf_sha256": on_disk,
+            "holdout": calibration_metrics.holdout_months(),
+            **base,
+        }
+
+    @app.get("/api/config", tags=["service"])
+    def twin_config(active_controller: Optional[str] = Query(None, description="Viewer-reported controller_id for placement")):
+        """Validated project config: simulation mode, site, weather mismatch, algorithm placement."""
+        return project_config.public_bundle(active_controller=active_controller)
+
+    @app.get("/api/config/schema", tags=["service"])
+    def twin_config_schema():
+        return project_config.json_schema()
+
+    @app.get("/api/sources", tags=["models"])
+    def list_model_sources():
+        model_workspace.ensure_baseline()
+        return {"sources": sources.list_sources(), "cdl": sources.cdl_bundle()}
+
+    @app.get("/api/sources/{source_id}", tags=["models"])
+    def read_model_source(source_id: str):
+        model_workspace.ensure_baseline()
+        try:
+            text, mime = sources.read_source(source_id)
+        except KeyError as exc:
+            raise fail(404, "not found", "no such source") from exc
+        return PlainTextResponse(text, media_type=mime)
 
     @app.get("/api/model/idf", tags=["models"], response_class=PlainTextResponse)
     def model_idf_working():
@@ -383,6 +413,7 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
             "agent": "/api/agent",
             "demo": "/api/demo",
             "controllers": "/api/controllers",
+            "config": "/api/config",
         }, 200 if h.ok else 503)
 
     @app.get("/", include_in_schema=False)

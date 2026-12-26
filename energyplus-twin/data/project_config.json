@@ -1,0 +1,7 @@
+{
+  "simulation_mode": "energyplus_only",
+  "handoff": {
+    "mode": "monitor_readonly",
+    "writes_equipment": false
+  }
+}

@@ -27,7 +27,7 @@ Wait until `curl -s http://127.0.0.1:5010/health` returns `"ok": true`. Then ope
 
 - Service page: <http://127.0.0.1:5010/>
 - API docs: <http://127.0.0.1:5010/docs>
-- 3D viewer: <http://127.0.0.1:5010/viewer/>
+- 3D viewer: <http://127.0.0.1:5010/viewer/> (tabs: digital twin, HVAC schematic, **Models & sources**, Guideline 14)
 
 Smoke test (one fast batch day at 60 s steps):
 

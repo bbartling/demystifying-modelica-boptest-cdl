@@ -23,6 +23,7 @@ import { formatTemp, type UnitMode } from './lib/units';
 import { useRealPoints, useZoneOf } from './lib/useRealPoints';
 
 const Guideline14 = lazy(() => import('./components/Guideline14'));
+const ModelsTab = lazy(() => import('./components/ModelsTab'));
 
 const onNf = document.querySelector('meta[name="twin-backend"]')?.getAttribute('content') === 'nf';
 const SAVED = 'twin_run';
@@ -45,7 +46,7 @@ export default function TwinApp() {
 }
 
 function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConfig) => void }) {
-  const [tab, setTab] = useState<'live' | 'schematic' | 'gl14'>('live');
+  const [tab, setTab] = useState<'live' | 'schematic' | 'models' | 'gl14'>('live');
   const [unit, setUnit] = useState<UnitMode>('F');
   const [theme, setTheme] = useState<ThemeMode>(() => loadTheme());
   const [geo, setGeo] = useState<GeometryJson | null>(null);
@@ -314,9 +315,10 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
         <div className="tabs" role="tablist">
           <button type="button" role="tab" aria-selected={tab === 'live'} data-testid="tab-live" onClick={() => setTab('live')}>Digital twin</button>
           <button type="button" role="tab" aria-selected={tab === 'schematic'} data-testid="tab-schematic" onClick={() => setTab('schematic')}>HVAC schematic</button>
+          <button type="button" role="tab" aria-selected={tab === 'models'} data-testid="tab-models" onClick={() => setTab('models')}>Models &amp; sources</button>
           <button type="button" role="tab" aria-selected={tab === 'gl14'} data-testid="tab-gl14" onClick={() => setTab('gl14')}>365 days · Guideline 14</button>
         </div>
-        {tab !== 'gl14' && (
+        {tab !== 'gl14' && tab !== 'models' && (
           <>
             <div className="seg" role="group" aria-label="Clock">
               <button type="button" aria-pressed={clock === 'live'} disabled={active} data-testid="clock-live" title={`${stepSeconds} simulated seconds per wall-clock ${stepSeconds} s`} onClick={() => setClock('live')}>{liveClockLabel}</button>
@@ -361,6 +363,14 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
 
       {tab === 'gl14' ? (
         <Suspense fallback={null}><Guideline14 server={server} /></Suspense>
+      ) : tab === 'models' ? (
+        <Suspense fallback={null}>
+          <ModelsTab
+            server={server}
+            activeControllerId={controller.controllerId}
+            activeControllerLabel={active && run?.controller ? run.controller.label : controller.label}
+          />
+        </Suspense>
       ) : tab === 'schematic' ? (
         <>
           <SchematicTab values={values}>

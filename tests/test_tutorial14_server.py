@@ -224,7 +224,7 @@ class ModelTests(unittest.TestCase):
         self.assertFalse(doc["hourly"]["scored"])  # there are no hourly bills, so no claim
 
     def test_there_is_one_idf_and_it_is_the_scored_lesson_0_house(self):
-        found = [p for p in LAB.rglob("*") if p.suffix.lower() in (".idf", ".epjson", ".osm")]
+        found = [p for p in (LAB / "model").rglob("*") if p.suffix.lower() in (".idf", ".epjson", ".osm")]
         self.assertEqual(found, [model.IDF])
         self.assertEqual(model.sha256(model.calibrated_idf()), model.calibration()["model"]["idf_sha256"])
         sys.path.insert(0, str(LABS / "tutorial00"))

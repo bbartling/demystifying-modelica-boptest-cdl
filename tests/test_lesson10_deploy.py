@@ -198,6 +198,25 @@ class DeployTests(unittest.TestCase):
         self.assertNotIn("Unity", text)
 
 
+class TwinViewerBuildTests(unittest.TestCase):
+    def test_stale_dist_detects_newer_viewer_sources(self):
+        dist = deploy_nf.TWIN / "dist"
+        index = dist / "index.html"
+        if not index.is_file():
+            self.skipTest("energyplus-twin/viewer/dist missing (run npm run build once)")
+        source = deploy_nf.TWIN / "src" / "components" / "ModelsTab.tsx"
+        if not source.is_file():
+            self.skipTest("ModelsTab.tsx missing")
+        old = index.stat().st_mtime
+        try:
+            import os
+
+            os.utime(source, (old + 120, old + 120))
+            self.assertTrue(deploy_nf.twin_viewer_dist_stale(dist))
+        finally:
+            os.utime(source, None)
+
+
 class PointSettingsTests(unittest.TestCase):
     def test_an_earlier_file_keeps_its_points_and_new_flags_add_to_them(self):
         old = {"twin": "http://x:5010", "zoneTemp": "ai.1", "heatRelay": "bo.1"}

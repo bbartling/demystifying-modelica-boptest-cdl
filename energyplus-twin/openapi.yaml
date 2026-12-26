@@ -49,6 +49,62 @@ paths:
           content:
             application/json:
               schema: {type: object, additionalProperties: true}
+  /api/config:
+    get:
+      tags: [service]
+      operationId: twinConfig
+      summary: Pydantic project config, site/weather checks, algorithm placement
+      parameters:
+        - name: active_controller
+          in: query
+          required: false
+          schema: {type: string}
+          description: Viewer-reported controller_id so algorithm rows match the live session
+      responses:
+        '200':
+          description: Validated twin configuration bundle
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+  /api/config/schema:
+    get:
+      tags: [service]
+      operationId: twinConfigSchema
+      summary: JSON Schema for TwinProjectConfig
+      responses:
+        '200':
+          description: JSON Schema document
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+  /api/sources:
+    get:
+      tags: [models]
+      operationId: listSources
+      summary: Bundled IDF, Modelica, and CDL sources for the viewer
+      responses:
+        '200':
+          description: Source catalog
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+  /api/sources/{source_id}:
+    get:
+      tags: [models]
+      operationId: getSource
+      summary: Fetch one bundled source file (idf, modelica, cdl, cdl_diagram)
+      parameters:
+        - name: source_id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: Source text or SVG
+          content:
+            text/plain: {schema: {type: string}}
+        '404':
+          description: Unknown source id
   /api/model/idf:
     get:
       tags: [models]
