@@ -40,8 +40,9 @@ Lessons 3–7 deepen CDL deploy and FMU memory; Lessons 9–10 teach BOPTEST and
 | [12](labs/tutorial12/README.md) | Offline field-comparison pilot |
 | [13](labs/tutorial13/README.md) | Alfalfa (reading) |
 | [14](labs/tutorial14/README.md) | **Docker twin:** realtime steps, external control, agent IDF workspace |
+| [15](labs/tutorial15/README.md) | **Modelica house** staged vs EnergyPlus; CDL on the edge |
 
-Follow **0 → 1 → 2 → 8 → 14** for the generic EnergyPlus container without BOPTEST. Add **9 → 10** for bench and edge deployment patterns that also talk to the twin API.
+Follow **0 → 1 → 2 → 8 → 14** for the generic EnergyPlus container without BOPTEST. Add **15** when an agent should own a parallel Modelica building model. Add **9 → 10** for bench and edge deployment patterns that also talk to the twin API.
 
 ## Prerequisites
 

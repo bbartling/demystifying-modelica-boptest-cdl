@@ -1,6 +1,6 @@
 # Lesson 14 — EnergyPlus twin: from actuators to the container service
 
-[Course home](../../README.md) | [Previous: Lesson 13](../tutorial13/README.md) | [Next: root app](../../../energyplus-twin/README.md)
+[Course home](../../README.md) | [Previous: Lesson 13](../tutorial13/README.md) | [Next: Lesson 15](../tutorial15/README.md) | [Root twin app](../../../energyplus-twin/README.md)
 
 **Goal:** Run the generic EnergyPlus twin in Docker, watch the 3D UI in near real time, send setpoints from a small external client, and tune the IDF the way an automation agent would — without putting control logic inside the container.
 
