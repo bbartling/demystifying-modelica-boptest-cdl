@@ -8,8 +8,7 @@ import { HouseScene } from './components/HouseScene';
 import { ProgressBar } from './components/ProgressBar';
 import { SchematicTab } from './components/schematic/SchematicTab';
 import { SetpointStepper } from './components/SetpointStepper';
-import { TwinRelays } from './components/TwinRelays';
-import { TwinUnit } from './components/TwinUnit';
+import { RelayArmButton } from './components/RelayArmButton';
 import { loadGeometry, type GeometryJson } from './lib/geometry';
 import { emptySignals, type TwinSignals } from './lib/liveTypes';
 import { type Clock, type Command, type Controller, type Decision, type TwinHostControllerId, NfController, TWIN_HOST_CONTROLLERS, TwinHostController } from './lib/controllers';
@@ -17,7 +16,7 @@ import { gateCalls, RelayController, type RelayState } from './lib/relay';
 import { aroundSetpoint, centerOf, moveSetpoint, type Setpoints } from './lib/setpoints';
 import { loadConfig, type TwinConfig } from './lib/twinConfig';
 import { isActive, type Run, type Sample, TwinServer } from './lib/twinServer';
-import { callOf, surfacesOf } from './lib/twinView';
+import { callOf, pinsOf, surfacesOf } from './lib/twinView';
 import type { RealValue, Values } from './lib/schematic';
 import { formatTemp, type UnitMode } from './lib/units';
 import { useRealPoints, useZoneOf } from './lib/useRealPoints';
@@ -69,6 +68,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
     const saved = localStorage.getItem('twin_host_controller');
     return saved === 'cdl_python' ? 'cdl_python' : 'energyplus_builtin';
   });
+  const [outdoorPinLabel, setOutdoorPinLabel] = useState('Outdoor');
 
   const server = useMemo(() => new TwinServer(config.twin), [config.twin]);
   const hostMeta = TWIN_HOST_CONTROLLERS.find((c) => c.id === hostCtrl) ?? TWIN_HOST_CONTROLLERS[0];
@@ -88,6 +88,13 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
   const key = JSON.stringify(command);
 
   useEffect(() => void loadGeometry().then(setGeo).catch((e) => setError(String(e))), []);
+  useEffect(() => {
+    if (!config.twin) return;
+    void server.health().then((h) => {
+      const loc = h.weather?.location?.trim();
+      if (loc) setOutdoorPinLabel(`Outdoor - ${loc}`);
+    }).catch(() => undefined);
+  }, [server, config.twin]);
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 5000);
     return () => clearInterval(id);
@@ -258,6 +265,10 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
     surfByName: surfacesOf(sample),
   }), [sample, active]);
   const runCtrl = active && run?.controller ? { label: run.controller.label, runsOn: run.controller.runs_on } : { label: controller.label, runsOn: controller.runsOn };
+  const scenePins = useMemo(
+    () => pinsOf(sample, onNf && config.zoneTemp ? { c: real.c, label: 'Real zone' } : null, outdoorPinLabel),
+    [sample, onNf, config.zoneTemp, real.c, outdoorPinLabel],
+  );
   const values = useMemo<Values>(() => ({
     sim: sample,
     real: Object.fromEntries([
@@ -354,14 +365,11 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
             </div>
             <span className="note">{!active ? '' : applied === key ? 'In use' : 'Sending…'}</span>
             <button type="button" data-testid="sp-mode" aria-pressed={separate} onClick={() => setSeparate((s) => !s)}>{separate ? 'Separate heat/cool' : 'Single setpoint'}</button>
-          </SchematicTab>
-          <aside className="schematic-dock">
             {relay && (
-              <TwinRelays state={relays} calls={calls} clock={clock} active={active}
+              <RelayArmButton state={relays} clock={clock}
                 onArm={() => void relay.arm().then(() => relay.sync(latestCalls.current))} onRelease={() => void relay.release()} />
             )}
-            <TwinUnit sample={active || run ? sample : null} unit={unit} fan={fan} onFan={setFan} check={decision.check} published={decision.published} />
-          </aside>
+          </SchematicTab>
           <footer className="legend" data-testid="legend">
             <span className="sim"><i />EnergyPlus Digital Twin</span>
             {onNf && config.bindings.length > 0 && <span className="real"><i />Real BACnet</span>}
@@ -372,8 +380,8 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
           <main className="stage stage--solo" data-testid="stage">
             {geo && (
               <HouseScene
-                geometry={geo} ep={null} signals={signals} unit={unit} focus={focus} resets={resets} epOverlay={false} pins={[]} spin={spin}
-                controls={{ heatSp: sp.heat, coolSp: sp.cool, single: !separate, started: active, onZoneSetpoint: onZone, applied: active && applied === key, call, relay: null, onSetpoint: onSide, realC: onNf && config.zoneTemp ? real.c : undefined, hideTag: true }}
+                geometry={geo} ep={null} signals={signals} unit={unit} focus={focus} resets={resets} epOverlay={false} pins={scenePins} spin={spin}
+                controls={{ heatSp: sp.heat, coolSp: sp.cool, single: !separate, started: active, onZoneSetpoint: onZone, applied: active && applied === key, call, relay: null, onSetpoint: onSide, realC: onNf && config.zoneTemp ? real.c : undefined }}
                 onBackgroundClick={() => setFocus('overview')}
                 onThermostatClick={() => setFocus('thermostat')}
               />

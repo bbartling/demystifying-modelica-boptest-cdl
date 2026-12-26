@@ -1,12 +1,4 @@
-# Twin server: EnergyPlus 26.1, the Lesson 0 house, HTTP API and web page. Build from labs/ (see docker-compose.yml).
-FROM node:22-slim AS viewer
-WORKDIR /labs/twin_viewer
-COPY twin_viewer/package.json twin_viewer/package-lock.json ./
-RUN npm ci
-COPY tutorial05/webgl/StreamingAssets /labs/tutorial05/webgl/StreamingAssets
-COPY twin_viewer ./
-RUN npm run build
-
+# Twin server: EnergyPlus 26.1, the Lesson 0 house, HTTP API and service page. Build from labs/ (see docker-compose.yml).
 FROM python:3.12-slim AS energyplus
 ARG EP_URL=https://github.com/NREL/EnergyPlus/releases/download/v26.1.0/EnergyPlus-26.1.0-6f2e40d102-Linux-Ubuntu24.04-x86_64.tar.gz
 ARG EP_SHA256=b651f4197bfc147a0f66dc92c58895d1748bdadb7a0288145fa9d50375edfbca
@@ -38,7 +30,6 @@ COPY tutorial14/model ./model
 COPY tutorial14/twin_server ./twin_server
 # cdl_python applies the shared CDL in-process (cdl_control imports controller_service).
 COPY tutorial14/controller/controller_service.py ./controller/
-COPY --from=viewer /labs/twin_viewer/dist /app/labs/twin_viewer/dist
 RUN useradd --create-home twin && mkdir /data && chown twin /data
 USER twin
 ENV ENERGYPLUS_DIR=/opt/energyplus TWIN_DB=/data/twin.db PYTHONUNBUFFERED=1

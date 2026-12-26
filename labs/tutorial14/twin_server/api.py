@@ -13,11 +13,10 @@ from typing import Any, Literal, Optional
 
 from . import catalog
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from . import model
@@ -26,7 +25,6 @@ from .runner import DAY_S, Busy, Runner
 from .store import Conflict, Repository, SqliteRepository, utc_now
 
 STATIC = Path(__file__).parent / "static"
-VIEWER = Path(os.environ.get("TWIN_VIEWER_DIR", model.LABS / "twin_viewer" / "dist"))
 VERSION = "0.2.0"
 
 
@@ -169,7 +167,7 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
     @app.get("/api/demo", tags=["service"])
     def demo():
         """One answer for agents: models, controller choices, weather, engine health and active runs."""
-        return catalog.demo_bundle(adapter, default, (VIEWER / "index.html").is_file(), len(runner.threads), runner.max_runs, VERSION)
+        return catalog.demo_bundle(adapter, default, len(runner.threads), runner.max_runs, VERSION)
 
     @app.post("/api/runs/reset", tags=["runs"])
     def reset_runs():
@@ -277,14 +275,13 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
     def health():
         h = adapter.health()
         weather = catalog.weather_summary()
-        viewer = (VIEWER / "index.html").is_file()
         return JSONResponse({
             "ok": h.ok, "detail": h.detail, "version": VERSION, "engine": adapter.engine, "engine_version": adapter.engine_version,
-            "model_sha256": default["sha256"], "active_runs": len(runner.threads), "max_runs": runner.max_runs, "viewer": viewer,
+            "model_sha256": default["sha256"], "active_runs": len(runner.threads), "max_runs": runner.max_runs,
             "weather": weather,
             "viewer_controllers": {
-                "twin_host_viewer": {"controller_id": "energyplus_builtin", "label": catalog.CONTROLLER_BY_ID["energyplus_builtin"]["label"]},
                 "edge_viewer": {"controller_id": "cdl_edge_hook", "label": catalog.CONTROLLER_BY_ID["cdl_edge_hook"]["label"]},
+                "api_builtin": {"controller_id": "energyplus_builtin", "label": catalog.CONTROLLER_BY_ID["energyplus_builtin"]["label"]},
             },
             "demo": "/api/demo",
             "controllers": "/api/controllers",
@@ -298,18 +295,6 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
     def service_page_script():
         return FileResponse(STATIC / "service_page.js", media_type="application/javascript")
 
-    if (VIEWER / "index.html").is_file():
-        @app.get("/viewer", include_in_schema=False)
-        def viewer_root(request: Request):
-            return RedirectResponse("/viewer/" + (f"?{request.url.query}" if request.url.query else ""))
-
-        @app.get("/viewer/", include_in_schema=False)
-        @app.get("/viewer/index.html", include_in_schema=False)
-        def viewer_page():
-            html = (VIEWER / "index.html").read_text(encoding="utf-8")
-            return PlainTextResponse(html.replace('name="twin-backend" content="flask"', 'name="twin-backend" content="server"'), media_type="text/html")
-
-        app.mount("/viewer", StaticFiles(directory=VIEWER))
     return app
 
 

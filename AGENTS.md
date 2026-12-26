@@ -50,6 +50,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-26 | this change | Lesson 14 container: drop bundled `/viewer/` (NF `energyplus-twin` only); HVAC schematic side panels removed; digital twin callouts restored; Docker slimmer. |
 | 2026-12-26 | this change | Digital twin tab: no 3D callouts; clickable wall thermostat; deploy_nf `energyplus-twin` app id fix; twin service page model summary and layout. |
 | 2026-12-26 | this change | Weather labels (Chicago O'Hare), honest controller_id for FMU/CDL clients, `run_all.py --verify`, stale demo wording cleanup. |
 | 2026-12-26 | this change | EnergyPlus twin UI polish, NF app `energyplus-twin`, unversioned twin HTTP API (`/api/…`), thin twin-host service page, Digital twin tab shows 3D only with thermostat zoom. |

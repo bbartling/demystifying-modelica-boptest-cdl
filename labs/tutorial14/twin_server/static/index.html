@@ -39,9 +39,8 @@
     <span id="status" class="pill">Checking engine…</span>
     <span class="gap" style="flex:1"></span>
     <a href="docs">API</a>
-    <a href="viewer/" id="viewer" hidden>3D viewer</a>
   </header>
-  <p class="note" id="lead">Thin service UI for the simulation the edge <code>energyplus-twin</code> viewer app calls over HTTP. Run and control the house in the 3D viewer.</p>
+  <p class="note" id="lead">Thin service UI for the EnergyPlus simulation the Normal Framework <code>energyplus-twin</code> viewer app calls over HTTP. Open the 3D viewer on the edge device; this container serves the API and this page only.</p>
 
   <div class="grid" id="facts"></div>
 
@@ -126,7 +125,6 @@
       api('api/demo').catch(() => ({})),
       api('api/calibration/guideline14').catch(() => null),
     ]);
-    $('viewer').hidden = !health.viewer;
     $('status').textContent = health.ok ? 'Engine OK' : (health.detail ? `Engine issue` : 'Engine unavailable');
     $('status').className = 'pill ' + (health.ok ? 'ok' : 'bad');
     $('status').title = health.detail || '';

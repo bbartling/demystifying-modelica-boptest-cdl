@@ -38,7 +38,13 @@ export type HealthResponse = {
 export type DemoResponse = {
   weather: WeatherInfo;
   controllers: ControllerOption[];
-  viewer: { available: boolean; builtin_page_thermostat: string; edge_page_thermostat: string };
+  viewer: {
+    hosted_on: string;
+    edge_app: string;
+    available_on_twin_host: boolean;
+    edge_page_thermostat: string;
+    api_builtin_thermostat: string;
+  };
 };
 
 export type Guideline14 = {

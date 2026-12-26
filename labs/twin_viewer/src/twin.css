@@ -39,7 +39,8 @@
 .stage { position: absolute; inset: 52px 0 0; }
 .stage--solo { bottom: 0; }
 .stage-tools { position: absolute; z-index: 22; right: 12px; bottom: 12px; display: flex; gap: 8px; padding: 6px 8px; border-radius: 999px; background: rgba(21, 28, 38, 0.92); border: 1px solid var(--line); }
-.schematic-dock { position: absolute; z-index: 20; top: 108px; right: 12px; width: 238px; display: grid; gap: 10px; max-height: calc(100% - 120px); overflow-y: auto; }
+.relay-arm-wrap { display: inline-flex; align-items: center; gap: 8px; }
+.relay-arm-wrap .note, .relay-arm-wrap .bad { font-size: 12px; }
 .left, .right { position: absolute; z-index: 20; top: 64px; width: 262px; display: grid; gap: 10px; max-height: calc(100% - 120px); overflow-y: auto; }
 .left { left: 12px; }
 .right { right: 12px; width: 220px; }

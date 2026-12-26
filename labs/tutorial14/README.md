@@ -18,15 +18,14 @@ Open <http://127.0.0.1:5010/>. You need only Docker. The first build downloads E
 
 | Address | What it is |
 | --- | --- |
-| `/` | One plain page: start, setpoints, values |
-| `/viewer/` | The [3D house](../twin_viewer/README.md) with thermostat, heat pump and the Guideline 14 tab |
+| `/` | Service page: engine health, model summary, simulation log |
 | `/docs` | Every endpoint, ready to try |
 | `/health` | Engine state and active runs |
 | `/api/calibration/guideline14` | The 365-day result of the same model as JSON |
 
 To use it from other computers, set `TWIN_BIND=0.0.0.0` first. **The server has no login. Keep it on a network you trust.**
 
-The plain page (`/`), the 3D viewer (`/viewer/` on the twin host), and Normal Framework (`energyplus-twin` static app) all use this same HTTP API. Open [`openapi.yaml`](openapi.yaml) or `/docs` for the full spec.
+The service page (`/`) and the Normal Framework [`energyplus-twin`](../tutorial10/README.md) 3D viewer both call this HTTP API. The React viewer is not bundled in the Docker image; build it from [`labs/twin_viewer`](../twin_viewer/README.md) and deploy it on the edge (Lesson 10). Open [`openapi.yaml`](openapi.yaml) or `/docs` for the full spec.
 
 ### Demo HTTP API (agents and scripts)
 
@@ -50,7 +49,7 @@ curl -s http://127.0.0.1:5010/api/demo | jq .
 # List controller options
 curl -s http://127.0.0.1:5010/api/controllers | jq .
 
-# Fast day with EnergyPlus's own thermostat (twin host /viewer/ uses this)
+# Fast day with EnergyPlus's own thermostat
 curl -s -X POST http://127.0.0.1:5010/api/runs -H 'Content-Type: application/json' \
   -d '{"clock_mode":"batch","duration_s":86400,"controller_id":"energyplus_builtin",
        "inputs":{"heating_setpoint_c":21,"cooling_setpoint_c":24},"config":{"start_at":"01-15","steps_per_second":120}}'
@@ -75,11 +74,11 @@ The **twin host** is a computer that runs Docker and the `twin` service (EnergyP
 | Building physics, heat pump, fans | Twin host: EnergyPlus in the `twin` container | [`twin_server/eplus_worker.py`](twin_server/eplus_worker.py), [`model/house.idf`](model/house.idf) |
 | Weather | Twin host: Chicago O'Hare TMY3 EPW bundled with EnergyPlus in the image | [`data/guideline14.json`](data/guideline14.json) (`USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw`), [`Dockerfile`](Dockerfile) |
 | CDL thermostat (heat/cool call, margins, unit check) | Edge device: Normal Framework `eplus-twin` hook on app **`energyplus-twin`** | [`controller/thermostat_core.js`](controller/thermostat_core.js), [`eplus_twin.js`](../tutorial10/nf_app/hooks/eplus_twin.js) |
-| React 3D house page | Edge device at `/api/api/apps/static/energyplus-twin/`; or the twin host at `/viewer/` | [`labs/twin_viewer`](../twin_viewer/README.md) |
-| **CDL (Python in twin server)** | Twin host: `controller_id cdl_python` on the run; thermostat stepped inside the API process | [`twin_server/cdl_control.py`](twin_server/cdl_control.py), [`/viewer/` controller picker](../twin_viewer/README.md) |
+| React 3D house page | Edge device: Normal Framework static app `energyplus-twin` ([`deploy_nf.py`](../tutorial10/deploy_nf.py)) | [`labs/twin_viewer`](../twin_viewer/README.md) |
+| **CDL (Python in twin server)** | Twin host: `controller_id cdl_python` on the run; thermostat stepped inside the API process | [`twin_server/cdl_control.py`](twin_server/cdl_control.py) |
 | Same CDL as an **HTTP sidecar** | Optional `controller-cdl` container (`--profile cdl`): labels runs `cdl_compose` | [`controller/controller_service.py`](controller/controller_service.py), [`docker-compose.yml`](docker-compose.yml) |
 | Lesson 2 thermostat as an **FMU** | `controller-fmu` container (Linux FMU) or host **FMPy** (`fmu_native` on Windows) | [`fmu/README.md`](fmu/README.md) — external clock; id matches where FMPy runs |
-| EnergyPlus dual-setpoint thermostat only | Twin host: default `energyplus_builtin`; IDF schedules 21 °C / 24 °C; API setpoints drive actuators | [`model/house.idf`](model/house.idf), [`twin_viewer/src/lib/controllers.ts`](../twin_viewer/src/lib/controllers.ts) |
+| EnergyPlus dual-setpoint thermostat only | Twin host: default `energyplus_builtin`; IDF schedules 21 °C / 24 °C; API setpoints drive actuators | [`model/house.idf`](model/house.idf), [`twin_viewer/src/lib/controllers.ts`](../twin_viewer/src/lib/controllers.ts) (local dev picker) |
 
 **Not in Lesson 14:** [Lesson 3](../tutorial03/README.md) co-simulation, where Python runs the FMU inside the same process loop as EnergyPlus. Here the FMU profile is a separate HTTP client, like the hook.
 
@@ -104,7 +103,7 @@ flowchart LR
     end
     HOOK <-->|"HTTP JSON:<br/>zone temp in, setpoints out"| T
     EDGE -.->|optional BACnet| D["Bench sensor / relays"]
-    B -->|"direct demo:<br/>/ and /viewer/"| T
+    B -->|"service page<br/>/ and /docs"| T
     X["Script, Python controller,<br/>FMU container"] -.->|same /v1 API| T
 ~~~
 
@@ -141,7 +140,7 @@ The CDL thermostat is written once, in [`controller/thermostat_core.js`](control
 
 ~~~bash
 cd labs/tutorial14
-docker compose up --build                     # only the twin server, with the 3D viewer on port 5010
+docker compose up --build                     # twin server API and service page on port 5010
 docker compose --profile cdl up --build       # also controller-cdl: one fast day, then it prints PASS and stops
 docker compose --profile fmu up --build       # also controller-fmu: the same, decided by fmu/controller.fmu
 ~~~

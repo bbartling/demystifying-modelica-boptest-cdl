@@ -26,7 +26,7 @@ export function placePin(id: PinId, b: HouseBounds, wallHeight = 3): PinPlace {
   const on = (deg: number, y: number): Vec3 => [cx + ring * Math.cos((deg * Math.PI) / 180), y, cz - ring * Math.sin((deg * Math.PI) / 180)];
   if (id === 'zone') return { anchor: [cx, b.minY + wallHeight / 2, cz], tip: [cx, b.maxY + 1.5, cz] };
   if (id === 'outdoor') {
-    const foot = on(95, b.minY); // tall, so it stands free above the roof edge between the side panels
+    const foot = on(95, b.minY); // tall, so it stands free above the roof edge
     return { anchor: foot, tip: [foot[0], b.minY + wallHeight * 2.1, foot[2]] };
   }
   const p = PLACES[id];

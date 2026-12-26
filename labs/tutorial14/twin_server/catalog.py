@@ -14,7 +14,7 @@ CONTROLLERS: list[dict[str, Any]] = [
         "label": "EnergyPlus built-in thermostat",
         "runs_on": "twin_host",
         "algorithm": "Dual setpoint schedules in house.idf (21 °C heat / 24 °C cool); API setpoints drive actuators.",
-        "select_on": "POST /api/runs with controller_id energyplus_builtin (default). Used by /viewer/ on the twin host.",
+        "select_on": "POST /api/runs with controller_id energyplus_builtin (default).",
         "compose_profile": None,
     },
     {
@@ -30,7 +30,7 @@ CONTROLLERS: list[dict[str, Any]] = [
         "label": "CDL (Python)",
         "runs_on": "twin_host",
         "algorithm": "Same thermostat as thermostat_core.js, executed inside the twin server each step.",
-        "select_on": "POST /api/runs with controller_id cdl_python (batch or realtime on the twin host, or from the /viewer/ controller picker).",
+        "select_on": "POST /api/runs with controller_id cdl_python (batch or realtime on the twin host).",
         "compose_profile": None,
     },
     {
@@ -118,7 +118,7 @@ def controller_public(controller_id: str) -> dict[str, Any]:
     return {"controller_id": controller_id, **{k: row[k] for k in ("label", "runs_on", "algorithm", "compose_profile")}}
 
 
-def demo_bundle(adapter, default_model: dict, viewer_ok: bool, active_runs: int, max_runs: int, version: str) -> dict[str, Any]:
+def demo_bundle(adapter, default_model: dict, active_runs: int, max_runs: int, version: str) -> dict[str, Any]:
     h = adapter.health()
     return {
         "version": version,
@@ -128,9 +128,11 @@ def demo_bundle(adapter, default_model: dict, viewer_ok: bool, active_runs: int,
         "controllers": CONTROLLERS,
         "sidecars": sidecar_status(),
         "viewer": {
-            "available": viewer_ok,
-            "builtin_page_thermostat": "energyplus_builtin",
+            "hosted_on": "edge_device",
+            "edge_app": "energyplus-twin",
+            "available_on_twin_host": False,
             "edge_page_thermostat": "cdl_edge_hook",
+            "api_builtin_thermostat": "energyplus_builtin",
         },
         "active_runs": active_runs,
         "max_runs": max_runs,

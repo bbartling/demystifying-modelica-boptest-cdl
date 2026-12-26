@@ -99,12 +99,12 @@ function Shell({
       const mat = (child as THREE.Mesh).material as THREE.MeshStandardMaterial;
       const fade = shellFade(mesh.surface, zoneFocus);
       if (t === null) {
-        mat.color.set('#3a4555');
-        mat.opacity = 0.35 * fade;
+        mat.color.set('#4a5668');
+        mat.opacity = 0.78 * fade;
       } else {
         mat.color.copy(tempColorC(t));
         const glass = mesh.surface.type === 'Window';
-        mat.opacity = (glass ? 0.35 : 0.55) * fade + (glass ? 0.12 : 0.18);
+        mat.opacity = (glass ? 0.45 : 0.82) * fade + (glass ? 0.15 : 0.12);
       }
     });
   });
