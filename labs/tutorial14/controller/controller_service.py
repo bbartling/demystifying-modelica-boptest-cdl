@@ -233,7 +233,7 @@ def twin_controller_id(backend) -> str:
 
 
 def run(backend, url: str, minutes: int, start: str, heat: float, cool: float, fan: str) -> int:
-    runs = url.rstrip("/") + "/v1/runs"
+    runs = url.rstrip("/") + "/api/runs"
     controller_id = twin_controller_id(backend)
     for attempt in range(60):  # the twin container may still be starting
         try:

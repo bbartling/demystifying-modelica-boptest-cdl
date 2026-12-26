@@ -39,7 +39,7 @@ Types with a drawing: `air_handler`, `fan`, `heating_coil`, `cooling_coil`, `ele
 
 ## Steps for an AI agent
 
-1. List the simulator points: `GET /v1/runs/{id}/points` of a running twin. Use no other names.
+1. List the simulator points: `GET /api/runs/{id}/points` of a running twin. Use no other names.
 2. Write one binding per sensor and command. Leave `real_point` `null` where you do not know the device point; never guess one.
 3. Place the nodes from left to right along the flow, holders (`air_handler`, `zone`) first, 40 units apart. Join them with edges; add `points` for corners.
 4. Check: `python labs/tutorial14/bindings/check.py bindings.json schematic.json --points points.json`.

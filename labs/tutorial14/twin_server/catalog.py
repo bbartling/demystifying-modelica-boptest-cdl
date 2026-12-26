@@ -14,7 +14,7 @@ CONTROLLERS: list[dict[str, Any]] = [
         "label": "EnergyPlus built-in thermostat",
         "runs_on": "twin_host",
         "algorithm": "Dual setpoint schedules in house.idf (21 °C heat / 24 °C cool); API setpoints drive actuators.",
-        "select_on": "POST /v1/runs with controller_id energyplus_builtin (default). Used by /viewer/ on the twin host.",
+        "select_on": "POST /api/runs with controller_id energyplus_builtin (default). Used by /viewer/ on the twin host.",
         "compose_profile": None,
     },
     {
@@ -22,7 +22,7 @@ CONTROLLERS: list[dict[str, Any]] = [
         "label": "CDL (edge hook)",
         "runs_on": "edge_device",
         "algorithm": "Hand-written JavaScript port of Lesson 2 CDL (thermostat_core.js); hook reads zone temp and writes twin inputs.",
-        "select_on": "POST /v1/runs with controller_id cdl_edge_hook; the eplus-twin hook on the edge device (external clock or live).",
+        "select_on": "POST /api/runs with controller_id cdl_edge_hook; the eplus-twin hook on the edge device (external clock or live).",
         "compose_profile": None,
     },
     {
@@ -30,7 +30,7 @@ CONTROLLERS: list[dict[str, Any]] = [
         "label": "CDL (Python)",
         "runs_on": "twin_host",
         "algorithm": "Same thermostat as thermostat_core.js, executed inside the twin server each step.",
-        "select_on": "POST /v1/runs with controller_id cdl_python (batch or realtime on the twin host, or from the /viewer/ controller picker).",
+        "select_on": "POST /api/runs with controller_id cdl_python (batch or realtime on the twin host, or from the /viewer/ controller picker).",
         "compose_profile": None,
     },
     {

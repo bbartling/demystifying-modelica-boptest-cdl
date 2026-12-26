@@ -8,7 +8,6 @@ import { HouseScene } from './components/HouseScene';
 import { ProgressBar } from './components/ProgressBar';
 import { SchematicTab } from './components/schematic/SchematicTab';
 import { SetpointStepper } from './components/SetpointStepper';
-import { ThermostatPanel } from './components/ThermostatPanel';
 import { TwinRelays } from './components/TwinRelays';
 import { TwinUnit } from './components/TwinUnit';
 import { loadGeometry, type GeometryJson } from './lib/geometry';
@@ -17,7 +16,7 @@ import { type Clock, type Command, type Controller, type Decision, type TwinHost
 import { gateCalls, RelayController, type RelayState } from './lib/relay';
 import { aroundSetpoint, centerOf, moveSetpoint, type Setpoints } from './lib/setpoints';
 import { loadConfig, type TwinConfig } from './lib/twinConfig';
-import { isActive, type Run, type Sample, type TracePoint, TwinServer } from './lib/twinServer';
+import { isActive, type Run, type Sample, TwinServer } from './lib/twinServer';
 import { callOf, pinsOf, surfacesOf } from './lib/twinView';
 import type { RealValue, Values } from './lib/schematic';
 import { formatTemp, type UnitMode } from './lib/units';
@@ -59,7 +58,6 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
   const [fan, setFan] = useState<'auto' | 'on'>('auto');
   const [run, setRun] = useState<Run | null>(null);
   const [sample, setSample] = useState<Sample | null>(null);
-  const [trace, setTrace] = useState<TracePoint[]>([]);
   const [decision, setDecision] = useState<Decision>(NONE);
   const [decidedAt, setDecidedAt] = useState(0);
   const [applied, setApplied] = useState('');
@@ -123,7 +121,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
         failed = 0;
         setRun(r);
         setSample(s);
-        if (turn++ % (latest.current.clock === 'fast' ? 2 : 10) === 0 || r.finished) setTrace(await server.trace(id));
+        if (turn++ % (latest.current.clock === 'fast' ? 2 : 10) === 0 || r.finished) await server.trace(id);
         if (!isActive(r)) return;
       } catch (e) {
         if (off) return;
@@ -227,7 +225,6 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
     try {
       const d = await controller.start(clock, startAt, command);
       if (!d.runId) throw new Error('the twin server started no run');
-      setTrace([]);
       setSample(null);
       setDecision(d);
       setDecidedAt(Date.now());
@@ -321,6 +318,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
               <button type="button" className="start" data-testid="start" disabled={busy !== null || (onNf && !config.twin)} onClick={() => void start()}>{busy === 'start' ? 'Starting…' : 'Start'}</button>
             )}
             <ProgressBar run={run} />
+            <span className="note" data-testid="controller-label" title={runCtrl.runsOn}>{runCtrl.label}</span>
           </>
         )}
         <span className="gap" />
@@ -362,7 +360,15 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
               {(['auto', 'on'] as const).map((f) => <button key={f} type="button" data-testid={`plant-fan-${f}`} aria-pressed={fan === f} onClick={() => setFan(f)}>Fan {f}</button>)}
             </div>
             <span className="note">{!active ? '' : applied === key ? 'In use' : 'Sending…'}</span>
+            <button type="button" data-testid="sp-mode" aria-pressed={separate} onClick={() => setSeparate((s) => !s)}>{separate ? 'Separate heat/cool' : 'Single setpoint'}</button>
           </SchematicTab>
+          <aside className="schematic-dock">
+            {relay && (
+              <TwinRelays state={relays} calls={calls} clock={clock} active={active}
+                onArm={() => void relay.arm().then(() => relay.sync(latestCalls.current))} onRelease={() => void relay.release()} />
+            )}
+            <TwinUnit sample={active || run ? sample : null} unit={unit} fan={fan} onFan={setFan} check={decision.check} published={decision.published} />
+          </aside>
           <footer className="legend" data-testid="legend">
             <span className="sim"><i />EnergyPlus Digital Twin</span>
             {onNf && config.bindings.length > 0 && <span className="real"><i />Real BACnet</span>}
@@ -370,42 +376,26 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
         </>
       ) : (
         <>
-          <main className="stage" data-testid="stage">
+          <main className="stage stage--solo" data-testid="stage">
             {geo && (
               <HouseScene
                 geometry={geo} ep={null} signals={signals} unit={unit} focus={focus} resets={resets} epOverlay={false} pins={pins} spin={spin}
-                controls={{ heatSp: sp.heat, coolSp: sp.cool, single: !separate, started: active, onZoneSetpoint: onZone, applied: active && applied === key, call, relay: null, onSetpoint: onSide, realC: onNf && config.zoneTemp ? real.c : undefined, hideTag: true }}
+                controls={{ heatSp: sp.heat, coolSp: sp.cool, single: !separate, started: active, onZoneSetpoint: onZone, applied: active && applied === key, call, relay: null, onSetpoint: onSide, realC: onNf && config.zoneTemp ? real.c : undefined }}
                 onBackgroundClick={() => setFocus('overview')}
                 onThermostatClick={() => setFocus('thermostat')}
               />
             )}
           </main>
-          <aside className="left">
-            <ThermostatPanel
-              simC={sample?.zone_temp_c ?? null} real={onNf && config.zoneTemp ? real : null} comparable={active && clock === 'live'} trace={trace} runStart={clock === 'live' ? run : null}
-              unit={unit} sp={sp} separate={separate} active={active} applied={applied === key} call={call} controller={runCtrl.label} runsOn={runCtrl.runsOn}
-              onZone={onZone} onSide={onSide}
-              onSeparate={(on) => {
-                setSeparate(on);
-                if (!on) onZone((sp.heat + sp.cool) / 2);
-              }}
-            />
-            {relay && (
-              <TwinRelays state={relays} calls={calls} clock={clock} active={active}
-                onArm={() => void relay.arm().then(() => relay.sync(latestCalls.current))} onRelease={() => void relay.release()} />
+          <div className="stage-tools">
+            {focus === 'thermostat' ? (
+              <button type="button" data-testid="overview" onClick={() => { setSpin(false); setFocus('overview'); setResets((n) => n + 1); }}>Back to house</button>
+            ) : (
+              <>
+                <button type="button" aria-pressed={spin} data-testid="spin" onClick={() => setSpin((s) => !s)}>Orbit</button>
+                <button type="button" data-testid="reset-view" onClick={() => { setSpin(false); setFocus('overview'); setResets((n) => n + 1); }}>Reset view</button>
+              </>
             )}
-          </aside>
-          <aside className="right">
-            <TwinUnit sample={active || run ? sample : null} unit={unit} fan={fan} onFan={setFan} check={decision.check} published={decision.published} />
-          </aside>
-          <footer className="legend" data-testid="legend">
-            <span className="sim"><i />EnergyPlus Digital Twin</span>
-            {demo && <span className="note" data-testid="weather">{demo.weather.location} · {demo.weather.kind}</span>}
-            <span className="note" data-testid="controller-label">{runCtrl.label} · {runCtrl.runsOn}</span>
-            {onNf && config.zoneTemp && <span className="real"><i />Real BACnet</span>}
-            <button type="button" aria-pressed={spin} data-testid="spin" onClick={() => setSpin((s) => !s)}>Orbit</button>
-            <button type="button" data-testid="overview" onClick={() => { setSpin(false); setFocus('overview'); setResets((n) => n + 1); }}>Reset view</button>
-          </footer>
+          </div>
         </>
       )}
     </div>

@@ -54,14 +54,14 @@ class ServerTests(unittest.TestCase):
     def until(self, client, run_id, done, seconds=10.0):
         end = time.monotonic() + seconds
         while time.monotonic() < end:
-            run = client.get(f"/v1/runs/{run_id}").json()
+            run = client.get(f"/api/runs/{run_id}").json()
             if done(run):
                 return run
             time.sleep(0.01)
         self.fail(f"run stayed {run}")
 
     def start(self, client, **body):
-        answer = client.post("/v1/runs", json=body)
+        answer = client.post("/api/runs", json=body)
         self.assertEqual(answer.status_code, 202, answer.text)
         return answer.json()["run_id"]
 
@@ -77,7 +77,7 @@ class ServerTests(unittest.TestCase):
     def test_a_setpoint_sent_while_the_engine_starts_is_kept(self):
         c = self.client(SlowStartAdapter())
         run = self.start(c, clock_mode="external")
-        answer = c.post(f"/v1/runs/{run}/inputs", json={"inputs": {"u": 1.0}}, headers={"Idempotency-Key": "early"})
+        answer = c.post(f"/api/runs/{run}/inputs", json={"inputs": {"u": 1.0}}, headers={"Idempotency-Key": "early"})
         self.assertEqual(answer.status_code, 200, answer.text)
         self.assertEqual(answer.json()["overrides"], {"u": 1.0})
 
@@ -85,12 +85,12 @@ class ServerTests(unittest.TestCase):
         c = self.client()
         run = self.start(c, clock_mode="external")
         self.until(c, run, lambda r: r["status"] == "ready")
-        done = c.post(f"/v1/runs/{run}/advance", json={"steps": 10, "inputs": {"u": 1.0}, "wait": True})
+        done = c.post(f"/api/runs/{run}/advance", json={"steps": 10, "inputs": {"u": 1.0}, "wait": True})
         self.assertEqual(done.status_code, 200, done.text)
         self.assertGreater(done.json()["result"]["points"]["y"], 0.5)
-        self.assertEqual(c.get(f"/v1/runs/{run}").json()["step_index"], 10)
+        self.assertEqual(c.get(f"/api/runs/{run}").json()["step_index"], 10)
         time.sleep(0.05)
-        self.assertEqual(c.get(f"/v1/runs/{run}").json()["step_index"], 10)
+        self.assertEqual(c.get(f"/api/runs/{run}").json()["step_index"], 10)
 
     def test_fast_day_reports_progress_and_answers_meanwhile(self):
         c = self.client()
@@ -110,13 +110,13 @@ class ServerTests(unittest.TestCase):
         slow = self.start(c, clock_mode="realtime")
         self.until(c, slow, lambda r: r["status"] in ("ready", "running"))
         time.sleep(0.3)
-        self.assertLessEqual(c.get(f"/v1/runs/{slow}").json()["step_index"], 1)
+        self.assertLessEqual(c.get(f"/api/runs/{slow}").json()["step_index"], 1)
 
     def test_inputs_need_a_key_repeat_safely_and_can_be_released(self):
         c = self.client()
         run = self.start(c, clock_mode="external")
         self.until(c, run, lambda r: r["status"] == "ready")
-        url = f"/v1/runs/{run}/inputs"
+        url = f"/api/runs/{run}/inputs"
         self.assertEqual(c.post(url, json={"inputs": {"u": 5}}).status_code, 422)
         first = c.post(url, json={"inputs": {"u": 5}}, headers={"Idempotency-Key": "a"})
         self.assertEqual(first.status_code, 200)
@@ -124,28 +124,28 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(c.post(url, json={"inputs": {"u": 6}}, headers={"Idempotency-Key": "a"}).status_code, 409)
         self.assertEqual(c.post(url, json={"inputs": {"y": 6}}, headers={"Idempotency-Key": "b"}).status_code, 422)
         self.assertEqual(c.post(url, json={"inputs": {"u": 6}}, headers={"Idempotency-Key": "c", "If-Match-Version": "999"}).status_code, 412)
-        c.post(f"/v1/runs/{run}/advance", json={"steps": 200, "wait": True})
+        c.post(f"/api/runs/{run}/advance", json={"steps": 200, "wait": True})
         c.post(url, json={"inputs": {"u": None}}, headers={"Idempotency-Key": "d"})
-        back = c.post(f"/v1/runs/{run}/advance", json={"steps": 200, "wait": True}).json()["result"]["points"]
+        back = c.post(f"/api/runs/{run}/advance", json={"steps": 200, "wait": True}).json()["result"]["points"]
         self.assertLess(back["y"], 0.01)
 
     def test_values_latest_and_as_a_series(self):
         c = self.client()
         run = self.start(c, clock_mode="external")
         self.until(c, run, lambda r: r["status"] == "ready")
-        c.post(f"/v1/runs/{run}/advance", json={"steps": 5, "inputs": {"u": 1}, "wait": True})
-        latest = c.get(f"/v1/runs/{run}/values?source=engine&point=y").json()
+        c.post(f"/api/runs/{run}/advance", json={"steps": 5, "inputs": {"u": 1}, "wait": True})
+        latest = c.get(f"/api/runs/{run}/values?source=engine&point=y").json()
         self.assertEqual([(v["point_name"], v["step_index"]) for v in latest], [("y", 5)])
-        series = c.get(f"/v1/runs/{run}/values?source=engine&point=y&from=2000&limit=3").json()
+        series = c.get(f"/api/runs/{run}/values?source=engine&point=y&from=2000&limit=3").json()
         self.assertEqual([v["step_index"] for v in series], [3, 4, 5])
-        self.assertEqual({p["name"] for p in c.get(f"/v1/runs/{run}/points").json()}, {"u", "y", "time_s"})
+        self.assertEqual({p["name"] for p in c.get(f"/api/runs/{run}/points").json()}, {"u", "y", "time_s"})
 
     def test_stop_is_safe_to_repeat_and_frees_the_place(self):
         c = self.client(max_runs=1)
         run = self.start(c, clock_mode="external")
-        self.assertEqual(c.post("/v1/runs", json={"clock_mode": "external"}).status_code, 409)
+        self.assertEqual(c.post("/api/runs", json={"clock_mode": "external"}).status_code, 409)
         for _ in range(2):
-            self.assertEqual(c.post(f"/v1/runs/{run}/stop").status_code, 202)
+            self.assertEqual(c.post(f"/api/runs/{run}/stop").status_code, 202)
         self.until(c, run, lambda r: r["status"] == "stopped")
         self.start(c, clock_mode="external")
 
@@ -164,10 +164,10 @@ class ServerTests(unittest.TestCase):
     def test_bad_requests_are_refused_with_a_reason(self):
         c = self.client()
         for body in ({"clock_mode": "sometimes"}, {"step_seconds": 30}, {"config": {"speed": 0}}, {"config": {"start_at": "soon"}}, {"inputs": {"y": 1}}):
-            answer = c.post("/v1/runs", json=body)
+            answer = c.post("/api/runs", json=body)
             self.assertEqual(answer.status_code, 422, body)
             self.assertTrue(answer.json()["detail"])
-        self.assertEqual(c.get("/v1/runs/0b9e6d1c-5f0a-4c57-8f8e-6a1d2c3b4a59").status_code, 404)
+        self.assertEqual(c.get("/api/runs/0b9e6d1c-5f0a-4c57-8f8e-6a1d2c3b4a59").status_code, 404)
 
     def test_history_survives_a_restart_and_marks_lost_runs(self):
         import tempfile
@@ -182,15 +182,15 @@ class ServerTests(unittest.TestCase):
 
     def test_the_spec_lists_what_the_server_does(self):
         text = (LAB / "openapi.yaml").read_text(encoding="utf-8")
-        listed = {p for p in re.findall(r"^  (/\S*):\s*$", text, flags=re.M) if not p.startswith("/v1/workers")}
+        listed = {p for p in re.findall(r"^  (/\S*):\s*$", text, flags=re.M) if not p.startswith("/api/workers")}
         served = {r for r in self.client().get("/openapi.json").json()["paths"]}
         self.assertEqual(listed - served, set())
-        self.assertEqual({p for p in served if p.startswith("/v1/") or p == "/health"} - listed, set())
+        self.assertEqual({p for p in served if p.startswith("/api/") or p == "/health"} - listed, set())
 
 
 class ModelTests(unittest.TestCase):
     def test_guideline_14_result(self):
-        doc = TestClient(create_app(LagAdapter())).get("/v1/calibration/guideline14").json()
+        doc = TestClient(create_app(LagAdapter())).get("/api/calibration/guideline14").json()
         self.assertTrue(doc["same_model_as_live_twin"])
         self.assertEqual((doc["simulated_days"], len(doc["months"])), (365, 12))
         limits = (doc["monthly"]["limits"], doc["hourly"]["limits"])
@@ -268,12 +268,12 @@ class EnergyPlusTests(unittest.TestCase):
 
     def test_a_day_through_the_api(self):
         with TestClient(create_app()) as c:
-            run = c.post("/v1/runs", json={"clock_mode": "batch", "config": {"start_at": "07-15"}}).json()["run_id"]
+            run = c.post("/api/runs", json={"clock_mode": "batch", "config": {"start_at": "07-15"}}).json()["run_id"]
             end = time.monotonic() + 60
-            while not (doc := c.get(f"/v1/runs/{run}").json())["finished"] and time.monotonic() < end:
+            while not (doc := c.get(f"/api/runs/{run}").json())["finished"] and time.monotonic() < end:
                 time.sleep(0.05)
             self.assertEqual((doc["step_index"], doc["error_text"]), (1440, None))
-            rows = c.get(f"/v1/runs/{run}/values?source=engine&point=zone_temp_c&from=2000&limit=1500").json()
+            rows = c.get(f"/api/runs/{run}/values?source=engine&point=zone_temp_c&from=2000&limit=1500").json()
             self.assertGreaterEqual(len(rows), 1440)
             self.assertTrue(all(15 < r["value"] < 32 for r in rows))
 

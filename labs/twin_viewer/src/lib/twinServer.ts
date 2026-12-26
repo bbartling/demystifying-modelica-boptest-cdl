@@ -84,23 +84,23 @@ export class TwinServer {
   }
 
   health = () => this.call<HealthResponse>('/health');
-  demo = () => this.call<DemoResponse>('/v1/demo');
-  controllers = () => this.call<{ controllers: ControllerOption[]; default: string }>('/v1/controllers');
-  resetAll = () => this.call<{ stopped: string[] }>('/v1/runs/reset', {});
-  guideline14 = () => this.call<Guideline14>('/v1/calibration/guideline14');
-  run = (id: string) => this.call<Run>(`/v1/runs/${id}`);
-  create = (body: unknown) => this.call<Run>('/v1/runs', body);
-  write = (id: string, inputs: Sample) => this.call(`/v1/runs/${id}/inputs`, { inputs });
-  stop = (id: string) => this.call(`/v1/runs/${id}/stop`, {});
-  artifact = (modelId: string) => `${this.url}/v1/models/${modelId}/artifact`;
+  demo = () => this.call<DemoResponse>('/api/demo');
+  controllers = () => this.call<{ controllers: ControllerOption[]; default: string }>('/api/controllers');
+  resetAll = () => this.call<{ stopped: string[] }>('/api/runs/reset', {});
+  guideline14 = () => this.call<Guideline14>('/api/calibration/guideline14');
+  run = (id: string) => this.call<Run>(`/api/runs/${id}`);
+  create = (body: unknown) => this.call<Run>('/api/runs', body);
+  write = (id: string, inputs: Sample) => this.call(`/api/runs/${id}/inputs`, { inputs });
+  stop = (id: string) => this.call(`/api/runs/${id}/stop`, {});
+  artifact = (modelId: string) => `${this.url}/api/models/${modelId}/artifact`;
 
   async sample(id: string): Promise<Sample> {
-    const rows = await this.call<{ point_name: string; value: number | null }[]>(`/v1/runs/${id}/values?source=engine`);
+    const rows = await this.call<{ point_name: string; value: number | null }[]>(`/api/runs/${id}/values?source=engine`);
     return Object.fromEntries(rows.map((r) => [r.point_name, r.value]));
   }
 
   async trace(id: string): Promise<TracePoint[]> {
-    const rows = await this.call<{ step_index: number; value: number }[]>(`/v1/runs/${id}/values?source=engine&point=zone_temp_c&from=2000&limit=1500`);
+    const rows = await this.call<{ step_index: number; value: number }[]>(`/api/runs/${id}/values?source=engine&point=zone_temp_c&from=2000&limit=1500`);
     return rows.map((r) => ({ step: r.step_index, c: r.value }));
   }
 }

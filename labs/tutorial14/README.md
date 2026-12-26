@@ -22,49 +22,49 @@ Open <http://127.0.0.1:5010/>. You need only Docker. The first build downloads E
 | `/viewer/` | The [3D house](../twin_viewer/README.md) with thermostat, heat pump and the Guideline 14 tab |
 | `/docs` | Every endpoint, ready to try |
 | `/health` | Engine state and active runs |
-| `/v1/calibration/guideline14` | The 365-day result of the same model as JSON |
+| `/api/calibration/guideline14` | The 365-day result of the same model as JSON |
 
 To use it from other computers, set `TWIN_BIND=0.0.0.0` first. **The server has no login. Keep it on a network you trust.**
 
-The plain page (`/`), the 3D viewer (`/viewer/` on the twin host), and Normal Framework (`boptest-twin` static app) all use this same HTTP API. Open [`openapi.yaml`](openapi.yaml) or `/docs` for the full spec.
+The plain page (`/`), the 3D viewer (`/viewer/` on the twin host), and Normal Framework (`energyplus-twin` static app) all use this same HTTP API. Open [`openapi.yaml`](openapi.yaml) or `/docs` for the full spec.
 
 ### Demo HTTP API (agents and scripts)
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /v1/demo` | One JSON bundle: models, controller choices, Chicago weather, engine health, viewer hints |
-| `GET /v1/controllers` | Controller catalog and optional compose sidecar probe |
+| `GET /api/demo` | One JSON bundle: models, controller choices, Chicago weather, engine health, viewer hints |
+| `GET /api/controllers` | Controller catalog and optional compose sidecar probe |
 | `GET /health` | Short health plus weather location and which thermostat each viewer uses |
-| `GET /v1/models` | List models (one built-in house) |
-| `POST /v1/runs` | Start a run; set `controller_id` and `fan_mode` |
-| `GET /v1/runs/{run_id}` | Status, progress, and `controller` (id, label, `runs_on`) |
-| `POST /v1/runs/{run_id}/stop` | Stop one run |
-| `POST /v1/runs/reset` | Stop every active run |
-| `GET /v1/runs/{run_id}/values` | Latest or ranged point values |
-| `POST /v1/runs/{run_id}/inputs` | Setpoints and overrides (`Idempotency-Key` required) |
+| `GET /api/models` | List models (one built-in house) |
+| `POST /api/runs` | Start a run; set `controller_id` and `fan_mode` |
+| `GET /api/runs/{run_id}` | Status, progress, and `controller` (id, label, `runs_on`) |
+| `POST /api/runs/{run_id}/stop` | Stop one run |
+| `POST /api/runs/reset` | Stop every active run |
+| `GET /api/runs/{run_id}/values` | Latest or ranged point values |
+| `POST /api/runs/{run_id}/inputs` | Setpoints and overrides (`Idempotency-Key` required) |
 
 ~~~bash
 # What can run, and where (including Chicago weather)
-curl -s http://127.0.0.1:5010/v1/demo | jq .
+curl -s http://127.0.0.1:5010/api/demo | jq .
 
 # List controller options
-curl -s http://127.0.0.1:5010/v1/controllers | jq .
+curl -s http://127.0.0.1:5010/api/controllers | jq .
 
 # Fast day with EnergyPlus's own thermostat (twin host /viewer/ uses this)
-curl -s -X POST http://127.0.0.1:5010/v1/runs -H 'Content-Type: application/json' \
+curl -s -X POST http://127.0.0.1:5010/api/runs -H 'Content-Type: application/json' \
   -d '{"clock_mode":"batch","duration_s":86400,"controller_id":"energyplus_builtin",
        "inputs":{"heating_setpoint_c":21,"cooling_setpoint_c":24},"config":{"start_at":"01-15","steps_per_second":120}}'
 
 # Same house with CDL applied inside the server (Python copy of thermostat_core.js)
-curl -s -X POST http://127.0.0.1:5010/v1/runs -H 'Content-Type: application/json' \
+curl -s -X POST http://127.0.0.1:5010/api/runs -H 'Content-Type: application/json' \
   -d '{"clock_mode":"batch","duration_s":86400,"controller_id":"cdl_python",
        "inputs":{"heating_setpoint_c":21,"cooling_setpoint_c":24},"config":{"start_at":"01-15"}}'
 
 # Stop everything before a new recording take
-curl -s -X POST http://127.0.0.1:5010/v1/runs/reset | jq .
+curl -s -X POST http://127.0.0.1:5010/api/runs/reset | jq .
 ~~~
 
-`controller_id` on `POST /v1/runs`: `energyplus_builtin`, `cdl_edge_hook`, `cdl_python`, `cdl_compose`, `fmu_native` (host FMPy), `fmu_compose` (Docker sidecar) — external-clock clients only; see [`fmu/README.md`](fmu/README.md).
+`controller_id` on `POST /api/runs`: `energyplus_builtin`, `cdl_edge_hook`, `cdl_python`, `cdl_compose`, `fmu_native` (host FMPy), `fmu_compose` (Docker sidecar) — external-clock clients only; see [`fmu/README.md`](fmu/README.md).
 
 ### Who runs what
 
@@ -74,8 +74,8 @@ The **twin host** is a computer that runs Docker and the `twin` service (EnergyP
 | --- | --- | --- |
 | Building physics, heat pump, fans | Twin host: EnergyPlus in the `twin` container | [`twin_server/eplus_worker.py`](twin_server/eplus_worker.py), [`model/house.idf`](model/house.idf) |
 | Weather | Twin host: Chicago O'Hare TMY3 EPW bundled with EnergyPlus in the image | [`data/guideline14.json`](data/guideline14.json) (`USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw`), [`Dockerfile`](Dockerfile) |
-| CDL thermostat (heat/cool call, margins, unit check) | Edge device: Normal Framework `eplus-twin` hook on app **`boptest-twin`** | [`controller/thermostat_core.js`](controller/thermostat_core.js), [`eplus_twin.js`](../tutorial10/nf_app/hooks/eplus_twin.js) |
-| React 3D house page | Edge device at `/api/v1/apps/static/boptest-twin/`; or the twin host at `/viewer/` | [`labs/twin_viewer`](../twin_viewer/README.md) |
+| CDL thermostat (heat/cool call, margins, unit check) | Edge device: Normal Framework `eplus-twin` hook on app **`energyplus-twin`** | [`controller/thermostat_core.js`](controller/thermostat_core.js), [`eplus_twin.js`](../tutorial10/nf_app/hooks/eplus_twin.js) |
+| React 3D house page | Edge device at `/api/api/apps/static/energyplus-twin/`; or the twin host at `/viewer/` | [`labs/twin_viewer`](../twin_viewer/README.md) |
 | **CDL (Python in twin server)** | Twin host: `controller_id cdl_python` on the run; thermostat stepped inside the API process | [`twin_server/cdl_control.py`](twin_server/cdl_control.py), [`/viewer/` controller picker](../twin_viewer/README.md) |
 | Same CDL as an **HTTP sidecar** | Optional `controller-cdl` container (`--profile cdl`): labels runs `cdl_compose` | [`controller/controller_service.py`](controller/controller_service.py), [`docker-compose.yml`](docker-compose.yml) |
 | Lesson 2 thermostat as an **FMU** | `controller-fmu` container (Linux FMU) or host **FMPy** (`fmu_native` on Windows) | [`fmu/README.md`](fmu/README.md) — external clock; id matches where FMPy runs |
@@ -118,10 +118,10 @@ Normal Framework is one client of the twin server. The server does not load the 
 | `batch` | The server, as fast as it can (or `steps_per_second`) | A whole day in under a second |
 | `external` | The client, with `advance` | Your controller, step by step |
 
-EnergyPlus runs in its own process, so the server answers while a run is going: poll `GET /v1/runs/{run_id}` for the model time, `progress_pct` and `eta_s`.
+EnergyPlus runs in its own process, so the server answers while a run is going: poll `GET /api/runs/{run_id}` for the model time, `progress_pct` and `eta_s`.
 
 ~~~bash
-curl -s -X POST http://127.0.0.1:5010/v1/runs -H 'Content-Type: application/json' \
+curl -s -X POST http://127.0.0.1:5010/api/runs -H 'Content-Type: application/json' \
   -d '{"clock_mode": "batch", "config": {"start_at": "01-15"}, "inputs": {"heating_setpoint_c": 21, "cooling_setpoint_c": 23}}'
 ~~~
 
@@ -163,7 +163,7 @@ They run the vectors through `thermostat_core.js`, the source hook, the hook pac
 
 | You want to change | Change this, not the IDF |
 | --- | --- |
-| Setpoints, fan, unit on or off | `POST /v1/runs/{run_id}/inputs` |
+| Setpoints, fan, unit on or off | `POST /api/runs/{run_id}/inputs` |
 | Control sequence (CDL, PID, FPT) | Your client: [`examples/cdl_controller.py`](examples/cdl_controller.py) or the [Lesson 10 hook](../tutorial10/nf_app/hooks/eplus_twin.js) |
 | A sensor or actuator the API should offer | The tables in [`eplus_worker.py`](twin_server/eplus_worker.py), which use `get_variable_value`, `get_actuator_handle` and `set_actuator_value` of the EnergyPlus Python API |
 | More zones or units, a Modelica FMU, another engine | An adapter behind [`EngineAdapter`](adapter_contract.py). More zones belong in this same IDF, scored again |
@@ -215,7 +215,7 @@ Earlier lessons drive one simulator at a time: EnergyPlus in [Lesson 8](../tutor
 | --- | --- | --- |
 | [`README.md`](README.md) | This design | Reading |
 | [`schema.sql`](schema.sql) | Postgres DDL: assets, models, point schemas, runs, job queue, idempotency keys, overrides, time series, events, workers | Yes: `psql -v ON_ERROR_STOP=1 -f schema.sql` (PostgreSQL 13+) |
-| [`openapi.yaml`](openapi.yaml) | OpenAPI 3.1 description of the HTTP/JSON API | The server implements all of it except `/v1/workers` |
+| [`openapi.yaml`](openapi.yaml) | OpenAPI 3.1 description of the HTTP/JSON API | The server implements all of it except `/api/workers` |
 | [`twin_server/`](twin_server), [`docker-compose.yml`](docker-compose.yml) | The lean server | Yes: `docker compose up --build` |
 | [`model/house.idf`](model/house.idf) | The only IDF | Written by `python -m twin_server.guideline14` |
 | [`data/guideline14.json`](data/guideline14.json) | Stored 365-day result and SHA-256 of the IDF | Rebuild with `python -m twin_server.guideline14` after Lesson 0 |
@@ -259,29 +259,29 @@ Three layers, each replaceable:
 
 ## HTTP/JSON API
 
-All paths are under `/v1`. Mutating requests accept an `Idempotency-Key` header; `POST /v1/runs/{run_id}/inputs` requires one.
+All twin resources are under `/api` (for example `/api/runs`, `/api/demo`). Mutating requests accept an `Idempotency-Key` header; `POST /api/runs/{run_id}/inputs` requires one.
 
 | Method and path | Purpose | Success |
 | --- | --- | --- |
-| `POST /v1/models` | Register a model artifact: name, `engine`, `engine_version`, `sha256`, optional point schema and adapter config | `201` |
-| `GET /v1/models` | List models, filter by `engine` and `engine_version` | `200` |
-| `POST /v1/runs` | Create a run for a model and queue its `start` job | `202` |
-| `GET /v1/runs/{run_id}` | Status, `sim_time_s`, `step_index`, `version`, worker and lease | `200` |
-| `POST /v1/runs/{run_id}/advance` | Queue one or more steps (external clock), with optional inputs | `202` |
-| `POST /v1/runs/{run_id}/stop` | Queue a `stop` job | `202` |
-| `GET /v1/runs/{run_id}/points` | Point schema of the run: direction, type, unit, writable | `200` |
-| `GET /v1/runs/{run_id}/values` | Latest values, or a time range by `from`, `to`, `point`, `source` | `200` |
-| `POST /v1/runs/{run_id}/inputs` | Set or release writable inputs (setpoints, overrides); `null` releases | `200` |
-| `POST /v1/workers/jobs/claim` | Worker claims the next queued job for its adapter | `200`, or `204` if none |
-| `POST /v1/workers/jobs/{job_id}/heartbeat` | Extend the lease of a claimed job | `200`, or `409` if the lease was lost |
-| `POST /v1/workers/jobs/{job_id}/complete` | Report a job `done` or `failed` | `200`, or `409` if the lease was lost |
+| `POST /api/models` | Register a model artifact: name, `engine`, `engine_version`, `sha256`, optional point schema and adapter config | `201` |
+| `GET /api/models` | List models, filter by `engine` and `engine_version` | `200` |
+| `POST /api/runs` | Create a run for a model and queue its `start` job | `202` |
+| `GET /api/runs/{run_id}` | Status, `sim_time_s`, `step_index`, `version`, worker and lease | `200` |
+| `POST /api/runs/{run_id}/advance` | Queue one or more steps (external clock), with optional inputs | `202` |
+| `POST /api/runs/{run_id}/stop` | Queue a `stop` job | `202` |
+| `GET /api/runs/{run_id}/points` | Point schema of the run: direction, type, unit, writable | `200` |
+| `GET /api/runs/{run_id}/values` | Latest values, or a time range by `from`, `to`, `point`, `source` | `200` |
+| `POST /api/runs/{run_id}/inputs` | Set or release writable inputs (setpoints, overrides); `null` releases | `200` |
+| `POST /api/workers/jobs/claim` | Worker claims the next queued job for its adapter | `200`, or `204` if none |
+| `POST /api/workers/jobs/{job_id}/heartbeat` | Extend the lease of a claimed job | `200`, or `409` if the lease was lost |
+| `POST /api/workers/jobs/{job_id}/complete` | Report a job `done` or `failed` | `200`, or `409` if the lease was lost |
 
-Queued work returns `202` because the engine runs in a worker. Clients poll `GET /v1/runs/{run_id}` or read values. A server can add server-sent events later without changing these resources.
+Queued work returns `202` because the engine runs in a worker. Clients poll `GET /api/runs/{run_id}` or read values. A server can add server-sent events later without changing these resources.
 
 Safety rules:
 
 - **Idempotency.** The first request with a key stores its response in `idempotency_keys`. A retry with the same key and the same body returns the stored response. The same key with a different body returns `409`.
-- **Optimistic concurrency.** `GET /v1/runs/{run_id}` returns `version`. A client may send `If-Match-Version`; if `runs.version` moved on, the write is refused with `412`.
+- **Optimistic concurrency.** `GET /api/runs/{run_id}` returns `version`. A client may send `If-Match-Version`; if `runs.version` moved on, the write is refused with `412`.
 - **Ordering.** A partial unique index allows at most one queued or claimed job of each kind per run, so two advances cannot race.
 - **Leases.** A worker result is accepted only with the current `lease_token`, so a worker that lost its lease cannot overwrite newer state.
 
@@ -290,7 +290,7 @@ Safety rules:
 Create a run:
 
 ~~~json
-POST /v1/runs
+POST /api/runs
 Idempotency-Key: 5f0c-run-001
 
 {"model_id": "7d4c1a52-0d7e-4a53-9a51-2f6f1f0b8e11", "step_seconds": 60, "clock_mode": "external"}
@@ -314,7 +314,7 @@ HTTP/1.1 202 Accepted
 Set an input, then release it:
 
 ~~~json
-POST /v1/runs/0b9e6d1c-5f0a-4c57-8f8e-6a1d2c3b4a59/inputs
+POST /api/runs/0b9e6d1c-5f0a-4c57-8f8e-6a1d2c3b4a59/inputs
 Idempotency-Key: 5f0c-input-004
 If-Match-Version: 4
 
@@ -334,13 +334,13 @@ HTTP/1.1 200 OK
 Advance and read values:
 
 ~~~json
-POST /v1/runs/0b9e6d1c-5f0a-4c57-8f8e-6a1d2c3b4a59/advance
+POST /api/runs/0b9e6d1c-5f0a-4c57-8f8e-6a1d2c3b4a59/advance
 
 {"steps": 1, "inputs": {"u": 1.0}}
 ~~~
 
 ~~~json
-GET /v1/runs/0b9e6d1c-5f0a-4c57-8f8e-6a1d2c3b4a59/values?point=y&source=engine
+GET /api/runs/0b9e6d1c-5f0a-4c57-8f8e-6a1d2c3b4a59/values?point=y&source=engine
 
 [{"point_name": "y", "ts": "2026-01-01T00:03:00Z", "source": "engine", "value": 0.2592}]
 ~~~

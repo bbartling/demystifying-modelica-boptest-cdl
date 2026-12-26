@@ -44,7 +44,7 @@
               "string",
               "null"
             ],
-            "description": "Point name of the twin server (GET /v1/runs/{id}/points). null: the simulator has no such point."
+            "description": "Point name of the twin server (GET /api/runs/{id}/points). null: the simulator has no such point."
           },
           "real_point": {
             "type": [

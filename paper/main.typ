@@ -466,7 +466,7 @@ flicker where two surfaces meet, and the overview works in °C and °F.
 == From Flask to Normal Framework
 
 Lesson 10 removes Flask. Normal Framework serves the viewer from the app's static folder at
-`/api/v1/apps/static/boptest-twin/`. A Node.js hook owns the BOPTEST session, applies the CDL supervisor and writes virtual points
+`/api/v1/apps/static/energyplus-twin/`. A Node.js hook owns the BOPTEST session, applies the CDL supervisor and writes virtual points
 (`bop_zone_temp_c`, `bop_hp_power_w`, `bop_cdl_heating`, ...). The browser talks only to the Normal Framework API, over plain
 HTTP on the local network. Missing data is shown as missing, never as 0 °C, and a stopped or paused session is labeled as such.
 The house on screen is the Lesson 1 model and is there for display; the numbers come from BOPTEST.

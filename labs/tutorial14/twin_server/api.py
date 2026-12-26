@@ -134,44 +134,44 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
     version_header = Header(None, alias="If-Match-Version", ge=0)
 
     # --- models ----------------------------------------------------------------------------------
-    @app.get("/v1/models", tags=["models"])
+    @app.get("/api/models", tags=["models"])
     def list_models(engine: Optional[str] = None, engine_version: Optional[str] = None):
         return [m for m in repo.models() if engine in (None, m["engine"]) and engine_version in (None, m["engine_version"])]
 
-    @app.post("/v1/models", tags=["models"], status_code=201)
+    @app.post("/api/models", tags=["models"], status_code=201)
     def register_model(body: ModelCreate):
         """This server has one built-in model. Only the same artifact can be registered; a full service would store others."""
         if body.sha256 != default["sha256"]:
             raise fail(422, "invalid", "this lean server only runs its built-in model")
         return default
 
-    @app.get("/v1/models/{model_id}/artifact", tags=["models"], response_class=PlainTextResponse)
+    @app.get("/api/models/{model_id}/artifact", tags=["models"], response_class=PlainTextResponse)
     def model_artifact(model_id: uuid.UUID):
         """The calibrated EnergyPlus input file, before the run control changes for one-minute steps."""
         if str(model_id) != default["model_id"]:
             raise fail(404, "not found", "no such model")
         return model.calibrated_idf()
 
-    @app.get("/v1/calibration/guideline14", tags=["models"])
+    @app.get("/api/calibration/guideline14", tags=["models"])
     def guideline14():
         """The 365-day Lesson 0 result of the same model: monthly bills, model, NMBE and CV(RMSE)."""
         return {"model_id": default["model_id"], "same_model_as_live_twin": model.calibration()["model"]["idf_sha256"] == default["sha256"], **model.calibration()}
 
     # --- runs ------------------------------------------------------------------------------------
-    @app.get("/v1/runs", tags=["runs"])
+    @app.get("/api/runs", tags=["runs"])
     def list_runs(active: bool = False, limit: int = Query(20, ge=1, le=100)):
         return [enrich_run(r) for r in repo.runs(active, limit)]
 
-    @app.get("/v1/controllers", tags=["service"])
+    @app.get("/api/controllers", tags=["service"])
     def list_controllers():
         return {"controllers": catalog.CONTROLLERS, "default": catalog.DEFAULT_CONTROLLER, "sidecars": catalog.sidecar_status()}
 
-    @app.get("/v1/demo", tags=["service"])
+    @app.get("/api/demo", tags=["service"])
     def demo():
         """One answer for agents: models, controller choices, weather, engine health and active runs."""
         return catalog.demo_bundle(adapter, default, (VIEWER / "index.html").is_file(), len(runner.threads), runner.max_runs, VERSION)
 
-    @app.post("/v1/runs/reset", tags=["runs"])
+    @app.post("/api/runs/reset", tags=["runs"])
     def reset_runs():
         """Stop every active run so a new session can start clean."""
         stopped = []
@@ -183,7 +183,7 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
                 pass
         return {"stopped": stopped}
 
-    @app.post("/v1/runs", tags=["runs"], status_code=202)
+    @app.post("/api/runs", tags=["runs"], status_code=202)
     def create_run(body: RunCreate, key: Optional[str] = key_header):
         text = body.model_dump_json()
         old = repo.replay("runs", key, text)
@@ -214,11 +214,11 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
         repo.remember("runs", key, text, {"run_id": run["run_id"]})
         return enrich_run(run)
 
-    @app.get("/v1/runs/{run_id}", tags=["runs"])
+    @app.get("/api/runs/{run_id}", tags=["runs"])
     def run_status(run: dict = Depends(get_run)):
         return run
 
-    @app.post("/v1/runs/{run_id}/advance", tags=["runs"], status_code=202)
+    @app.post("/api/runs/{run_id}/advance", tags=["runs"], status_code=202)
     def advance(body: Advance, run: dict = Depends(get_run), key: Optional[str] = key_header, version: Optional[int] = version_header):
         scope, text = "advance/" + run["run_id"], body.model_dump_json()
         old = repo.replay(scope, key, text)
@@ -235,7 +235,7 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
         repo.remember(scope, key, text, answer)
         return JSONResponse(answer, 200 if job.state == "done" else 202)
 
-    @app.post("/v1/runs/{run_id}/stop", tags=["runs"], status_code=202)
+    @app.post("/api/runs/{run_id}/stop", tags=["runs"], status_code=202)
     def stop(run: dict = Depends(get_run), wait: bool = True):
         """Safe to repeat: a run that has already ended answers with its state."""
         if run["run_id"] not in runner.threads:
@@ -245,17 +245,17 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
             job.done.wait(10)
         return job.public()
 
-    @app.get("/v1/runs/{run_id}/points", tags=["runs"])
+    @app.get("/api/runs/{run_id}/points", tags=["runs"])
     def points(run: dict = Depends(get_run)):
         return [vars(p) for p in adapter.points()]
 
-    @app.get("/v1/runs/{run_id}/values", tags=["runs"])
+    @app.get("/api/runs/{run_id}/values", tags=["runs"])
     def values(run: dict = Depends(get_run), point: list[str] = Query([]), source: Optional[Literal["engine", "measured", "input", "override"]] = None,
                start: Optional[str] = Query(None, alias="from"), end: Optional[str] = Query(None, alias="to"), limit: int = Query(1000, ge=1, le=10000)):
         """Without from and to: the latest value of every point. Times are model times."""
         return repo.values(run["run_id"], point, source, start, end, limit)
 
-    @app.post("/v1/runs/{run_id}/inputs", tags=["runs"])
+    @app.post("/api/runs/{run_id}/inputs", tags=["runs"])
     def write_inputs(body: Inputs, run: dict = Depends(get_run), key: Optional[str] = key_header, version: Optional[int] = version_header):
         if not key:
             raise fail(422, "invalid", "the Idempotency-Key header is required")
@@ -286,8 +286,8 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
                 "twin_host_viewer": {"controller_id": "energyplus_builtin", "label": catalog.CONTROLLER_BY_ID["energyplus_builtin"]["label"]},
                 "edge_viewer": {"controller_id": "cdl_edge_hook", "label": catalog.CONTROLLER_BY_ID["cdl_edge_hook"]["label"]},
             },
-            "demo": "/v1/demo",
-            "controllers": "/v1/controllers",
+            "demo": "/api/demo",
+            "controllers": "/api/controllers",
         }, 200 if h.ok else 503)
 
     @app.get("/", include_in_schema=False)

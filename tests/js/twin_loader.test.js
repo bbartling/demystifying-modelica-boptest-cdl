@@ -16,7 +16,7 @@ const ROOT = path.resolve(__dirname, '../..');
 const L10 = path.join(ROOT, 'labs', 'tutorial10');
 const OUT = path.join(L10, 'results', 'nf_app', 'static');
 const BRIDGE = path.join(L10, 'nf_app', 'static', 'unity_bridge.js');
-const PREFIX = '/api/v1/apps/static/boptest-twin/';
+const PREFIX = '/api/v1/apps/static/energyplus-twin/';
 const UNITY = 'unity/';
 
 function python() {

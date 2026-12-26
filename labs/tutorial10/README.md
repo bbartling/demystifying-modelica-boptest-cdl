@@ -22,7 +22,11 @@ Two names used below: **Caddy** is a reverse proxy, a web server that sits in fr
 
 ## EnergyPlus twin (current demo)
 
-The Normal Framework app **`boptest-twin`** (display name **EnergyPlus digital twin**) serves the React 3D viewer at the same static URL as earlier releases and the [`eplus-twin`](nf_app/hooks/eplus_twin.js) hook for the [Lesson 14 twin server](../tutorial14/README.md#run-the-energyplus-twin-server). EnergyPlus runs only on the twin host; the edge device runs the viewer and the CDL hook.
+The Normal Framework app **`energyplus-twin`** (display name **EnergyPlus digital twin**) serves the React 3D viewer and the [`eplus-twin`](nf_app/hooks/eplus_twin.js) hook for the [Lesson 14 twin server](../tutorial14/README.md#run-the-energyplus-twin-server). EnergyPlus runs only on the twin host; the edge device runs the viewer and the CDL hook.
+
+### Migrating from `boptest-twin`
+
+Earlier releases used app id **`boptest-twin`** for the same static URL shape. Redeploy with `deploy_nf.py` (default `energyplus` engine). The script registers **`energyplus-twin`**, uploads the viewer and hook, restarts the new app, and **deletes the old `boptest-twin` app** when Normal Framework allows it. Open the viewer at `/api/v1/apps/static/energyplus-twin/index.html`. Saved settings in `twin_config.json` are recreated from deploy flags (`--twin`, `--bindings`, …) on first deploy to the new id. The twin server HTTP API no longer uses a `/v1` prefix; clients call `/api/runs`, `/api/demo`, and `/health` on the twin host. Historical Lesson 9/10 BOPTEST benches still use app id `boptest-twin` only with `--engine legacy-boptest`.
 
 ~~~text
 Browser  <-->  Normal Framework (edge): React viewer + eplus-twin hook  --HTTP JSON-->  twin server :5010 (EnergyPlus + Chicago EPW)
@@ -44,7 +48,7 @@ $env:NF_URL = "http://<bosspi>:8090"
 python labs\tutorial10\deploy_nf.py --twin http://<twin-server>:5010 --zone-temp ai.<n> --duct-temp av.<n> --heat-relay bo.<n> --cool-relay bo.<n>
 ~~~
 
-The default deploy packages the EnergyPlus React viewer and the `eplus-twin` hook only (no BOPTEST hook or Unity page), which keeps memory use low on a small edge device. Use `--engine legacy-boptest` for the BOPTEST + Unity teaching bench. Saved settings stay in `twin_config.json` under **`/api/v1/apps/static/boptest-twin/`**. Bindings follow [Lesson 14](../tutorial14/bindings/README.md); `--bindings <file>` reads a file instead of the flags. Query parameters still work: `?twin=`, `?zoneTemp=`, `?heatRelay=`, `?coolRelay=`.
+The default deploy packages the EnergyPlus React viewer and the `eplus-twin` hook only (no BOPTEST hook or Unity page), which keeps memory use low on a small edge device. Use `--engine legacy-boptest` for the BOPTEST + Unity teaching bench. Saved settings stay in `twin_config.json` under **`/api/v1/apps/static/energyplus-twin/`**. Bindings follow [Lesson 14](../tutorial14/bindings/README.md); `--bindings <file>` reads a file instead of the flags. Query parameters still work: `?twin=`, `?zoneTemp=`, `?heatRelay=`, `?coolRelay=`.
 
 - **Live 1-min** moves the house with the real clock. The page shows the real and the simulated zone temperature and their difference.
 - **Fast 24 h** runs one day. Relays never follow the fast clock, and no difference is shown, because the two times of day do not match.
@@ -76,7 +80,7 @@ Browser  <-- plain HTTP :8090 -->  Normal Framework on BOSSPI  <-- REST :5000 --
             no SSH tunnel)                                                         (never runs on the Pi)
 ```
 
-- **Browser to BOSSPI.** The browser opens `http://<bosspi>:8090/api/v1/apps/static/boptest-twin/index.html` over plain HTTP. Normal Framework serves the Unity files, and the in-page bridge `unity_bridge.js` answers Unity's `api/live` from the `bop_*` points. No reverse proxy, service worker or tunnel is needed.
+- **Browser to BOSSPI.** The browser opens `http://<bosspi>:8090/api/v1/apps/static/energyplus-twin/index.html` over plain HTTP. Normal Framework serves the Unity files, and the in-page bridge `unity_bridge.js` answers Unity's `api/live` from the `bop_*` points. No reverse proxy, service worker or tunnel is needed.
 - **BOSSPI to the desktop.** The `boptest-twin` hook calls the BOPTEST REST API at `http://<desktop-ip>:5000`. The heavy simulation (Modelica/FMU worker, Redis, MinIO) stays on the x86 desktop or WSL2, because BOPTEST 0.9.0 is linux/amd64 only.
 - **Path through the course.** [Lesson 9](../tutorial09/README.md) is the single-host setup: Flask serves Unity and talks to BOPTEST on one computer. Lesson 10 is this split-host setup with Normal Framework on BOSSPI. [Lesson 14](../tutorial14/README.md) outlines a later design: a generic, engine-agnostic Postgres digital-twin API where BOPTEST, or any other engine, sits behind a worker adapter.
 - **Memory on the 1 GB Pi.** Only `boptest-twin` runs on BOSSPI now; the Lesson 8 app `cdl-fpt-demo` was removed from it on 2026-12-24 (its files stay in [Lesson 8](../tutorial08/README.md)). With both apps installed available RAM was mostly 120–180 MB. It fell to 105 MB just after a browser loaded the Unity files and took several minutes to recover. This works for one viewer at a time on a test bench; use a larger machine for anything more.
@@ -86,7 +90,7 @@ Browser  <-- plain HTTP :8090 -->  Normal Framework on BOSSPI  <-- REST :5000 --
 
 | | Lesson 9 | Lesson 10 |
 | --- | --- | --- |
-| Serves the Unity viewer | `labs/tutorial09/flask_app.py` | Normal Framework static app hosting: `/api/v1/apps/static/boptest-twin/index.html` |
+| Serves the Unity viewer | `labs/tutorial09/flask_app.py` | Normal Framework static app hosting: `/api/v1/apps/static/energyplus-twin/index.html` |
 | Talks to BOPTEST | Python `boptest_client.py` inside Flask | NF Node.js hook `boptest-twin`, from BOSSPI over the LAN |
 | Steps the simulation | Flask timer thread | Browser "Live play" or `fpt.py` triggers hook `step` actions |
 | Data for Unity `/api/live` | Flask memory | NF virtual points `bop_*`, mapped by an in-page bridge script |
@@ -126,7 +130,7 @@ $env:NF_URL = "http://<bosspi>:8090"
 
 `deploy_nf.py` creates the `boptest-twin` app if needed, uploads the hook and the Lesson 5 prebuilt Unity viewer with the control bar and the in-page Unity bridge, registers the hook with its `bop_*` virtual points, and restarts the app. Credentials come from `NF_TOKEN` or `NF_USER`/`NF_PASS`.
 
-Open `http://<bosspi>:8090/api/v1/apps/static/boptest-twin/index.html?boptest=http://<WINDOWS_LAN_IP>:5000` directly in the browser, press **Start peak heat day**, then **Live play**, and tick **Live** in the viewer.
+Open `http://<bosspi>:8090/api/v1/apps/static/energyplus-twin/index.html?boptest=http://<WINDOWS_LAN_IP>:5000` directly in the browser, press **Start peak heat day**, then **Live play**, and tick **Live** in the viewer.
 
 ### C. Functional performance test
 
@@ -198,7 +202,7 @@ The cards show the **bench sensor** (live zone temperature), the **BOPTEST digit
 stored in the repository:
 
 ```
-http://<bosspi>:8090/api/v1/apps/static/boptest-twin/index.html?boptest=http://<WINDOWS_LAN_IP>:5000&bench=<ZONE_TEMP_POINT>
+http://<bosspi>:8090/api/v1/apps/static/energyplus-twin/index.html?boptest=http://<WINDOWS_LAN_IP>:5000&bench=<ZONE_TEMP_POINT>
 ```
 
 `bench_unit=F` or `bench_unit=C` overrides the unit; otherwise the point's Normal Framework units decide, and °F is

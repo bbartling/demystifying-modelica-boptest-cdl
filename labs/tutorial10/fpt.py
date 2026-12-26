@@ -2,7 +2,7 @@
 
   NF_URL=http://<bosspi>:8090 python fpt.py --boptest http://<windows-lan-ip>:5000
 
-The script only calls Normal Framework (/api/v1/apps/boptest-twin/hooks/...). NF's hook calls BOPTEST.
+The script only calls Normal Framework (/api/v1/apps/energyplus-twin/hooks/...). NF's hook calls BOPTEST.
 Each check is PASS, FAIL or INCONCLUSIVE (the evidence cannot support either answer):
   1  NF hook starts a BOPTEST session from the case profile (profiles/*.json)
   1b the three compared runs start from the same state
@@ -34,7 +34,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "tutorial09"))
 from cdl_thermostat import HeatingThermostat  # noqa: E402
 
-APP = "boptest-twin"
+APP = "energyplus-twin"
 RESULTS = HERE / "results"
 # Any other state is an end: STATE_SUCCESS, STATE_ERROR when the hook threw, and so on.
 ACTIVE_STATES = (None, "", "STATE_ENQUEUED", "STATE_SCHEDULED", "STATE_RUNNING", "STATE_UNSPECIFIED", "STATE_UNKNOWN")
