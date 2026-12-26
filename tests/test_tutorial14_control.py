@@ -25,6 +25,11 @@ class ControlRunTests(unittest.TestCase):
         self.assertEqual(comfort, {})
         self.assertEqual(actuator, {"heating_setpoint_c": 20, "cooling_setpoint_c": 24, "fan_override": 1})
 
+    def test_adapter_writable_points_route_to_actuators(self):
+        comfort, actuator = control_run.split_inputs("energyplus_builtin", {"u": 1.0}, FirstOrderLagAdapter())
+        self.assertEqual(comfort, {})
+        self.assertEqual(actuator, {"u": 1.0})
+
     def test_expand_heat_call(self):
         out = control_run.expand_equipment_calls({"heat_call": 1}, {"heating_setpoint_c": 21, "cooling_setpoint_c": 24})
         self.assertEqual(out["heating_setpoint_c"], 23.0)

@@ -87,6 +87,41 @@ class AgentBootstrapTests(unittest.TestCase):
         path = model.IDF
         self.assertEqual(cli_main(["validate-idf", str(path)]), 0)
 
+    def test_cli_accepts_url_after_subcommand(self):
+        from unittest import mock
+
+        with mock.patch("twin_server.cli._http", return_value={"ok": True}) as http:
+            self.assertEqual(cli_main(["bootstrap", "--url", "http://127.0.0.1:5010"]), 0)
+            http.assert_any_call("http://127.0.0.1:5010", "GET", "/health")
+        with mock.patch("twin_server.cli._http", return_value={"ok": True}):
+            self.assertEqual(cli_main(["history", "--url", "http://127.0.0.1:5010"]), 0)
+        with mock.patch("twin_server.cli._http", return_value={"ok": True}):
+            self.assertEqual(
+                cli_main(["compare", "active", "baseline", "--url", "http://127.0.0.1:5010"]),
+                0,
+            )
+
+    def test_documented_cli_examples_parse(self):
+        import re
+        import shlex
+
+        from twin_server import cli as cli_mod
+
+        text = (EPLUS_APP / "AGENTS.md").read_text(encoding="utf-8")
+        lines = [
+            ln.strip()
+            for ln in text.splitlines()
+            if re.match(r"python -m twin_server\.cli ", ln.strip())
+        ]
+        self.assertGreaterEqual(len(lines), 5, "expected AGENTS.md CLI examples")
+        parser = cli_mod.build_parser()
+        for line in lines:
+            argv = shlex.split(line.replace("python -m twin_server.cli ", ""))
+            argv = [a if a != "<version_id>" else "baseline" for a in argv]
+            argv = [str(model.IDF) if a == "model/house.idf" else a for a in argv]
+            args = parser.parse_args(argv)
+            self.assertTrue(callable(args.func), argv)
+
 
 if __name__ == "__main__":
     unittest.main()

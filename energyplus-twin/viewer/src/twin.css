@@ -16,14 +16,14 @@
 .twin :focus-visible { outline: 2px solid var(--sim); outline-offset: 1px; }
 .twin small { font-size: 11px; opacity: 0.8; font-weight: 400; }
 
-.bar { position: absolute; z-index: 30; inset: 0 0 auto; min-height: 52px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; background: rgba(15, 20, 25, 0.95); border-bottom: 1px solid var(--line); }
+.bar { position: absolute; z-index: 30; inset: 0 0 auto; min-height: 52px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; background: var(--bar-bg, rgba(15, 20, 25, 0.95)); border-bottom: 1px solid var(--line); color: var(--text); }
 .tabs button { border: 0; background: none; color: var(--muted); padding: 8px 10px; }
 .tabs button[aria-selected='true'] { color: var(--text); box-shadow: inset 0 -2px var(--sim); border-radius: 0; }
 .seg { display: inline-flex; }
 .seg button { border-radius: 0; margin-left: -1px; }
 .seg button:first-child { border-radius: 7px 0 0 7px; }
 .seg button:last-child { border-radius: 0 7px 7px 0; }
-.seg button[aria-pressed='true'], .legend button[aria-pressed='true'] { background: #17456f; border-color: var(--sim); }
+.seg button[aria-pressed='true'], .legend button[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 28%, var(--panel)); border-color: var(--accent); color: var(--text); }
 .twin .start { background: #1d6b4f; border-color: #3dba9d; font-weight: 600; }
 .twin .stop { background: #6d2430; border-color: #e05c5c; font-weight: 600; }
 .progress { display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; white-space: nowrap; }

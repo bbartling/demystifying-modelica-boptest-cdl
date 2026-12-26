@@ -10,12 +10,26 @@ WRITE_KEYS = frozenset({
 })
 
 
-def split_inputs(_controller_id: str, inputs: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
-    """All writable API fields are actuator overrides; comfort targets live in run.inputs for heat/cool_call margins."""
+def adapter_writable_names(adapter: Any | None) -> frozenset[str]:
+    if adapter is None:
+        return frozenset()
+    try:
+        return frozenset(p.name for p in adapter.points() if getattr(p, "writable", False))
+    except (AttributeError, TypeError, ValueError):
+        return frozenset()
+
+
+def writable_keys(adapter: Any | None = None) -> frozenset[str]:
+    return WRITE_KEYS | adapter_writable_names(adapter)
+
+
+def split_inputs(_controller_id: str, inputs: Mapping[str, Any], adapter: Any | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Writable API / adapter points are actuator overrides; other keys are stored as comfort metadata."""
+    keys = writable_keys(adapter)
     comfort: dict[str, Any] = {}
     actuator: dict[str, Any] = {}
     for name, value in inputs.items():
-        if name in WRITE_KEYS:
+        if name in keys:
             actuator[name] = value
         else:
             comfort[name] = value

@@ -18,8 +18,7 @@ SCRIPTS = LABS / "tutorial05" / "UnityViewer" / "Assets" / "Scripts"
 SCENE = LABS / "tutorial05" / "UnityViewer" / "Assets" / "Scenes" / "Viewer.unity"
 README = LABS / "tutorial05" / "README.md"
 JSLIB = (
-    ROOT
-    / "labs"
+    LABS
     / "tutorial05"
     / "UnityViewer"
     / "Assets"

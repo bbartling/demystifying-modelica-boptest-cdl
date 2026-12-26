@@ -38,6 +38,91 @@ paths:
           content:
             application/json:
               schema: {type: object, additionalProperties: true}
+  /api/agent:
+    get:
+      tags: [service]
+      operationId: agentBootstrap
+      summary: Agent bootstrap document (CLI paths, model workspace, defaults)
+      responses:
+        '200':
+          description: agent.json-style bundle
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+  /api/model/idf:
+    get:
+      tags: [models]
+      operationId: getWorkingIdf
+      summary: Working copy of the house IDF
+      responses:
+        '200':
+          description: IDF text
+          content:
+            text/plain: {schema: {type: string}}
+  /api/model/io_map:
+    get:
+      tags: [models]
+      operationId: getIoMap
+      summary: Generic actuator and sensor names for HTTP clients
+      responses:
+        '200':
+          description: I/O map JSON
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+  /api/model/validate:
+    post:
+      tags: [models]
+      operationId: validateIdf
+      summary: Validate IDF text before apply
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [idf], properties: {idf: {type: string}}}
+      responses:
+        '200': {description: Validation result}
+  /api/model/history:
+    get:
+      tags: [models]
+      operationId: idfHistory
+      summary: Saved IDF versions in the model workspace
+      responses:
+        '200': {description: Version list}
+  /api/model/compare:
+    get:
+      tags: [models]
+      operationId: compareIdf
+      summary: Compare two IDF versions by id
+      parameters:
+        - {name: a, in: query, required: true, schema: {type: string}}
+        - {name: b, in: query, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Diff summary}
+  /api/model/apply:
+    post:
+      tags: [models]
+      operationId: applyIdf
+      summary: Replace working IDF after validation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [idf], properties: {idf: {type: string}, note: {type: string}}}
+      responses:
+        '200': {description: Applied}
+  /api/model/revert:
+    post:
+      tags: [models]
+      operationId: revertIdf
+      summary: Revert working IDF to baseline or a history version
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [version_id], properties: {version_id: {type: string}}}
+      responses:
+        '200': {description: Reverted}
   /health:
     get:
       tags: [service]

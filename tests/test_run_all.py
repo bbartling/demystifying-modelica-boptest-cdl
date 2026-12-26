@@ -82,6 +82,7 @@ class DiscoverTests(unittest.TestCase):
                 "tutorial09",
                 "tutorial10",
                 "tutorial12",
+                "tutorial14",
             ],
         )
         for lesson in lessons:
@@ -131,7 +132,7 @@ class SelectionTests(unittest.TestCase):
         for tokens in forms:
             with self.subTest(tokens=tokens):
                 chosen, skipped = run_all.select_lessons(self.lessons, skip=tokens, only=[])
-                self.assertEqual([lesson.number for lesson in chosen], [0, 1, 4, 5, 6, 7, 8, 9, 10, 12])
+                self.assertEqual([lesson.number for lesson in chosen], [0, 1, 4, 5, 6, 7, 8, 9, 10, 12, 14])
                 self.assertEqual([lesson.number for lesson in skipped], [2, 3])
 
     def test_only_keeps_the_requested_lessons_in_course_order(self):
@@ -139,7 +140,7 @@ class SelectionTests(unittest.TestCase):
             self.lessons, skip=[], only=["lesson4", "0"]
         )
         self.assertEqual([lesson.number for lesson in chosen], [0, 4])
-        self.assertEqual([lesson.number for lesson in skipped], [1, 2, 3, 5, 6, 7, 8, 9, 10, 12])
+        self.assertEqual([lesson.number for lesson in skipped], [1, 2, 3, 5, 6, 7, 8, 9, 10, 12, 14])
 
     def test_skip_and_only_together_are_rejected(self):
         with self.assertRaises(ValueError):

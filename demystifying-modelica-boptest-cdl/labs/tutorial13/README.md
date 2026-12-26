@@ -2,7 +2,7 @@
 
 [Course home](../../README.md) | [Previous: Lesson 12](../tutorial12/README.md) | [Next: Lesson 14](../tutorial14/README.md)
 
-This lesson is a reading lesson. It records what [upstream Alfalfa](https://github.com/NatLabRockies/alfalfa) does well and where it stops, based on a source review and one live local run on 2026-12-23. It has no runner. [Lesson 14](../tutorial14/README.md) is the design that follows from it.
+This lesson is a reading lesson. It records what [upstream Alfalfa](https://github.com/NatLabRockies/alfalfa) does well and where it stops, based on a source review and one live local run on 2026-12-23. It has no runner. [Lesson 14](../tutorial14/README.md) is the hands-on twin you can run after Lesson 8.
 
 ## What was checked
 
@@ -59,4 +59,4 @@ So the path we care most about, a custom Modelica or CDL FMU driving a unique bu
 
 Alfalfa proves the idea: upload any building, step it on an external clock, override a point and release it. But it stores data in MongoDB, Redis and MinIO, not Postgres. Its FMU outputs were unreadable in the live run, and Spawn support has open issues. Adding Postgres would mean forking and maintaining someone else's multi-service stack.
 
-We keep the ideas and drop the stack. [Lesson 14](../tutorial14/README.md) sketches a small, generic Postgres-backed twin API instead, with the engine kept behind a pluggable adapter.
+We keep the ideas and drop the stack. [Lesson 14](../tutorial14/README.md) walks through the shipping **energyplus-twin** Docker service (HTTP API, external control, agent IDF workspace). The same app's README also documents the longer-term Postgres worker design behind `schema.sql`.

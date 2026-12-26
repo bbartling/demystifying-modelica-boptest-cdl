@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(L9))
 
 from boptest_mock import MockBoptest  # noqa: E402
+from nf_test_util import start_nf_mock  # noqa: E402
 from boptest_client import BoptestClient, BoptestError  # noqa: E402
 from cdl_thermostat import HeatingThermostat  # noqa: E402
 from heat_pump_case import Supervisor, sim_clock, to_live_msg  # noqa: E402
@@ -185,21 +186,11 @@ class Lesson10Tests(unittest.TestCase):
     def setUpClass(cls):
         cls.mock = MockBoptest().__enter__()
         cls.port = free_port()
-        cls.nf = subprocess.Popen(["node", str(ROOT / "tests" / "nf_mock.js"), str(cls.port)],
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for _ in range(50):
-            try:
-                urllib.request.urlopen(f"http://127.0.0.1:{cls.port}/api/v1/apps", timeout=2).close()
-                break
-            except OSError:
-                time.sleep(0.1)
-        else:
-            cls.nf.terminate()
-            try:
-                cls.nf.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                cls.nf.kill()
-            raise unittest.SkipTest(f"nf_mock.js did not listen on port {cls.port}")
+        try:
+            cls.nf = start_nf_mock(cls.port)
+        except RuntimeError as exc:
+            cls.mock.__exit__(None, None, None)
+            raise AssertionError(str(exc)) from exc
 
     @classmethod
     def tearDownClass(cls):

@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(L10))
 
 import fpt  # noqa: E402
+from nf_test_util import start_nf_mock  # noqa: E402
 import importlib.util  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("lesson10_runner", L10 / "run_all.py")
@@ -299,9 +300,8 @@ class ProfileTests(unittest.TestCase):
         from boptest_mock import MockBoptest
         from test_boptest_lessons import free_port
         port = free_port()
-        nf = subprocess.Popen(["node", str(ROOT / "tests" / "nf_mock.js"), str(port)], stdout=subprocess.PIPE)
+        nf = start_nf_mock(port)
         try:
-            nf.stdout.readline()
             with MockBoptest() as plant:
                 trace, rep = {}, fpt.Report()
                 profile = fpt.load_profile(ROOT / "tests" / "fixtures" / "mock_two_name_house.v1.json")
@@ -312,7 +312,6 @@ class ProfileTests(unittest.TestCase):
         finally:
             nf.terminate()
             nf.wait(timeout=10)
-            nf.stdout.close()
 
 
 class KpiTests(unittest.TestCase):
@@ -403,9 +402,8 @@ class RunnerTests(unittest.TestCase):
         from boptest_mock import MockBoptest
         from test_boptest_lessons import free_port
         port = free_port()
-        nf = subprocess.Popen(["node", str(ROOT / "tests" / "nf_mock.js"), str(port), "secret"], stdout=subprocess.PIPE)
+        nf = start_nf_mock(port, "secret")
         try:
-            nf.stdout.readline()
             with MockBoptest() as plant:
                 env = {**os.environ, "NF_URL": f"http://127.0.0.1:{port}", "NF_TOKEN": "secret", "BOPTEST_URL": plant.url}
                 done = subprocess.run([sys.executable, str(L10 / "run_all.py"), "--poll", "0.05"], env=env,
@@ -416,7 +414,6 @@ class RunnerTests(unittest.TestCase):
         finally:
             nf.terminate()
             nf.wait(timeout=10)
-            nf.stdout.close()
 
 
 class CommittedLiveReport(unittest.TestCase):
@@ -424,7 +421,7 @@ class CommittedLiveReport(unittest.TestCase):
         import json
         import re
         from pathlib import Path
-        paths = list((Path(__file__).resolve().parents[1] / "labs" / "tutorial10" / "evidence").glob("*.json"))
+        paths = list((LABS / "tutorial10" / "evidence").glob("*.json"))
         self.assertTrue(paths)
         for path in paths:
             text = path.read_text(encoding="utf-8")

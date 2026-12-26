@@ -5,7 +5,10 @@ from pathlib import Path
 
 import pandas as pd
 
-TUTORIAL00 = Path(__file__).resolve().parents[1] / "labs" / "tutorial00"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import LABS  # noqa: E402
+
+TUTORIAL00 = LABS / "tutorial00"
 sys.path.insert(0, str(TUTORIAL00))
 from selection import best_pass_then_score  # noqa: E402
 

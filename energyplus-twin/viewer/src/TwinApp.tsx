@@ -11,7 +11,7 @@ import { SetpointStepper } from './components/SetpointStepper';
 import { RelayArmButton } from './components/RelayArmButton';
 import { loadGeometry, type GeometryJson } from './lib/geometry';
 import { emptySignals, type TwinSignals } from './lib/liveTypes';
-import { type Clock, type Command, type Controller, type Decision, type TwinHostControllerId, NfController, TWIN_HOST_CONTROLLERS, TwinHostController } from './lib/controllers';
+import { type Clock, type Command, type Controller, type Decision, NfController, TWIN_HOST_CONTROLLERS, TwinHostController } from './lib/controllers';
 import { gateCalls, RelayController, type RelayState } from './lib/relay';
 import { aroundSetpoint, centerOf, moveSetpoint, type Setpoints } from './lib/setpoints';
 import { loadConfig, type TwinConfig } from './lib/twinConfig';
@@ -66,19 +66,22 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
   const [error, setError] = useState('');
   const [address, setAddress] = useState(config.twin);
   const [now, setNow] = useState(Date.now());
-  const [hostCtrl, setHostCtrl] = useState<TwinHostControllerId>(() => {
-    const saved = localStorage.getItem('twin_host_controller');
-    return saved === 'cdl_python' ? 'cdl_python' : 'energyplus_builtin';
-  });
+  const [stepSeconds, setStepSeconds] = useState(600);
   const [outdoorPinLabel, setOutdoorPinLabel] = useState('Outdoor');
+  const hostMeta = TWIN_HOST_CONTROLLERS[0];
 
   const owner = useMemo(() => ownerId(), []);
   const server = useMemo(() => new TwinServer(config.twin, owner), [config.twin, owner]);
-  const hostMeta = TWIN_HOST_CONTROLLERS.find((c) => c.id === hostCtrl) ?? TWIN_HOST_CONTROLLERS[0];
   const controller = useMemo<Controller>(
     () => (onNf ? new NfController(config.twin, owner) : new TwinHostController(server, hostMeta.id, hostMeta.label, hostMeta.runsOn)),
     [config.twin, server, owner, hostMeta.id, hostMeta.label, hostMeta.runsOn],
   );
+  const liveClockLabel = useMemo(() => {
+    const s = stepSeconds;
+    if (s >= 3600 && s % 3600 === 0) return `Live ${s / 3600} h`;
+    if (s >= 60 && s % 60 === 0) return `Live ${s / 60}-min`;
+    return `Live ${s} s`;
+  }, [stepSeconds]);
   const sensors = useMemo(() => (onNf ? config.bindings.filter((b) => !isRelay(b.id)) : []), [config.bindings]);
   const points = useRealPoints(sensors);
   const real = useZoneOf(points.zone_temp);
@@ -96,6 +99,8 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
     void server.health().then((h) => {
       const loc = h.weather?.location?.trim();
       if (loc) setOutdoorPinLabel(`Outdoor - ${loc}`);
+      const step = (h as { defaults?: { step_seconds?: number } }).defaults?.step_seconds;
+      if (step && step >= 60) setStepSeconds(step);
     }).catch(() => undefined);
   }, [server, config.twin]);
   useEffect(() => {
@@ -301,7 +306,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
     const watch = new ResizeObserver(sync);
     watch.observe(bar);
     return () => watch.disconnect();
-  }, [tab, error, active, clock, separate, hostCtrl, onNf]);
+  }, [tab, error, active, clock, separate, onNf]);
 
   return (
     <div className="twin" data-tab={tab} ref={twinRef}>
@@ -314,28 +319,12 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
         {tab !== 'gl14' && (
           <>
             <div className="seg" role="group" aria-label="Clock">
-              <button type="button" aria-pressed={clock === 'live'} disabled={active} data-testid="clock-live" title="One simulated minute per real minute" onClick={() => setClock('live')}>Live 1-min</button>
+              <button type="button" aria-pressed={clock === 'live'} disabled={active} data-testid="clock-live" title={`${stepSeconds} simulated seconds per wall-clock ${stepSeconds} s`} onClick={() => setClock('live')}>{liveClockLabel}</button>
               <button type="button" aria-pressed={clock === 'fast'} disabled={active} data-testid="clock-fast" title="A whole day in a few seconds" onClick={() => setClock('fast')}>Fast 24 h</button>
             </div>
             <select aria-label="Simulated day" data-testid="start-at" value={startAt} disabled={active} onChange={(e) => setStartAt(e.target.value)}>
               {(DAYS.some(([v]) => v === startAt) ? DAYS : [[startAt, startAt], ...DAYS]).map(([v, text]) => <option key={v} value={v}>{text}</option>)}
             </select>
-            {!onNf && (
-              <select
-                aria-label="Controller"
-                data-testid="controller-pick"
-                value={hostCtrl}
-                disabled={active}
-                title={hostMeta.runsOn}
-                onChange={(e) => {
-                  const id = e.target.value as TwinHostControllerId;
-                  setHostCtrl(id);
-                  localStorage.setItem('twin_host_controller', id);
-                }}
-              >
-                {TWIN_HOST_CONTROLLERS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-              </select>
-            )}
             {active ? (
               <button type="button" className="stop" data-testid="stop" disabled={busy !== null} onClick={() => void stop()}>{busy === 'stop' ? 'Stopping…' : 'Stop'}</button>
             ) : (

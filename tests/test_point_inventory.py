@@ -1,10 +1,12 @@
 import math
 import os
+import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "demystifying-modelica-boptest-cdl"))
 from labs.tutorial11 import inventory as inv
 
 

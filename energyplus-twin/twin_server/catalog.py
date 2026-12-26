@@ -26,12 +26,12 @@ EXTERNAL_CONTROL_EXAMPLES: list[dict[str, str]] = [
         "summary": "Any host: POST /api/runs/{id}/inputs on your step interval — see examples/edge_client.py.",
     },
     {
-        "id": "cdl_edge_hook",
-        "summary": "Normal Framework: thermostat_core.js in the energyplus-twin hook (Lesson 10).",
+        "id": "thermostat_client",
+        "summary": "Course Lesson 10 edge hook or examples/cdl_controller.py stepping an external-clock run.",
     },
     {
-        "id": "cdl_sidecar",
-        "summary": "Optional docker compose --profile cdl: HTTP client stepping an external-clock run.",
+        "id": "compose_sidecar",
+        "summary": "Optional docker compose --profile cdl or fmu: separate HTTP client container.",
     },
 ]
 
@@ -109,12 +109,11 @@ def demo_bundle(adapter, default_model: dict, viewer_ok: bool, active_runs: int,
         "viewer": {
             "available_on_twin_host": viewer_ok,
             "twin_host_path": "/viewer/",
-            "edge_app": "energyplus-twin",
         },
         "control_sources": [
             {"id": "api_inputs", "summary": "POST /api/runs/{id}/inputs with generic names from model/io_map.json."},
             {"id": "external_advance", "summary": "external clock: client calls /advance each step."},
-            {"id": "field_mirror", "summary": "Viewer reads BACnet only (?control=field); relays stay manual."},
+            {"id": "field_mirror", "summary": "Viewer reads a field sensor only (?control=field); relays stay manual."},
         ],
         "active_runs": active_runs,
         "max_runs": max_runs,

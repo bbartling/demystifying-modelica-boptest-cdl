@@ -17,7 +17,6 @@ from typing import Any, Mapping
 import os
 
 from . import control_run, model
-from .eplus_adapter import INPUTS as WRITABLE_INPUTS
 from .store import ACTIVE, Repository, utc_now
 
 sys.path.insert(0, str(model.LAB))
@@ -104,7 +103,7 @@ class RunThread(threading.Thread):
             return
         if time.time() - float(last) <= self.input_stale_s():
             return
-        clear = {k: None for k in WRITABLE_INPUTS}
+        clear = {k: None for k in control_run.writable_keys(self.adapter)}
         self.adapter.write_points(self.state, clear)
         self.run_doc = self.repo.update_run(self.run_id, last_input_at=None)
         data = self.state.data
@@ -126,7 +125,7 @@ class RunThread(threading.Thread):
             self.repo.update_run(self.run_id, status="starting")
             self.state = self.adapter.start(RunConfig(self.run_id, self.artifact, self.adapter.engine, self.adapter.engine_version,
                                                       run["step_seconds"], run["clock_mode"], run["config"]))
-            _, actuator = control_run.split_inputs(run.get("controller_id") or "", run.get("inputs") or {})
+            _, actuator = control_run.split_inputs(run.get("controller_id") or "", run.get("inputs") or {}, self.adapter)
             actuator = control_run.expand_equipment_calls(actuator, self.run_doc.get("inputs") or {})
             if actuator:
                 self.adapter.write_points(self.state, actuator)
@@ -249,7 +248,7 @@ class Runner:
             raise Busy("the run is not ready yet" if thread.state is None else "the run is stopping")
         if not thread.jobs.empty():
             raise Busy("another advance is still open")
-        comfort, actuator = control_run.split_inputs(thread.run_doc.get("controller_id") or "", inputs)
+        comfort, actuator = control_run.split_inputs(thread.run_doc.get("controller_id") or "", inputs, self.adapter)
         if comfort:
             thread.run_doc = self.repo.update_run(run_id, inputs=control_run.merge_comfort(thread.run_doc.get("inputs") or {}, comfort))
         actuator = control_run.expand_equipment_calls(actuator, thread.run_doc.get("inputs") or {})
@@ -264,7 +263,7 @@ class Runner:
         thread.started.wait(START_WAIT_S)  # a setpoint may arrive while the engine is still starting
         if thread.state is None:
             raise Busy("the run is not ready yet")
-        comfort, actuator = control_run.split_inputs(thread.run_doc.get("controller_id") or "", inputs)
+        comfort, actuator = control_run.split_inputs(thread.run_doc.get("controller_id") or "", inputs, self.adapter)
         if comfort:
             thread.run_doc = self.repo.update_run(run_id, inputs=control_run.merge_comfort(thread.run_doc.get("inputs") or {}, comfort))
         actuator = control_run.expand_equipment_calls(actuator, thread.run_doc.get("inputs") or {})

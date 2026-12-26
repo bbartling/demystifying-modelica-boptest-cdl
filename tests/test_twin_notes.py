@@ -27,7 +27,10 @@ class TwinNotesTests(unittest.TestCase):
         for note in NOTES:
             self.assertTrue(note.is_file(), note)
             rel = note.relative_to(ROOT).as_posix()
-            self.assertTrue(any(f"]({rel})" in h.read_text(encoding="utf-8") for h in homes), rel)
+            alt = rel.removeprefix("demystifying-modelica-boptest-cdl/")
+            def linked(text: str) -> bool:
+                return f"]({rel})" in text or (alt != rel and f"]({alt})" in text)
+            self.assertTrue(any(linked(h.read_text(encoding="utf-8")) for h in homes), rel)
 
     def test_no_private_or_local_wording(self):
         for note in NOTES:

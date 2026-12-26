@@ -13,6 +13,7 @@
   --ok: #4ade80;
   --scene-bg: #0f1419;
   --pin-bg: #0c121a;
+  --bar-bg: rgba(15, 20, 25, 0.95);
   --header: 104px; /* kept equal to the height of the control bar by App.tsx */
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
@@ -30,6 +31,7 @@
   --ok: #228b4a;
   --scene-bg: #dce4ee;
   --pin-bg: #f7f9fc;
+  --bar-bg: rgba(255, 255, 255, 0.96);
 }
 
 * {
@@ -79,6 +81,6 @@ body,
 .pin { padding: 3px 8px; border: 1px solid currentColor; border-radius: 999px; background: var(--pin-bg); font-size: 12px; white-space: nowrap; text-align: center; }
 .pin-sim { color: var(--sim, #6db3ff); font-family: Outfit, system-ui, sans-serif; }
 .pin-real { color: var(--real, #ffb020); font-family: 'JetBrains Mono', ui-monospace, monospace; border-radius: 3px; border-width: 2px; }
-.pin strong { color: #fff; font-size: 14px; }
+.pin strong { color: var(--text); font-size: 14px; }
 .pin small { display: block; font-size: 9px; }
 .pin[data-muted] { filter: saturate(0.3); }

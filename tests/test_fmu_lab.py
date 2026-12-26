@@ -10,7 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-LABS = Path(__file__).resolve().parents[1] / "labs"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import LABS  # noqa: E402
 sys.path.insert(0, str(LABS / "tutorial02"))
 sys.path.insert(0, str(LABS / "tutorial04"))
 import compare_fmu  # noqa: E402

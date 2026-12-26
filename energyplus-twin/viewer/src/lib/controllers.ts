@@ -1,7 +1,7 @@
 /**
  * Who runs the thermostat. The page treats both the same:
- *   - NfController: the Lesson 2 CDL thermostat in a Normal Framework hook, which reads and writes the twin server;
- *   - TwinHostController: direct twin API (built-in EnergyPlus schedules or server-side cdl_python).
+ *   - NfController: the Lesson 2 CDL thermostat in an edge hook, which reads and writes the twin server;
+ *   - TwinHostController: direct twin API with EnergyPlus schedules + HTTP setpoint overrides.
  */
 import { runHookOnce } from './nfHook';
 import type { Setpoints } from './setpoints';
@@ -12,14 +12,14 @@ export type Command = { sp: Setpoints; fan: 'auto' | 'on' };
 export type Check = { state: 'waiting' | 'pass' | 'fail'; text: string; passed: number; failed: number };
 export type Decision = { runId: string | null; call: { heating: boolean; cooling: boolean } | null; check: Check | null; finished: boolean; published: boolean | null };
 
-export type TwinHostControllerId = 'energyplus_builtin' | 'cdl_python';
+export type TwinHostControllerId = 'energyplus_builtin';
 
 export interface Controller {
   readonly name: string;
   readonly controllerId: TwinHostControllerId | 'cdl_edge_hook';
   readonly label: string;
   readonly runsOn: string;
-  /** Normal Framework steps the fast clock itself; the server alone needs no help. */
+  /** Edge hook steps the fast clock itself; the server alone needs no help. */
   readonly drivesFastClock: boolean;
   start(clock: Clock, startAt: string, c: Command): Promise<Decision>;
   /** Fast clock: go on by a batch of minutes. */
@@ -29,10 +29,8 @@ export interface Controller {
   stop(runId: string | null): Promise<void>;
 }
 
-/** Controllers a person can pick on the twin host viewer (not the edge hook). */
 export const TWIN_HOST_CONTROLLERS: { id: TwinHostControllerId; label: string; runsOn: string }[] = [
   { id: 'energyplus_builtin', label: 'EnergyPlus built-in thermostat', runsOn: 'Twin host (schedules in IDF + API setpoints)' },
-  { id: 'cdl_python', label: 'CDL (Python on twin server)', runsOn: 'Twin host (thermostat_core logic each step)' },
 ];
 
 /** Simulated minutes in one hook call: short enough to take a new setpoint soon, long enough to hide its overhead. */
@@ -78,7 +76,7 @@ export class NfController implements Controller {
 }
 
 export class TwinHostController implements Controller {
-  readonly name: string;
+  readonly name = 'EnergyPlus';
   readonly runsOn: string;
   readonly controllerId: TwinHostControllerId;
   readonly label: string;
@@ -88,7 +86,6 @@ export class TwinHostController implements Controller {
     this.server = server;
     this.controllerId = controllerId;
     this.label = label;
-    this.name = controllerId === 'cdl_python' ? 'CDL' : 'EnergyPlus';
     this.runsOn = runsOn;
   }
   private inputs = (c: Command): Sample => ({ heating_setpoint_c: round(c.sp.heat), cooling_setpoint_c: round(c.sp.cool), fan_override: c.fan === 'on' ? 1 : null });

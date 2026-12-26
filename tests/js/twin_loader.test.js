@@ -13,7 +13,7 @@ const { execFileSync } = require('node:child_process');
 const { findPython, pythonArgs } = require('./find_python');
 
 const ROOT = path.resolve(__dirname, '../..');
-const L10 = path.join(ROOT, 'labs', 'tutorial10');
+const L10 = path.join(ROOT, 'demystifying-modelica-boptest-cdl', 'labs', 'tutorial10');
 const OUT = path.join(L10, 'results', 'nf_app', 'static');
 const BRIDGE = path.join(L10, 'nf_app', 'static', 'unity_bridge.js');
 const PREFIX = '/api/v1/apps/static/energyplus-twin/';
@@ -95,7 +95,7 @@ test('frameworkUrl is plain JavaScript that parses, even though NF sends no Cont
 });
 
 test('gzip bytes served to a <script> tag are exactly what fails to parse', async () => {
-  const gz = fs.readFileSync(path.join(ROOT, 'labs', 'tutorial05', 'webgl', 'Build', 'webgl.framework.js.gz'));
+  const gz = fs.readFileSync(path.join(ROOT, 'demystifying-modelica-boptest-cdl', 'labs', 'tutorial05', 'webgl', 'Build', 'webgl.framework.js.gz'));
   assert.throws(() => new vm.Script(gz.toString('utf8')), SyntaxError);
 });
 
