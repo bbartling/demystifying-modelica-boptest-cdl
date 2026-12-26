@@ -31,14 +31,14 @@ export function surfacesOf(s: Sample | null): Map<string, number> {
   return out;
 }
 
-export function pinsOf(s: Sample | null, real: { c: number | null; label: string } | null): PinSpec[] {
+export function pinsOf(s: Sample | null, real: { c: number | null; label: string } | null, outdoorLabel = 'Outdoor'): PinSpec[] {
   const sim = (id: PinSpec['id'], label: string, point: string): PinSpec => ({ id, label, valueC: s?.[point] ?? null });
   return [
     sim('zone', 'Zone', 'zone_temp_c'),
     sim('south', 'South wall', 'south_wall_out_c'),
     sim('north', 'North wall', 'north_wall_out_c'),
     sim('floor', 'Floor', 'floor_in_c'),
-    sim('outdoor', 'Outdoor', 'outdoor_temp_c'),
+    sim('outdoor', outdoorLabel, 'outdoor_temp_c'),
     ...(real ? [{ id: 'real', label: real.label, valueC: real.c, source: 'real' } as PinSpec] : []),
   ];
 }

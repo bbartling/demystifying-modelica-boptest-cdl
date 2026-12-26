@@ -18,6 +18,7 @@
 <p id="meta" style="color:#93a7bd;font-size:13px;margin:-8px 0 12px">Loading weather and controller…</p>
 <div class="row">
   <button id="live">Live, 1 min per min</button><button id="fast">Fast 24 h</button><button id="stop" disabled>Stop</button>
+  <label>Controller <select id="ctrl"><option value="energyplus_builtin">EnergyPlus built-in</option><option value="cdl_python">CDL (Python on server)</option></select></label>
   <progress id="bar" max="100" value="0"></progress><span id="state">loading</span>
 </div>
 <div class="row"><label>Heat <input id="heat" type="number" step="0.5" value="21" /> °C</label><label>Cool <input id="cool" type="number" step="0.5" value="24" /> °C</label><button id="set">Set</button></div>
@@ -40,7 +41,7 @@
   const start = async (body) => {
     try {
       if (run) await api('v1/runs/' + run + '/stop', {});
-      run = (await api('v1/runs', { ...body, controller_id: 'energyplus_builtin', fan_mode: 'auto', inputs: inputs() })).run_id;
+      run = (await api('v1/runs', { ...body, controller_id: $('ctrl').value, fan_mode: 'auto', inputs: inputs() })).run_id;
       await poll();
     } catch (e) { say(e); }
   };
@@ -65,7 +66,7 @@
   api('health').then((h) => {
     say(h.detail);
     $('viewer').hidden = !h.viewer;
-    if (h.weather) $('meta').textContent = 'Weather: ' + h.weather.location + ' · ' + h.weather.kind + ' (' + h.weather.file + '). Controller on this page: ' + (h.viewer_controllers?.twin_host_viewer?.label || 'EnergyPlus built-in thermostat') + '.';
+    if (h.weather) $('meta').textContent = 'Weather: ' + h.weather.location + ' · ' + h.weather.kind + '. Pick built-in EnergyPlus or CDL on the server; hook deployments use the edge app instead.';
   }, say);
   api('v1/calibration/guideline14').then((g) => { $('gl14').textContent = 'Guideline 14, monthly, 365 days: NMBE ' + g.monthly.nmbe_pct.toFixed(2) + ' %, CV(RMSE) ' + g.monthly.cvrmse_pct.toFixed(2) + ' %, ' + (g.monthly.pass ? 'pass' : 'fail'); }, say);
 </script>

@@ -13,7 +13,7 @@ import { TwinRelays } from './components/TwinRelays';
 import { TwinUnit } from './components/TwinUnit';
 import { loadGeometry, type GeometryJson } from './lib/geometry';
 import { emptySignals, type TwinSignals } from './lib/liveTypes';
-import { type Clock, type Command, type Controller, type Decision, NfController, ServerController } from './lib/controllers';
+import { type Clock, type Command, type Controller, type Decision, type TwinHostControllerId, NfController, TWIN_HOST_CONTROLLERS, TwinHostController } from './lib/controllers';
 import { gateCalls, RelayController, type RelayState } from './lib/relay';
 import { aroundSetpoint, centerOf, moveSetpoint, type Setpoints } from './lib/setpoints';
 import { loadConfig, type TwinConfig } from './lib/twinConfig';
@@ -68,9 +68,17 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
   const [address, setAddress] = useState(config.twin);
   const [now, setNow] = useState(Date.now());
   const [demo, setDemo] = useState<Awaited<ReturnType<TwinServer['demo']>> | null>(null);
+  const [hostCtrl, setHostCtrl] = useState<TwinHostControllerId>(() => {
+    const saved = localStorage.getItem('twin_host_controller');
+    return saved === 'cdl_python' ? 'cdl_python' : 'energyplus_builtin';
+  });
 
   const server = useMemo(() => new TwinServer(config.twin), [config.twin]);
-  const controller = useMemo<Controller>(() => (onNf ? new NfController(config.twin, ownerId()) : new ServerController(server)), [config.twin, server]);
+  const hostMeta = TWIN_HOST_CONTROLLERS.find((c) => c.id === hostCtrl) ?? TWIN_HOST_CONTROLLERS[0];
+  const controller = useMemo<Controller>(
+    () => (onNf ? new NfController(config.twin, ownerId()) : new TwinHostController(server, hostMeta.id, hostMeta.label, hostMeta.runsOn)),
+    [config.twin, server, hostMeta.id, hostMeta.label, hostMeta.runsOn],
+  );
   const sensors = useMemo(() => (onNf ? config.bindings.filter((b) => !isRelay(b.id)) : []), [config.bindings]);
   const points = useRealPoints(sensors);
   const real = useZoneOf(points.zone_temp);
@@ -254,7 +262,11 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
     outdoorC: sample?.outdoor_temp_c ?? null,
     surfByName: surfacesOf(sample),
   }), [sample, active]);
-  const pins = useMemo(() => pinsOf(sample, config.zoneTemp && onNf ? { c: real.c, label: 'Real zone' } : null), [sample, real.c, config.zoneTemp]);
+  const outdoorLabel = demo?.weather.location ? `Outdoor · ${demo.weather.location}` : 'Outdoor';
+  const pins = useMemo(
+    () => pinsOf(sample, config.zoneTemp && onNf ? { c: real.c, label: 'Real zone' } : null, outdoorLabel),
+    [sample, real.c, config.zoneTemp, outdoorLabel],
+  );
   const values = useMemo<Values>(() => ({
     sim: sample,
     real: Object.fromEntries([
@@ -286,6 +298,22 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
             <select aria-label="Simulated day" data-testid="start-at" value={startAt} disabled={active} onChange={(e) => setStartAt(e.target.value)}>
               {(DAYS.some(([v]) => v === startAt) ? DAYS : [[startAt, startAt], ...DAYS]).map(([v, text]) => <option key={v} value={v}>{text}</option>)}
             </select>
+            {!onNf && (
+              <select
+                aria-label="Controller"
+                data-testid="controller-pick"
+                value={hostCtrl}
+                disabled={active}
+                title={hostMeta.runsOn}
+                onChange={(e) => {
+                  const id = e.target.value as TwinHostControllerId;
+                  setHostCtrl(id);
+                  localStorage.setItem('twin_host_controller', id);
+                }}
+              >
+                {TWIN_HOST_CONTROLLERS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+              </select>
+            )}
             {active ? (
               <button type="button" className="stop" data-testid="stop" disabled={busy !== null} onClick={() => void stop()}>{busy === 'stop' ? 'Stopping…' : 'Stop'}</button>
             ) : (
@@ -354,7 +382,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
           <aside className="left">
             <ThermostatPanel
               simC={sample?.zone_temp_c ?? null} real={onNf && config.zoneTemp ? real : null} comparable={active && clock === 'live'} trace={trace} runStart={clock === 'live' ? run : null}
-              unit={unit} sp={sp} separate={separate} active={active} applied={applied === key} call={call} controller={controller.label}
+              unit={unit} sp={sp} separate={separate} active={active} applied={applied === key} call={call} controller={controller.label} runsOn={controller.runsOn}
               onZone={onZone} onSide={onSide}
               onSeparate={(on) => {
                 setSeparate(on);
@@ -372,7 +400,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
           <footer className="legend" data-testid="legend">
             <span className="sim"><i />EnergyPlus Digital Twin</span>
             {demo && <span className="note" data-testid="weather">{demo.weather.location} · {demo.weather.kind}</span>}
-            <span className="note" data-testid="controller-label">{controller.label}</span>
+            <span className="note" data-testid="controller-label">{controller.label} · {controller.runsOn}</span>
             {onNf && config.zoneTemp && <span className="real"><i />Real BACnet</span>}
             <button type="button" aria-pressed={spin} data-testid="spin" onClick={() => setSpin((s) => !s)}>Orbit</button>
             <button type="button" data-testid="overview" onClick={() => { setSpin(false); setFocus('overview'); setResets((n) => n + 1); }}>Reset view</button>

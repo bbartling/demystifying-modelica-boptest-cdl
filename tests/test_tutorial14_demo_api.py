@@ -28,7 +28,7 @@ class DemoApiTests(unittest.TestCase):
         controllers = c.get("/v1/controllers").json()
         self.assertEqual(controllers["default"], "energyplus_builtin")
         self.assertEqual({x["id"] for x in controllers["controllers"]},
-                         {"energyplus_builtin", "cdl_edge_hook", "cdl_python", "fmu_compose"})
+                         {"energyplus_builtin", "cdl_edge_hook", "cdl_python", "cdl_compose", "fmu_compose"})
         demo = c.get("/v1/demo").json()
         self.assertIn("Chicago", demo["weather"]["location"])
         self.assertTrue(demo["models"])

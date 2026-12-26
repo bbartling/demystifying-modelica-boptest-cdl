@@ -18,8 +18,8 @@ sys.path.insert(0, str(ROOT / "labs" / "tutorial10"))
 
 import deploy_nf  # noqa: E402
 
-APP = "/api/v1/apps/eplus-twin"
-STATIC = "/api/v1/apps/static/eplus-twin/"
+APP = "/api/v1/apps/boptest-twin"
+STATIC = "/api/v1/apps/static/boptest-twin/"
 
 
 class FakeNF(ThreadingHTTPServer):
@@ -49,7 +49,7 @@ class Handler(BaseHTTPRequestHandler):
                 rule["times"] -= 1
                 return self.answer(rule["code"])
         if path == "/api/v1/apps" and method == "GET":
-            apps = [{"id": "eplus-twin", "status": "STATUS_INSTALLED"}] if nf.installed else []
+            apps = [{"id": "boptest-twin", "status": "STATUS_INSTALLED"}] if nf.installed else []
             return self.answer(200, json.dumps({"applications": apps}).encode())
         if path == "/api/v1/apps" and method == "POST":
             nf.installed = True
@@ -147,9 +147,13 @@ class DeployTests(unittest.TestCase):
 
 
     def test_the_description_names_what_is_deployed(self):
-        text = json.loads((deploy_nf.APP_DIR / "app.json").read_text(encoding="utf-8"))["description"]
+        manifest = json.loads((deploy_nf.APP_DIR / "app.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["name"], "EnergyPlus digital twin")
+        self.assertEqual(manifest["id"], "boptest-twin")
+        text = manifest["description"]
         self.assertIn("EnergyPlus", text)
-        self.assertNotRegex(text, "(?i)boptest|unity")
+        self.assertNotIn("BOPTEST", text)
+        self.assertNotIn("Unity", text)
 
 
 class PointSettingsTests(unittest.TestCase):

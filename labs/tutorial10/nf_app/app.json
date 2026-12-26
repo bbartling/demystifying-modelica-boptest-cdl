@@ -1,7 +1,7 @@
 {
-  "id": "eplus-twin",
-  "name": "eplus-twin",
-  "description": "EnergyPlus digital twin of the little house: React 3D viewer, HVAC schematic and Guideline 14 check. The CDL thermostat runs in the eplus-twin hook on this Normal Framework device; EnergyPlus runs on a separate twin server over HTTP. Optional BACnet points appear beside the simulated values.",
+  "id": "boptest-twin",
+  "name": "EnergyPlus digital twin",
+  "description": "EnergyPlus digital twin of the little house: React 3D viewer, HVAC schematic and Guideline 14 check. The CDL thermostat runs in the eplus-twin hook on this Normal Framework device; EnergyPlus runs on a separate twin server over HTTP. Optional BACnet points appear beside the simulated values. App id boptest-twin is kept so existing static URLs and twin_config.json on the device are preserved.",
   "runtime": "RUNTIME_NODE_JS",
   "auth": {
     "apiKey": {

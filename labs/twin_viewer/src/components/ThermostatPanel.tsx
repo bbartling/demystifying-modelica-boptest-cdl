@@ -19,6 +19,7 @@ type Props = {
   applied: boolean;
   call: Call | null;
   controller: string;
+  runsOn?: string;
   onZone: (c: number) => void;
   onSide: (which: 'heat' | 'cool', c: number) => void;
   onSeparate: (on: boolean) => void;
@@ -30,7 +31,10 @@ export function ThermostatPanel(p: Props) {
   const delta = p.comparable ? residual(p.real?.c ?? null, p.simC, p.unit) : null;
   return (
     <section className="card" data-testid="thermostat">
-      <h2>Thermostat <small>{p.controller}</small><b className={`call ${p.call ?? ''}`} data-testid="call">{p.call ? CALL[p.call] : 'Off'}</b></h2>
+      <h2>
+        <span className="title-row">Thermostat <b className={`call ${p.call ?? ''}`} data-testid="call">{p.call ? CALL[p.call] : 'Off'}</b></span>
+        <small className="ctrl-meta">{p.controller}{p.runsOn ? ` · ${p.runsOn}` : ''}</small>
+      </h2>
       <div className="temps">
         <div className="sim"><small>EnergyPlus</small><strong data-testid="sim-zone">{formatTemp(p.simC, p.unit)}</strong></div>
         {p.real && <div className="real" title={p.real.name}><small>Real BACnet</small><strong data-testid="real-zone">{formatTemp(p.real.c, p.unit)}</strong></div>}

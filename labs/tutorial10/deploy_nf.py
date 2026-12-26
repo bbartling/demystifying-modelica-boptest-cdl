@@ -1,4 +1,4 @@
-"""Package and deploy the EnergyPlus twin app to Normal Framework (React 3D viewer + eplus-twin hook).
+"""Package and deploy the EnergyPlus twin app to Normal Framework (app id boptest-twin, React viewer + eplus-twin hook).
 
   python deploy_nf.py --package-only          # build results/nf_app/ (hook + viewer), no NF needed
   NF_URL=http://<edge>:8090 python deploy_nf.py --twin http://<twin-host>:5010 --zone-temp ai.12
@@ -63,7 +63,7 @@ DOCUMENT_URL = "document.URL"
 UNITY_URL = "TwinUnityUrl(document.URL)"
 STREAMING = 'streamingAssetsUrl: "StreamingAssets"'
 LEGACY_MANIFEST = APP_DIR / "app.legacy-boptest.json"
-EPLUS_APP, BOPTEST_HOOK, TWIN_HOOK = "eplus-twin", "boptest-twin", "eplus-twin"
+EPLUS_APP, BOPTEST_HOOK, TWIN_HOOK = "boptest-twin", "boptest-twin", "eplus-twin"
 POINT_FLAGS = {"zoneTemp": "zone_temp", "ductTemp": "supply_air_temp", "heatRelay": "heat_call", "coolRelay": "cool_call"}  # flag -> id in labs/tutorial14/bindings
 CONFIG = "twin_config.json"  # settings of the EnergyPlus page, so that its plain address works
 REVISION_LINE = "const HOOK_REVISION = 'source';"

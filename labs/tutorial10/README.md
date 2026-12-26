@@ -22,7 +22,7 @@ Two names used below: **Caddy** is a reverse proxy, a web server that sits in fr
 
 ## EnergyPlus twin (current demo)
 
-The Normal Framework app **`eplus-twin`** serves the React 3D viewer and the [`eplus-twin`](nf_app/hooks/eplus_twin.js) hook for the [Lesson 14 twin server](../tutorial14/README.md#run-the-energyplus-twin-server). EnergyPlus runs only on the twin host; the edge device runs the viewer and the CDL hook.
+The Normal Framework app **`boptest-twin`** (display name **EnergyPlus digital twin**) serves the React 3D viewer at the same static URL as earlier releases and the [`eplus-twin`](nf_app/hooks/eplus_twin.js) hook for the [Lesson 14 twin server](../tutorial14/README.md#run-the-energyplus-twin-server). EnergyPlus runs only on the twin host; the edge device runs the viewer and the CDL hook.
 
 ~~~text
 Browser  <-->  Normal Framework (edge): React viewer + eplus-twin hook  --HTTP JSON-->  twin server :5010 (EnergyPlus + Chicago EPW)
@@ -41,10 +41,10 @@ Deploy it from a PC:
 
 ~~~powershell
 $env:NF_URL = "http://<bosspi>:8090"
-python labs\tutorial10\deploy_nf.py --engine energyplus --twin http://<twin-server>:5010 --zone-temp ai.<n> --duct-temp av.<n> --heat-relay bo.<n> --cool-relay bo.<n>
+python labs\tutorial10\deploy_nf.py --twin http://<twin-server>:5010 --zone-temp ai.<n> --duct-temp av.<n> --heat-relay bo.<n> --cool-relay bo.<n>
 ~~~
 
-`--engine energyplus` leaves out the BOPTEST hook and the Unity page, which saves memory on a small device. Without it both engines are installed: the page opens EnergyPlus, and `?boptest=http://<desktop-ip>:5000` opens the BOPTEST page. The points are kept in `twin_config.json` as the `bindings` list of [Lesson 14](../tutorial14/bindings/README.md); `--bindings <file>` reads such a file instead of the flags. The settings can also go in the page address: `?twin=`, `?zoneTemp=`, `?heatRelay=`, `?coolRelay=`.
+The default deploy packages the EnergyPlus React viewer and the `eplus-twin` hook only (no BOPTEST hook or Unity page), which keeps memory use low on a small edge device. Use `--engine legacy-boptest` for the BOPTEST + Unity teaching bench. Saved settings stay in `twin_config.json` under **`/api/v1/apps/static/boptest-twin/`**. Bindings follow [Lesson 14](../tutorial14/bindings/README.md); `--bindings <file>` reads a file instead of the flags. Query parameters still work: `?twin=`, `?zoneTemp=`, `?heatRelay=`, `?coolRelay=`.
 
 - **Live 1-min** moves the house with the real clock. The page shows the real and the simulated zone temperature and their difference.
 - **Fast 24 h** runs one day. Relays never follow the fast clock, and no difference is shown, because the two times of day do not match.

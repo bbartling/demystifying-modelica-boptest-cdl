@@ -219,11 +219,24 @@ def request(url: str, body: dict | None = None, method: str | None = None) -> di
         return json.load(r)
 
 
+def twin_controller_id(backend) -> str:
+    """How this process relates to the twin run. FMU/CDL clients drive external-clock runs; only the twin server applies cdl_python in-process."""
+    if backend.name == "cdl":
+        return "cdl_compose"
+    if backend.name == "fmu":
+        return "energyplus_builtin"  # physics on the twin; the FMU decides each step and POSTs inputs
+    return "energyplus_builtin"
+
+
 def run(backend, url: str, minutes: int, start: str, heat: float, cool: float, fan: str) -> int:
     runs = url.rstrip("/") + "/v1/runs"
+    controller_id = twin_controller_id(backend)
     for attempt in range(60):  # the twin container may still be starting
         try:
-            run_id = request(runs, {"clock_mode": "external", "duration_s": minutes * 60, "config": {"start_at": start}})["run_id"]
+            run_id = request(runs, {
+                "clock_mode": "external", "duration_s": minutes * 60, "controller_id": controller_id,
+                "config": {"start_at": start},
+            })["run_id"]
             break
         except urllib.error.URLError as exc:
             if isinstance(exc, urllib.error.HTTPError) or attempt == 59:
@@ -259,7 +272,7 @@ def run(backend, url: str, minutes: int, start: str, heat: float, cool: float, f
         verdict = "PASS" if checks["failed"] == 0 else "CHECK"
         print(f"{verdict}: {done} simulated minutes in {took:.1f} s, zone {min(zones):.1f} to {max(zones):.1f} C, "
               f"unit called {100 * calls / max(done, 1):.0f} % of the time, unit check {checks['passed']} passed / {checks['failed']} failed "
-              f"({backend.name})", flush=True)
+              f"(backend {backend.name}, twin controller_id {controller_id})", flush=True)
         return 0 if checks["failed"] == 0 else 1
     finally:
         try:

@@ -14,6 +14,12 @@ The repository does **not** ship `controller.fmu`. Build it once from the Lesson
 
 Lesson 3 **co-simulates** FMU + EnergyPlus in one Python loop. Lesson 14 keeps EnergyPlus on the twin host and treats the FMU container like any other HTTP client.
 
+## Platform notes (read this first)
+
+OpenModelica on Windows typically exports **win64** FMU binaries. Those run with FMPy on Windows but **fail inside the Linux `controller-fmu` container**. For Docker on Linux you need an FMU built on Linux (same `export_fmu.py` flow on a Linux host with OpenModelica), or skip compose and drive the twin from Windows (below).
+
+The twin run created by `controller_service.py --backend fmu` uses `controller_id: energyplus_builtin` with `clock_mode: external`. The FMU decides heat/cool each step and posts actuator setpoints; **`fmu_compose` is catalog metadata only** — do not pass it to `POST /v1/runs` expecting in-server FMU stepping.
+
 ## 1. Build the FMU (Windows)
 
 From the repository root, after [course setup](../../../README.md#quick-start-windows) and `omc labs/tutorial02/install.mos`:
@@ -21,9 +27,12 @@ From the repository root, after [course setup](../../../README.md#quick-start-wi
 ~~~powershell
 .\.venv\Scripts\python.exe labs\tutorial02\export_fmu.py
 copy labs\tutorial02\build\HeatingThermostat.fmu labs\tutorial14\fmu\controller.fmu
+.\.venv\Scripts\pip.exe install FMPy
+.\.venv\Scripts\python.exe labs\tutorial14\controller\controller_service.py --run --backend fmu `
+  --fmu labs\tutorial14\fmu\controller.fmu --url http://127.0.0.1:5010 --minutes 1440
 ~~~
 
-OpenModelica writes `labs/tutorial02/build/HeatingThermostat.fmu` (gitignored). The export needs **co-simulation** (`fmuType="cs"`); see [FMU.md](../../tutorial02/FMU.md).
+The final line prints `twin controller_id energyplus_builtin` (physics on the twin; algorithm in the FMU). OpenModelica writes `labs/tutorial02/build/HeatingThermostat.fmu` (gitignored). The export needs **co-simulation** (`fmuType="cs"`); see [FMU.md](../../tutorial02/FMU.md).
 
 ## 2. Build the FMU (Linux / macOS)
 
@@ -32,23 +41,22 @@ python3 labs/tutorial02/export_fmu.py
 cp labs/tutorial02/build/HeatingThermostat.fmu labs/tutorial14/fmu/controller.fmu
 ~~~
 
-## 3. Run twin + FMU controller
+Use this binary for the compose profile below.
+
+## 3. Run twin + FMU controller (Linux FMU only)
 
 ~~~bash
 cd labs/tutorial14
 docker compose --profile fmu up --build
 ~~~
 
-Docker mounts this folder read-only at `/fmu/controller.fmu`. The controller container calls the twin API the same way as [`examples/cdl_controller.py`](../examples/cdl_controller.py).
+Docker mounts this folder read-only at `/fmu/controller.fmu`. The sidecar creates the twin run, steps with FMPy, and calls `POST /v1/runs/{id}/advance` the same way as [`examples/cdl_controller.py`](../examples/cdl_controller.py).
 
-Register the run with metadata for agents:
+Inspect active runs and controller metadata:
 
 ~~~bash
-curl -s -X POST http://127.0.0.1:5010/v1/runs -H 'Content-Type: application/json' \
-  -d '{"clock_mode":"batch","duration_s":86400,"controller_id":"fmu_compose","config":{"start_at":"01-15"}}'
+curl -s http://127.0.0.1:5010/v1/demo | jq '.controllers[] | select(.id|test("fmu"))'
 ~~~
-
-The FMU container steps the twin; your UI or scripts can still read `GET /v1/runs/{run_id}` and `GET /v1/demo`.
 
 ## FMU interface (must match)
 
@@ -62,13 +70,13 @@ The FMU container steps the twin; your UI or scripts can still read `GET /v1/run
 
 [`controller_service.py`](../controller/controller_service.py) (`--backend fmu`) and the compose image use the same port map as Lesson 2.
 
-## Without Docker
+## Without Docker (Windows-friendly)
 
 ~~~bash
-# Terminal 1 — twin server (local EnergyPlus or docker compose up twin only)
-cd labs/tutorial14 && docker compose up --build
+# Terminal 1 — twin server
+cd labs/tutorial14 && docker compose up --build twin
 
-# Terminal 2 — FMU controller against the twin
+# Terminal 2 — FMU controller against the twin (Windows venv + win64 FMU)
 pip install FMPy
 python labs/tutorial14/controller/controller_service.py --run --backend fmu \
   --fmu labs/tutorial14/fmu/controller.fmu --url http://127.0.0.1:5010 --minutes 60

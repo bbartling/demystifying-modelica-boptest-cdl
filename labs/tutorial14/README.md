@@ -26,7 +26,7 @@ Open <http://127.0.0.1:5010/>. You need only Docker. The first build downloads E
 
 To use it from other computers, set `TWIN_BIND=0.0.0.0` first. **The server has no login. Keep it on a network you trust.**
 
-The plain page (`/`), the 3D viewer (`/viewer/` on the twin host), and Normal Framework (`eplus-twin` app) all use this same HTTP API. Open [`openapi.yaml`](openapi.yaml) or `/docs` for the full spec.
+The plain page (`/`), the 3D viewer (`/viewer/` on the twin host), and Normal Framework (`boptest-twin` static app) all use this same HTTP API. Open [`openapi.yaml`](openapi.yaml) or `/docs` for the full spec.
 
 ### Demo HTTP API (agents and scripts)
 
@@ -64,7 +64,7 @@ curl -s -X POST http://127.0.0.1:5010/v1/runs -H 'Content-Type: application/json
 curl -s -X POST http://127.0.0.1:5010/v1/runs/reset | jq .
 ~~~
 
-`controller_id` values: `energyplus_builtin`, `cdl_edge_hook` (edge hook owns the loop), `cdl_python` (server applies CDL each step), `fmu_compose` (metadata for the compose `controller-fmu` service).
+`controller_id` on `POST /v1/runs`: `energyplus_builtin`, `cdl_edge_hook` (edge hook), `cdl_python` (CDL inside the twin server), `cdl_compose` (CDL sidecar). `fmu_compose` appears in `/v1/demo` only — FMU clients use `energyplus_builtin` on an external-clock run (see [`fmu/README.md`](fmu/README.md)).
 
 ### Who runs what
 
@@ -74,11 +74,12 @@ The **twin host** is a computer that runs Docker and the `twin` service (EnergyP
 | --- | --- | --- |
 | Building physics, heat pump, fans | Twin host: EnergyPlus in the `twin` container | [`twin_server/eplus_worker.py`](twin_server/eplus_worker.py), [`model/house.idf`](model/house.idf) |
 | Weather | Twin host: Chicago O'Hare TMY3 EPW bundled with EnergyPlus in the image | [`data/guideline14.json`](data/guideline14.json) (`USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw`), [`Dockerfile`](Dockerfile) |
-| CDL thermostat (heat/cool call, margins, unit check) | Edge device: Normal Framework `eplus-twin` hook | [`controller/thermostat_core.js`](controller/thermostat_core.js), [`eplus_twin.js`](../tutorial10/nf_app/hooks/eplus_twin.js) |
-| React 3D house page | Edge device when served by Normal Framework; or the twin host at `/viewer/` | [`labs/twin_viewer`](../twin_viewer/README.md) |
-| Same CDL without Normal Framework | Optional second container (`controller-cdl`) or a script on any machine | [`examples/cdl_controller.py`](examples/cdl_controller.py), [`controller/controller_service.py`](controller/controller_service.py) |
-| Lesson 2 thermostat as an **FMU** (controller only) | Optional `controller-fmu` container: FMPy steps the FMU and writes HTTP inputs to the twin | [`fmu/README.md`](fmu/README.md), `--profile fmu` in [`docker-compose.yml`](docker-compose.yml) |
-| Twin server or viewer **without** a CDL client | Twin host: EnergyPlus's own dual-setpoint schedules in the IDF (21 °C / 24 °C); the page or API drives actuator setpoints only | [`model/house.idf`](model/house.idf), [`twin_viewer/src/lib/controllers.ts`](../twin_viewer/src/lib/controllers.ts) (`ServerController`) |
+| CDL thermostat (heat/cool call, margins, unit check) | Edge device: Normal Framework `eplus-twin` hook on app **`boptest-twin`** | [`controller/thermostat_core.js`](controller/thermostat_core.js), [`eplus_twin.js`](../tutorial10/nf_app/hooks/eplus_twin.js) |
+| React 3D house page | Edge device at `/api/v1/apps/static/boptest-twin/`; or the twin host at `/viewer/` | [`labs/twin_viewer`](../twin_viewer/README.md) |
+| **CDL (Python in twin server)** | Twin host: `controller_id cdl_python` on the run; thermostat stepped inside the API process | [`twin_server/cdl_control.py`](twin_server/cdl_control.py), [`/viewer/` controller picker](../twin_viewer/README.md) |
+| Same CDL as an **HTTP sidecar** | Optional `controller-cdl` container (`--profile cdl`): labels runs `cdl_compose` | [`controller/controller_service.py`](controller/controller_service.py), [`docker-compose.yml`](docker-compose.yml) |
+| Lesson 2 thermostat as an **FMU** | Optional `controller-fmu` container (Linux-built FMU) or **Windows** `controller_service.py --backend fmu` | [`fmu/README.md`](fmu/README.md) — twin run stays `energyplus_builtin` + external clock |
+| EnergyPlus dual-setpoint thermostat only | Twin host: default `energyplus_builtin`; IDF schedules 21 °C / 24 °C; API setpoints drive actuators | [`model/house.idf`](model/house.idf), [`twin_viewer/src/lib/controllers.ts`](../twin_viewer/src/lib/controllers.ts) |
 
 **Not in Lesson 14:** [Lesson 3](../tutorial03/README.md) co-simulation, where Python runs the FMU inside the same process loop as EnergyPlus. Here the FMU profile is a separate HTTP client, like the hook.
 
