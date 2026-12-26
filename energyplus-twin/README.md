@@ -101,7 +101,7 @@ flowchart LR
     HOOK <-->|"HTTP JSON:<br/>zone temp in, setpoints out"| T
     EDGE -.->|optional BACnet| D["Bench sensor / relays"]
     B -->|"service page<br/>/ and /docs"| T
-    X["Script, Python controller,<br/>FMU container"] -.->|same /v1 API| T
+    X["Script, Python controller,<br/>FMU container"] -.->|same HTTP API| T
 ~~~
 
 Normal Framework is one client of the twin server. The server does not load the hook or BACnet. Without Normal Framework, `docker compose up` and the built-in pages still run the same EnergyPlus model.

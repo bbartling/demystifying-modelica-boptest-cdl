@@ -209,7 +209,7 @@ function Thermostat({
             style={{
               width: 340,
               boxSizing: 'border-box',
-              background: '#101820',
+              background: 'var(--thermo-surface)',
               color: 'var(--text)',
               borderRadius: 14,
               border: `3px solid ${accent}`,
@@ -259,7 +259,7 @@ function Thermostat({
             type="button"
             onClick={onOpen}
             style={{
-              background: '#101820',
+              background: 'var(--thermo-surface)',
               color: 'var(--text)',
               border: `2px solid ${accent}`,
               borderRadius: 8,
@@ -271,7 +271,10 @@ function Thermostat({
               textAlign: 'left',
             }}
           >
-            <span style={{ color: 'var(--muted)' }}>Thermostat</span> <span data-testid="tag-sp">{shown.label} <strong>{formatTemp(shown.c, unit)}</strong></span>
+            <span style={{ color: 'var(--muted)' }}>Thermostat</span>{' '}
+            <span data-testid="tag-sp" style={{ color: 'var(--text)' }}>
+              {shown.label} <strong style={{ color: 'var(--text)' }}>{formatTemp(shown.c, unit)}</strong>
+            </span>
             {call && <div style={{ color: accent, fontSize: 10, fontWeight: 700 }}>{callText[call]}</div>}
           </button>
         </Html>

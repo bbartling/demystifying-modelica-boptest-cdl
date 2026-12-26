@@ -14,6 +14,14 @@
   --scene-bg: #0f1419;
   --pin-bg: #0c121a;
   --bar-bg: rgba(15, 20, 25, 0.95);
+  --float-bg: rgba(21, 28, 38, 0.92);
+  --thermo-surface: #151c26;
+  --stop-bg: #6d2430;
+  --stop-border: #e05c5c;
+  --stop-fg: #ffe8ea;
+  --start-bg: #1d6b4f;
+  --start-border: #3dba9d;
+  --start-fg: #eafff6;
   --header: 104px; /* kept equal to the height of the control bar by App.tsx */
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
@@ -32,6 +40,14 @@
   --scene-bg: #dce4ee;
   --pin-bg: #f7f9fc;
   --bar-bg: rgba(255, 255, 255, 0.96);
+  --float-bg: rgba(255, 255, 255, 0.94);
+  --thermo-surface: #ffffff;
+  --stop-bg: #b42338;
+  --stop-border: #9f1239;
+  --stop-fg: #ffffff;
+  --start-bg: #157a55;
+  --start-border: #0d6e4a;
+  --start-fg: #ffffff;
 }
 
 * {
@@ -78,9 +94,9 @@ body,
 }
 
 /* Callouts of the 3D house, used by both pages. */
-.pin { padding: 3px 8px; border: 1px solid currentColor; border-radius: 999px; background: var(--pin-bg); font-size: 12px; white-space: nowrap; text-align: center; }
+.pin { padding: 3px 8px; border: 1px solid currentColor; border-radius: 999px; background: var(--pin-bg); color: var(--muted); font-size: 12px; white-space: nowrap; text-align: center; }
 .pin-sim { color: var(--sim, #6db3ff); font-family: Outfit, system-ui, sans-serif; }
 .pin-real { color: var(--real, #ffb020); font-family: 'JetBrains Mono', ui-monospace, monospace; border-radius: 3px; border-width: 2px; }
-.pin strong { color: var(--text); font-size: 14px; }
-.pin small { display: block; font-size: 9px; }
+.pin strong { color: var(--text); font-size: 14px; font-weight: 700; }
+.pin small { display: block; font-size: 9px; color: var(--muted); }
 .pin[data-muted] { filter: saturate(0.3); }
