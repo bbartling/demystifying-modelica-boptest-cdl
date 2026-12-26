@@ -17,7 +17,7 @@ import { gateCalls, RelayController, type RelayState } from './lib/relay';
 import { aroundSetpoint, centerOf, moveSetpoint, type Setpoints } from './lib/setpoints';
 import { loadConfig, type TwinConfig } from './lib/twinConfig';
 import { isActive, type Run, type Sample, TwinServer } from './lib/twinServer';
-import { callOf, pinsOf, surfacesOf } from './lib/twinView';
+import { callOf, surfacesOf } from './lib/twinView';
 import type { RealValue, Values } from './lib/schematic';
 import { formatTemp, type UnitMode } from './lib/units';
 import { useRealPoints, useZoneOf } from './lib/useRealPoints';
@@ -65,7 +65,6 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
   const [error, setError] = useState('');
   const [address, setAddress] = useState(config.twin);
   const [now, setNow] = useState(Date.now());
-  const [demo, setDemo] = useState<Awaited<ReturnType<TwinServer['demo']>> | null>(null);
   const [hostCtrl, setHostCtrl] = useState<TwinHostControllerId>(() => {
     const saved = localStorage.getItem('twin_host_controller');
     return saved === 'cdl_python' ? 'cdl_python' : 'energyplus_builtin';
@@ -89,7 +88,6 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
   const key = JSON.stringify(command);
 
   useEffect(() => void loadGeometry().then(setGeo).catch((e) => setError(String(e))), []);
-  useEffect(() => { void server.demo().then(setDemo).catch(() => setDemo(null)); }, [server]);
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 5000);
     return () => clearInterval(id);
@@ -259,12 +257,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
     outdoorC: sample?.outdoor_temp_c ?? null,
     surfByName: surfacesOf(sample),
   }), [sample, active]);
-  const outdoorLabel = demo?.weather.location ? `Outdoor · ${demo.weather.location}` : 'Outdoor';
   const runCtrl = active && run?.controller ? { label: run.controller.label, runsOn: run.controller.runs_on } : { label: controller.label, runsOn: controller.runsOn };
-  const pins = useMemo(
-    () => pinsOf(sample, config.zoneTemp && onNf ? { c: real.c, label: 'Real zone' } : null, outdoorLabel),
-    [sample, real.c, config.zoneTemp, outdoorLabel],
-  );
   const values = useMemo<Values>(() => ({
     sim: sample,
     real: Object.fromEntries([
@@ -379,8 +372,8 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
           <main className="stage stage--solo" data-testid="stage">
             {geo && (
               <HouseScene
-                geometry={geo} ep={null} signals={signals} unit={unit} focus={focus} resets={resets} epOverlay={false} pins={pins} spin={spin}
-                controls={{ heatSp: sp.heat, coolSp: sp.cool, single: !separate, started: active, onZoneSetpoint: onZone, applied: active && applied === key, call, relay: null, onSetpoint: onSide, realC: onNf && config.zoneTemp ? real.c : undefined }}
+                geometry={geo} ep={null} signals={signals} unit={unit} focus={focus} resets={resets} epOverlay={false} pins={[]} spin={spin}
+                controls={{ heatSp: sp.heat, coolSp: sp.cool, single: !separate, started: active, onZoneSetpoint: onZone, applied: active && applied === key, call, relay: null, onSetpoint: onSide, realC: onNf && config.zoneTemp ? real.c : undefined, hideTag: true }}
                 onBackgroundClick={() => setFocus('overview')}
                 onThermostatClick={() => setFocus('thermostat')}
               />

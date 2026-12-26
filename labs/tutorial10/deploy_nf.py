@@ -21,6 +21,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -65,6 +66,7 @@ STREAMING = 'streamingAssetsUrl: "StreamingAssets"'
 LEGACY_MANIFEST = APP_DIR / "app.legacy-boptest.json"
 LEGACY_APP = "boptest-twin"
 EPLUS_APP, BOPTEST_HOOK, TWIN_HOOK = "energyplus-twin", "boptest-twin", "eplus-twin"
+EPLUS_APP_SLUG_MISTAKE = "energyplus-digital-twin"  # NF 3.10.9 derived this from the old display name
 POINT_FLAGS = {"zoneTemp": "zone_temp", "ductTemp": "supply_air_temp", "heatRelay": "heat_call", "coolRelay": "cool_call"}  # flag -> id in labs/tutorial14/bindings
 CONFIG = "twin_config.json"  # settings of the EnergyPlus page, so that its plain address works
 REVISION_LINE = "const HOOK_REVISION = 'source';"
@@ -214,6 +216,55 @@ def api(base: str, method: str, path: str, body=None, token: str = "", basic: st
     return json.loads(raw) if raw.strip() else {}
 
 
+def nf_slug_from_name(name: str) -> str:
+    """How Normal Framework 3.10.9 chooses an app id when the POST body id is ignored."""
+    return re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")
+
+
+def load_twin_settings(base: str, app_id: str, token: str = "", basic: str = "") -> dict:
+    try:
+        return json.loads(request(base, "GET", f"/api/v1/apps/static/{app_id}/{CONFIG}", None, token, basic)[1])
+    except (OSError, ValueError):
+        return {}
+
+
+def remove_stray_eplus_app(call, app_id: str) -> str | None:
+    """Drop a mis-slugged EnergyPlus viewer app so static URLs stay at energyplus-twin."""
+    if app_id == EPLUS_APP or app_id == BOPTEST_HOOK:
+        return None
+    try:
+        call("DELETE", f"/api/v1/apps/{app_id}")
+        return app_id
+    except urllib.error.HTTPError as exc:
+        return f"{app_id} (HTTP {exc.code})" if exc.code != 404 else None
+
+
+def ensure_eplus_app(call, manifest: dict) -> tuple[str, str]:
+    """Install or reuse energyplus-twin. NF may ignore manifest id and slug the display name instead."""
+    want = manifest["id"]
+    apps = call("GET", "/api/v1/apps").get("applications", [])
+    ids = {a.get("id") for a in apps}
+    if want in ids:
+        return want, "existing"
+    stray = EPLUS_APP_SLUG_MISTAKE
+    if stray in ids:
+        remove_stray_eplus_app(call, stray)
+    payload = {k: manifest[k] for k in ("id", "name", "description", "runtime", "auth")}
+    call("POST", "/api/v1/apps", payload)
+    for _ in range(30):
+        apps = call("GET", "/api/v1/apps").get("applications", [])
+        ids = {a.get("id") for a in apps}
+        if want in ids and any(a.get("id") == want and a.get("status") == "STATUS_INSTALLED" for a in apps):
+            return want, "installed"
+        if stray in ids and want not in ids:
+            raise SystemExit(
+                f"FAIL: Normal Framework created app id {stray!r} from name {payload['name']!r}; "
+                f"set name to {want!r} (see labs/tutorial10/nf_app/app.json) and remove {stray} before redeploying"
+            )
+        time.sleep(2)
+    raise SystemExit(f"FAIL: app {want!r} did not reach STATUS_INSTALLED within 60s")
+
+
 def stop_session(call, app_id: str, hook: str = BOPTEST_HOOK, wait_s: float = 90.0) -> str:
     """Ask a running hook to stop its simulation, which a restart would leave on the server. Best effort."""
     path = f"/api/v1/apps/{app_id}/hooks/{hook}"
@@ -233,16 +284,15 @@ def stop_session(call, app_id: str, hook: str = BOPTEST_HOOK, wait_s: float = 90
 
 def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", settings: dict | None = None,
            bindings: dict | None = None) -> dict:
-    try:  # settings of an earlier deploy stay unless they are given again
-        old = json.loads(request(base, "GET", f"/api/v1/apps/static/{EPLUS_APP}/{CONFIG}", None, token, basic)[1])
-    except (OSError, ValueError):
-        old = {}
-    options = {"engine": engine} if engine != "all" else {}
+    old = load_twin_settings(base, EPLUS_APP, token, basic) or load_twin_settings(base, EPLUS_APP_SLUG_MISTAKE, token, basic)
+    pack_engine = engine if engine != "all" else "energyplus"
+    options: dict = {"engine": pack_engine}
     if old or settings or bindings:
         options["settings"] = point_settings(old, settings or {}, bindings)
     files = package(**options)
     manifest = json.loads((OUT / "app.json").read_text(encoding="utf-8"))
     app_id = manifest["id"]
+    eplus = app_id == EPLUS_APP and pack_engine == "energyplus"
     call = lambda m, p, b=None: api(base, m, p, b, token, basic)
     static = f"/api/v1/apps/static/{app_id}/"
 
@@ -268,12 +318,16 @@ def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", set
                   if f"hooks/{file}" in before or (not before and hook in (BOPTEST_HOOK, TWIN_HOOK))]
         stopped = ", ".join(states)
     else:
-        call("POST", "/api/v1/apps", {k: manifest[k] for k in ("id", "name", "description", "runtime", "auth")})
-        for _ in range(30):
-            apps = call("GET", "/api/v1/apps").get("applications", [])
-            if any(a.get("id") == app_id and a.get("status") == "STATUS_INSTALLED" for a in apps):
-                break
-            time.sleep(2)
+        if eplus:
+            app_id, stopped = ensure_eplus_app(call, manifest)
+        else:
+            call("POST", "/api/v1/apps", {k: manifest[k] for k in ("id", "name", "description", "runtime", "auth")})
+            for _ in range(30):
+                apps = call("GET", "/api/v1/apps").get("applications", [])
+                if any(a.get("id") == app_id and a.get("status") == "STATUS_INSTALLED" for a in apps):
+                    break
+                time.sleep(2)
+            stopped = "installed"
     local = {p.relative_to(OUT).as_posix(): p for p in files if p.name != "app.json"}
     digest = {rel: hashlib.sha256(p.read_bytes()).hexdigest() for rel, p in local.items()}
     changed = [rel for rel in local if before.get(rel) != digest[rel]]
@@ -299,22 +353,24 @@ def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", set
         upload(MANIFEST, json.dumps(digest, indent=1).encode("utf-8"))
     for hook in manifest["hooks"]:
         call("POST", f"/api/v1/apps/{app_id}/hooks", hook)
-    if engine == "energyplus":
+    if eplus:
         for old_hook in (BOPTEST_HOOK,):
             try:
                 call("DELETE", f"/api/v1/apps/{app_id}/hooks/{old_hook}")
             except urllib.error.HTTPError as exc:
                 if exc.code not in (400, 404):
                     raise
-    call("PATCH", f"/api/v1/apps/{app_id}/restart", {})
     legacy_removed = None
-    if engine == "energyplus" and app_id == EPLUS_APP:
+    stray_removed = None
+    if eplus:
         try:
             call("DELETE", f"/api/v1/apps/{LEGACY_APP}")
             legacy_removed = LEGACY_APP
         except urllib.error.HTTPError as exc:
             legacy_removed = f"{LEGACY_APP} (HTTP {exc.code})" if exc.code != 404 else None
-    return {"app_id": app_id, "legacy_app_removed": legacy_removed, "session_stop": stopped, "files_uploaded": len(changed), "files_unchanged": len(local) - len(changed),
+        stray_removed = remove_stray_eplus_app(call, EPLUS_APP_SLUG_MISTAKE)
+    call("PATCH", f"/api/v1/apps/{app_id}/restart", {})
+    return {"app_id": app_id, "legacy_app_removed": legacy_removed, "stray_app_removed": stray_removed, "session_stop": stopped, "files_uploaded": len(changed), "files_unchanged": len(local) - len(changed),
             "old_files_removed": removed,
             "viewer": f"{base.rstrip('/')}/api/v1/apps/static/{app_id}/index.html"}
 

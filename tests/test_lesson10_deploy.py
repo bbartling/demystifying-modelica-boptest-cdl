@@ -25,8 +25,20 @@ STATIC = "/api/v1/apps/static/energyplus-twin/"
 class FakeNF(ThreadingHTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Handler)
-        self.installed, self.files, self.log, self.fail, self.cut = True, {}, [], [], None
+        self.apps = {"energyplus-twin": "STATUS_INSTALLED"}
+        self.files, self.log, self.fail, self.cut = {}, [], [], None
         self.url = f"http://127.0.0.1:{self.server_address[1]}"
+
+    @property
+    def installed(self):
+        return bool(self.apps)
+
+    @installed.setter
+    def installed(self, value):
+        if value:
+            self.apps.setdefault("energyplus-twin", "STATUS_INSTALLED")
+        else:
+            self.apps.clear()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -49,10 +61,12 @@ class Handler(BaseHTTPRequestHandler):
                 rule["times"] -= 1
                 return self.answer(rule["code"])
         if path == "/api/v1/apps" and method == "GET":
-            apps = [{"id": "energyplus-twin", "status": "STATUS_INSTALLED"}] if nf.installed else []
+            apps = [{"id": app_id, "status": status} for app_id, status in nf.apps.items()]
             return self.answer(200, json.dumps({"applications": apps}).encode())
         if path == "/api/v1/apps" and method == "POST":
-            nf.installed = True
+            body = json.loads(raw) if raw else {}
+            app_id = deploy_nf.nf_slug_from_name(body.get("name", body.get("id", "")))
+            nf.apps[app_id] = "STATUS_INSTALLED"
             return self.answer(200)
         if path == APP + "/hooks/eplus-twin" and method == "POST":
             nf.stop = json.loads(raw)
@@ -65,8 +79,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.answer(200 if nf.files.pop(rel, None) is not None else 404)
             nf.files[rel] = base64.b64decode(json.loads(raw))
             return self.answer(200)
-        if path.startswith(STATIC):
-            body = nf.files.get("static/" + path[len(STATIC):])
+        if path.startswith("/api/v1/apps/") and method == "DELETE":
+            rest = path.split("/api/v1/apps/", 1)[1]
+            if "/" not in rest and nf.apps.pop(rest, None) is not None:
+                return self.answer(200)
+            if "/" not in rest:
+                return self.answer(404)
+        if path.startswith("/api/v1/apps/static/") and method in ("GET", "HEAD"):
+            suffix = path.split("/api/v1/apps/static/", 1)[1]
+            rel = suffix.split("/", 1)[1] if "/" in suffix else suffix
+            body = nf.files.get("static/" + rel)
             if body is not None and path.endswith(nf.cut or "\0"):
                 body = body[:-1]
             return self.answer(404) if body is None else self.answer(200, body, method == "HEAD")
@@ -86,7 +108,7 @@ class DeployTests(unittest.TestCase):
         out = Path(tmp.name)
         self.files = {"hooks/eplus_twin.js": b"hook", "static/index.html": b"page"}
 
-        def package():
+        def package(**_kwargs):
             for rel, body in self.files.items():
                 (out / rel).parent.mkdir(parents=True, exist_ok=True)
                 (out / rel).write_bytes(body)
@@ -108,7 +130,8 @@ class DeployTests(unittest.TestCase):
         steps = [(m, p) for m, p in self.nf.log if m != "GET" and m != "HEAD"]
         self.assertEqual(steps[0], ("POST", APP + "/hooks/eplus-twin"))
         self.assertEqual(self.nf.stop, {"action": "stop", "takeover": "true"})
-        self.assertEqual(steps[-2:], [("POST", APP + "/hooks"), ("PATCH", APP + "/restart")])
+        self.assertIn(("POST", APP + "/hooks"), steps)
+        self.assertEqual(steps[-1], ("PATCH", APP + "/restart"))
         self.assertEqual((out["files_uploaded"], out["session_stop"]), (2, "STATE_SUCCESS"))
         self.assertEqual(out["old_files_removed"], ["static/unity_bridge_sw.js"])
 
@@ -140,15 +163,31 @@ class DeployTests(unittest.TestCase):
         self.assertNotIn(("PATCH", APP + "/restart"), self.nf.log)
 
     def test_a_first_install_and_a_hook_that_cannot_stop_do_not_block(self):
-        self.nf.installed = False
-        self.assertEqual(self.deploy()["session_stop"], "new app")
+        self.nf.apps.clear()
+        out = self.deploy()
+        self.assertEqual(out["session_stop"], "installed")
+        self.assertIn("energyplus-twin", self.nf.apps)
+        self.assertEqual(out["app_id"], "energyplus-twin")
         self.nf.fail = [{"path": APP + "/hooks/eplus-twin", "code": 500, "times": 3}]
         self.assertIn("not stopped", self.deploy()["session_stop"])
 
-
+    def test_a_fresh_install_uses_energyplus_twin_not_a_slug_from_the_old_display_name(self):
+        self.nf.apps.clear()
+        manifest = json.loads((deploy_nf.APP_DIR / "app.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["name"], "energyplus-twin")
+        out = self.deploy()
+        self.assertEqual(out["app_id"], "energyplus-twin")
+        self.assertEqual(set(self.nf.apps), {"energyplus-twin"})
+        self.nf.apps.clear()
+        self.nf.apps["energyplus-digital-twin"] = "STATUS_INSTALLED"
+        self.nf.files["static/twin_config.json"] = b'{"twin":"http://saved:5010"}'
+        out = self.deploy()
+        self.assertEqual(out["app_id"], "energyplus-twin")
+        self.assertEqual(set(self.nf.apps), {"energyplus-twin"})
+        self.assertNotIn("energyplus-digital-twin", self.nf.apps)
     def test_the_description_names_what_is_deployed(self):
         manifest = json.loads((deploy_nf.APP_DIR / "app.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["name"], "EnergyPlus digital twin")
+        self.assertEqual(manifest["name"], "energyplus-twin")
         self.assertEqual(manifest["id"], "energyplus-twin")
         text = manifest["description"]
         self.assertIn("EnergyPlus", text)

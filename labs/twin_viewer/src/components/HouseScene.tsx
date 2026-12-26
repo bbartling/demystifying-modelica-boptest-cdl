@@ -167,14 +167,28 @@ function Thermostat({
   return (
     <group position={position} rotation={[0, Math.PI / 2, 0]}>
       <mesh
+        data-testid="thermostat-body"
         onClick={(e) => {
           e.stopPropagation();
           onOpen();
         }}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          document.body.style.cursor = 'pointer';
+        }}
+        onPointerOut={() => {
+          document.body.style.cursor = '';
+        }}
       >
-        <boxGeometry args={focused ? [1.26, 0.92, 0.06] : [0.5, 0.4, 0.06]} />
-        <meshStandardMaterial color="#dfe5ea" roughness={0.6} />
+        <boxGeometry args={focused ? [1.26, 0.92, 0.06] : [0.72, 0.54, 0.08]} />
+        <meshStandardMaterial color={focused ? '#dfe5ea' : '#f2f6fa'} emissive={focused ? '#000000' : '#2a6b4a'} emissiveIntensity={focused ? 0 : 0.35} roughness={0.55} metalness={0.08} />
       </mesh>
+      {!focused && (
+        <mesh position={[0, 0, 0.045]} onClick={(e) => { e.stopPropagation(); onOpen(); }}>
+          <boxGeometry args={[0.76, 0.58, 0.02]} />
+          <meshStandardMaterial color="#3dba9d" transparent opacity={0.85} />
+        </mesh>
+      )}
       {focused ? (
         <Html key="face" portal={portal} transform distanceFactor={1.38} position={[0, 0, 0.04]} zIndexRange={[15, 11]}>
           <div

@@ -78,6 +78,8 @@ class ServerTests(unittest.TestCase):
         home = c.get("/").text
         self.assertIn("service_page.js", home)
         self.assertIn("twinFetch", home)
+        self.assertIn('id="model-summary"', home)
+        self.assertIn("Calibrated inputs", home)
         self.assertEqual(c.get("/service_page.js").status_code, 200)
 
     def test_service_page_script_tests(self):
