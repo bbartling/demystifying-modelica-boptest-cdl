@@ -130,12 +130,15 @@ class FlaskBridgeTests(unittest.TestCase):
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
                 base = f"http://127.0.0.1:{port}"
+                health_ok = False
                 for _ in range(50):
                     try:
                         self.assertTrue(get_json(base + "/api/health")["ok"])
+                        health_ok = True
                         break
                     except OSError:
                         time.sleep(0.2)
+                self.assertTrue(health_ok, "Flask bridge never became healthy")
                 html = urllib.request.urlopen(base + "/unity/", timeout=10).read().decode()
                 self.assertIn("boptest_bar.js", html)
                 get_json(base + "/api/boptest/command", {"action": "start", "mode": "cdl"})
@@ -190,6 +193,13 @@ class Lesson10Tests(unittest.TestCase):
                 break
             except OSError:
                 time.sleep(0.1)
+        else:
+            cls.nf.terminate()
+            try:
+                cls.nf.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                cls.nf.kill()
+            raise unittest.SkipTest(f"nf_mock.js did not listen on port {cls.port}")
 
     @classmethod
     def tearDownClass(cls):

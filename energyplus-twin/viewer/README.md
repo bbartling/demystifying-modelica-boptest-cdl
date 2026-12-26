@@ -4,7 +4,7 @@ One build, two pages. They share the 3D house.
 
 | Page | Opens when | Simulator (where physics runs) | Thermostat (where the algorithm runs) |
 | --- | --- | --- | --- |
-| **EnergyPlus twin** | Normal Framework (`energyplus-twin` static app), local `npm run dev` with `?twin=<server>`, or any static host of this build | Lesson 0 house in EnergyPlus on the **twin host** (Docker) | **Normal Framework:** CDL in the `eplus-twin` hook. **Local dev / API scripts:** built-in EnergyPlus or `cdl_python` via [`TwinHostController`](src/lib/controllers.ts) |
+| **EnergyPlus twin** | Normal Framework (`energyplus-twin` static app), local `npm run dev` with `?twin=<server>`, or any static host of this build | Lesson 0 house in EnergyPlus on the **twin host** (Docker) | **Edge:** CDL in the `eplus-twin` hook or any client posting `/api/runs/{id}/inputs` (see [`examples/edge_client.py`](../examples/edge_client.py)) |
 | **BOPTEST twin** | On the Lesson 9 Flask server, or with `?boptest=<server>` | BOPTEST heat pump case on the BOPTEST host | Native case thermostat or CDL through the hook (Lesson 9/10) |
 
 ## EnergyPlus twin
@@ -20,13 +20,13 @@ Blue round letters are the simulator. Amber typewriter letters are a real BACnet
 
 A `twin_config.json` beside the page can hold the same names, so that the plain address works. `deploy_nf.py` writes it. The real sensor and the relays need Normal Framework; without it the page leaves them out.
 
-**HVAC schematic** draws `public/schematic.json` with the same run, setpoint and fan switch: simulator values in blue, bound device points in amber. Relay readouts and unit loads are on the drawing itself; **Arm relays** sits on the schematic control strip when relay outputs are configured. Without device points the amber parts are left out. [File format](../tutorial14/bindings/README.md).
+**HVAC schematic** draws `public/schematic.json` with the same run, setpoint and fan switch: simulator values in blue, bound device points in amber. Relay readouts and unit loads are on the drawing itself; **Arm relays** sits on the schematic control strip when relay outputs are configured. Without device points the amber parts are left out. [File format](../bindings/README.md).
 
 The colours of the walls are inside temperatures and the roof is the outside of the roof. EnergyPlus solves a plain box with a flat roof and no window; the drawing is the Lesson 1 house.
 
 # BOPTEST twin
 
-Minimal **offline-capable** 3D building twin for Lessons 9 and 10. The course started with the Unity WebGL viewer in `labs/tutorial05/UnityViewer/`; this app is the maintained web twin (Unity remains available at `/unity/` in Flask and `static/unity/` in the Normal Framework package).
+Minimal **offline-capable** 3D building twin for Lessons 9 and 10. The course Unity WebGL viewer lives under `demystifying-modelica-boptest-cdl/labs/tutorial05/UnityViewer/`; this app is the maintained web twin (Unity remains available at `/unity/` in Flask and `static/unity/` in the Normal Framework package).
 
 ## Build
 

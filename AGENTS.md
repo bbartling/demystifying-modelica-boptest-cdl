@@ -50,6 +50,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-26 | this change | Lesson 14 hands-on tutorial; repo-wide Markdown link test; energyplus-twin doc paths; `examples/edge_client.py`; BOPTEST tests skip when nf_mock fails to bind. |
 | 2026-12-26 | this change | Docker `Dockerfile.dockerignore` paths for repository-root context after `energyplus-twin/` layout (fixes twin CI image build). |
 | 2026-12-26 | this change | Repository split: `energyplus-twin/` generic EP app (agent API/CLI, model workspace, viewer); course in `demystifying-modelica-boptest-cdl/`; paths and CI updated. |
 | 2026-12-26 | this change | Twin viewer UI: bundled `/viewer/` on Lesson 14 container, schematic strip layout, idle surface-type colours, light/dark theme, `createHouseViewer` embed library. |

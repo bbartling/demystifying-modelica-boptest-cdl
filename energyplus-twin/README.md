@@ -1,6 +1,6 @@
-# Lesson 14 · A digital-twin API for any platform: a lean EnergyPlus server and the Postgres design
+# EnergyPlus twin service and Postgres design
 
-[Course home](../../README.md) | [Previous: Lesson 13](../tutorial13/README.md) | [Bindings and schematic files](bindings/README.md)
+[Course home](../demystifying-modelica-boptest-cdl/README.md) | [Lesson 14 walkthrough](../demystifying-modelica-boptest-cdl/labs/tutorial14/README.md) | [Agent guide](AGENTS.md) | [Bindings](bindings/README.md)
 
 This lesson has two parts:
 
@@ -25,7 +25,7 @@ Open <http://127.0.0.1:5010/>. You need only Docker. The first build downloads E
 
 To use it from other computers, set `TWIN_BIND=0.0.0.0` first. **The server has no login. Keep it on a network you trust.**
 
-The service page (`/`), the same React build at [`/viewer/`](../twin_viewer/README.md) on this container, and the Normal Framework [`energyplus-twin`](../tutorial10/README.md) static app all call this HTTP API. Rebuild the viewer with [`energyplus-twin/viewer`](../twin_viewer/README.md) and redeploy Docker or the edge app to refresh the UI. Open [`openapi.yaml`](openapi.yaml) or `/docs` for the full spec.
+The service page (`/`), the same React build at [`/viewer/`](viewer/README.md) on this container, and the Normal Framework [`energyplus-twin`](../demystifying-modelica-boptest-cdl/labs/tutorial10/README.md) static app all call this HTTP API. Rebuild the viewer with [`energyplus-twin/viewer`](viewer/README.md) and redeploy Docker or the edge app to refresh the UI. Open [`openapi.yaml`](openapi.yaml) or `/docs` for the full spec.
 
 ### Demo HTTP API (agents and scripts)
 
@@ -42,30 +42,27 @@ The service page (`/`), the same React build at [`/viewer/`](../twin_viewer/READ
 | `GET /api/runs/{run_id}/values` | Latest or ranged point values |
 | `POST /api/runs/{run_id}/inputs` | Setpoints and overrides (`Idempotency-Key` required) |
 
-For `cdl_python` and `cdl_edge_hook`, `heating_setpoint_c` / `cooling_setpoint_c` on a run are **comfort** targets stored on the run; the CDL loop writes **actuator** setpoints each step. They are not left as permanent overrides. Optional `control_owner` on create plus header `X-Control-Owner` on `inputs`, `advance`, and `stop` gives one controlling client per run. Remote hosting can set env `TWIN_API_KEY`; mutating routes then need `Authorization: Bearer …`. Built-in thermostat runs also accept `heat_call` / `cool_call` (0/1) as explicit equipment commands.
+Writables such as `heating_setpoint_c` and `cooling_setpoint_c` map to EnergyPlus actuators (see [`model/io_map.json`](model/io_map.json)). Refresh them on your step interval; if a client stops posting, overrides go stale and the IDF schedules resume. Optional `control_owner` on create plus header `X-Control-Owner` on `inputs`, `advance`, and `stop` gives one controlling client per run. Remote hosting can set env `TWIN_API_KEY`; mutating routes then need `Authorization: Bearer …`. The service does not run CDL or FMU loops internally — use [`examples/edge_client.py`](examples/edge_client.py), [`examples/cdl_controller.py`](examples/cdl_controller.py), the [Lesson 10 hook](../demystifying-modelica-boptest-cdl/labs/tutorial10/nf_app/hooks/eplus_twin.js), or [`fmu/README.md`](fmu/README.md).
 
 ~~~bash
-# What can run, and where (including Chicago weather)
+# Agent bootstrap JSON (also GET /api/agent)
+curl -s http://127.0.0.1:5010/api/agent | jq .
+
 curl -s http://127.0.0.1:5010/api/demo | jq .
 
-# List controller options
-curl -s http://127.0.0.1:5010/api/controllers | jq .
-
-# Fast day with EnergyPlus's own thermostat
+# Near real time: default step 600 s (override TWIN_STEP_SECONDS)
 curl -s -X POST http://127.0.0.1:5010/api/runs -H 'Content-Type: application/json' \
-  -d '{"clock_mode":"batch","duration_s":86400,"controller_id":"energyplus_builtin",
-       "inputs":{"heating_setpoint_c":21,"cooling_setpoint_c":24},"config":{"start_at":"01-15","steps_per_second":120}}'
+  -d '{"clock_mode":"realtime","duration_s":86400,"inputs":{"heating_setpoint_c":21,"cooling_setpoint_c":24}}'
 
-# Same house with CDL applied inside the server (Python copy of thermostat_core.js)
+# Fast batch day for checks
 curl -s -X POST http://127.0.0.1:5010/api/runs -H 'Content-Type: application/json' \
-  -d '{"clock_mode":"batch","duration_s":86400,"controller_id":"cdl_python",
-       "inputs":{"heating_setpoint_c":21,"cooling_setpoint_c":24},"config":{"start_at":"01-15"}}'
+  -d '{"clock_mode":"batch","duration_s":86400,"config":{"start_at":"01-15","steps_per_second":120},
+       "inputs":{"heating_setpoint_c":21,"cooling_setpoint_c":24}}'
 
-# Stop everything before a new recording take
 curl -s -X POST http://127.0.0.1:5010/api/runs/reset | jq .
 ~~~
 
-`controller_id` on `POST /api/runs`: `energyplus_builtin`, `cdl_edge_hook`, `cdl_python`, `cdl_compose`, `fmu_native` (host FMPy), `fmu_compose` (Docker sidecar) — external-clock clients only; see [`fmu/README.md`](fmu/README.md).
+`controller_id` on `POST /api/runs` is legacy metadata for viewers and scripts; physics and control separation are unchanged. See `GET /api/controllers` and [AGENTS.md](AGENTS.md) (`GET /api/agent`).
 
 ### Who runs what
 
@@ -75,20 +72,18 @@ The **twin host** is a computer that runs Docker and the `twin` service (EnergyP
 | --- | --- | --- |
 | Building physics, heat pump, fans | Twin host: EnergyPlus in the `twin` container | [`twin_server/eplus_worker.py`](twin_server/eplus_worker.py), [`model/house.idf`](model/house.idf) |
 | Weather | Twin host: Chicago O'Hare TMY3 EPW bundled with EnergyPlus in the image | [`data/guideline14.json`](data/guideline14.json) (`USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw`), [`Dockerfile`](Dockerfile) |
-| CDL thermostat (heat/cool call, margins, unit check) | Edge device: Normal Framework `eplus-twin` hook on app **`energyplus-twin`** | [`controller/thermostat_core.js`](controller/thermostat_core.js), [`eplus_twin.js`](../tutorial10/nf_app/hooks/eplus_twin.js) |
-| React 3D house page | Edge device: Normal Framework static app `energyplus-twin` ([`deploy_nf.py`](../tutorial10/deploy_nf.py)) | [`energyplus-twin/viewer`](../twin_viewer/README.md) |
-| **CDL (Python in twin server)** | Twin host: `controller_id cdl_python` on the run; thermostat stepped inside the API process | [`twin_server/cdl_control.py`](twin_server/cdl_control.py) |
-| Same CDL as an **HTTP sidecar** | Optional `controller-cdl` container (`--profile cdl`): labels runs `cdl_compose` | [`controller/controller_service.py`](controller/controller_service.py), [`docker-compose.yml`](docker-compose.yml) |
-| Lesson 2 thermostat as an **FMU** | `controller-fmu` container (Linux FMU) or host **FMPy** (`fmu_native` on Windows) | [`fmu/README.md`](fmu/README.md) — external clock; id matches where FMPy runs |
-| EnergyPlus dual-setpoint thermostat only | Twin host: default `energyplus_builtin`; IDF schedules 21 °C / 24 °C; API setpoints drive actuators | [`model/house.idf`](model/house.idf), [`twin_viewer/src/lib/controllers.ts`](../twin_viewer/src/lib/controllers.ts) (local dev picker) |
+| Control logic (CDL, timers, FMU, BACnet) | Edge or any host that can reach the twin API | [`examples/edge_client.py`](examples/edge_client.py), [`controller/thermostat_core.js`](controller/thermostat_core.js) + [`eplus_twin.js`](../demystifying-modelica-boptest-cdl/labs/tutorial10/nf_app/hooks/eplus_twin.js) |
+| React 3D house page | Browser on edge or on the twin host (`/viewer/`) | [`viewer/`](viewer/README.md); Normal Framework app via [`deploy_nf.py`](../demystifying-modelica-boptest-cdl/labs/tutorial10/deploy_nf.py) |
+| Optional CDL or FMU **HTTP sidecars** | Separate containers (`--profile cdl` / `fmu`) | [`controller/controller_service.py`](controller/controller_service.py), [`docker-compose.yml`](docker-compose.yml), [`fmu/README.md`](fmu/README.md) |
+| IDF native thermostat fallback | Twin host when inputs are stale or null | [`model/house.idf`](model/house.idf) |
 
-**Not in Lesson 14:** [Lesson 3](../tutorial03/README.md) co-simulation, where Python runs the FMU inside the same process loop as EnergyPlus. Here the FMU profile is a separate HTTP client, like the hook.
+**Not in Lesson 14:** [Lesson 3](../demystifying-modelica-boptest-cdl/labs/tutorial03/README.md) co-simulation, where Python runs the FMU inside the same process loop as EnergyPlus. Here the FMU profile is a separate HTTP client, like the hook.
 
 | Planned or optional | Status |
 | --- | --- |
 | Postgres job queue and multiple engine workers | Design only: [`schema.sql`](schema.sql), rest of this README below |
 | Live outdoor air from a weather service | Mentioned in [bindings](bindings/README.md); not implemented |
-| BACnet bench sensor and relays on the 3D page | Normal Framework only; wiring is [Lesson 10](../tutorial10/README.md) + viewer query parameters |
+| BACnet bench sensor and relays on the 3D page | Normal Framework only; wiring is [Lesson 10](../demystifying-modelica-boptest-cdl/labs/tutorial10/README.md) + viewer query parameters |
 
 ~~~mermaid
 flowchart LR
@@ -128,7 +123,7 @@ curl -s -X POST http://127.0.0.1:5010/api/runs -H 'Content-Type: application/jso
 
 Writable points: `heating_setpoint_c`, `cooling_setpoint_c`, `unit_enable` and `fan_override`. A `null` gives a point back to the model.
 
-**Bring your own controller.** [`examples/cdl_controller.py`](examples/cdl_controller.py) is the Lesson 2 thermostat as a client of the server, in standard-library Python. [Lesson 10](../tutorial10/README.md) does the same from inside a building platform. The server can not tell the two apart.
+**Bring your own controller.** [`examples/cdl_controller.py`](examples/cdl_controller.py) is the Lesson 2 thermostat as a client of the server, in standard-library Python. [Lesson 10](../demystifying-modelica-boptest-cdl/labs/tutorial10/README.md) does the same from inside a building platform. The server can not tell the two apart.
 
 ### One controller, shared by every client
 
@@ -136,7 +131,7 @@ The CDL thermostat is written once, in [`controller/thermostat_core.js`](control
 
 | Client | How it gets the same controller |
 | --- | --- |
-| Normal Framework hook [`eplus_twin.js`](../tutorial10/nf_app/hooks/eplus_twin.js) | The source loads `thermostat_core.js`. [`deploy_nf.py`](../tutorial10/deploy_nf.py) bundles that file into the packaged hook, so Normal Framework still gets one self-contained file |
+| Normal Framework hook [`eplus_twin.js`](../demystifying-modelica-boptest-cdl/labs/tutorial10/nf_app/hooks/eplus_twin.js) | The source loads `thermostat_core.js`. [`deploy_nf.py`](../demystifying-modelica-boptest-cdl/labs/tutorial10/deploy_nf.py) bundles that file into the packaged hook, so Normal Framework still gets one self-contained file |
 | [`examples/cdl_controller.py`](examples/cdl_controller.py) | Runs [`controller/controller_service.py`](controller/controller_service.py), the same loop in standard-library Python |
 | A compiled Modelica/CDL FMU | The same service with `--backend fmu`, in its own small container. The FMU decides the call; the margins and the unit check stay the shared ones |
 
@@ -160,12 +155,12 @@ They run the vectors through `thermostat_core.js`, the source hook, the hook pac
 
 ### One IDF, and only one
 
-**The server has a single EnergyPlus model: [`model/house.idf`](model/house.idf).** It is the calibrated [Lesson 0](../tutorial00/README.md) little house, solved with **Chicago O'Hare TMY3** weather (`USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw`, see [`data/guideline14.json`](data/guideline14.json)). The container holds no other IDF or EPW. Please do not add a second one for a new controller, setpoint or client.
+**The server has a single EnergyPlus model: [`model/house.idf`](model/house.idf).** It is the calibrated [Lesson 0](../demystifying-modelica-boptest-cdl/labs/tutorial00/README.md) little house, solved with **Chicago O'Hare TMY3** weather (`USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw`, see [`data/guideline14.json`](data/guideline14.json)). The container holds no other IDF or EPW. Please do not add a second one for a new controller, setpoint or client.
 
 | You want to change | Change this, not the IDF |
 | --- | --- |
 | Setpoints, fan, unit on or off | `POST /api/runs/{run_id}/inputs` |
-| Control sequence (CDL, PID, FPT) | Your client: [`examples/cdl_controller.py`](examples/cdl_controller.py) or the [Lesson 10 hook](../tutorial10/nf_app/hooks/eplus_twin.js) |
+| Control sequence (CDL, PID, FPT) | Your client: [`examples/cdl_controller.py`](examples/cdl_controller.py) or the [Lesson 10 hook](../demystifying-modelica-boptest-cdl/labs/tutorial10/nf_app/hooks/eplus_twin.js) |
 | A sensor or actuator the API should offer | The tables in [`eplus_worker.py`](twin_server/eplus_worker.py), which use `get_variable_value`, `get_actuator_handle` and `set_actuator_value` of the EnergyPlus Python API |
 | More zones or units, a Modelica FMU, another engine | An adapter behind [`EngineAdapter`](adapter_contract.py). More zones belong in this same IDF, scored again |
 | The building itself | This IDF, through Lesson 0; then `python -m twin_server.guideline14` scores it again |
@@ -184,7 +179,7 @@ What this does not show: the bills are the made-up example bills of Lesson 0, no
 
 ### This server or BOPTEST?
 
-| | This twin server | [BOPTEST](../tutorial09/README.md) |
+| | This twin server | [BOPTEST](../demystifying-modelica-boptest-cdl/labs/tutorial09/README.md) |
 | --- | --- | --- |
 | Model | One readable IDF that you can edit and score again, locked by SHA-256 | Packaged test cases, each a compiled Modelica FMU; changing one means building a new case |
 | Match to a building | Guideline 14 score on the same file that runs live | The cases are reference buildings, not fitted to your bills |
@@ -206,9 +201,7 @@ Use this server for a twin of one building that you calibrate. Use BOPTEST to co
 
 A restart of the server ends its runs; they are then marked `lost` and their values stay.
 
-The rest of this page is the design.
-
-Earlier lessons drive one simulator at a time: EnergyPlus in [Lesson 8](../tutorial08/README.md), BOPTEST behind Flask in [Lesson 9](../tutorial09/README.md) and behind Normal Framework in [Lesson 10](../tutorial10/README.md). [Lesson 13](../tutorial13/README.md) reviews what a multi-simulation service gets right. This lesson asks the next question: **can one twin API be wired to anything?** Yes, if the API and the database know nothing about the engine. Postgres stays the durable system of record; the engine sits behind a small adapter.
+The rest of this page is the long-term Postgres and worker design.
 
 ## Files in this folder
 

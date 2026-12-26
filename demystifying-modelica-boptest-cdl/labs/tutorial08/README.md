@@ -156,4 +156,4 @@ Lesson 8's timed blast is a *commissioning* harness exercising the same coupling
 
 ## Next
 
-[Lesson 9 — BOPTEST Docker + Flask + Unity digital twin](../tutorial09/README.md)
+[Lesson 9 — BOPTEST Docker + Flask + Unity digital twin](../tutorial09/README.md) · [Lesson 14 — EnergyPlus twin container](../tutorial14/README.md) (same actuators over HTTP)

@@ -9,7 +9,7 @@ A twin of another building needs data, not new page code.
 | `.idf` (with `.epw`) | Physics: zones, equipment, weather | EnergyPlus tools |
 | `.mo` | Control sequence in CDL | You; every platform runs it through its own CDL translator |
 | `bindings.json` | Which simulator point and which device point mean the same | You or an adapter; [schema](schema.json), [example](house_bindings.json) |
-| `schematic.json` | The drawing: equipment, ducts and pipes | You or an AI agent; [schema](schematic.schema.json), [example](../../twin_viewer/public/schematic.json) |
+| `schematic.json` | The drawing: equipment, ducts and pipes | You or an AI agent; [schema](schematic.schema.json), [example](../viewer/public/schematic.json) |
 
 Nothing here knows a building platform. An adapter outside this folder reads the `.mo` and the bindings, finds each `real_point` on its platform and installs the result there.
 

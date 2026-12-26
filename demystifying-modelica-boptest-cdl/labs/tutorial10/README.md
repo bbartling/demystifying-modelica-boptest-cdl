@@ -22,7 +22,7 @@ Two names used below: **Caddy** is a reverse proxy, a web server that sits in fr
 
 ## EnergyPlus twin (current demo)
 
-The Normal Framework app **`energyplus-twin`** (display name **EnergyPlus digital twin**) serves the React 3D viewer and the [`eplus-twin`](nf_app/hooks/eplus_twin.js) hook for the [Lesson 14 twin server](../tutorial14/README.md#run-the-energyplus-twin-server). EnergyPlus runs only on the twin host; the edge device runs the viewer and the CDL hook.
+The Normal Framework app **`energyplus-twin`** (display name **EnergyPlus digital twin**) serves the React 3D viewer and the [`eplus-twin`](nf_app/hooks/eplus_twin.js) hook for the [Lesson 14 twin server](../../../energyplus-twin/README.md#run-the-energyplus-twin-server). EnergyPlus runs only on the twin host; the edge device runs the viewer and the CDL hook.
 
 ### Migrating from `boptest-twin`
 
@@ -32,12 +32,12 @@ Earlier releases used app id **`boptest-twin`** for the same static URL shape. R
 Browser  <-->  Normal Framework (edge): React viewer + eplus-twin hook  --HTTP JSON-->  twin server :5010 (EnergyPlus + Chicago EPW)
 ~~~
 
-[Lesson 14](../tutorial14/README.md#who-runs-what) has the full topology table. The BOPTEST + Unity split-host bench below is a **separate teaching path** (`deploy_nf.py --engine legacy-boptest`).
+[Lesson 14](../../../energyplus-twin/README.md#who-runs-what) has the full topology table. The BOPTEST + Unity split-host bench below is a **separate teaching path** (`deploy_nf.py --engine legacy-boptest`).
 
 | Part | Where it runs |
 | --- | --- |
 | House, heat pump, Chicago weather | Twin server (Docker on a separate host). It knows nothing about Normal Framework |
-| CDL thermostat, unit-follows-call check (Lesson 8) | Normal Framework `eplus-twin` hook on the edge device — shared [`thermostat_core.js`](../../../energyplus-twin/controller/thermostat_core.js) ([Lesson 14](../tutorial14/README.md#one-controller-shared-by-every-client)) |
+| CDL thermostat, unit-follows-call check (Lesson 8) | Normal Framework `eplus-twin` hook on the edge device — shared [`thermostat_core.js`](../../../energyplus-twin/controller/thermostat_core.js) ([Lesson 14](../../../energyplus-twin/README.md#one-controller-shared-by-every-client)) |
 | Real zone temperature, bench relays | BACnet points on Normal Framework (optional) |
 | React 3D viewer | Normal Framework static app; talks to the twin server over HTTP |
 
@@ -82,7 +82,7 @@ Browser  <-- plain HTTP :8090 -->  Normal Framework on BOSSPI  <-- REST :5000 --
 
 - **Browser to BOSSPI.** The browser opens `http://<bosspi>:8090/api/v1/apps/static/energyplus-twin/index.html` over plain HTTP. Normal Framework serves the Unity files, and the in-page bridge `unity_bridge.js` answers Unity's `api/live` from the `bop_*` points. No reverse proxy, service worker or tunnel is needed.
 - **BOSSPI to the desktop.** The `boptest-twin` hook calls the BOPTEST REST API at `http://<desktop-ip>:5000`. The heavy simulation (Modelica/FMU worker, Redis, MinIO) stays on the x86 desktop or WSL2, because BOPTEST 0.9.0 is linux/amd64 only.
-- **Path through the course.** [Lesson 9](../tutorial09/README.md) is the single-host setup: Flask serves Unity and talks to BOPTEST on one computer. Lesson 10 is this split-host setup with Normal Framework on BOSSPI. [Lesson 14](../tutorial14/README.md) outlines a later design: a generic, engine-agnostic Postgres digital-twin API where BOPTEST, or any other engine, sits behind a worker adapter.
+- **Path through the course.** [Lesson 9](../tutorial09/README.md) is the single-host setup: Flask serves Unity and talks to BOPTEST on one computer. Lesson 10 is this split-host setup with Normal Framework on BOSSPI. [Lesson 14](../tutorial14/README.md) walks through the root [`energyplus-twin`](../../../energyplus-twin/README.md) container (external control, agent IDF workspace); the same README documents the longer-term Postgres worker design.
 - **Memory on the 1 GB Pi.** Only `boptest-twin` runs on BOSSPI now; the Lesson 8 app `cdl-fpt-demo` was removed from it on 2026-12-24 (its files stay in [Lesson 8](../tutorial08/README.md)). With both apps installed available RAM was mostly 120–180 MB. It fell to 105 MB just after a browser loaded the Unity files and took several minutes to recover. This works for one viewer at a time on a test bench; use a larger machine for anything more.
 - **What was checked on BOSSPI (2026-12-23).** The functional test passed 10 of 10 checks in 58 s. In headless Chrome on the Windows PC, the Unity viewer loaded the house geometry, showed live BOPTEST samples with **Live** ticked, and Start, Live play and Stop worked.
 

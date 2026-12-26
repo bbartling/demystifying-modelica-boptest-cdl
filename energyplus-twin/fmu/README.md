@@ -1,6 +1,6 @@
 # Controller FMU (Lesson 14 compose profile)
 
-[Lesson 14](../README.md) · [Lesson 2 FMU guide](../../tutorial02/FMU.md)
+[Lesson 14](../README.md) · [Lesson 2 FMU guide](../../demystifying-modelica-boptest-cdl/labs/tutorial02/FMU.md)
 
 The repository does **not** ship `controller.fmu`. Build it once from the Lesson 2 CDL thermostat, copy it here, then start the optional compose profile.
 
@@ -22,23 +22,23 @@ OpenModelica on Windows typically exports **win64** FMU binaries. Those run with
 
 ## 1. Build the FMU (Windows)
 
-From the repository root, after [course setup](../../../README.md#quick-start-windows) and `omc labs/tutorial02/install.mos`:
+From the repository root, after [course setup](../../demystifying-modelica-boptest-cdl/README.md#quick-start-windows) and `omc demystifying-modelica-boptest-cdl/labs/tutorial02/install.mos`:
 
 ~~~powershell
-.\.venv\Scripts\python.exe labs\tutorial02\export_fmu.py
-copy labs\tutorial02\build\HeatingThermostat.fmu labs\tutorial14\fmu\controller.fmu
+.\.venv\Scripts\python.exe demystifying-modelica-boptest-cdl\labs\tutorial02\export_fmu.py
+copy demystifying-modelica-boptest-cdl\labs\tutorial02\build\HeatingThermostat.fmu energyplus-twin\fmu\controller.fmu
 .\.venv\Scripts\pip.exe install FMPy
-.\.venv\Scripts\python.exe labs\tutorial14\controller\controller_service.py --run --backend fmu `
-  --fmu labs\tutorial14\fmu\controller.fmu --url http://127.0.0.1:5010 --minutes 1440
+.\.venv\Scripts\python.exe energyplus-twin\controller\controller_service.py --run --backend fmu `
+  --fmu energyplus-twin\fmu\controller.fmu --url http://127.0.0.1:5010 --minutes 1440
 ~~~
 
-The final line prints `twin controller_id fmu_native` on the host (or `fmu_compose` inside the compose container). OpenModelica writes `labs/tutorial02/build/HeatingThermostat.fmu` (gitignored). The export needs **co-simulation** (`fmuType="cs"`); see [FMU.md](../../tutorial02/FMU.md).
+The final line prints `twin controller_id fmu_native` on the host (or `fmu_compose` inside the compose container). OpenModelica writes `demystifying-modelica-boptest-cdl/labs/tutorial02/build/HeatingThermostat.fmu` (gitignored). The export needs **co-simulation** (`fmuType="cs"`); see [FMU.md](../../demystifying-modelica-boptest-cdl/labs/tutorial02/FMU.md).
 
 ## 2. Build the FMU (Linux / macOS)
 
 ~~~bash
-python3 labs/tutorial02/export_fmu.py
-cp labs/tutorial02/build/HeatingThermostat.fmu energyplus-twin/fmu/controller.fmu
+python3 demystifying-modelica-boptest-cdl/labs/tutorial02/export_fmu.py
+cp demystifying-modelica-boptest-cdl/labs/tutorial02/build/HeatingThermostat.fmu energyplus-twin/fmu/controller.fmu
 ~~~
 
 Use this binary for the compose profile below.

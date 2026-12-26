@@ -4,9 +4,24 @@ Video series: [Talk Shop With Ben](https://www.youtube.com/@TalkShopWithBen).
 
 **Paper:** [`paper/demystifying-modelica-boptest-cdl.pdf`](paper/demystifying-modelica-boptest-cdl.pdf) — rebuild with `python scripts/build_paper.py` from this folder.
 
-The **maintained EnergyPlus digital twin application** is not under `labs/` anymore. Use the repository root [`energyplus-twin/`](../energyplus-twin/README.md) and [`energyplus-twin/AGENTS.md`](../energyplus-twin/AGENTS.md). Lesson 14 is a pointer: [`labs/tutorial14`](labs/tutorial14/README.md).
+The **maintained EnergyPlus digital twin application** lives at the repository root: [`energyplus-twin/`](../energyplus-twin/README.md) and [`energyplus-twin/AGENTS.md`](../energyplus-twin/AGENTS.md). [`Lesson 14`](labs/tutorial14/README.md) is the hands-on path from actuator evidence to that service.
 
-## Lessons (current path)
+## Recommended path toward the twin app
+
+```mermaid
+flowchart LR
+  L0[0 calibrate] --> L1[1 geometry]
+  L1 --> L2[2 CDL / FMU]
+  L2 --> L8[8 actuators blast]
+  L8 --> L14[14 Docker twin]
+  L2 --> L9[9 BOPTEST]
+  L9 --> L10[10 NF bench]
+  L10 -.->|optional edge UI| L14
+```
+
+Lessons 3–7 deepen CDL deploy and FMU memory; Lessons 9–10 teach BOPTEST and Normal Framework using the same [`energyplus-twin/viewer`](../energyplus-twin/viewer/) build where noted.
+
+## Lessons (index)
 
 | Lesson | Topic |
 | --- | --- |
@@ -24,9 +39,9 @@ The **maintained EnergyPlus digital twin application** is not under `labs/` anym
 | [11](labs/tutorial11/README.md) | EnergyPlus BAS points matrices |
 | [12](labs/tutorial12/README.md) | Offline field-comparison pilot |
 | [13](labs/tutorial13/README.md) | Alfalfa (reading) |
-| [14](labs/tutorial14/README.md) | **Pointer:** root `energyplus-twin` service |
+| [14](labs/tutorial14/README.md) | **Docker twin:** realtime steps, external control, agent IDF workspace |
 
-Lessons **8 → 14** are the recommended line toward the generic container. Lessons 9–10 remain BOPTEST/Unity teaching artifacts; they reuse the [`energyplus-twin/viewer`](../energyplus-twin/viewer/) build where noted.
+Follow **0 → 1 → 2 → 8 → 14** for the generic EnergyPlus container without BOPTEST. Add **9 → 10** for bench and edge deployment patterns that also talk to the twin API.
 
 ## Prerequisites
 
