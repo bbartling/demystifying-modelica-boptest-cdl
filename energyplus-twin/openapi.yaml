@@ -54,6 +54,12 @@ paths:
       tags: [service]
       operationId: twinConfig
       summary: Pydantic project config, site/weather checks, algorithm placement
+      parameters:
+        - name: active_controller
+          in: query
+          required: false
+          schema: {type: string}
+          description: Viewer-reported controller_id so algorithm rows match the live session
       responses:
         '200':
           description: Validated twin configuration bundle

@@ -186,9 +186,9 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
         }
 
     @app.get("/api/config", tags=["service"])
-    def twin_config():
+    def twin_config(active_controller: Optional[str] = Query(None, description="Viewer-reported controller_id for placement")):
         """Validated project config: simulation mode, site, weather mismatch, algorithm placement."""
-        return project_config.public_bundle()
+        return project_config.public_bundle(active_controller=active_controller)
 
     @app.get("/api/config/schema", tags=["service"])
     def twin_config_schema():

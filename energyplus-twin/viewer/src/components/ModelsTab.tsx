@@ -1,22 +1,54 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TwinServer } from '../lib/twinServer';
-import { MODE_LABEL, RUNS_ON_LABEL, type TwinProjectBundle } from '../lib/projectConfig';
+import { MODE_LABEL, RUNS_ON_LABEL, STATUS_CLASS, type TwinProjectBundle } from '../lib/projectConfig';
 import { CodePanel } from './CodePanel';
+import { DiagramPane } from './DiagramPane';
 
 type Pane = 'topology' | 'idf' | 'modelica' | 'cdl';
 
-export default function ModelsTab({ server }: { server: TwinServer }) {
+type Props = {
+  server: TwinServer;
+  activeControllerId: string;
+  activeControllerLabel: string;
+};
+
+export default function ModelsTab({ server, activeControllerId, activeControllerLabel }: Props) {
   const [pane, setPane] = useState<Pane>('topology');
   const [bundle, setBundle] = useState<TwinProjectBundle | null>(null);
   const [idf, setIdf] = useState('');
   const [mo, setMo] = useState('');
+  const [moSvg, setMoSvg] = useState('');
   const [cdl, setCdl] = useState('');
-  const [svg, setSvg] = useState('');
+  const [cdlSvg, setCdlSvg] = useState('');
   const [error, setError] = useState('');
+  const lastRevision = useRef('');
+
+  const invalidateSources = useCallback(() => {
+    setIdf('');
+    setMo('');
+    setMoSvg('');
+    setCdl('');
+    setCdlSvg('');
+  }, []);
+
+  const refresh = useCallback(() => {
+    void server
+      .projectConfig(activeControllerId)
+      .then((b) => {
+        setBundle(b);
+        if (b.model_revision && b.model_revision !== lastRevision.current) {
+          lastRevision.current = b.model_revision;
+          invalidateSources();
+        }
+      })
+      .catch((e) => setError(String((e as Error).message)));
+  }, [server, activeControllerId, invalidateSources]);
 
   useEffect(() => {
-    void server.projectConfig().then(setBundle).catch((e) => setError(String((e as Error).message)));
-  }, [server]);
+    refresh();
+    const id = window.setInterval(refresh, 5000);
+    return () => clearInterval(id);
+  }, [refresh]);
 
   useEffect(() => {
     if (pane !== 'idf' || idf) return;
@@ -24,37 +56,44 @@ export default function ModelsTab({ server }: { server: TwinServer }) {
   }, [pane, idf, server]);
   useEffect(() => {
     if (pane !== 'modelica' || mo) return;
-    void server.sourceText('modelica').then(setMo).catch((e) => setError(String((e as Error).message)));
+    void Promise.all([server.sourceText('modelica'), server.sourceText('modelica_diagram')])
+      .then(([text, diagram]) => {
+        setMo(text);
+        setMoSvg(diagram);
+      })
+      .catch((e) => setError(String((e as Error).message)));
   }, [pane, mo, server]);
   useEffect(() => {
     if (pane !== 'cdl' || cdl) return;
     void Promise.all([server.sourceText('cdl'), server.sourceText('cdl_diagram')])
       .then(([json, diagram]) => {
         setCdl(json);
-        setSvg(diagram);
+        setCdlSvg(diagram);
       })
       .catch((e) => setError(String((e as Error).message)));
   }, [pane, cdl, server]);
 
   if (!bundle) return <main className="models-tab">{error || 'Loading model sources…'}</main>;
 
-  const { config, site_weather_mismatch, validation } = bundle;
+  const { config, site_weather_mismatch, validation, calibration, simulation_mode_status } = bundle;
   const w = config.weather;
   const b = config.building;
+  const weatherPath = w?.epw_path?.trim() || '';
+  const weatherShort = w?.epw_file?.split(/[/\\]/).pop() ?? w?.epw_file;
 
   return (
     <main className="models-tab" data-testid="models-tab">
       <nav className="models-subtabs" role="tablist" aria-label="Model sources">
         {(['topology', 'idf', 'modelica', 'cdl'] as const).map((p) => (
           <button key={p} type="button" role="tab" aria-selected={pane === p} data-testid={`models-${p}`} onClick={() => setPane(p)}>
-            {p === 'topology' ? 'Where it runs' : p === 'idf' ? 'IDF' : p === 'modelica' ? 'Modelica' : 'CDL'}
+            {p === 'topology' ? 'Where it runs' : p === 'idf' ? 'IDF' : p === 'modelica' ? 'Modelica house' : 'CDL thermostat'}
           </button>
         ))}
       </nav>
 
       {site_weather_mismatch && (
         <div className="models-alert bad" role="alert" data-testid="weather-mismatch">
-          {site_weather_mismatch.message} IDF site {String(site_weather_mismatch.idf.latitude)}°, {String(site_weather_mismatch.idf.longitude)}° vs EPW {String(site_weather_mismatch.epw.label)}.
+          {site_weather_mismatch.message}
         </div>
       )}
       {config.handoff.mode === 'monitor_readonly' && <HandoffNote />}
@@ -64,12 +103,27 @@ export default function ModelsTab({ server }: { server: TwinServer }) {
           <article className="models-card">
             <h2>Simulation mode</h2>
             <p><strong>{MODE_LABEL[config.simulation_mode]}</strong></p>
+            <p className={`mode-flag ${simulation_mode_status.implemented_in_image ? 'good' : 'warn'}`} data-testid="mode-impl">
+              {simulation_mode_status.label}
+            </p>
             <dl>
-              <dt>FMU required</dt><dd>{config.fmu_required ? 'yes' : 'no'}</dd>
-              <dt>Modelica in image</dt><dd>{config.modelica_solver_available ? 'yes' : 'no (default)'}</dd>
-              <dt>Calibrated IDF</dt><dd>{validation.ok ? 'ready' : 'see issues'}</dd>
+              <dt>Active controller</dt><dd title={activeControllerId}>{activeControllerLabel}</dd>
+              <dt>FMU required</dt><dd>{config.fmu_required ? 'yes (mixed mode)' : 'no'}</dd>
+              <dt>Modelica in image</dt><dd>{config.modelica_solver_available ? 'yes' : 'no'}</dd>
             </dl>
-            {!validation.ok && (
+            <dl>
+              <dt>Mode config</dt>
+              <dd className={validation.mode_configuration_ok ? 'good' : 'bad'}>{validation.mode_configuration_ok ? 'ok' : 'blocked'}</dd>
+              <dt>Guideline 14 IDF</dt>
+              <dd className={calibration.matches_guideline14_baseline ? 'good' : 'warn'} data-testid="calibration-status">
+                {config.simulation_mode === 'modelica_only'
+                  ? 'not scored (Modelica-only)'
+                  : calibration.matches_guideline14_baseline
+                    ? 'matches calibrated baseline'
+                    : 'drifted from baseline'}
+              </dd>
+            </dl>
+            {!validation.mode_configuration_ok && (
               <ul className="models-issues">
                 {validation.issues.map((i) => <li key={i.code} className={i.level}>{i.detail}</li>)}
               </ul>
@@ -77,22 +131,37 @@ export default function ModelsTab({ server }: { server: TwinServer }) {
           </article>
           <article className="models-card">
             <h2>Building &amp; weather</h2>
-            <dl>
-              <dt>Building</dt><dd>{b.label}</dd>
-              <dt>IDF site</dt><dd>{b.idf_site_name} ({b.latitude}°, {b.longitude}°, UTC{b.time_zone_hours})</dd>
-              <dt>EPW</dt><dd>{w?.station_label}</dd>
-              <dt>Weather file</dt><dd className="mono">{w?.epw_file}</dd>
+            <dl className="models-dl-wrap">
+              <dt>Building</dt><dd>{b.display_name}</dd>
+              <dt>IDF object</dt><dd>{b.idf_building_name}</dd>
+              <dt>Site</dt>
+              <dd>
+                {b.idf_site_name} · {b.latitude}°, {b.longitude}° · UTC{b.time_zone_hours}
+              </dd>
+              <dt>EPW station</dt><dd>{w?.station_label}</dd>
+              <dt>Weather file</dt>
+              <dd className="weather-path" title={weatherPath || undefined}>
+                {weatherPath ? (
+                  <>
+                    <span className="weather-dir">{weatherPath}</span>
+                    {weatherShort && weatherShort !== weatherPath && <span className="weather-file">{weatherShort}</span>}
+                  </>
+                ) : (
+                  <span className="weather-file">{weatherShort}</span>
+                )}
+              </dd>
             </dl>
           </article>
           <article className="models-card models-wide">
-            <h2>Control algorithm placement</h2>
+            <h2>Algorithms in this mode</h2>
             <table>
-              <thead><tr><th>Role</th><th>Runs on</th><th>Implementation</th></tr></thead>
+              <thead><tr><th>Role</th><th>Runs on</th><th>Status</th><th>Implementation</th></tr></thead>
               <tbody>
-                {config.algorithms.map((a) => (
-                  <tr key={a.role}>
+                {bundle.algorithms.map((a) => (
+                  <tr key={`${a.role}-${a.controller_id ?? ''}`} className={STATUS_CLASS[a.runtime_status ?? ''] ?? ''}>
                     <th>{a.label}</th>
-                    <td>{RUNS_ON_LABEL[a.runs_on]}</td>
+                    <td>{RUNS_ON_LABEL[a.runs_on ?? ''] ?? a.runs_on}</td>
+                    <td>{a.status_label ?? a.runtime_status}</td>
                     <td>{a.implementation}</td>
                   </tr>
                 ))}
@@ -103,8 +172,18 @@ export default function ModelsTab({ server }: { server: TwinServer }) {
       )}
 
       {pane === 'idf' && <CodePanel code={idf || 'Loading…'} language="idf" label="EnergyPlus IDF (working copy on twin host)" />}
-      {pane === 'modelica' && <CodePanel code={mo || 'Loading…'} language="modelica" label="Modelica source (CDL thermostat)" />}
-      {pane === 'cdl' && <CdlPane svg={svg} json={cdl} />}
+      {pane === 'modelica' && (
+        <>
+          <DiagramPane svg={moSvg} note="Topology for Lesson 15 Modelica-only house; solving needs OpenModelica + Buildings on a worker, not in the default twin image." />
+          <CodePanel code={mo || 'Loading…'} language="modelica" label="Modelica — LittleHouse Stage06 (Modelica-only)" />
+        </>
+      )}
+      {pane === 'cdl' && (
+        <>
+          <DiagramPane svg={cdlSvg} note="ASHRAE CDL thermostat (Lesson 2). Separate from the house Modelica plant." />
+          <CodePanel code={cdl || 'Loading…'} language="json" label="CDL fixture JSON" />
+        </>
+      )}
       {error && <p className="bad">{error}</p>}
     </main>
   );
@@ -114,16 +193,6 @@ function HandoffNote() {
   return (
     <div className="models-alert" data-testid="handoff-monitor">
       Live handoff: <strong>read-only monitoring</strong>. Compare field data to the twin; relays stay manual and the service never writes to real equipment.
-    </div>
-  );
-}
-
-function CdlPane({ svg, json }: { svg: string; json: string }) {
-  return (
-    <div className="models-cdl">
-      <div className="models-diagram" dangerouslySetInnerHTML={{ __html: svg }} aria-label="CDL block diagram" />
-      <p className="note">Offline diagram from the course CDL JSON fixture. LBNL <code>modelica-json</code> can export CXF JSON-LD on a dev machine; this edge image ships the fixture instead.</p>
-      <CodePanel code={json || 'Loading…'} language="json" label="CDL fixture JSON" />
     </div>
   );
 }

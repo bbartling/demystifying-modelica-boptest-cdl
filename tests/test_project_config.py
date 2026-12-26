@@ -44,7 +44,7 @@ class ProjectConfigTests(unittest.TestCase):
         model_workspace.MANIFEST = model_workspace.WORKSPACE / "manifest.json"
         model_workspace.BASELINE = model_workspace.WORKSPACE / "baseline.idf"
         shutil.copytree(EPLUS_APP / "data", model.LAB / "data", dirs_exist_ok=True)
-        project_config.load_file_config.cache_clear()
+        project_config.load_file_config_clear()
         model.calibration.cache_clear()
         model_workspace.ensure_baseline()
 
@@ -52,7 +52,7 @@ class ProjectConfigTests(unittest.TestCase):
         model.IDF = self._orig_idf
         model.LAB = self._orig_lab
         project_config.CONFIG_PATH = self._orig_cfg
-        project_config.load_file_config.cache_clear()
+        project_config.load_file_config_clear()
         model.calibration.cache_clear()
 
     def client(self):
@@ -81,16 +81,22 @@ class ProjectConfigTests(unittest.TestCase):
         self.assertTrue(any(s["id"] == "cdl" for s in listed["sources"]))
         mo = c.get("/api/sources/modelica")
         self.assertEqual(mo.status_code, 200)
-        self.assertIn("HeatingThermostat", mo.text)
+        self.assertIn("LittleHouse", mo.text)
         svg = c.get("/api/sources/cdl_diagram")
         self.assertIn("<svg", svg.text)
+        self.assertGreaterEqual(svg.text.count("diagram-wire"), 8)
+        bundle = c.get("/api/config", params={"active_controller": "energyplus_builtin"}).json()
+        self.assertTrue(any(r["role"] == "active_controller" for r in bundle["algorithms"]))
+        thermostat = next(r for r in bundle["algorithms"] if r["role"] == "zone_thermostat")
+        self.assertEqual(thermostat["runs_on"], "energyplus")
+        self.assertIn("display_name", bundle["config"]["building"])
 
     def test_mixed_mode_reports_fmu_issue(self):
         project_config.CONFIG_PATH.write_text(
             json.dumps({"simulation_mode": "mixed", "handoff": {"mode": "monitor_readonly", "writes_equipment": False}}),
             encoding="utf-8",
         )
-        project_config.load_file_config.cache_clear()
+        project_config.load_file_config_clear()
         issues = project_config.validate_runtime(project_config.resolved_config())
         self.assertTrue(any(i["code"] == "fmu_required" for i in issues))
 

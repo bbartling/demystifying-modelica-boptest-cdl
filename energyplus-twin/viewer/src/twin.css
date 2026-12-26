@@ -166,8 +166,45 @@ figcaption i.before { height: 0; border-top: 2px dashed var(--bad); vertical-ali
 .models-cdl .models-diagram svg { width: 100%; height: auto; display: block; }
 .code-panel { margin-top: 8px; }
 .code-panel-head h2 { margin: 0 0 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-.code-panel-pre { margin: 0; max-height: min(52vh, 520px); overflow: auto; border-radius: 10px; border: 1px solid var(--line); font-size: 12px; }
+.models-card dd.good { color: var(--ok); }
+.models-card dd.bad, .models-card dd.warn, p.bad { color: var(--bad); }
+.models-card dd.warn { color: var(--warn); }
+.mode-flag.warn { color: var(--warn); }
+.mode-flag.good { color: var(--ok); }
+.models-dl-wrap dd { text-align: left; }
+.models-dl-wrap .weather-path { display: flex; flex-direction: column; gap: 2px; }
+.models-dl-wrap .weather-dir { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; overflow-wrap: anywhere; word-break: break-all; color: var(--muted); }
+.models-dl-wrap .weather-file { font-size: 12px; }
+.models-card tr.status-active td:nth-child(3) { color: var(--ok); font-weight: 500; }
+.models-card tr.status-na { opacity: 0.72; }
+.models-cdl .note { font-size: 12px; color: var(--muted); margin: 0 0 10px; line-height: 1.45; }
+.models-diagram .diagram-wire { stroke: var(--diagram-wire); }
+.models-diagram .diagram-input rect,
+.models-diagram .diagram-block rect,
+.models-diagram .diagram-output rect { fill: var(--diagram-node-fill); stroke: var(--diagram-node-stroke); stroke-width: 1.2; }
+.models-diagram .diagram-output rect { stroke: var(--accent-2); }
+.models-diagram text { fill: var(--diagram-text); font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; }
+.code-panel-pre {
+  margin: 0;
+  max-height: min(52vh, 520px);
+  overflow: auto;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  font-size: 12px;
+  background: var(--code-bg);
+  color: var(--code-fg);
+  padding: 12px 14px;
+}
 .code-panel-pre code { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+.code-panel-pre .hl-keyword { color: var(--code-kw); }
+.code-panel-pre .hl-comment { color: var(--code-comment); }
+.code-panel-pre .hl-string { color: var(--code-string); }
+.code-panel-pre .token.property { color: var(--code-kw); }
+.code-panel-pre .token.string { color: var(--code-string); }
+.code-panel-pre .token.number { color: var(--code-number); }
+.code-panel-pre .token.boolean,
+.code-panel-pre .token.null { color: var(--code-bool); }
+.code-panel-pre .token.punctuation { color: var(--code-fg); opacity: 0.85; }
 
 /* HVAC schematic. Classes sim and real set the text colour; drawings use it as currentColor. */
 .plant { display: flex; flex-direction: column; padding: 12px 16px 56px; overflow: hidden; }

@@ -364,7 +364,13 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
       {tab === 'gl14' ? (
         <Suspense fallback={null}><Guideline14 server={server} /></Suspense>
       ) : tab === 'models' ? (
-        <Suspense fallback={null}><ModelsTab server={server} /></Suspense>
+        <Suspense fallback={null}>
+          <ModelsTab
+            server={server}
+            activeControllerId={controller.controllerId}
+            activeControllerLabel={active && run?.controller ? run.controller.label : controller.label}
+          />
+        </Suspense>
       ) : tab === 'schematic' ? (
         <>
           <SchematicTab values={values}>

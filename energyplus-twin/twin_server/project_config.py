@@ -5,9 +5,7 @@ import json
 import os
 import re
 from enum import Enum
-from functools import lru_cache
-from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -17,6 +15,13 @@ from .weather_label import from_epw_header
 CONFIG_PATH = model.LAB / "data" / "project_config.json"
 SOURCES_DIR = model.LAB / "data" / "sources"
 _MISMATCH_DEG = 0.35
+_PLACEHOLDER_SITES = frozenset({"weatherfilelocation", "site", "default"})
+
+CONTROLLER_RUNS_ON: dict[str, dict[str, str]] = {
+    "energyplus_builtin": {"host": "energyplus", "label": "EnergyPlus (twin host)", "algorithm": "IDF dual-setpoint + API actuator overrides"},
+    "cdl_edge_hook": {"host": "iot_edge", "label": "IoT edge application", "algorithm": "CDL thermostat_core.js in edge hook"},
+    "cdl_python": {"host": "twin_host", "label": "Twin host (Python client)", "algorithm": "CDL stepped inside an HTTP client on the twin host"},
+}
 
 
 class SimulationMode(str, Enum):
@@ -34,6 +39,7 @@ class AlgorithmHost(str, Enum):
     energyplus = "energyplus"
     modelica = "modelica"
     iot_edge = "iot_edge"
+    twin_host = "twin_host"
     external_controller = "external_controller"
     fmu_cosim = "fmu_cosim"
 
@@ -53,22 +59,24 @@ class HandoffPolicy(BaseModel):
 
 
 class BuildingSite(BaseModel):
-    label: str = "Chicago O'Hare area (course example)"
+    display_name: str = ""
     latitude: float | None = None
     longitude: float | None = None
     time_zone_hours: float | None = None
     elevation_m: float | None = None
     idf_site_name: str | None = None
+    idf_building_name: str | None = None
 
 
 class WeatherRef(BaseModel):
     epw_file: str
+    epw_path: str = ""
     station_label: str = ""
     latitude: float | None = None
     longitude: float | None = None
     time_zone_hours: float | None = None
     kind: str = "TMY3 typical meteorological year"
-    source: str = "EnergyPlus WeatherData in the twin image"
+    source: str = "EnergyPlus WeatherData directory in the twin Docker image"
 
 
 class TwinProjectConfig(BaseModel):
@@ -92,33 +100,54 @@ def _parse_idf_site(idf: str) -> BuildingSite:
     if not m:
         raise ValueError("IDF has no Site:Location block")
     name, lat, lon, tz, elev = m.groups()
-    return BuildingSite(
-        label=name.strip(),
+    bname = _parse_idf_building(idf)
+    site = BuildingSite(
         idf_site_name=name.strip(),
+        idf_building_name=bname,
         latitude=float(lat),
         longitude=float(lon),
         time_zone_hours=float(tz),
         elevation_m=float(elev),
     )
+    site.display_name = _building_display_name(site)
+    return site
+
+
+def _parse_idf_building(idf: str) -> str:
+    m = re.search(r"Building,\s*\n\s*([^,\n]+),", idf, re.I)
+    return m.group(1).strip() if m else "Building"
+
+
+def _building_display_name(site: BuildingSite) -> str:
+    raw = (site.idf_site_name or "").strip()
+    if raw and raw.lower() not in _PLACEHOLDER_SITES:
+        return raw
+    parts = [site.idf_building_name or "Course little house"]
+    if site.latitude is not None and site.longitude is not None:
+        parts.append(f"({site.latitude:.2f}°, {site.longitude:.2f}°)")
+    return " ".join(parts)
 
 
 def _weather_from_epw() -> WeatherRef:
     meta = model.calibration()["model"]
     fn = meta["weather_file"]
     label = "Chicago O'Hare, IL"
-    lat = lon = tz = elev = None
+    lat = lon = tz = None
+    epw_path = ""
     try:
         epw = model.weather_file()
+        epw_path = str(epw) if epw.is_file() else ""
         if epw.is_file():
             lines = epw.read_text(encoding="utf-8", errors="replace").splitlines()
             label = from_epw_header(lines[0])
             if lines[0].startswith("LOCATION"):
                 parts = lines[0].split(",")
-                lat, lon, tz, elev = float(parts[6]), float(parts[7]), float(parts[8]), float(parts[9])
+                lat, lon, tz = float(parts[6]), float(parts[7]), float(parts[8])
     except (OSError, RuntimeError, ValueError, IndexError):
         pass
     return WeatherRef(
         epw_file=fn,
+        epw_path=epw_path,
         station_label=label,
         latitude=lat,
         longitude=lon,
@@ -139,12 +168,14 @@ def _site_weather_mismatch(site: BuildingSite, weather: WeatherRef) -> dict[str,
         "message": "Site:Location in the IDF and the EPW station differ beyond the configured tolerance.",
         "idf": {
             "name": site.idf_site_name,
+            "display_name": site.display_name,
             "latitude": site.latitude,
             "longitude": site.longitude,
             "time_zone_hours": site.time_zone_hours,
         },
         "epw": {
             "file": weather.epw_file,
+            "path": weather.epw_path,
             "label": weather.station_label,
             "latitude": weather.latitude,
             "longitude": weather.longitude,
@@ -160,28 +191,28 @@ def _default_algorithms() -> list[AlgorithmSlice]:
             role="envelope_and_hvac_physics",
             runs_on=AlgorithmHost.energyplus,
             label="Envelope, PTHP, fans",
-            implementation="EnergyPlus house.idf on the twin host",
+            implementation="EnergyPlus house.idf on the twin host (default image).",
             required_for_mode=[SimulationMode.energyplus_only, SimulationMode.mixed],
         ),
         AlgorithmSlice(
             role="zone_thermostat",
             runs_on=AlgorithmHost.iot_edge,
-            label="CDL thermostat",
-            implementation="thermostat_core.js on an edge hook or HTTP client (see examples/ and course Lesson 10)",
+            label="Zone thermostat (CDL or IDF)",
+            implementation="Configured for CDL on an edge hook; twin host viewer uses EnergyPlus built-in unless a client posts CDL inputs.",
             required_for_mode=[SimulationMode.energyplus_only, SimulationMode.mixed, SimulationMode.modelica_only],
         ),
         AlgorithmSlice(
             role="full_building_modelica",
             runs_on=AlgorithmHost.modelica,
-            label="Modelica house (optional)",
-            implementation="Not in the default Docker image; see course Lesson 15 for a separate worker.",
+            label="Modelica house plant",
+            implementation="Lesson 15 LittleHouse stages — not executed in the default Docker image.",
             required_for_mode=[SimulationMode.modelica_only],
         ),
         AlgorithmSlice(
             role="spawn_cosim",
             runs_on=AlgorithmHost.fmu_cosim,
             label="Spawn / FMU co-simulation",
-            implementation="docker compose --profile fmu; envelope in EnergyPlus or IDF, CDL or HVAC in FMU.",
+            implementation="Requires docker compose --profile fmu; not available in energyplus_only.",
             required_for_mode=[SimulationMode.mixed],
         ),
     ]
@@ -191,7 +222,14 @@ def _fmu_profile_configured() -> bool:
     return bool(os.environ.get("CONTROLLER_FMU_URL", "").strip()) or (model.LAB / "fmu" / "controller.fmu").is_file()
 
 
-@lru_cache(maxsize=1)
+def _mode_implemented(mode: SimulationMode, cfg: TwinProjectConfig) -> bool:
+    if mode == SimulationMode.energyplus_only:
+        return True
+    if mode == SimulationMode.modelica_only:
+        return cfg.modelica_solver_available
+    return _fmu_profile_configured()
+
+
 def load_file_config() -> dict[str, Any]:
     if CONFIG_PATH.is_file():
         return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
@@ -199,18 +237,15 @@ def load_file_config() -> dict[str, Any]:
 
 
 def resolved_config() -> TwinProjectConfig:
-    """Merge on-disk JSON with live IDF site, EPW weather, and runtime capability flags."""
     raw = load_file_config()
+    raw = {k: v for k, v in raw.items() if k != "building"}  # never freeze site label in JSON
     site = _parse_idf_site(model_workspace_safe_idf())
     weather = _weather_from_epw()
-    if not raw.get("building"):
-        site.label = weather.station_label or site.idf_site_name or site.label
-    building = {**site.model_dump(), **(raw.get("building") or {})}
     cfg = TwinProjectConfig.model_validate(
         {
             **raw,
-            "building": building,
-            "weather": {**weather.model_dump(), **(raw.get("weather") or {})},
+            "building": site.model_dump(),
+            "weather": weather.model_dump(),
             "algorithms": raw.get("algorithms") or [a.model_dump() for a in _default_algorithms()],
             "modelica_solver_available": os.environ.get("TWIN_MODELICA", "").strip() == "1",
         }
@@ -229,29 +264,31 @@ def model_workspace_safe_idf() -> str:
 
         model_workspace.ensure_baseline()
         return model_workspace.current_idf()
-    except Exception:  # noqa: BLE001 — fallback for tests before workspace init
+    except Exception:  # noqa: BLE001
         return model.calibrated_idf()
 
 
 def validate_runtime(cfg: TwinProjectConfig) -> list[dict[str, str]]:
-    """Human-readable blockers for the selected simulation mode."""
     issues: list[dict[str, str]] = []
-    if cfg.simulation_mode == SimulationMode.mixed and not _fmu_profile_configured():
+    mode = cfg.simulation_mode
+    if mode == SimulationMode.mixed and not _fmu_profile_configured():
         issues.append(
             {
                 "level": "error",
                 "code": "fmu_required",
-                "detail": "simulation_mode mixed needs an FMU sidecar (docker compose --profile fmu) or fmu/controller.fmu on the host.",
+                "detail": "simulation_mode mixed is not available until an FMU sidecar is configured (compose profile fmu).",
             }
         )
-    if cfg.simulation_mode == SimulationMode.modelica_only and not cfg.modelica_solver_available:
+    if mode == SimulationMode.modelica_only and not cfg.modelica_solver_available:
         issues.append(
             {
-                "level": "info",
+                "level": "warning",
                 "code": "modelica_not_in_image",
-                "detail": "The default twin image runs EnergyPlus only. Modelica-only mode is a design target for a separate worker (course Lesson 15).",
+                "detail": "Modelica-only mode is not implemented in the default twin image (set TWIN_MODELICA=1 only when a worker exists).",
             }
         )
+    if mode == SimulationMode.energyplus_only:
+        pass
     if cfg.handoff.writes_equipment:
         issues.append(
             {
@@ -263,19 +300,106 @@ def validate_runtime(cfg: TwinProjectConfig) -> list[dict[str, str]]:
     return issues
 
 
-def public_bundle() -> dict[str, Any]:
+def _calibration_status() -> dict[str, Any]:
+    from . import model_workspace
+
+    model_workspace.ensure_baseline()
+    on_disk = model.sha256(model_workspace.current_idf())
+    scored = model.calibration()["model"]["idf_sha256"]
+    return {
+        "matches_guideline14_baseline": on_disk == scored,
+        "active_sha256": on_disk,
+        "baseline_sha256": scored,
+        "applies_in_mode": "energyplus_only and mixed use this IDF; modelica_only does not score this EnergyPlus file.",
+    }
+
+
+def _algorithm_rows(cfg: TwinProjectConfig, active_controller: str | None) -> list[dict[str, Any]]:
+    mode = cfg.simulation_mode
+    active = active_controller or "energyplus_builtin"
+    active_meta = CONTROLLER_RUNS_ON.get(active, CONTROLLER_RUNS_ON["energyplus_builtin"])
+    rows: list[dict[str, Any]] = []
+    for a in cfg.algorithms:
+        in_mode = not a.required_for_mode or mode in a.required_for_mode
+        if not in_mode:
+            continue
+        runtime = "available"
+        if a.role == "envelope_and_hvac_physics":
+            runtime = "active" if mode in (SimulationMode.energyplus_only, SimulationMode.mixed) else "not_applicable"
+        elif a.role == "full_building_modelica":
+            if mode != SimulationMode.modelica_only:
+                runtime = "not_applicable"
+            elif not cfg.modelica_solver_available:
+                runtime = "not_implemented"
+            else:
+                runtime = "available"
+        elif a.role == "spawn_cosim":
+            runtime = "not_implemented" if not _fmu_profile_configured() else "available"
+        elif a.role == "zone_thermostat":
+            if active in ("cdl_edge_hook", "cdl_python"):
+                runtime = "active"
+            elif active == "energyplus_builtin":
+                runtime = "active"
+            else:
+                runtime = "available"
+        row = {
+                **a.model_dump(mode="json"),
+                "mode": mode.value,
+                "runtime_status": runtime,
+                "status_label": {
+                    "active": "Active for this viewer",
+                    "available": "Available (not selected)",
+                    "configured_elsewhere": "Configured on edge; not driving this session",
+                    "not_implemented": "Not implemented in this image",
+                    "not_applicable": "Not used in this simulation mode",
+                }[runtime if runtime in ("active", "not_implemented", "not_applicable") else "available"],
+        }
+        if a.role == "zone_thermostat" and active == "energyplus_builtin":
+            row["runs_on"] = AlgorithmHost.energyplus.value
+            row["implementation"] = "EnergyPlus dual-setpoint schedules in the IDF; API overrides each step."
+        elif a.role == "zone_thermostat" and active == "cdl_edge_hook":
+            row["runs_on"] = AlgorithmHost.iot_edge.value
+        rows.append(row)
+    rows.append(
+        {
+            "role": "active_controller",
+            "label": "Active controller (this session)",
+            "runs_on": active_meta["host"],
+            "implementation": f"{active_meta['label']}: {active_meta['algorithm']}",
+            "controller_id": active,
+            "runtime_status": "active",
+            "status_label": "Reported by the viewer or latest run",
+        }
+    )
+    return rows
+
+
+def public_bundle(active_controller: str | None = None) -> dict[str, Any]:
+    from . import model_workspace
+
+    model_workspace.ensure_baseline()
     cfg = resolved_config()
     weather = cfg.weather or _weather_from_epw()
     mismatch = _site_weather_mismatch(cfg.building, weather)
     issues = validate_runtime(cfg)
-    runnable = not any(i["level"] == "error" for i in issues)
+    mode_ok = _mode_implemented(cfg.simulation_mode, cfg)
+    blocking = [i for i in issues if i["level"] == "error"]
+    model_revision = model.sha256(model_workspace.current_idf())
     return {
         "schema": "energyplus-twin-config/v1",
         "config": cfg.model_dump(mode="json"),
         "weather": weather.model_dump(),
         "building": cfg.building.model_dump(),
         "site_weather_mismatch": mismatch,
-        "validation": {"ok": runnable, "issues": issues},
+        "simulation_mode_status": {
+            "selected": cfg.simulation_mode.value,
+            "implemented_in_image": mode_ok,
+            "label": "Runs in this container" if mode_ok else "Not available in the default image",
+        },
+        "calibration": _calibration_status(),
+        "validation": {"mode_configuration_ok": not blocking, "issues": issues},
+        "algorithms": _algorithm_rows(cfg, active_controller),
+        "model_revision": model_revision,
         "sources_index": "/api/sources",
         "json_schema": "/api/config/schema",
     }
@@ -283,3 +407,8 @@ def public_bundle() -> dict[str, Any]:
 
 def json_schema() -> dict[str, Any]:
     return TwinProjectConfig.model_json_schema()
+
+
+def load_file_config_clear() -> None:
+    """Backward compat for tests; project JSON is read from disk on each bundle."""
+    return

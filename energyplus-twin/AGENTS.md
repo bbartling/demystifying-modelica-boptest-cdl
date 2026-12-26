@@ -52,7 +52,7 @@ Full contract: `openapi.yaml`, `/docs`, `GET /api/demo`, and `GET /api/config` (
 
 The React viewer loads **Models & sources** from:
 
-- `GET /api/config` — simulation mode (`energyplus_only` default), site vs EPW mismatch, algorithm placement, read-only handoff policy
-- `GET /api/sources` and `GET /api/sources/{id}` — IDF, Modelica `.mo`, CDL fixture JSON, offline CDL SVG diagram
+- `GET /api/config` — simulation mode (`energyplus_only` default), site and EPW derived from the active IDF/EPW on disk, calibration vs validation, `model_revision` (IDF SHA) for polling, optional `active_controller` query for algorithm rows
+- `GET /api/sources` and `GET /api/sources/{id}` — working IDF, **Lesson 15 LittleHouse** Modelica `.mo` + overview diagram, **CDL thermostat** fixture JSON + signal-flow SVG
 
-Bundled files live under `data/sources/`. CDL diagram uses the course fixture (not CXF export at runtime). Prism.js highlights source panes offline (MIT).
+Bundled files live under `data/sources/`. Offline diagrams: `twin_server/diagram_svg.py` (shared wires/layout), `cdl_diagram.py` (thermostat), `modelica_diagram.py` (house). Source panes: Prism for JSON; lightweight IDF/Modelica highlighters in `viewer/src/lib/highlight.ts` (theme-aware via `--code-*` CSS variables). Do not ship ModelScript (AGPL).

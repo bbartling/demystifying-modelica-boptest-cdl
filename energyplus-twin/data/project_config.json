@@ -3,8 +3,5 @@
   "handoff": {
     "mode": "monitor_readonly",
     "writes_equipment": false
-  },
-  "building": {
-    "label": "Chicago O'Hare Intl AP — course little house"
   }
 }

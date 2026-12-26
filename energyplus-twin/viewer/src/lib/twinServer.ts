@@ -108,7 +108,10 @@ export class TwinServer {
   controllers = () => this.call<{ controllers: ControllerOption[]; default: string }>('/api/controllers');
   resetAll = () => this.call<{ stopped: string[] }>('/api/runs/reset', {});
   guideline14 = () => this.call<Guideline14>('/api/calibration/guideline14');
-  projectConfig = () => this.call<TwinProjectBundle>('/api/config');
+  projectConfig = (activeController?: string) => {
+    const q = activeController ? `?active_controller=${encodeURIComponent(activeController)}` : '';
+    return this.call<TwinProjectBundle>(`/api/config${q}`);
+  };
   sourceText = async (sourceId: string) => {
     let r: Response;
     try {

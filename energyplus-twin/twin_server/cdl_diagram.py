@@ -1,66 +1,54 @@
-"""Offline SVG block diagram for the course CDL thermostat fixture (not CXF JSON-LD)."""
+"""Offline SVG for the course CDL thermostat fixture."""
 from __future__ import annotations
 
 import json
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from . import model
+from .diagram_svg import layout_from_positions
 
 FIXTURE = model.LAB / "data" / "sources" / "HeatingThermostat.cdl.json"
 
+# Left-to-right signal flow (heat path upper, cool path lower; TRoom fans both).
+_CDL_LAYOUT = {
+    "title": "CDL thermostat",
+    "nodes": [
+        {"id": "TSetHeat", "label": "TSetHeat", "kind": "input", "x": 24, "y": 44},
+        {"id": "TRoom", "label": "TRoom", "kind": "input", "x": 24, "y": 132},
+        {"id": "TSetCool", "label": "TSetCool", "kind": "input", "x": 24, "y": 220},
+        {"id": "errHea", "label": "errHea", "kind": "block", "x": 200, "y": 72},
+        {"id": "hysHea", "label": "hysHea", "kind": "block", "x": 360, "y": 72},
+        {"id": "heating", "label": "heating", "kind": "output", "x": 520, "y": 72},
+        {"id": "errCoo", "label": "errCoo", "kind": "block", "x": 200, "y": 188},
+        {"id": "hysCoo", "label": "hysCoo", "kind": "block", "x": 360, "y": 188},
+        {"id": "cooling", "label": "cooling", "kind": "output", "x": 520, "y": 188},
+    ],
+    "connections": [
+        {"from": "TSetHeat", "to": "errHea"},
+        {"from": "TRoom", "to": "errHea"},
+        {"from": "errHea", "to": "hysHea"},
+        {"from": "hysHea", "to": "heating"},
+        {"from": "TRoom", "to": "errCoo"},
+        {"from": "TSetCool", "to": "errCoo"},
+        {"from": "errCoo", "to": "hysCoo"},
+        {"from": "hysCoo", "to": "cooling"},
+    ],
+}
 
-def _layout(doc: dict) -> str:
-    instances = doc.get("instances") or []
-    inputs = [i for i in instances if i.get("kind") == "input"]
-    outputs = [i for i in instances if i.get("kind") == "output"]
-    blocks = [i for i in instances if i.get("kind") == "block"]
-    w, h, gap = 118, 42, 28
-    col_x = [40, 200, 360, 520]
 
-    def box(x: int, y: int, label: str, kind: str) -> ET.Element:
-        g = ET.Element("g", attrib={"class": f"cdl-{kind}"})
-        ET.SubElement(g, "rect", attrib={"x": str(x), "y": str(y), "width": str(w), "height": str(h), "rx": "6"})
-        t = ET.SubElement(g, "text", attrib={"x": str(x + w // 2), "y": str(y + h // 2 + 5), "text-anchor": "middle"})
-        t.text = label
-        return g
+def _block_id(port: str) -> str:
+    return port.split(".", 1)[0]
 
-    svg = ET.Element(
-        "svg",
-        attrib={
-            "xmlns": "http://www.w3.org/2000/svg",
-            "viewBox": "0 0 680 320",
-            "role": "img",
-            "aria-label": "CDL thermostat connections",
-        },
-    )
-    style = ET.SubElement(
-        svg,
-        "style",
-    )
-    style.text = (
-        ".cdl-input rect{fill:#1b3a5c;stroke:#6db3ff;stroke-width:1.5}"
-        ".cdl-block rect{fill:#243040;stroke:#8fa3b8}"
-        ".cdl-output rect{fill:#3a2a12;stroke:#ffb020;stroke-width:1.5}"
-        "text{font:600 12px Outfit,system-ui,sans-serif;fill:#e8eef4}"
-    )
-    y0 = 36
-    for i, node in enumerate(inputs):
-        svg.append(box(col_x[0], y0 + i * (h + gap), node["name"], "input"))
-    for i, node in enumerate(blocks):
-        svg.append(box(col_x[1 + (i % 2)], 50 + i * (h + 16), node["name"], "block"))
-    for i, node in enumerate(outputs):
-        svg.append(box(col_x[3], y0 + i * (h + gap), node["name"], "output"))
 
-    conn_notes = ET.SubElement(svg, "text", attrib={"x": "40", "y": "300", "class": "cdl-notes"})
-    conn_notes.text = f"{len(doc.get('connections') or [])} CDL connections (see source JSON)"
-
-    return ET.tostring(svg, encoding="unicode")
+def _doc() -> dict:
+    base = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    raw = base.get("connections") or _CDL_LAYOUT["connections"]
+    conns = [{"from": _block_id(c["from"]), "to": _block_id(c["to"])} for c in raw]
+    return {**_CDL_LAYOUT, "connections": conns}
 
 
 def svg() -> str:
-    doc = json.loads(FIXTURE.read_text(encoding="utf-8"))
-    return _layout(doc)
+    return layout_from_positions(_doc())
 
 
 def fixture() -> dict:

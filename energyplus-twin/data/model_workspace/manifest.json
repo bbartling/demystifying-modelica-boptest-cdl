@@ -1,0 +1,12 @@
+{
+  "active_version_id": "dea5c20bb1f9",
+  "versions": [
+    {
+      "created_at": "2026-12-26T21:27:30+00:00",
+      "id": "dea5c20bb1f9",
+      "note": "baseline",
+      "sha256": "dea5c20bb1f925e2a3f5b80f6d9baf0509f91f418cc35f7246014b010c4825cd",
+      "source": "calibration"
+    }
+  ]
+}
