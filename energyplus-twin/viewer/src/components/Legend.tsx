@@ -7,13 +7,12 @@ export function Legend({ unit, onToggle }: { unit: UnitMode; onToggle: () => voi
   const label = unit === 'C' ? '°C' : '°F';
   return (
     <div
+      className="surface-float"
       style={{
         position: 'fixed',
         left: 12,
         bottom: 36,
         zIndex: 20,
-        background: 'rgba(21,28,38,.9)',
-        border: '1px solid var(--line)',
         borderRadius: 8,
         padding: '6px 10px',
         fontSize: 10,

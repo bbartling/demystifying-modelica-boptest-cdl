@@ -392,7 +392,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
           <main className="stage stage--solo" data-testid="stage">
             {geo && (
               <HouseScene
-                geometry={geo} ep={null} signals={signals} unit={unit} focus={focus} resets={resets} epOverlay={false} pins={scenePins} spin={spin}
+                geometry={geo} ep={null} signals={signals} unit={unit} focus={focus} resets={resets} epOverlay={false} pins={scenePins} spin={spin} theme={theme}
                 controls={{ heatSp: sp.heat, coolSp: sp.cool, single: !separate, started: active, onZoneSetpoint: onZone, applied: active && applied === key, call, relay: null, onSetpoint: onSide, realC: onNf && config.zoneTemp ? real.c : undefined }}
                 onBackgroundClick={() => setFocus('overview')}
                 onThermostatClick={() => setFocus('thermostat')}

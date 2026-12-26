@@ -655,7 +655,7 @@ export default function App() {
           fontSize: 10,
           color: 'var(--muted)',
           padding: '4px 12px',
-          background: 'rgba(15,20,25,.9)',
+          background: 'var(--bar-bg)',
           borderTop: '1px solid var(--line)',
           display: 'flex',
           justifyContent: 'space-between',

@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import type { UnitMode } from '../lib/units';
 import { formatTemp } from '../lib/units';
 import { nearness, type Vec3 } from '../lib/pins';
+import { cssVar } from '../lib/themeVars';
 
 type Props = {
   portal: React.RefObject<HTMLElement>;
@@ -22,14 +23,12 @@ type Props = {
 };
 
 const FULL_SIZE_M = 20; // at this camera distance a label has its normal size
-const COLOR = { sim: '#6db3ff', real: '#ffb020' };
-
 /**
  * A pin that belongs to the house: leader, both ends and label are placed in the 3D scene, so they orbit with it.
  * The label turns to the camera, shrinks with distance and fades, with its leader, behind the house.
  */
 export function Bubble({ portal, anchor, tip, center, label, valueC, unit, source = 'sim', muted, free, note }: Props) {
-  const color = COLOR[source];
+  const color = source === 'real' ? cssVar('--real', '#ffb020') : cssVar('--sim', '#6db3ff');
   const box = useRef<HTMLDivElement>(null);
   const parts = useRef<THREE.Group>(null);
   const middle = useMemo<Vec3>(() => [(anchor[0] + tip[0]) / 2, (anchor[1] + tip[1]) / 2, (anchor[2] + tip[2]) / 2], [anchor, tip]);

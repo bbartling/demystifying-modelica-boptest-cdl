@@ -51,7 +51,11 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+<<<<<<< HEAD
 | 2026-12-26 | this change | Lesson 15: staged Modelica LittleHouse, EP free-float compare, CDL standalone, agent AGENTS.md; synthetic GL14 sidecar. |
+=======
+| 2026-12-26 | this change | Twin viewer light theme: thermostat tag and Stop/Start contrast; README diagram drops /v1 API wording. |
+>>>>>>> origin/cursor/remove-schematic-side-panels-d688
 | 2026-12-26 | this change | PR #68 fixes: course-split test paths, nf_mock startup errors, OpenAPI model routes, CLI `--url` after subcommand, viewer light theme and 600 s step labels, remove twin-server CDL picker, Lesson 13 pointer, vendor-neutral catalog. |
 | 2026-12-26 | this change | Lesson 14 hands-on tutorial; repo-wide Markdown link test; energyplus-twin doc paths; `examples/edge_client.py`; BOPTEST tests skip when nf_mock fails to bind. |
 | 2026-12-26 | this change | Docker `Dockerfile.dockerignore` paths for repository-root context after `energyplus-twin/` layout (fixes twin CI image build). |

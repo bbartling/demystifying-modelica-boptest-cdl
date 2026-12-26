@@ -102,7 +102,7 @@ export function ControlBar(props: Props) {
         right: 0,
         zIndex: 30,
         padding: '8px 12px',
-        background: 'rgba(15,20,25,.96)',
+        background: 'var(--bar-bg)',
         borderBottom: '1px solid var(--line)',
         fontSize: 12,
         display: 'grid',
@@ -132,7 +132,19 @@ export function ControlBar(props: Props) {
         <button type="button" data-testid="step" style={button(canPlay && !running && phase !== 'stepping')} disabled={!canPlay || running || phase === 'stepping'} onClick={props.onStep}>
           Step
         </button>
-        <button type="button" data-testid="stop" style={{ ...button(!waiting && props.active), borderColor: '#7f1d1d' }} disabled={waiting || !props.active} onClick={props.onStop}>
+        <button
+          type="button"
+          data-testid="stop"
+          style={{
+            ...button(!waiting && props.active),
+            background: 'var(--stop-bg)',
+            borderColor: 'var(--stop-border)',
+            color: 'var(--stop-fg)',
+            fontWeight: 600,
+          }}
+          disabled={waiting || !props.active}
+          onClick={props.onStop}
+        >
           Stop
         </button>
 
@@ -154,11 +166,11 @@ export function ControlBar(props: Props) {
         )}
         <div style={{ lineHeight: 1.35, fontSize: 11 }}>
           <div data-testid="sp-exact">
-            <span style={{ color: '#ff8a4c' }}>Heat {formatTemp(props.heatSp, unit)}</span>
+            <span style={{ color: 'var(--call-heat)' }}>Heat {formatTemp(props.heatSp, unit)}</span>
             {props.coolSp !== null && (
               <>
                 {' / '}
-                <span style={{ color: '#5bb8ff' }}>Cool {formatTemp(props.coolSp, unit)}</span>
+                <span style={{ color: 'var(--call-cool)' }}>Cool {formatTemp(props.coolSp, unit)}</span>
                 <span style={{ color: 'var(--muted)' }}> (±{halfBand({ heat: props.heatSp, cool: props.coolSp }, unit).toFixed(1)} °{unit})</span>
               </>
             )}
@@ -192,14 +204,14 @@ export function ControlBar(props: Props) {
           aria-valuenow={progress.percent ?? undefined}
           aria-valuemin={0}
           aria-valuemax={100}
-          style={{ width: 130, height: 8, borderRadius: 4, background: '#223042', overflow: 'hidden' }}
+          style={{ width: 130, height: 8, borderRadius: 4, background: 'var(--line)', overflow: 'hidden' }}
         >
           <div
             className={progress.percent === null && running ? 'twin-stripes' : undefined}
             style={{
               width: progress.percent === null ? (props.active ? '100%' : 0) : `${progress.percent}%`,
               height: '100%',
-              background: progress.percent === null ? '#2c5f6d' : 'var(--accent-2)',
+              background: progress.percent === null ? 'var(--accent)' : 'var(--accent-2)',
               transition: 'width .4s',
             }}
           />
@@ -246,7 +258,7 @@ export function ControlBar(props: Props) {
         {props.backend === 'nf' && <ServerField url={props.url} problem={props.urlProblem} reach={props.reach} locked={props.active || waiting} onUrl={props.onUrl} />}
       </div>
 
-      <div data-testid="message" style={{ minHeight: 16, color: props.notice?.error ? '#ff9a9a' : 'var(--text)' }}>
+      <div data-testid="message" style={{ minHeight: 16, color: props.notice?.error ? 'var(--bad)' : 'var(--text)' }}>
         {props.notice?.text ?? props.phaseDetail}
         {running && props.msPerUpdate !== null && (
           <span style={{ color: slow ? 'var(--warn)' : 'var(--muted)' }}>
@@ -297,5 +309,12 @@ const pill: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 
 const divider: React.CSSProperties = { width: 1, height: 24, background: 'var(--line)' };
 const ctl: React.CSSProperties = { background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 6, color: 'var(--text)', padding: '4px 8px', font: 'inherit' };
 const button = (on: boolean): React.CSSProperties => ({ ...ctl, cursor: on ? 'pointer' : 'not-allowed', opacity: on ? 1 : 0.45 });
-const primary: React.CSSProperties = { ...ctl, cursor: 'pointer', background: '#0369a1', borderColor: '#38bdf8', fontWeight: 700, boxShadow: '0 0 0 2px rgba(56,189,248,.25)' };
+const primary: React.CSSProperties = {
+  ...ctl,
+  cursor: 'pointer',
+  background: 'var(--accent)',
+  borderColor: 'var(--link)',
+  color: 'var(--start-fg)',
+  fontWeight: 700,
+};
 const linkButton: React.CSSProperties = { background: 'none', border: 0, padding: 0, color: 'var(--accent)', font: 'inherit', fontSize: 11, cursor: 'pointer', textDecoration: 'underline' };

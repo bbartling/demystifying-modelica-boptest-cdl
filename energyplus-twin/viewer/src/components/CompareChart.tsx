@@ -50,13 +50,13 @@ export function CompareChart({ benchLabel, benchHistory, simTrace, unit, visible
         Live bench vs sim · demo comparison
       </div>
       <svg width={w} height={h} style={{ display: 'block' }}>
-        <rect x={0} y={0} width={w} height={h} fill="#111820" rx={4} />
-        {benchPath && <path d={benchPath} fill="none" stroke="#e5a84b" strokeWidth={1.5} />}
-        {simPath && <path d={simPath} fill="none" stroke="#3dba9d" strokeWidth={1.5} />}
+        <rect x={0} y={0} width={w} height={h} fill="var(--chart-bg)" rx={4} />
+        {benchPath && <path d={benchPath} fill="none" stroke="var(--real)" strokeWidth={1.5} />}
+        {simPath && <path d={simPath} fill="none" stroke="var(--call-none)" strokeWidth={1.5} />}
       </svg>
       <div style={{ display: 'flex', gap: 10, fontSize: 9, marginTop: 4 }}>
-        <span style={{ color: '#e5a84b' }}>■ {benchLabel}</span>
-        <span style={{ color: '#3dba9d' }}>■ BOPTEST sim</span>
+        <span style={{ color: 'var(--real)' }}>■ {benchLabel}</span>
+        <span style={{ color: 'var(--call-none)' }}>■ BOPTEST sim</span>
         {simTrace.length > 0 && (
           <span style={{ color: 'var(--muted)' }}>last {formatTemp(simTrace[simTrace.length - 1]?.c, unit)}</span>
         )}
@@ -68,13 +68,12 @@ export function CompareChart({ benchLabel, benchHistory, simTrace, unit, visible
 function ChartShell({ children }: { children: React.ReactNode }) {
   return (
     <div
+      className="surface-float"
       style={{
         position: 'fixed',
         right: 12,
         bottom: 36,
         zIndex: 20,
-        background: 'rgba(21,28,38,.92)',
-        border: '1px solid var(--line)',
         borderRadius: 8,
         padding: '8px 10px',
         maxWidth: 300,

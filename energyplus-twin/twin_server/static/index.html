@@ -6,27 +6,56 @@
 <title>EnergyPlus twin service</title>
 <link rel="icon" href="data:," />
 <style>
-  :root { --bg: #0c1219; --panel: #151d28; --line: #2a3848; --text: #e8f0fa; --muted: #8fa3b8; --ok: #3dba9d; --bad: #e05c5c; --link: #6db3ff; }
+  :root {
+    --bg: #0c1219;
+    --panel: #151d28;
+    --line: #2a3848;
+    --text: #e8f0fa;
+    --muted: #8fa3b8;
+    --ok: #3dba9d;
+    --bad: #e05c5c;
+    --link: #7eb8ff;
+    --code-bg: #0a0e14;
+    --btn-bg: #1a2634;
+    --pill-bad-fg: #ffb4b4;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #e8edf3;
+      --panel: #ffffff;
+      --line: #c5d0dc;
+      --text: #1a2430;
+      --muted: #5a6b7d;
+      --ok: #157a55;
+      --bad: #b42338;
+      --link: #1a5f9c;
+      --code-bg: #eef2f7;
+      --btn-bg: #f0f4f8;
+      --pill-bad-fg: #7f1d1d;
+    }
+  }
   * { box-sizing: border-box; }
   body { font: 14px/1.5 Outfit, system-ui, sans-serif; margin: 0; color: var(--text); background: var(--bg); }
   a { color: var(--link); }
+  a:hover { text-decoration: underline; }
   .wrap { max-width: min(1200px, 96vw); margin: 0 auto; padding: 20px 20px 36px; }
   header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; margin-bottom: 20px; }
   h1 { font-size: 1.25rem; font-weight: 600; margin: 0; }
-  .pill { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); }
+  .pill { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
   .pill.ok { border-color: var(--ok); color: var(--ok); }
-  .pill.bad { border-color: var(--bad); color: #ffb4b4; }
+  .pill.bad { border-color: var(--bad); color: var(--pill-bad-fg); }
   .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin-bottom: 16px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; color: var(--text); }
   .card h2 { margin: 0 0 8px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
   .card dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; }
   .card dt { color: var(--muted); }
-  .card dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  .card dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; color: var(--text); }
   .card dd.weather-file { font: 11px/1.35 ui-monospace, monospace; overflow-wrap: anywhere; text-align: left; grid-column: 1 / -1; margin-top: 2px; }
   .model-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); margin-bottom: 12px; }
-  pre { margin: 0; padding: 12px; background: #0a0e14; border: 1px solid var(--line); border-radius: 8px; font: 12px/1.45 ui-monospace, monospace; overflow: auto; max-height: 42vh; white-space: pre-wrap; }
+  pre { margin: 0; padding: 12px; background: var(--code-bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; font: 12px/1.45 ui-monospace, monospace; overflow: auto; max-height: 42vh; white-space: pre-wrap; }
   .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0; }
-  button { font: inherit; cursor: pointer; padding: 6px 12px; border-radius: 7px; border: 1px solid var(--line); background: #1a2634; color: inherit; }
+  button { font: inherit; cursor: pointer; padding: 6px 12px; border-radius: 7px; border: 1px solid var(--line); background: var(--btn-bg); color: var(--text); }
+  button:hover:not(:disabled) { border-color: var(--link); }
   button:disabled { opacity: 0.45; cursor: default; }
   .note { color: var(--muted); font-size: 13px; }
   #log { max-height: 160px; }

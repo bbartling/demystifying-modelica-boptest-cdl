@@ -13,14 +13,14 @@ export function RelayPanel({ state, calls, paused, onArm, onRelease }: Props) {
   return (
     <section
       data-testid="relay-panel"
+      className="surface-float"
       style={{
         position: 'fixed',
         top: 'calc(var(--header) + 12px)',
         left: 12,
         zIndex: 20,
         width: 292,
-        background: 'rgba(21,28,38,.95)',
-        border: `1px solid ${state.armed ? '#e5a84b' : 'var(--line)'}`,
+        border: `1px solid ${state.armed ? 'var(--warn)' : 'var(--line)'}`,
         borderRadius: 10,
         padding: '10px 12px',
         fontSize: 12,
@@ -28,7 +28,7 @@ export function RelayPanel({ state, calls, paused, onArm, onRelease }: Props) {
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <strong>Bench relays</strong>
-        <span data-testid="relay-armed" style={{ fontSize: 10, fontWeight: 700, color: state.armed ? '#e5a84b' : 'var(--muted)' }}>
+        <span data-testid="relay-armed" style={{ fontSize: 10, fontWeight: 700, color: state.armed ? 'var(--warn)' : 'var(--muted)' }}>
           {state.armed ? 'ARMED' : 'DISARMED'}
         </span>
         <button
@@ -39,7 +39,7 @@ export function RelayPanel({ state, calls, paused, onArm, onRelease }: Props) {
           style={{
             marginLeft: 'auto',
             borderRadius: 6,
-            border: `1px solid ${state.armed ? '#e05c5c' : '#e5a84b'}`,
+            border: `1px solid ${state.armed ? 'var(--bad)' : 'var(--warn)'}`,
             background: 'transparent',
             color: 'var(--text)',
             padding: '4px 10px',
@@ -57,7 +57,7 @@ export function RelayPanel({ state, calls, paused, onArm, onRelease }: Props) {
               height: 14,
               flex: 'none',
               borderRadius: '50%',
-              background: r.on ? '#ff5a36' : '#2a3544',
+              background: r.on ? 'var(--call-heat)' : 'var(--relay-off)',
               boxShadow: r.on ? '0 0 10px 2px rgba(255,90,54,.8)' : 'none',
             }}
           />
@@ -71,12 +71,12 @@ export function RelayPanel({ state, calls, paused, onArm, onRelease }: Props) {
             </div>
           </div>
           <div style={{ textAlign: 'right' }}>
-            <strong style={{ color: r.on ? '#ff8a6b' : 'var(--muted)' }}>{r.on === null ? '—' : r.on ? 'ON' : 'OFF'}</strong>
+            <strong style={{ color: r.on ? 'var(--call-heat)' : 'var(--muted)' }}>{r.on === null ? '—' : r.on ? 'ON' : 'OFF'}</strong>
             <div style={{ fontSize: 10, color: 'var(--muted)', whiteSpace: 'nowrap' }}>{r.slot === null ? 'not held' : `priority ${r.slot}`}</div>
           </div>
         </div>
       ))}
-      <div role="status" style={{ marginTop: 8, fontSize: 11, color: state.error ? '#ff9a9a' : 'var(--muted)' }}>
+      <div role="status" style={{ marginTop: 8, fontSize: 11, color: state.error ? 'var(--bad)' : 'var(--muted)' }}>
         {state.armed && paused && !state.error
           ? 'Simulation paused for 2 minutes: relays released. Press Play or Step.'
           : state.message || 'Read only until you arm them.'}

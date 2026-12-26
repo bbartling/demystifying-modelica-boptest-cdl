@@ -21,6 +21,8 @@ import { epValue, simHourToEpIndex } from '../lib/epResults';
 import type { TwinSignals } from '../lib/liveTypes';
 import type { UnitMode } from '../lib/units';
 import { formatTemp } from '../lib/units';
+import type { ThemeMode } from '../lib/theme';
+import { cssVar } from '../lib/themeVars';
 
 type Focus = 'overview' | 'thermostat';
 
@@ -209,7 +211,7 @@ function Thermostat({
             style={{
               width: 340,
               boxSizing: 'border-box',
-              background: '#101820',
+              background: 'var(--thermo-surface)',
               color: 'var(--text)',
               borderRadius: 14,
               border: `3px solid ${accent}`,
@@ -259,7 +261,7 @@ function Thermostat({
             type="button"
             onClick={onOpen}
             style={{
-              background: '#101820',
+              background: 'var(--thermo-surface)',
               color: 'var(--text)',
               border: `2px solid ${accent}`,
               borderRadius: 8,
@@ -271,7 +273,10 @@ function Thermostat({
               textAlign: 'left',
             }}
           >
-            <span style={{ color: 'var(--muted)' }}>Thermostat</span> <span data-testid="tag-sp">{shown.label} <strong>{formatTemp(shown.c, unit)}</strong></span>
+            <span style={{ color: 'var(--muted)' }}>Thermostat</span>{' '}
+            <span data-testid="tag-sp" style={{ color: 'var(--text)' }}>
+              {shown.label} <strong style={{ color: 'var(--text)' }}>{formatTemp(shown.c, unit)}</strong>
+            </span>
             {call && <div style={{ color: accent, fontSize: 10, fontWeight: 700 }}>{callText[call]}</div>}
           </button>
         </Html>
@@ -369,6 +374,7 @@ export function HouseScene({
   resets,
   pins,
   spin = false,
+  theme = 'dark',
 }: {
   geometry: GeometryJson;
   ep: EpResults | null;
@@ -382,6 +388,7 @@ export function HouseScene({
   /** Callouts around the house. Left out: the set of the BOPTEST page. */
   pins?: PinSpec[];
   spin?: boolean;
+  theme?: ThemeMode;
   /** Counts presses of Overview, so that it also works after orbiting in the overview. */
   resets: number;
 }) {
@@ -412,6 +419,8 @@ export function HouseScene({
       : signals.zoneC;
   const thermoPos = useMemo<[number, number, number]>(() => [cx - sx / 2 + 0.05, bounds.minY + 1.5, cz], [bounds, cx, cz, sx]);
   const gridSize = Math.max(sx, sz) * 1.6;
+  const gridCell = useMemo(() => cssVar('--grid-cell', '#2a3544'), [theme]);
+  const gridSection = useMemo(() => cssVar('--grid-section', '#3d4a5c'), [theme]);
   const places = useMemo(() => {
     const ids: PinId[] = ['south', 'north', 'floor', 'zone', 'outdoor', 'real'];
     const out = Object.fromEntries(ids.map((id) => [id, placePin(id, bounds)])) as Record<PinId, PinPlace>;
@@ -451,8 +460,8 @@ export function HouseScene({
         sectionThickness={0.9}
         fadeDistance={gridSize * 1.2}
         infiniteGrid={false}
-        cellColor="#2a3544"
-        sectionColor="#3d4a5c"
+        cellColor={gridCell}
+        sectionColor={gridSection}
       />
       <Shell meshes={meshes} signals={signals} ep={ep} epHour={epHour} focus={focus} />
       <Thermostat position={thermoPos} signals={signals} unit={unit} focused={focus === 'thermostat'} controls={controls} portal={overlay} onOpen={onThermostatClick} />
