@@ -36,6 +36,8 @@ def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: b
             "revert": "POST /api/model/revert",
             "compare": "GET /api/model/compare?a=&b=",
             "runs_reset": "POST /api/runs/reset",
+            "config": "/api/config",
+            "sources": "/api/sources",
         },
         "paths": {
             "idf_file": "energyplus-twin/model/house.idf",

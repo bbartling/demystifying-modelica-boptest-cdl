@@ -1,0 +1,85 @@
+{
+  "about": "Hand-written teaching description of HeatingThermostat.mo. This course-specific schema is separate from CXF JSON-LD and pybog CDL-JSON.",
+  "name": "HeatingThermostat",
+  "sourceModelica": "labs/tutorial02/models/HeatingThermostat.mo",
+  "standard": "ASHRAE CDL (ANSI/ASHRAE Standard 231)",
+  "format": "cdl-json-fixture",
+  "parameters": {
+    "uHigh_K": 0.5,
+    "uLow_K": -0.5,
+    "pre_y_start": false
+  },
+  "instances": [
+    {
+      "name": "TSetHeat",
+      "type": "Buildings.Controls.OBC.CDL.Interfaces.RealInput",
+      "kind": "input",
+      "quantity": "ThermodynamicTemperature",
+      "unit": "K"
+    },
+    {
+      "name": "TSetCool",
+      "type": "Buildings.Controls.OBC.CDL.Interfaces.RealInput",
+      "kind": "input",
+      "quantity": "ThermodynamicTemperature",
+      "unit": "K"
+    },
+    {
+      "name": "TRoom",
+      "type": "Buildings.Controls.OBC.CDL.Interfaces.RealInput",
+      "kind": "input",
+      "quantity": "ThermodynamicTemperature",
+      "unit": "K"
+    },
+    {
+      "name": "errHea",
+      "type": "Buildings.Controls.OBC.CDL.Reals.Subtract",
+      "kind": "block"
+    },
+    {
+      "name": "hysHea",
+      "type": "Buildings.Controls.OBC.CDL.Reals.Hysteresis",
+      "kind": "block",
+      "parameters": {
+        "uHigh": 0.5,
+        "uLow": -0.5,
+        "pre_y_start": false
+      }
+    },
+    {
+      "name": "errCoo",
+      "type": "Buildings.Controls.OBC.CDL.Reals.Subtract",
+      "kind": "block"
+    },
+    {
+      "name": "hysCoo",
+      "type": "Buildings.Controls.OBC.CDL.Reals.Hysteresis",
+      "kind": "block",
+      "parameters": {
+        "uHigh": 0.5,
+        "uLow": -0.5,
+        "pre_y_start": false
+      }
+    },
+    {
+      "name": "heating",
+      "type": "Buildings.Controls.OBC.CDL.Interfaces.BooleanOutput",
+      "kind": "output"
+    },
+    {
+      "name": "cooling",
+      "type": "Buildings.Controls.OBC.CDL.Interfaces.BooleanOutput",
+      "kind": "output"
+    }
+  ],
+  "connections": [
+    {"from": "TSetHeat", "to": "errHea.u1"},
+    {"from": "TRoom", "to": "errHea.u2"},
+    {"from": "errHea.y", "to": "hysHea.u"},
+    {"from": "hysHea.y", "to": "heating"},
+    {"from": "TRoom", "to": "errCoo.u1"},
+    {"from": "TSetCool", "to": "errCoo.u2"},
+    {"from": "errCoo.y", "to": "hysCoo.u"},
+    {"from": "hysCoo.y", "to": "cooling"}
+  ]
+}

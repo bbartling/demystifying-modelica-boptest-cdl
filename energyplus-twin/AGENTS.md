@@ -46,4 +46,13 @@ Generic I/O names: `GET /api/model/io_map`. Default run: `clock_mode=realtime`, 
 - `POST /api/runs/{id}/inputs` — actuator overrides (`Idempotency-Key` required); omit or stale inputs fall back to IDF controls.
 - `POST /api/runs/reset` — stop all runs before model edits or a new session.
 
-Full contract: `openapi.yaml`, `/docs`, and `GET /api/demo`.
+Full contract: `openapi.yaml`, `/docs`, `GET /api/demo`, and `GET /api/config` (Pydantic `TwinProjectConfig` in `twin_server/project_config.py`, JSON Schema at `/api/config/schema`).
+
+## Models tab (viewer)
+
+The React viewer loads **Models & sources** from:
+
+- `GET /api/config` — simulation mode (`energyplus_only` default), site vs EPW mismatch, algorithm placement, read-only handoff policy
+- `GET /api/sources` and `GET /api/sources/{id}` — IDF, Modelica `.mo`, CDL fixture JSON, offline CDL SVG diagram
+
+Bundled files live under `data/sources/`. CDL diagram uses the course fixture (not CXF export at runtime). Prism.js highlights source panes offline (MIT).
