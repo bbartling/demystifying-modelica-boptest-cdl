@@ -50,8 +50,11 @@ def run_energyplus_freefloat() -> list[float]:
 
 
 def run_modelica_freefloat() -> list[float]:
-    rows = simulate("LittleHouse.Stage03_InfiltrationGains", stop=255600, intervals=71)
-    key = next(k for k in rows[0] if k.endswith("TRoom") or k.endswith(".TRoom"))
+    rows = simulate("LittleHouse.Stage06_DetailedFreeFloat", stop=255600, intervals=71)
+    key = next(
+        k for k in rows[0]
+        if k.endswith("TRoomSensor") or k.endswith("TRoom") or k.endswith(".TAir")
+    )
     return [float(r[key]) - 273.15 for r in rows]
 
 
@@ -65,7 +68,7 @@ def main() -> dict:
     report = {
         "label": "3-day January free float (synthetic compare, not Guideline 14)",
         "hours": n,
-        "modelica_model": "LittleHouse.Stage03_InfiltrationGains",
+        "modelica_model": "LittleHouse.Stage06_DetailedFreeFloat",
         "temperature_bias_c": float(np.mean(mo_arr - ep_arr)),
         "temperature_rmse_c": float(np.sqrt(np.mean((mo_arr - ep_arr) ** 2))),
     }
