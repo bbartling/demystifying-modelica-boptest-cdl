@@ -8,7 +8,10 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "labs" / "tutorial05"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
+sys.path.insert(0, str(LABS / "tutorial05"))
 
 from nf_bridge import NFBridge  # noqa: E402
 

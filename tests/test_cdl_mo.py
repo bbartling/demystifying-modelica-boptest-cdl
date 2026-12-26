@@ -5,7 +5,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MO = ROOT / "labs" / "tutorial02" / "models" / "HeatingThermostat.mo"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
+MO = LABS / "tutorial02" / "models" / "HeatingThermostat.mo"
 sys.path.insert(0, str(MO.parents[1]))
 from cdl_mo import hysteresis_params
 

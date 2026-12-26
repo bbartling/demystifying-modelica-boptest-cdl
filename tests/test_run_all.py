@@ -14,7 +14,10 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
+sys.path.insert(0, str(COURSE))
 
 import run_all  # noqa: E402
 
@@ -63,7 +66,7 @@ class TokenTests(unittest.TestCase):
 
 class DiscoverTests(unittest.TestCase):
     def test_real_labs_are_numeric_and_point_at_each_runner(self):
-        lessons = run_all.discover_lessons(ROOT / "labs")
+        lessons = run_all.discover_lessons(LABS)
         self.assertEqual(
             [lesson.key for lesson in lessons],
             [
@@ -79,6 +82,7 @@ class DiscoverTests(unittest.TestCase):
                 "tutorial09",
                 "tutorial10",
                 "tutorial12",
+                "tutorial14",
             ],
         )
         for lesson in lessons:
@@ -114,7 +118,7 @@ class DiscoverTests(unittest.TestCase):
 
 class SelectionTests(unittest.TestCase):
     def setUp(self):
-        self.lessons = run_all.discover_lessons(ROOT / "labs")
+        self.lessons = run_all.discover_lessons(LABS)
 
     def test_skip_forms_remove_the_same_lessons(self):
         forms = (
@@ -128,7 +132,7 @@ class SelectionTests(unittest.TestCase):
         for tokens in forms:
             with self.subTest(tokens=tokens):
                 chosen, skipped = run_all.select_lessons(self.lessons, skip=tokens, only=[])
-                self.assertEqual([lesson.number for lesson in chosen], [0, 1, 4, 5, 6, 7, 8, 9, 10, 12])
+                self.assertEqual([lesson.number for lesson in chosen], [0, 1, 4, 5, 6, 7, 8, 9, 10, 12, 14])
                 self.assertEqual([lesson.number for lesson in skipped], [2, 3])
 
     def test_only_keeps_the_requested_lessons_in_course_order(self):
@@ -136,7 +140,7 @@ class SelectionTests(unittest.TestCase):
             self.lessons, skip=[], only=["lesson4", "0"]
         )
         self.assertEqual([lesson.number for lesson in chosen], [0, 4])
-        self.assertEqual([lesson.number for lesson in skipped], [1, 2, 3, 5, 6, 7, 8, 9, 10, 12])
+        self.assertEqual([lesson.number for lesson in skipped], [1, 2, 3, 5, 6, 7, 8, 9, 10, 12, 14])
 
     def test_skip_and_only_together_are_rejected(self):
         with self.assertRaises(ValueError):
@@ -178,7 +182,7 @@ class ParseArgsTests(unittest.TestCase):
 
 class ExecuteTests(unittest.TestCase):
     def setUp(self):
-        self.lessons = run_all.discover_lessons(ROOT / "labs")
+        self.lessons = run_all.discover_lessons(LABS)
 
     def test_dry_run_prints_interpreter_script_and_cwd_without_calling_runner(self):
         called = []
@@ -248,7 +252,7 @@ class ExecuteTests(unittest.TestCase):
 
 class DefaultRunnerTests(unittest.TestCase):
     def test_default_runner_uses_this_interpreter_and_lesson_cwd(self):
-        lessons = run_all.discover_lessons(ROOT / "labs")
+        lessons = run_all.discover_lessons(LABS)
         lesson = lessons[0]
         captured = {}
 
@@ -275,7 +279,7 @@ class DefaultRunnerTests(unittest.TestCase):
 class CliTests(unittest.TestCase):
     def run_cli(self, *args):
         return subprocess.run(
-            [sys.executable, str(ROOT / "run_all.py"), *args],
+            [sys.executable, str(COURSE / "run_all.py"), *args],
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -298,7 +302,7 @@ class CliTests(unittest.TestCase):
             "tutorial09",
         ):
             self.assertIn(key, completed.stdout)
-            self.assertIn(str(ROOT / "labs" / key / "run_all.py"), completed.stdout)
+            self.assertIn(str(LABS / key / "run_all.py"), completed.stdout)
         self.assertIn("optional", completed.stdout.lower())
         self.assertIn("build_viewer.py", completed.stdout)
         self.assertIn("generate_bog.py", completed.stdout)
@@ -315,17 +319,17 @@ class CliTests(unittest.TestCase):
             "tutorial05",
         ):
             self.assertIn(key, completed.stdout)
-        self.assertNotIn(str(ROOT / "labs" / "tutorial06" / "run_all.py"), completed.stdout)
-        self.assertNotIn(str(ROOT / "labs" / "tutorial07" / "run_all.py"), completed.stdout)
+        self.assertNotIn(str(LABS / "tutorial06" / "run_all.py"), completed.stdout)
+        self.assertNotIn(str(LABS / "tutorial07" / "run_all.py"), completed.stdout)
         self.assertIn("SKIP", completed.stdout)
 
     def test_dry_run_prints_commands_and_returns_quickly(self):
         completed = self.run_cli("--dry-run", "--skip", "2", "3")
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertIn(sys.executable, completed.stdout)
-        self.assertIn(str(ROOT / "labs" / "tutorial00" / "run_all.py"), completed.stdout)
-        self.assertIn(str(ROOT / "labs" / "tutorial00"), completed.stdout)
-        self.assertNotIn(str(ROOT / "labs" / "tutorial02" / "run_all.py"), completed.stdout)
+        self.assertIn(str(LABS / "tutorial00" / "run_all.py"), completed.stdout)
+        self.assertIn(str(LABS / "tutorial00"), completed.stdout)
+        self.assertNotIn(str(LABS / "tutorial02" / "run_all.py"), completed.stdout)
         self.assertIn("SKIP", completed.stdout)
         self.assertIn("DRY-RUN", completed.stdout)
 

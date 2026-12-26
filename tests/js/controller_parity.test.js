@@ -11,9 +11,9 @@ const { execFileSync } = require('node:child_process');
 const { findPython, pythonArgs } = require('./find_python');
 
 const ROOT = path.resolve(__dirname, '..', '..');
-const CONTROLLER = path.join(ROOT, 'labs', 'tutorial14', 'controller');
+const CONTROLLER = path.join(ROOT, 'energyplus-twin', 'controller');
 const core = require(path.join(CONTROLLER, 'thermostat_core.js'));
-const sourceHook = require(path.join(ROOT, 'labs', 'tutorial10', 'nf_app', 'hooks', 'eplus_twin.js'));
+const sourceHook = require(path.join(ROOT, 'demystifying-modelica-boptest-cdl', 'labs', 'tutorial10', 'nf_app', 'hooks', 'eplus_twin.js'));
 const vectors = JSON.parse(fs.readFileSync(path.join(CONTROLLER, 'vectors.json'), 'utf8'));
 const { heat: HEAT, cool: COOL } = vectors.setpoints_c;
 
@@ -21,7 +21,7 @@ function packagedHook() {
   // Package into a private folder: other test files package into results/nf_app at the same time.
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'controller-parity-'));
   const code = 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import deploy_nf; deploy_nf.package(out=Path(sys.argv[2]))';
-  const lab = path.join(ROOT, 'labs', 'tutorial10');
+  const lab = path.join(ROOT, 'demystifying-modelica-boptest-cdl', 'labs', 'tutorial10');
   const python = findPython();
   const exe = python === 'py' ? 'py' : python;
   execFileSync(exe, pythonArgs(python, ['-c', code, lab, out]), { stdio: 'pipe' });
@@ -56,8 +56,8 @@ test('thermostat_core.js also loads as a browser script', () => {
 
 test('the source hook uses the shared module, without its own copy of the math', () => {
   assert.deepEqual(answers(sourceHook), expected);
-  const text = fs.readFileSync(path.join(ROOT, 'labs', 'tutorial10', 'nf_app', 'hooks', 'eplus_twin.js'), 'utf8');
-  assert.match(text, /require\('\.\.\/\.\.\/\.\.\/tutorial14\/controller\/thermostat_core\.js'\)/);
+  const text = fs.readFileSync(path.join(ROOT, 'demystifying-modelica-boptest-cdl', 'labs', 'tutorial10', 'nf_app', 'hooks', 'eplus_twin.js'), 'utf8');
+  assert.match(text, /require\('\.\.\/\.\.\/\.\.\/\.\.\/\.\.\/energyplus-twin\/controller\/thermostat_core\.js'\)/);
   assert.doesNotMatch(text, /const (BAND_K|MARGIN_K|POWER_ON_W) =/);
   assert.doesNotMatch(text, /function (thermostat|commands|proveResponse)\(/);
 });

@@ -3,8 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Plant, Points, started, freshHook, namesOf } = require('./twin_harness');
-const TwinPoints = require('../../labs/tutorial10/nf_app/static/twin_points.js');
-const bench = require('../../labs/tutorial10/profiles/bestest_hydronic_heat_pump.v1.json');
+const TwinPoints = require('../../demystifying-modelica-boptest-cdl/labs/tutorial10/nf_app/static/twin_points.js');
+const bench = require('../../demystifying-modelica-boptest-cdl/labs/tutorial10/profiles/bestest_hydronic_heat_pump.v1.json');
 const other = require('../fixtures/mock_two_name_house.v1.json');
 
 const copy = (x) => JSON.parse(JSON.stringify(x));

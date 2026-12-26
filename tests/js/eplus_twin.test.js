@@ -4,8 +4,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const path = require('node:path');
-const hook = require(path.resolve(__dirname, '..', '..', 'labs', 'tutorial10', 'nf_app', 'hooks', 'eplus_twin.js'));
-const manifest = require('../../labs/tutorial10/nf_app/app.json');
+const hook = require(path.resolve(__dirname, '..', '..', 'demystifying-modelica-boptest-cdl', 'labs', 'tutorial10', 'nf_app', 'hooks', 'eplus_twin.js'));
+const manifest = require('../../demystifying-modelica-boptest-cdl/labs/tutorial10/nf_app/app.json');
 
 /** One room: warms at full heat, cools at full cooling, drifts down when off. */
 function server() {

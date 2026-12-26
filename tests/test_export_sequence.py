@@ -10,7 +10,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-T02 = ROOT / "labs" / "tutorial02"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
+T02 = LABS / "tutorial02"
 MO = T02 / "models" / "HeatingThermostat.mo"
 _DEFAULT = "uLow=-0.5, uHigh=0.5"
 _WIDE = "uLow=-1, uHigh=1"

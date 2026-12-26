@@ -9,7 +9,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-T04 = ROOT / "labs" / "tutorial04"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
+T04 = LABS / "tutorial04"
 sys.path.insert(0, str(T04))
 sys.path.insert(0, str(T04 / "graph_pipeline"))
 

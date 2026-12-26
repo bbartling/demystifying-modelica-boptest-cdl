@@ -1,0 +1,46 @@
+"""Single JSON document agents read first."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from . import catalog, model
+
+
+def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: bool = True) -> dict:
+    base = base_url.rstrip("/")
+    step = catalog.default_step_seconds()
+    return {
+        "schema": "energyplus-twin-agent/v1",
+        "service_version": version,
+        "title": "Generic EnergyPlus simulation service",
+        "summary": "Run a calibrated house IDF behind a stable HTTP API. Control logic stays outside the container.",
+        "bootstrap": {
+            "docker_compose": "docker compose -f energyplus-twin/docker-compose.yml up --build",
+            "health_wait": f"{base}/health" if base else "http://127.0.0.1:5010/health",
+            "viewer": f"{base}/viewer/" if base and viewer else "/viewer/",
+            "docs": f"{base}/docs" if base else "/docs",
+            "defaults": {"step_seconds": step, "clock_mode": "realtime"},
+        },
+        "cli": {
+            "module": "python -m twin_server.cli",
+            "commands": ["bootstrap", "health", "validate-idf", "apply-idf", "history", "revert", "compare", "reset-model"],
+        },
+        "api": {
+            "demo": "/api/demo",
+            "openapi": "/openapi.json" if openapi else "/docs",
+            "io_map": "/api/model/io_map",
+            "idf": "/api/model/idf",
+            "validate": "POST /api/model/validate",
+            "apply": "POST /api/model/apply",
+            "history": "/api/model/history",
+            "revert": "POST /api/model/revert",
+            "compare": "GET /api/model/compare?a=&b=",
+            "runs_reset": "POST /api/runs/reset",
+        },
+        "paths": {
+            "idf_file": "energyplus-twin/model/house.idf",
+            "io_map_file": "energyplus-twin/model/io_map.json",
+            "workspace": "energyplus-twin/data/model_workspace/",
+        },
+        "errors": {"shape": {"error": "code", "detail": "human message"}, "http": {"invalid": 422, "conflict": 409, "unauthorized": 401}},
+    }

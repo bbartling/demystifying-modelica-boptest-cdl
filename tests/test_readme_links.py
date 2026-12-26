@@ -1,29 +1,39 @@
-"""Check relative markdown links and in-repo anchors in course README files."""
+"""Check relative markdown links and in-repo anchors across repository Markdown files."""
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 SKIP_SCHEME_PREFIXES = ("http://", "https://", "mailto:")
+SKIP_DIR_PARTS = {
+    ".git",
+    "node_modules",
+    "dist",
+    "PackageCache",
+    "webgl/Build",
+    "Labs/tutorial05/webgl/Build",
+}
+SKIP_FILE_SUFFIXES = ()  # keep reports if tracked; runner outputs are usually gitignored
 
 
 def markdown_files() -> list[Path]:
-    paths = [ROOT / "README.md", ROOT / "AGENTS.md"]
-    # Limit the scan to course sources. Unity imports third-party documentation
-    # into Library/PackageCache, and runners create local Markdown reports.
-    for lesson_dir in sorted((ROOT / "labs").glob("tutorial[0-9][0-9]")):
-        paths.extend(sorted(lesson_dir.glob("*.md")))
-        paths.extend(sorted((lesson_dir / "graph_pipeline").glob("*.md")))
-    seen: set[Path] = set()
-    out: list[Path] = []
-    for path in paths:
-        if path.is_file() and path not in seen:
-            seen.add(path)
-            out.append(path)
-    return out
+    paths: list[Path] = []
+    for path in sorted(ROOT.rglob("*.md")):
+        if path.suffix.lower() != ".md":
+            continue
+        rel = path.relative_to(ROOT)
+        if any(part in SKIP_DIR_PARTS for part in rel.parts):
+            continue
+        if any(str(rel).endswith(suf) for suf in SKIP_FILE_SUFFIXES):
+            continue
+        paths.append(path)
+    return paths
 
 
 def slug_heading(title: str) -> str:
@@ -46,7 +56,9 @@ def heading_anchors(md_text: str) -> set[str]:
 class ReadmeLinkTests(unittest.TestCase):
     def test_relative_links_and_anchors_resolve(self):
         broken: list[str] = []
-        for md in markdown_files():
+        scanned = markdown_files()
+        self.assertGreater(len(scanned), 10, "markdown scan found too few files")
+        for md in scanned:
             text = md.read_text(encoding="utf-8")
             for match in LINK.finditer(text):
                 target = match.group(1).strip()

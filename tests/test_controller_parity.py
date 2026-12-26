@@ -14,7 +14,10 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CONTROLLER = ROOT / "labs" / "tutorial14" / "controller"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
+CONTROLLER = EPLUS_APP / "controller"
 VECTORS = json.loads((CONTROLLER / "vectors.json").read_text(encoding="utf-8"))
 HEAT, COOL = VECTORS["setpoints_c"]["heat"], VECTORS["setpoints_c"]["cool"]
 
@@ -98,7 +101,7 @@ class ControllerParity(unittest.TestCase):
                 sys.modules["fmpy"] = saved
 
     def test_example_cli_uses_the_service(self):
-        sys.path.insert(0, str(ROOT / "labs" / "tutorial14" / "examples"))
+        sys.path.insert(0, str(EPLUS_APP / "examples"))
         import cdl_controller
 
         self.assertEqual(Path(cdl_controller.controller_service.__file__).resolve(), (CONTROLLER / "controller_service.py").resolve())

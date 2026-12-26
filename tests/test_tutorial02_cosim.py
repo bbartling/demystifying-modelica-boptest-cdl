@@ -5,10 +5,13 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "labs"))
-sys.path.insert(0, str(ROOT / "labs" / "tutorial02"))
-sys.path.insert(0, str(ROOT / "labs" / "tutorial03"))
-sys.path.insert(0, str(ROOT / "labs" / "tutorial05"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
+sys.path.insert(0, str(LABS))
+sys.path.insert(0, str(LABS / "tutorial02"))
+sys.path.insert(0, str(LABS / "tutorial03"))
+sys.path.insert(0, str(LABS / "tutorial05"))
 from heat_pump_idf import DESIGN_FLOW_KG_S, IDS, cdl_operating_setpoints, heat_pump_objects  # noqa: E402
 
 import export_fmu  # noqa: E402
@@ -167,7 +170,7 @@ class CosimInterfaceTests(unittest.TestCase):
         )
 
     def test_run_all_requires_fmu_controller(self):
-        text = (ROOT / "labs" / "tutorial03" / "run_all.py").read_text(encoding="utf-8")
+        text = (LABS / "tutorial03" / "run_all.py").read_text(encoding="utf-8")
         self.assertIn('"--controller", "fmu"', text)
 
     def test_room_feedback_is_continuous_only_within_weather_windows(self):
@@ -286,7 +289,7 @@ class ClockAndSequenceTests(unittest.TestCase):
         run_cosim.check_cooling_sequence(lambda room: clock2.advance(21.0, 24.0, room))
 
     def test_exported_fmu_matches_the_plateau_sequence_when_present(self):
-        fmu = ROOT / "labs" / "tutorial02" / "build" / "HeatingThermostat.fmu"
+        fmu = LABS / "tutorial02" / "build" / "HeatingThermostat.fmu"
         if not fmu.is_file():
             self.skipTest("exported FMU is not on this machine")
         try:
@@ -295,8 +298,8 @@ class ClockAndSequenceTests(unittest.TestCase):
             self.skipTest("FMPy is not installed")
         import sys
 
-        mo = ROOT / "labs" / "tutorial02" / "models" / "HeatingThermostat.mo"
-        sys.path.insert(0, str(ROOT / "labs" / "tutorial02"))
+        mo = LABS / "tutorial02" / "models" / "HeatingThermostat.mo"
+        sys.path.insert(0, str(LABS / "tutorial02"))
         from cdl_mo import hysteresis_band_k  # noqa: WPS433
 
         half_band = hysteresis_band_k(mo)

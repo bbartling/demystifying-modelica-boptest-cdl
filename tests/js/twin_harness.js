@@ -1,7 +1,7 @@
 // Fault-injection harness for the boptest-twin hook: fake BOPTEST over fetch, fake NF point writer. No network.
 'use strict';
 const path = require('node:path');
-const HOOK = process.env.TWIN_HOOK || path.resolve(__dirname, '../../labs/tutorial10/nf_app/hooks/boptest_twin.js');
+const HOOK = process.env.TWIN_HOOK || path.resolve(__dirname, '../../demystifying-modelica-boptest-cdl/labs/tutorial10/nf_app/hooks/boptest_twin.js');
 
 const deferred = () => { let release; const promise = new Promise((r) => { release = r; }); return { promise, release }; };
 const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));

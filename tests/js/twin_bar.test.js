@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { runHookOnce, answerOf } = require(path.resolve(__dirname, '../../labs/tutorial10/nf_app/static/twin_bar.js'));
+const { runHookOnce, answerOf } = require(path.resolve(__dirname, '../../demystifying-modelica-boptest-cdl/labs/tutorial10/nf_app/static/twin_bar.js'));
 
 function server(runs, { pid, fail } = {}) {
   const seen = { posts: 0, id: null, urls: [] };

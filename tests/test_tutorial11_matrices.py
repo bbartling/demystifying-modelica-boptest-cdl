@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-L11 = ROOT / "labs" / "tutorial11"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
+L11 = LABS / "tutorial11"
 PAGES = ("vav_box.md", "ahu.md", "central_plant.md", "chiller.md", "cooling_tower.md", "heat_pump.md")
 READ_HEADER = ["BAS point", "Python API call", "API data", "Variable or meter name", "Key", "Units",
                "Keys in source", "Source example", "Notes"]

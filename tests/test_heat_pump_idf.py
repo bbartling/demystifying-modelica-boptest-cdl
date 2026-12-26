@@ -7,8 +7,11 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "labs"))
-T00 = ROOT / "labs" / "tutorial00"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
+sys.path.insert(0, str(LABS))
+T00 = LABS / "tutorial00"
 sys.path.insert(0, str(T00))
 
 from heat_pump_idf import (  # noqa: E402
@@ -135,7 +138,7 @@ Output:Meter, Electricity:Facility, monthly;
         self._assert_clean_wiring(patched)
 
     def test_patch_heat_pump_file_helper(self):
-        sys.path.insert(0, str(ROOT / "labs" / "tutorial01"))
+        sys.path.insert(0, str(LABS / "tutorial01"))
         from patch_heat_pump import patch_idf_path  # noqa: E402
 
         ideal_snippet = """

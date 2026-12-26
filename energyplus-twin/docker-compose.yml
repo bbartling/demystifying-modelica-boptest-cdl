@@ -1,0 +1,59 @@
+# From repository root: docker compose -f energyplus-twin/docker-compose.yml up --build
+# Or: cd energyplus-twin && docker compose up --build
+# docker compose --profile cdl up --build  optional CDL HTTP client (see controller/)
+name: energyplus-twin
+services:
+  twin:
+    build:
+      context: ..
+      dockerfile: energyplus-twin/Dockerfile
+    image: energyplus-twin:0.2
+    platform: linux/amd64
+    ports:
+      - "${TWIN_BIND:-127.0.0.1}:${TWIN_PORT:-5010}:5010"
+    environment:
+      TWIN_MAX_RUNS: "3"
+      TWIN_STEP_SECONDS: "${TWIN_STEP_SECONDS:-600}"
+    volumes:
+      - twin-data:/data
+    init: true
+    restart: unless-stopped
+
+  controller-cdl:
+    profiles: ["cdl"]
+    build:
+      context: ..
+      dockerfile: energyplus-twin/controller/Dockerfile
+    image: energyplus-twin-controller:cdl
+    platform: linux/amd64
+    environment:
+      TWIN_URL: http://twin:5010
+      CONTROLLER_BACKEND: cdl
+      CONTROLLER_MINUTES: "${CONTROLLER_MINUTES:-1440}"
+    depends_on:
+      twin:
+        condition: service_healthy
+    init: true
+    restart: "no"
+
+  controller-fmu:
+    profiles: ["fmu"]
+    build:
+      context: ..
+      dockerfile: energyplus-twin/controller/Dockerfile.fmu
+    image: energyplus-twin-controller:fmu
+    platform: linux/amd64
+    environment:
+      TWIN_URL: http://twin:5010
+      CONTROLLER_BACKEND: fmu
+      FMU_PATH: /fmu/controller.fmu
+      CONTROLLER_MINUTES: "${CONTROLLER_MINUTES:-1440}"
+    volumes:
+      - ./fmu:/fmu:ro
+    depends_on:
+      twin:
+        condition: service_healthy
+    init: true
+    restart: "no"
+volumes:
+  twin-data:

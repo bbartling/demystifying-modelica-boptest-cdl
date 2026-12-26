@@ -15,12 +15,16 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-L9 = ROOT / "labs" / "tutorial09"
-L10 = ROOT / "labs" / "tutorial10"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
+L9 = LABS / "tutorial09"
+L10 = LABS / "tutorial10"
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(L9))
 
 from boptest_mock import MockBoptest  # noqa: E402
+from nf_test_util import start_nf_mock  # noqa: E402
 from boptest_client import BoptestClient, BoptestError  # noqa: E402
 from cdl_thermostat import HeatingThermostat  # noqa: E402
 from heat_pump_case import Supervisor, sim_clock, to_live_msg  # noqa: E402
@@ -127,12 +131,15 @@ class FlaskBridgeTests(unittest.TestCase):
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
                 base = f"http://127.0.0.1:{port}"
+                health_ok = False
                 for _ in range(50):
                     try:
                         self.assertTrue(get_json(base + "/api/health")["ok"])
+                        health_ok = True
                         break
                     except OSError:
                         time.sleep(0.2)
+                self.assertTrue(health_ok, "Flask bridge never became healthy")
                 html = urllib.request.urlopen(base + "/unity/", timeout=10).read().decode()
                 self.assertIn("boptest_bar.js", html)
                 get_json(base + "/api/boptest/command", {"action": "start", "mode": "cdl"})
@@ -179,14 +186,11 @@ class Lesson10Tests(unittest.TestCase):
     def setUpClass(cls):
         cls.mock = MockBoptest().__enter__()
         cls.port = free_port()
-        cls.nf = subprocess.Popen(["node", str(ROOT / "tests" / "nf_mock.js"), str(cls.port)],
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for _ in range(50):
-            try:
-                urllib.request.urlopen(f"http://127.0.0.1:{cls.port}/api/v1/apps", timeout=2).close()
-                break
-            except OSError:
-                time.sleep(0.1)
+        try:
+            cls.nf = start_nf_mock(cls.port)
+        except RuntimeError as exc:
+            cls.mock.__exit__(None, None, None)
+            raise AssertionError(str(exc)) from exc
 
     @classmethod
     def tearDownClass(cls):
@@ -319,17 +323,17 @@ const fails = async (args) => { try { await run(args); return 'no error'; } catc
 
 class LessonStructureTests(unittest.TestCase):
     def test_points_list_moved_to_lesson_11(self):
-        self.assertFalse((ROOT / "labs" / "tutorial10" / "inventory.py").exists())
+        self.assertFalse((LABS / "tutorial10" / "inventory.py").exists())
         for name in ("inventory.py", "POINTS_LIST.md", "README.md"):
-            self.assertTrue((ROOT / "labs" / "tutorial11" / name).is_file(), name)
-        self.assertIn("Lesson 11", (ROOT / "labs" / "tutorial11" / "README.md").read_text(encoding="utf-8"))
-        self.assertNotIn("tutorial10", (ROOT / "labs" / "tutorial11" / "inventory.py").read_text(encoding="utf-8"))
+            self.assertTrue((LABS / "tutorial11" / name).is_file(), name)
+        self.assertIn("Lesson 11", (LABS / "tutorial11" / "README.md").read_text(encoding="utf-8"))
+        self.assertNotIn("tutorial10", (LABS / "tutorial11" / "inventory.py").read_text(encoding="utf-8"))
 
     def test_runners_skip_without_services(self):
         env = {k: v for k, v in __import__("os").environ.items() if k not in ("NF_URL",)}
         env["BOPTEST_URL"] = "http://127.0.0.1:9"
         for lesson in ("tutorial09", "tutorial10"):
-            done = subprocess.run([sys.executable, str(ROOT / "labs" / lesson / "run_all.py")], env=env,
+            done = subprocess.run([sys.executable, str(LABS / lesson / "run_all.py")], env=env,
                                   capture_output=True, text=True, timeout=120)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             self.assertIn("SKIP", done.stdout)

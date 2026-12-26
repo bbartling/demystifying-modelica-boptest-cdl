@@ -12,7 +12,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LAB = ROOT / "labs" / "tutorial14"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
+LAB = EPLUS_APP
 sys.path.insert(0, str(LAB))
 
 from adapter_contract import EngineAdapter, FirstOrderLagAdapter, RunConfig  # noqa: E402
@@ -110,7 +113,7 @@ class ServerTests(unittest.TestCase):
 
     def test_fast_day_reports_progress_and_answers_meanwhile(self):
         c = self.client()
-        run = self.start(c, clock_mode="batch", config={"steps_per_second": 2000})
+        run = self.start(c, clock_mode="batch", step_seconds=60, config={"steps_per_second": 2000})
         seen = self.until(c, run, lambda r: (r["progress_pct"] or 0) > 5)
         self.assertLess(seen["progress_pct"], 100)
         self.assertTrue(c.get("/health").json()["ok"])  # polling is never blocked by the engine
@@ -119,11 +122,11 @@ class ServerTests(unittest.TestCase):
 
     def test_real_time_keeps_the_pace(self):
         c = self.client()
-        run = self.start(c, clock_mode="realtime", duration_s=3600, config={"speed": 600})  # one step in 0.1 s
+        run = self.start(c, clock_mode="realtime", step_seconds=60, duration_s=3600, config={"speed": 600})  # one step in 0.1 s
         t0 = time.monotonic()
         self.until(c, run, lambda r: r["step_index"] >= 5)
         self.assertGreater(time.monotonic() - t0, 0.3)
-        slow = self.start(c, clock_mode="realtime")
+        slow = self.start(c, clock_mode="realtime", step_seconds=60)
         self.until(c, slow, lambda r: r["status"] in ("ready", "running"))
         time.sleep(0.3)
         self.assertLessEqual(c.get(f"/api/runs/{slow}").json()["step_index"], 1)
@@ -224,7 +227,7 @@ class ModelTests(unittest.TestCase):
         found = [p for p in LAB.rglob("*") if p.suffix.lower() in (".idf", ".epjson", ".osm")]
         self.assertEqual(found, [model.IDF])
         self.assertEqual(model.sha256(model.calibrated_idf()), model.calibration()["model"]["idf_sha256"])
-        sys.path.insert(0, str(ROOT / "labs" / "tutorial00"))
+        sys.path.insert(0, str(LABS / "tutorial00"))
         from make_idf import write_idf
         import tempfile
         inputs = model.calibration()["model"]["inputs"]
@@ -253,9 +256,15 @@ class ModelTests(unittest.TestCase):
 
     def test_the_server_names_no_building_platform(self):
         words = re.compile(r"normal[ _-]?framework|\bnf[_-]|boptest|niagara|haystack|bacnet", re.I)
+        course_dir = "demystifying-modelica-boptest-cdl"
         for path in [*(LAB / "twin_server").rglob("*"), LAB / "Dockerfile", LAB / "docker-compose.yml"]:
             if path.is_file() and path.suffix != ".pyc":
-                self.assertIsNone(words.search(path.read_text(encoding="utf-8")), path.name)
+                text = path.read_text(encoding="utf-8")
+                for match in words.finditer(text):
+                    window = text[max(0, match.start() - 40) : match.end() + 40]
+                    if match.group().lower() == "boptest" and course_dir in window:
+                        continue
+                    self.fail(f"{path.name}: forbidden phrase {match.group()!r}")
 
 
 @unittest.skipUnless(EnergyPlusAdapter().health().ok, "EnergyPlus 26.1 not found; set ENERGYPLUS_DIR")
@@ -284,7 +293,7 @@ class EnergyPlusTests(unittest.TestCase):
 
     def test_a_day_through_the_api(self):
         with TestClient(create_app()) as c:
-            run = c.post("/api/runs", json={"clock_mode": "batch", "config": {"start_at": "07-15"}}).json()["run_id"]
+            run = c.post("/api/runs", json={"clock_mode": "batch", "step_seconds": 60, "config": {"start_at": "07-15"}}).json()["run_id"]
             end = time.monotonic() + 60
             while not (doc := c.get(f"/api/runs/{run}").json())["finished"] and time.monotonic() < end:
                 time.sleep(0.05)

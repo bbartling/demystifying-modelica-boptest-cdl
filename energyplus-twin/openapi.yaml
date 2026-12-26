@@ -1,0 +1,665 @@
+openapi: 3.1.0
+info:
+  title: Generic digital-twin API (Lesson 14)
+  version: 0.2.0
+  description: >-
+    Engine-agnostic control and data plane for digital-twin runs backed by
+    Postgres. engine and engine_version are opaque labels that route jobs to a
+    worker running a matching adapter. twin_server/ implements every path here
+    except the worker queue, for one built-in EnergyPlus model and with SQLite
+    in place of Postgres.
+servers:
+  - url: /
+tags:
+  - name: models
+  - name: runs
+  - name: workers
+  - name: service
+paths:
+  /api/demo:
+    get:
+      tags: [service]
+      operationId: demo
+      summary: Models, controllers, weather and engine health in one response
+      responses:
+        '200':
+          description: Demo bundle for agents and UIs
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+  /api/controllers:
+    get:
+      tags: [service]
+      operationId: listControllers
+      summary: Thermostat and controller options and where each runs
+      responses:
+        '200':
+          description: Controller catalog
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+  /api/agent:
+    get:
+      tags: [service]
+      operationId: agentBootstrap
+      summary: Agent bootstrap document (CLI paths, model workspace, defaults)
+      responses:
+        '200':
+          description: agent.json-style bundle
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+  /api/model/idf:
+    get:
+      tags: [models]
+      operationId: getWorkingIdf
+      summary: Working copy of the house IDF
+      responses:
+        '200':
+          description: IDF text
+          content:
+            text/plain: {schema: {type: string}}
+  /api/model/io_map:
+    get:
+      tags: [models]
+      operationId: getIoMap
+      summary: Generic actuator and sensor names for HTTP clients
+      responses:
+        '200':
+          description: I/O map JSON
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+  /api/model/validate:
+    post:
+      tags: [models]
+      operationId: validateIdf
+      summary: Validate IDF text before apply
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [idf], properties: {idf: {type: string}}}
+      responses:
+        '200': {description: Validation result}
+  /api/model/history:
+    get:
+      tags: [models]
+      operationId: idfHistory
+      summary: Saved IDF versions in the model workspace
+      responses:
+        '200': {description: Version list}
+  /api/model/compare:
+    get:
+      tags: [models]
+      operationId: compareIdf
+      summary: Compare two IDF versions by id
+      parameters:
+        - {name: a, in: query, required: true, schema: {type: string}}
+        - {name: b, in: query, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Diff summary}
+  /api/model/apply:
+    post:
+      tags: [models]
+      operationId: applyIdf
+      summary: Replace working IDF after validation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [idf], properties: {idf: {type: string}, note: {type: string}}}
+      responses:
+        '200': {description: Applied}
+  /api/model/revert:
+    post:
+      tags: [models]
+      operationId: revertIdf
+      summary: Revert working IDF to baseline or a history version
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [version_id], properties: {version_id: {type: string}}}
+      responses:
+        '200': {description: Reverted}
+  /health:
+    get:
+      tags: [service]
+      operationId: health
+      summary: Engine state, versions and number of active runs
+      responses:
+        '200':
+          description: Health; ok is false when the engine can not run
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, detail]
+                properties:
+                  ok: {type: boolean}
+                  detail: {type: string}
+  /api/models/{model_id}/artifact:
+    get:
+      tags: [models]
+      operationId: getModelArtifact
+      summary: The model file whose SHA-256 is registered
+      parameters:
+        - {name: model_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Model file
+          content:
+            text/plain: {schema: {type: string}}
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/calibration/guideline14:
+    get:
+      tags: [models]
+      operationId: getGuideline14
+      summary: One-year calibration result of the built-in model, with NMBE and CV(RMSE)
+      responses:
+        '200':
+          description: Scores, limits, twelve months of bills and model energy
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+  /api/models:
+    post:
+      tags: [models]
+      operationId: createModel
+      summary: Register a model artifact and the adapter that runs it
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModelCreate'
+            example:
+              name: lag-demo
+              engine: example-first-order
+              engine_version: "1"
+              sha256: 3b1f0c2d4e5a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e
+              artifact_uri: store://sha256/3b1f0c2d
+              config: {tau_s: 600}
+      responses:
+        '201':
+          description: Model registered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Model'
+        '200':
+          description: Replayed response for a repeated Idempotency-Key
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Invalid'
+    get:
+      tags: [models]
+      operationId: listModels
+      summary: List models, optionally filtered by engine
+      parameters:
+        - {name: engine, in: query, schema: {type: string}}
+        - {name: engine_version, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: Models
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Model'}
+  /api/runs:
+    get:
+      tags: [runs]
+      operationId: listRuns
+      summary: Newest runs
+      parameters:
+        - {name: active, in: query, schema: {type: boolean, default: false}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: Runs
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Run'}
+    post:
+      tags: [runs]
+      operationId: createRun
+      summary: Create a run and queue its start job
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunCreate'
+            example:
+              model_id: 7d4c1a52-0d7e-4a53-9a51-2f6f1f0b8e11
+              step_seconds: 60
+              clock_mode: external
+      responses:
+        '202':
+          description: Run created; start job queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Invalid'
+  /api/runs/reset:
+    post:
+      tags: [runs]
+      operationId: resetRuns
+      summary: Stop every active run
+      responses:
+        '200':
+          description: Stopped run ids
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  stopped: {type: array, items: {type: string, format: uuid}}
+  /api/runs/{run_id}:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+    get:
+      tags: [runs]
+      operationId: getRun
+      summary: Run status, time, version, worker and lease
+      responses:
+        '200':
+          description: Run
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+              example:
+                run_id: 0b9e6d1c-5f0a-4c57-8f8e-6a1d2c3b4a59
+                model_id: 7d4c1a52-0d7e-4a53-9a51-2f6f1f0b8e11
+                status: ready
+                clock_mode: external
+                step_seconds: 60
+                sim_time_s: 180
+                step_index: 3
+                version: 4
+                worker_id: worker-a
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/runs/{run_id}/advance:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+    post:
+      tags: [runs]
+      operationId: advanceRun
+      summary: Queue one or more steps (external clock)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                steps: {type: integer, minimum: 1, default: 1}
+                inputs:
+                  type: object
+                  additionalProperties: true
+                wait:
+                  type: boolean
+                  default: false
+                  description: Answer with 200 and the new values when the steps are done
+            example:
+              steps: 1
+              inputs: {u: 1.0}
+      responses:
+        '200':
+          description: Steps done; result holds time_s, step_index and points
+        '202':
+          description: Advance job queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobAccepted'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/StaleVersion'
+  /api/runs/{run_id}/stop:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+    post:
+      tags: [runs]
+      operationId: stopRun
+      summary: Queue a stop job
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: Stop job queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobAccepted'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/runs/{run_id}/points:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+    get:
+      tags: [runs]
+      operationId: listRunPoints
+      summary: Point schema of the run
+      responses:
+        '200':
+          description: Points
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Point'}
+  /api/runs/{run_id}/values:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+    get:
+      tags: [runs]
+      operationId: getRunValues
+      summary: Latest values, or a time range when from and to are given
+      parameters:
+        - {name: point, in: query, schema: {type: array, items: {type: string}}, style: form, explode: true}
+        - {name: source, in: query, schema: {type: string, enum: [engine, measured, input, override]}}
+        - {name: from, in: query, schema: {type: string, format: date-time}}
+        - {name: to, in: query, schema: {type: string, format: date-time}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 10000, default: 1000}}
+      responses:
+        '200':
+          description: Values
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/PointValue'}
+              example:
+                - {point_name: y, ts: '2026-01-01T00:03:00Z', source: engine, value: 0.2592}
+  /api/runs/{run_id}/inputs:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+    post:
+      tags: [runs]
+      operationId: setRunInputs
+      summary: Set or release writable inputs (setpoints, overrides)
+      description: >-
+        A null value releases the override. Requires Idempotency-Key. Send
+        If-Match-Version to refuse the write when the run changed since the
+        client last read it.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyRequired'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [inputs]
+              properties:
+                inputs:
+                  type: object
+                  additionalProperties: true
+            example:
+              inputs: {u: 0.5}
+      responses:
+        '200':
+          description: Overrides stored; applied before the next advance
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  run_id: {type: string, format: uuid}
+                  version: {type: integer}
+                  overrides:
+                    type: object
+                    additionalProperties: true
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/StaleVersion'
+        '422':
+          $ref: '#/components/responses/Invalid'
+  /api/workers/jobs/claim:
+    post:
+      tags: [workers]
+      operationId: claimJob
+      summary: Worker claims the next queued job for its adapter
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [worker_id, engine, engine_version]
+              properties:
+                worker_id: {type: string}
+                engine: {type: string}
+                engine_version: {type: string}
+                lease_seconds: {type: integer, minimum: 5, default: 60}
+      responses:
+        '200':
+          description: Claimed job with its lease token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClaimedJob'
+        '204':
+          description: No job available
+  /api/workers/jobs/{job_id}/heartbeat:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+    post:
+      tags: [workers]
+      operationId: heartbeatJob
+      summary: Extend the lease of a claimed job
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LeaseRef'
+      responses:
+        '200':
+          description: Lease extended
+        '409':
+          description: Lease lost (expired, reclaimed or owned by another worker)
+  /api/workers/jobs/{job_id}/complete:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+    post:
+      tags: [workers]
+      operationId: completeJob
+      summary: Mark a claimed job done or failed
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/LeaseRef'
+                - type: object
+                  required: [outcome]
+                  properties:
+                    outcome: {type: string, enum: [done, failed]}
+                    result: {type: object, additionalProperties: true}
+                    error_text: {type: string}
+      responses:
+        '200':
+          description: Job finished
+        '409':
+          description: Lease lost; result rejected
+components:
+  parameters:
+    RunId:
+      name: run_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    JobId:
+      name: job_id
+      in: path
+      required: true
+      schema: {type: integer}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema: {type: string, maxLength: 255}
+    IdempotencyKeyRequired:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: {type: string, maxLength: 255}
+    IfMatchVersion:
+      name: If-Match-Version
+      in: header
+      required: false
+      description: runs.version the client last saw
+      schema: {type: integer, minimum: 0}
+  responses:
+    NotFound:
+      description: Unknown id
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Conflict:
+      description: State conflict, open job of the same kind, or Idempotency-Key reused with a different body
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    StaleVersion:
+      description: If-Match-Version does not match runs.version
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Invalid:
+      description: Invalid request
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: {type: string}
+        detail: {type: string}
+    ModelCreate:
+      type: object
+      required: [name, engine, engine_version, sha256]
+      properties:
+        name: {type: string}
+        asset_id: {type: string, format: uuid}
+        engine: {type: string}
+        engine_version: {type: string}
+        sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        artifact_uri: {type: string}
+        config: {type: object, additionalProperties: true}
+        points:
+          type: array
+          items: {$ref: '#/components/schemas/Point'}
+    Model:
+      allOf:
+        - $ref: '#/components/schemas/ModelCreate'
+        - type: object
+          properties:
+            model_id: {type: string, format: uuid}
+            created_at: {type: string, format: date-time}
+    RunCreate:
+      type: object
+      required: [model_id, step_seconds]
+      description: >-
+        A server with one built-in model may default model_id and step_seconds.
+      properties:
+        model_id: {type: string, format: uuid}
+        asset_id: {type: string, format: uuid}
+        step_seconds: {type: integer, minimum: 1}
+        clock_mode: {type: string, enum: [external, realtime, batch], default: external}
+        duration_s: {type: integer, minimum: 1, description: Model time after which the run ends}
+        inputs: {type: object, additionalProperties: true, description: Overrides from the first step on}
+        config:
+          type: object
+          additionalProperties: true
+          description: Adapter settings, for example start_at (now, MM-DD or MM-DDTHH:MM) and speed
+    Run:
+      type: object
+      properties:
+        run_id: {type: string, format: uuid}
+        model_id: {type: string, format: uuid}
+        status:
+          type: string
+          enum: [created, starting, ready, running, stopping, stopped, failed, lost]
+        clock_mode: {type: string, enum: [external, realtime, batch]}
+        step_seconds: {type: integer}
+        sim_time_s: {type: number}
+        step_index: {type: integer}
+        version: {type: integer}
+        duration_s: {type: [number, 'null']}
+        progress_pct: {type: [number, 'null']}
+        eta_s: {type: [number, 'null'], description: Real seconds left}
+        model_time: {type: [string, 'null'], description: Date and time in the weather file}
+        finished: {type: boolean}
+        step_ms: {type: [number, 'null'], description: Engine time of one step}
+        worker_id: {type: [string, 'null']}
+        lease_expires_at: {type: [string, 'null'], format: date-time}
+        error_text: {type: [string, 'null']}
+    JobAccepted:
+      type: object
+      properties:
+        run_id: {type: string, format: uuid}
+        job_id: {type: integer}
+        kind: {type: string, enum: [start, advance, apply_inputs, stop]}
+        state: {type: string, enum: [queued, claimed, done, failed]}
+    Point:
+      type: object
+      required: [name, direction]
+      properties:
+        name: {type: string}
+        direction: {type: string, enum: [input, output, parameter]}
+        value_type: {type: string, enum: [number, integer, boolean, string]}
+        unit: {type: [string, 'null']}
+        writable: {type: boolean}
+    PointValue:
+      type: object
+      properties:
+        point_name: {type: string}
+        ts: {type: string, format: date-time}
+        step_index: {type: [integer, 'null']}
+        source: {type: string, enum: [engine, measured, input, override]}
+        value: {}
+        quality: {type: [string, 'null']}
+    LeaseRef:
+      type: object
+      required: [worker_id, lease_token]
+      properties:
+        worker_id: {type: string}
+        lease_token: {type: string, format: uuid}
+        lease_seconds: {type: integer, minimum: 5, default: 60}
+    ClaimedJob:
+      type: object
+      properties:
+        job_id: {type: integer}
+        run_id: {type: string, format: uuid}
+        kind: {type: string, enum: [start, advance, apply_inputs, stop]}
+        payload: {type: object, additionalProperties: true}
+        attempts: {type: integer}
+        lease_token: {type: string, format: uuid}
+        lease_expires_at: {type: string, format: date-time}

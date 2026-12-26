@@ -1,0 +1,14 @@
+# Build context is the repository root (see docker-compose.yml). Pair with Dockerfile for compose builds.
+*
+!energyplus-twin
+!energyplus-twin/**
+energyplus-twin/viewer/node_modules
+energyplus-twin/viewer/dist
+
+!demystifying-modelica-boptest-cdl
+!demystifying-modelica-boptest-cdl/labs
+!demystifying-modelica-boptest-cdl/labs/tutorial05
+!demystifying-modelica-boptest-cdl/labs/tutorial05/webgl
+!demystifying-modelica-boptest-cdl/labs/tutorial05/webgl/StreamingAssets
+!demystifying-modelica-boptest-cdl/labs/tutorial05/webgl/StreamingAssets/**
+**/__pycache__

@@ -5,12 +5,15 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import APP as EPLUS_APP, COURSE, LABS
+
 
 
 class Tutorial08RunnerTests(unittest.TestCase):
     def test_run_all_passes_or_skips_cleanly(self):
         completed = subprocess.run(
-            [sys.executable, str(ROOT / "labs" / "tutorial08" / "run_all.py")],
+            [sys.executable, str(LABS / "tutorial08" / "run_all.py")],
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -21,7 +24,7 @@ class Tutorial08RunnerTests(unittest.TestCase):
         self.assertTrue("PASS: Lesson 8 complete" in output or "SKIP" in output, output)
 
     def test_lesson_files_present_and_nf_hook_synced(self):
-        t8 = ROOT / "labs" / "tutorial08"
+        t8 = LABS / "tutorial08"
         for name in (
             "blast.py",
             "normal_hook.js",

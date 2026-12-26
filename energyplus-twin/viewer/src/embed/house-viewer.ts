@@ -1,0 +1,2 @@
+/** Library entry: `import { createHouseViewer } from './house-viewer.js'` after `npm run build:embed`. */
+export { createHouseViewer, emptySignals, type HouseViewer, type HouseViewerOptions } from './createHouseViewer';

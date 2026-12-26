@@ -7,11 +7,12 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-// Lesson 10 BOPTEST FPT uses both hooks; the shipped demo app.json is EnergyPlus-only.
-const manifest = require('../labs/tutorial10/nf_app/app.legacy-boptest.json');
+
+const L10 = path.join(__dirname, '..', 'demystifying-modelica-boptest-cdl', 'labs', 'tutorial10');
+const manifest = require(path.join(L10, 'nf_app', 'app.legacy-boptest.json'));
 const port = Number(process.argv[2] || 18090);
 const token = process.argv[3] || '';
-const packaged = path.resolve(__dirname, '..', 'labs', 'tutorial10', 'results', 'nf_app', 'static') + path.sep;
+const packaged = path.join(L10, 'results', 'nf_app', 'static') + path.sep;
 const NF_APP = 'boptest-twin';
 const HOOKS = `/api/v1/apps/${NF_APP}/hooks/`;
 const STATIC_APPS = [`/api/v1/apps/static/${NF_APP}/`, '/api/v1/apps/static/energyplus-twin/'];
@@ -19,7 +20,7 @@ const hooks = new Map(manifest.hooks.map((h) => {
   const labels = new Set(h.points.globalVariables.map((g) => g.label));
   const gv = { byLabel: (label) => (labels.has(label)
     ? { uuid: 'uuid-' + label, write: async ({ real }) => store(label, real, new Date().toISOString()) } : undefined) };
-  return [h.id, { run: require(path.join(__dirname, '..', 'labs', 'tutorial10', 'nf_app', h.entryPoint)), gv, runs: [] }];
+  return [h.id, { run: require(path.join(L10, 'nf_app', h.entryPoint)), gv, runs: [] }];
 }));
 const points = new Map();
 // A made-up field sensor for ?zoneTemp=ZN-T: one value a minute.
