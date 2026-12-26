@@ -1,74 +1,128 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>EnergyPlus twin</title>
+<title>EnergyPlus twin service</title>
 <link rel="icon" href="data:," />
 <style>
-  body { font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 760px; padding: 24px 16px; background: #0f1720; color: #e6eef7; }
-  h1 { font-size: 20px; margin: 0 0 16px; } a { color: #7cc4ff; }
-  button, input { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid #3a4b60; background: #1a2634; color: inherit; }
-  button { cursor: pointer; } button:disabled { opacity: .4; cursor: default; } input { width: 70px; }
-  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
-  .grid div { background: #16212d; border-radius: 8px; padding: 10px 12px; } .grid b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
-  small, .grid span { color: #93a7bd; } svg { width: 100%; height: 160px; background: #16212d; border-radius: 8px; margin-top: 8px; } progress { flex: 1; min-width: 120px; }
+  :root { --bg: #0c1219; --panel: #151d28; --line: #2a3848; --text: #e8f0fa; --muted: #8fa3b8; --ok: #3dba9d; --bad: #e05c5c; --link: #6db3ff; }
+  * { box-sizing: border-box; }
+  body { font: 14px/1.5 Outfit, system-ui, sans-serif; margin: 0; color: var(--text); background: var(--bg); }
+  a { color: var(--link); }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 20px 16px 32px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; margin-bottom: 20px; }
+  h1 { font-size: 1.25rem; font-weight: 600; margin: 0; }
+  .pill { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); }
+  .pill.ok { border-color: var(--ok); color: var(--ok); }
+  .pill.bad { border-color: var(--bad); color: #ffb4b4; }
+  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin-bottom: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .card h2 { margin: 0 0 8px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+  .card dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; }
+  .card dt { color: var(--muted); }
+  .card dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; word-break: break-word; }
+  pre { margin: 0; padding: 12px; background: #0a0e14; border: 1px solid var(--line); border-radius: 8px; font: 12px/1.45 ui-monospace, monospace; overflow: auto; max-height: 42vh; white-space: pre-wrap; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0; }
+  button { font: inherit; cursor: pointer; padding: 6px 12px; border-radius: 7px; border: 1px solid var(--line); background: #1a2634; color: inherit; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  .note { color: var(--muted); font-size: 13px; }
+  #log { max-height: 160px; }
 </style>
-<h1>EnergyPlus twin</h1>
-<p id="meta" style="color:#93a7bd;font-size:13px;margin:-8px 0 12px">Loading weather and controller…</p>
-<div class="row">
-  <button id="live">Live, 1 min per min</button><button id="fast">Fast 24 h</button><button id="stop" disabled>Stop</button>
-  <label>Controller <select id="ctrl"><option value="energyplus_builtin">EnergyPlus built-in</option><option value="cdl_python">CDL (Python on server)</option></select></label>
-  <progress id="bar" max="100" value="0"></progress><span id="state">loading</span>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>EnergyPlus twin</h1>
+    <span id="status" class="pill">Checking engine…</span>
+    <span class="gap" style="flex:1"></span>
+    <a href="docs">API</a>
+    <a href="viewer/" id="viewer" hidden>3D viewer</a>
+  </header>
+  <p class="note" id="lead">Thin service UI for the simulation the edge <code>energyplus-twin</code> viewer app calls over HTTP. Run and control the house in the 3D viewer.</p>
+
+  <div class="grid" id="facts"></div>
+
+  <section class="card" style="margin-bottom: 12px">
+    <h2>Model (IDF)</h2>
+    <div class="row">
+      <button type="button" id="reload-idf">Reload</button>
+      <span class="note" id="idf-meta"></span>
+    </div>
+    <pre id="idf" aria-label="EnergyPlus input file">Loading…</pre>
+  </section>
+
+  <section class="card" style="margin-bottom: 12px">
+    <h2>Simulation log</h2>
+    <p class="note">Latest engine health message and errors from active runs. Severe EnergyPlus lines appear when a run fails.</p>
+    <pre id="log">—</pre>
+    <div class="row">
+      <button type="button" id="reset-runs" disabled>Stop all runs</button>
+      <span class="note" id="runs-note"></span>
+    </div>
+  </section>
+
+  <p class="note">Guideline 14 (365-day calibration): <span id="gl14">…</span> · <a href="api/calibration/guideline14">JSON</a></p>
 </div>
-<div class="row"><label>Heat <input id="heat" type="number" step="0.5" value="21" /> °C</label><label>Cool <input id="cool" type="number" step="0.5" value="24" /> °C</label><button id="set">Set</button></div>
-<div class="grid" id="now"></div>
-<svg id="chart" viewBox="0 0 700 160" preserveAspectRatio="none" role="img" aria-label="Zone temperature"></svg>
-<div class="row"><small id="gl14"></small></div>
-<div class="row"><a href="docs">API docs</a><a href="viewer/" id="viewer" hidden>3D viewer</a><a href="v1/calibration/guideline14">Guideline 14 data</a></div>
+<script src="service_page.js"></script>
 <script>
   const $ = (id) => document.getElementById(id);
-  const api = async (path, body, method = body ? 'POST' : 'GET') => {
-    const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json', 'Idempotency-Key': Date.now() + '-' + Math.random() }, body: body && JSON.stringify(body) });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.detail || j.error);
-    return j;
+  const api = (path, body, allowBad = false) => twinFetch(path, { body, allowBad });
+  let modelId = '';
+  const facts = (health, demo) => {
+    const w = health.weather || demo?.weather || {};
+    const ctrl = (demo?.controllers || []).find((c) => c.id === demo?.default_controller) || {};
+  return `<div class="card"><h2>Weather</h2><dl>
+    <dt>Location</dt><dd>${w.location || '—'}</dd>
+    <dt>File</dt><dd>${w.file || '—'}</dd>
+    <dt>Kind</dt><dd>${w.kind || '—'}</dd>
+  </dl></div><div class="card"><h2>Engine</h2><dl>
+    <dt>EnergyPlus</dt><dd>${health.engine || '—'} ${health.engine_version || ''}</dd>
+    <dt>Server</dt><dd>v${health.version || '—'}</dd>
+    <dt>Active runs</dt><dd>${health.active_runs ?? 0} / ${health.max_runs ?? '—'}</dd>
+  </dl></div><div class="card"><h2>Edge viewer</h2><dl>
+    <dt>Default controller</dt><dd>${ctrl.label || demo?.default_controller || 'cdl_edge_hook'}</dd>
+    <dt>Runs on</dt><dd>${ctrl.runs_on || 'edge_device'}</dd>
+    <dt>House model</dt><dd title="${health.model_sha256 || ''}">${(health.model_sha256 || '').slice(0, 12)}…</dd>
+  </dl></div>`;
   };
-  const show = { zone_temp_c: ['Zone', '°C'], outdoor_temp_c: ['Outdoor', '°C'], heating_power_w: ['Heating', 'W'], cooling_power_w: ['Cooling', 'W'], fan_power_w: ['Fan', 'W'], building_power_w: ['Building', 'W'] };
-  let run = null;
-  const say = (e) => { $('state').textContent = e.message || e; };
-  const inputs = () => ({ heating_setpoint_c: Number($('heat').value), cooling_setpoint_c: Number($('cool').value) });
-  const start = async (body) => {
-    try {
-      if (run) await api('v1/runs/' + run + '/stop', {});
-      run = (await api('v1/runs', { ...body, controller_id: $('ctrl').value, fan_mode: 'auto', inputs: inputs() })).run_id;
-      await poll();
-    } catch (e) { say(e); }
+  const loadIdf = async () => {
+    if (!modelId) return;
+    $('idf-meta').textContent = 'Loading…';
+    const text = await fetch(`api/models/${modelId}/artifact`).then((r) => r.text());
+    $('idf').textContent = text.length > 120000 ? text.slice(0, 120000) + '\n… (truncated)' : text;
+    $('idf-meta').textContent = `${text.split(/\r?\n/).length} lines`;
   };
-  $('live').onclick = () => start({ clock_mode: 'realtime', config: { start_at: 'now' } });
-  $('fast').onclick = () => start({ clock_mode: 'batch', duration_s: 86400, config: { start_at: 'now', steps_per_second: 120 } });
-  $('stop').onclick = () => api('v1/runs/' + run + '/stop', {}).then(poll, say);
-  $('set').onclick = () => run && api('v1/runs/' + run + '/inputs', { inputs: inputs() }).then(() => say('setpoints sent'), say);
-  async function poll() {
-    if (!run) return;
-    const r = await api('v1/runs/' + run);
-    const active = ['created', 'starting', 'ready', 'running'].includes(r.status);
-    $('stop').disabled = !active;
-    $('bar').value = r.progress_pct || 0;
-    const ctrl = r.controller && r.controller.label ? ' · ' + r.controller.label : '';
-    say((r.finished ? 'finished' : r.error_text || r.status) + ctrl + (r.model_time ? ' · ' + r.model_time.slice(5, 16).replace('T', ' ') : '') + ' · ' + (r.progress_pct ?? 0) + '%' + (active && r.eta_s ? ' · ' + Math.ceil(r.eta_s) + ' s left' : ''));
-    const last = Object.fromEntries((await api('v1/runs/' + run + '/values?source=engine')).map((v) => [v.point_name, v.value]));
-    $('now').innerHTML = Object.entries(show).map(([k, [n, u]]) => '<div><span>' + n + '</span><b>' + (last[k] === undefined ? '-' : last[k].toFixed(u === 'W' ? 0 : 1) + ' ' + u) + '</b></div>').join('');
-    const trace = (await api('v1/runs/' + run + '/values?point=zone_temp_c&source=engine&from=2000&limit=1440')).map((v) => v.value);
-    const low = Math.min(...trace) - 0.5, high = Math.max(...trace) + 0.5;
-    $('chart').innerHTML = '<polyline fill="none" stroke="#5bb8ff" stroke-width="2" vector-effect="non-scaling-stroke" points="' + trace.map((v, i) => (700 * i / Math.max(trace.length - 1, 1)).toFixed(1) + ',' + (155 - 150 * (v - low) / (high - low)).toFixed(1)).join(' ') + '" />';
-  }
-  setInterval(() => poll().catch(say), 1000);
-  api('health').then((h) => {
-    say(h.detail);
-    $('viewer').hidden = !h.viewer;
-    if (h.weather) $('meta').textContent = 'Weather: ' + h.weather.location + ' · ' + h.weather.kind + '. Pick built-in EnergyPlus or CDL on the server; hook deployments use the edge app instead.';
-  }, say);
-  api('v1/calibration/guideline14').then((g) => { $('gl14').textContent = 'Guideline 14, monthly, 365 days: NMBE ' + g.monthly.nmbe_pct.toFixed(2) + ' %, CV(RMSE) ' + g.monthly.cvrmse_pct.toFixed(2) + ' %, ' + (g.monthly.pass ? 'pass' : 'fail'); }, say);
+  const refresh = async () => {
+    const [health, demo] = await Promise.all([api('health', null, true), api('api/demo').catch(() => ({}))]);
+    $('viewer').hidden = !health.viewer;
+    $('status').textContent = health.ok ? 'Engine OK' : 'Engine unavailable';
+    $('status').className = 'pill ' + (health.ok ? 'ok' : 'bad');
+    $('facts').innerHTML = facts(health, demo);
+    modelId = demo.models?.[0]?.model_id || '';
+    if (!modelId) {
+      const models = await api('api/models').catch(() => []);
+      modelId = models[0]?.model_id || '';
+    }
+    if (modelId) await loadIdf().catch((e) => { $('idf').textContent = String(e.message || e); });
+    const runsRaw = await api('api/runs?active=true').catch(() => []);
+    const runs = Array.isArray(runsRaw) ? runsRaw : [];
+    const lines = [health.detail || ''];
+    for (const r of runs) {
+      if (r.error_text) lines.push(`Run ${r.run_id.slice(0, 8)}: ${r.error_text}`);
+      else lines.push(`Run ${r.run_id.slice(0, 8)}: ${r.status} · ${r.progress_pct ?? 0}%`);
+    }
+    $('log').textContent = lines.filter(Boolean).join('\n') || 'No messages.';
+    $('reset-runs').disabled = !(runs && runs.length);
+    $('runs-note').textContent = runs.length ? `${runs.length} active` : 'No active runs';
+  };
+  $('reload-idf').onclick = () => loadIdf().catch((e) => { $('idf').textContent = String(e.message || e); });
+  $('reset-runs').onclick = () => api('api/runs/reset', {}).then(refresh).catch((e) => { $('log').textContent = String(e.message || e); });
+  api('api/calibration/guideline14').then((g) => {
+    $('gl14').textContent = `NMBE ${g.monthly.nmbe_pct.toFixed(2)}%, CV(RMSE) ${g.monthly.cvrmse_pct.toFixed(2)}%, ${g.monthly.pass ? 'pass' : 'fail'}`;
+  }).catch(() => { $('gl14').textContent = 'unavailable'; });
+  refresh().catch((e) => { $('status').textContent = 'Error'; $('status').className = 'pill bad'; $('log').textContent = String(e.message || e); });
+  setInterval(() => refresh().catch(() => {}), 8000);
 </script>
+</body>
 </html>

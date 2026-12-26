@@ -198,7 +198,7 @@ class Runner:
     def create(self, run: dict, artifact: str) -> dict:
         with self.lock:
             if len(self.threads) >= self.max_runs:
-                raise Busy(f"{self.max_runs} runs are active; stop one first (GET /v1/runs?active=true)")
+                raise Busy(f"{self.max_runs} runs are active; stop one first (GET /api/runs?active=true)")
             doc = self.repo.add_run({**run, "status": "created", "worker_id": "in-process", "sim_time_s": 0, "step_index": 0,
                                      "progress_pct": 0 if run["duration_s"] else None, "eta_s": None, "finished": False,
                                      "model_time": None, "step_ms": None, "error_text": None})

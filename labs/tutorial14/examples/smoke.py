@@ -29,11 +29,11 @@ def main() -> int:
     print("health", health)
     for page in ("/", "/docs", "/viewer/"):
         print(page, len(call(base + page)), "bytes")
-    scores = json.loads(call(base + "/v1/calibration/guideline14"))["monthly"]
+    scores = json.loads(call(base + "/api/calibration/guideline14"))["monthly"]
     print("Guideline 14 monthly", scores)
     began = time.perf_counter()
-    run = json.loads(call(base + "/v1/runs", {"clock_mode": "batch", "config": {"start_at": "01-15"}}))["run_id"]
-    while not (doc := json.loads(call(f"{base}/v1/runs/{run}")))["finished"] and doc["status"] != "failed" and time.perf_counter() - began < 120:
+    run = json.loads(call(base + "/api/runs", {"clock_mode": "batch", "config": {"start_at": "01-15"}}))["run_id"]
+    while not (doc := json.loads(call(f"{base}/api/runs/{run}")))["finished"] and doc["status"] != "failed" and time.perf_counter() - began < 120:
         time.sleep(0.05)
     print(f"fast day: {doc['step_index']} steps in {time.perf_counter() - began:.2f} s, EnergyPlus {doc['step_ms']} ms a step")
     ok = health["ok"] and scores["pass"] and doc["step_index"] == 1440

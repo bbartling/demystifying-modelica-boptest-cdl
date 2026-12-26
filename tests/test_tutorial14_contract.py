@@ -28,20 +28,20 @@ TABLES = {
 # Engine names may appear in prose and adapter tables, never in the core DDL.
 ENGINE_WORDS = re.compile(r"energyplus|boptest|modelica|fmu|fmpy|pybog|idf|epw", re.I)
 ENDPOINTS = [
-    ("get", "/v1/demo"),
-    ("get", "/v1/controllers"),
-    ("post", "/v1/models"),
-    ("post", "/v1/runs"),
-    ("post", "/v1/runs/reset"),
-    ("get", "/v1/runs/{run_id}"),
-    ("post", "/v1/runs/{run_id}/advance"),
-    ("post", "/v1/runs/{run_id}/stop"),
-    ("get", "/v1/runs/{run_id}/points"),
-    ("get", "/v1/runs/{run_id}/values"),
-    ("post", "/v1/runs/{run_id}/inputs"),
-    ("post", "/v1/workers/jobs/claim"),
-    ("post", "/v1/workers/jobs/{job_id}/heartbeat"),
-    ("post", "/v1/workers/jobs/{job_id}/complete"),
+    ("get", "/api/demo"),
+    ("get", "/api/controllers"),
+    ("post", "/api/models"),
+    ("post", "/api/runs"),
+    ("post", "/api/runs/reset"),
+    ("get", "/api/runs/{run_id}"),
+    ("post", "/api/runs/{run_id}/advance"),
+    ("post", "/api/runs/{run_id}/stop"),
+    ("get", "/api/runs/{run_id}/points"),
+    ("get", "/api/runs/{run_id}/values"),
+    ("post", "/api/runs/{run_id}/inputs"),
+    ("post", "/api/workers/jobs/claim"),
+    ("post", "/api/workers/jobs/{job_id}/heartbeat"),
+    ("post", "/api/workers/jobs/{job_id}/complete"),
 ]
 ADAPTER_CALLS = ["start", "advance", "read_points", "write_points", "stop", "health"]
 

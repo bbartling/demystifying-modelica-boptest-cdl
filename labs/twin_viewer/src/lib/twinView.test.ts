@@ -75,8 +75,8 @@ describe('twin without a platform', () => {
     const command = { sp: { heat: 20, cool: 22 }, fan: 'on' as const };
     expect((await c.start('fast', '01-15', command)).runId).toBe('r1');
     await c.control('r1', 'fast', { ...command, fan: 'auto' });
-    expect(calls[0]).toMatchObject({ url: 'http://x/v1/runs', body: { clock_mode: 'batch', duration_s: 86400, controller_id: 'energyplus_builtin', inputs: { heating_setpoint_c: 20, cooling_setpoint_c: 22, fan_override: 1 }, config: { start_at: '01-15' } } });
-    expect(calls[1]).toMatchObject({ url: 'http://x/v1/runs/r1/inputs', body: { inputs: { fan_override: null } } });
+    expect(calls[0]).toMatchObject({ url: 'http://x/api/runs', body: { clock_mode: 'batch', duration_s: 86400, controller_id: 'energyplus_builtin', inputs: { heating_setpoint_c: 20, cooling_setpoint_c: 22, fan_override: 1 }, config: { start_at: '01-15' } } });
+    expect(calls[1]).toMatchObject({ url: 'http://x/api/runs/r1/inputs', body: { inputs: { fan_override: null } } });
     expect(calls[0].key).not.toBe(calls[1].key);
   });
 

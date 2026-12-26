@@ -18,8 +18,8 @@ sys.path.insert(0, str(ROOT / "labs" / "tutorial10"))
 
 import deploy_nf  # noqa: E402
 
-APP = "/api/v1/apps/boptest-twin"
-STATIC = "/api/v1/apps/static/boptest-twin/"
+APP = "/api/v1/apps/energyplus-twin"
+STATIC = "/api/v1/apps/static/energyplus-twin/"
 
 
 class FakeNF(ThreadingHTTPServer):
@@ -49,7 +49,7 @@ class Handler(BaseHTTPRequestHandler):
                 rule["times"] -= 1
                 return self.answer(rule["code"])
         if path == "/api/v1/apps" and method == "GET":
-            apps = [{"id": "boptest-twin", "status": "STATUS_INSTALLED"}] if nf.installed else []
+            apps = [{"id": "energyplus-twin", "status": "STATUS_INSTALLED"}] if nf.installed else []
             return self.answer(200, json.dumps({"applications": apps}).encode())
         if path == "/api/v1/apps" and method == "POST":
             nf.installed = True
@@ -149,7 +149,7 @@ class DeployTests(unittest.TestCase):
     def test_the_description_names_what_is_deployed(self):
         manifest = json.loads((deploy_nf.APP_DIR / "app.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["name"], "EnergyPlus digital twin")
-        self.assertEqual(manifest["id"], "boptest-twin")
+        self.assertEqual(manifest["id"], "energyplus-twin")
         text = manifest["description"]
         self.assertIn("EnergyPlus", text)
         self.assertNotIn("BOPTEST", text)

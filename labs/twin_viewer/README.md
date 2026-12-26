@@ -4,7 +4,7 @@ One build, two pages. They share the 3D house.
 
 | Page | Opens when | Simulator (where physics runs) | Thermostat (where the algorithm runs) |
 | --- | --- | --- | --- |
-| **EnergyPlus twin** | `/viewer/` on the [Lesson 14 server](../tutorial14/README.md), on Normal Framework (`boptest-twin` static app), or with `?twin=<server>` | Lesson 0 house in EnergyPlus on the **twin host** (Docker) | **Normal Framework:** CDL in the `eplus-twin` hook. **Twin host `/viewer/`:** picker for built-in EnergyPlus or `cdl_python` on the server ([`TwinHostController`](src/lib/controllers.ts)) |
+| **EnergyPlus twin** | `/viewer/` on the [Lesson 14 server](../tutorial14/README.md), on Normal Framework (`energyplus-twin` static app), or with `?twin=<server>` | Lesson 0 house in EnergyPlus on the **twin host** (Docker) | **Normal Framework:** CDL in the `eplus-twin` hook. **Twin host `/viewer/`:** picker for built-in EnergyPlus or `cdl_python` on the server ([`TwinHostController`](src/lib/controllers.ts)) |
 | **BOPTEST twin** | On the Lesson 9 Flask server, or with `?boptest=<server>` | BOPTEST heat pump case on the BOPTEST host | Native case thermostat or CDL through the hook (Lesson 9/10) |
 
 ## EnergyPlus twin
@@ -74,7 +74,7 @@ BOPTEST has one worker by default and runs one simulation at a time. If the Less
 On a **test bench** with a BACnet binary output, the page can energize a relay while the thermostat calls for heating or cooling:
 
 ```text
-http://<nf-host>:8090/api/v1/apps/static/boptest-twin/index.html?twin=http://<twin-host>:5010&heatRelay=bo.1&coolRelay=bo.2
+http://<nf-host>:8090/api/v1/apps/static/energyplus-twin/index.html?twin=http://<twin-host>:5010&heatRelay=bo.1&coolRelay=bo.2
 ```
 
 `heatRelay` and `coolRelay` take a BACnet object (`bo.1`), a point name or a point UUID, and must match exactly one binary output. Without them the page has no relay function at all. Do not point them at equipment that serves a building.

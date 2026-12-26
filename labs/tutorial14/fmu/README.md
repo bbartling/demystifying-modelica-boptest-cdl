@@ -50,12 +50,12 @@ cd labs/tutorial14
 docker compose --profile fmu up --build
 ~~~
 
-Docker mounts this folder read-only at `/fmu/controller.fmu`. The sidecar creates the twin run, steps with FMPy, and calls `POST /v1/runs/{id}/advance` the same way as [`examples/cdl_controller.py`](../examples/cdl_controller.py).
+Docker mounts this folder read-only at `/fmu/controller.fmu`. The sidecar creates the twin run, steps with FMPy, and calls `POST /api/runs/{id}/advance` the same way as [`examples/cdl_controller.py`](../examples/cdl_controller.py).
 
 Inspect active runs and controller metadata:
 
 ~~~bash
-curl -s http://127.0.0.1:5010/v1/demo | jq '.controllers[] | select(.id|test("fmu"))'
+curl -s http://127.0.0.1:5010/api/demo | jq '.controllers[] | select(.id|test("fmu"))'
 ~~~
 
 ## FMU interface (must match)

@@ -30,20 +30,20 @@ function server() {
       const body = raw ? JSON.parse(raw) : {};
       s.log.push([req.method, req.url.split('?')[0], body, req.headers['idempotency-key']]);
       const send = (code, x) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(x)); };
-      if (req.method === 'POST' && req.url === '/v1/runs') {
+      if (req.method === 'POST' && req.url === '/api/runs') {
         Object.assign(s, { running: true, step: 0, zone: 18, inputs: { ...body.inputs }, starts: s.starts + 1, clock: body.clock_mode });
         return send(202, { ...run(), status: 'ready' });
       }
       if (!s.running && /advance|inputs/.test(req.url)) return send(409, { error: 'conflict', detail: 'the run has ended' });
-      if (req.url.startsWith('/v1/runs/r1/advance')) {
+      if (req.url.startsWith('/api/runs/r1/advance')) {
         Object.assign(s.inputs, body.inputs);
         for (let i = 0; i < (body.steps || 1); i += 1) step();
         return send(200, { state: 'done', result: { time_s: s.step * 60, step_index: s.step, points: points() } });
       }
-      if (req.url.startsWith('/v1/runs/r1/inputs')) { Object.assign(s.inputs, body.inputs); step(); return send(200, { run_id: 'r1', version: 2 }); }
-      if (req.url.startsWith('/v1/runs/r1/values')) return send(200, Object.entries(points()).map(([point_name, value]) => ({ point_name, value, step_index: s.step })));
-      if (req.url.startsWith('/v1/runs/r1/stop')) { s.running = false; return send(202, { state: 'done' }); }
-      if (req.url.startsWith('/v1/runs/r1')) return send(200, run());
+      if (req.url.startsWith('/api/runs/r1/inputs')) { Object.assign(s.inputs, body.inputs); step(); return send(200, { run_id: 'r1', version: 2 }); }
+      if (req.url.startsWith('/api/runs/r1/values')) return send(200, Object.entries(points()).map(([point_name, value]) => ({ point_name, value, step_index: s.step })));
+      if (req.url.startsWith('/api/runs/r1/stop')) { s.running = false; return send(202, { state: 'done' }); }
+      if (req.url.startsWith('/api/runs/r1')) return send(200, run());
       return send(404, { error: 'not found' });
     });
   });

@@ -2,7 +2,7 @@
 
   python labs/tutorial14/bindings/check.py bindings.json [schematic.json] [--points points.json]
 
-points.json is the answer of the twin server to GET /v1/runs/{id}/points; with it every simulator name is checked too.
+points.json is the answer of the twin server to GET /api/runs/{id}/points; with it every simulator name is checked too.
 """
 from __future__ import annotations
 

@@ -16,7 +16,7 @@ tags:
   - name: workers
   - name: service
 paths:
-  /v1/demo:
+  /api/demo:
     get:
       tags: [service]
       operationId: demo
@@ -27,7 +27,7 @@ paths:
           content:
             application/json:
               schema: {type: object, additionalProperties: true}
-  /v1/controllers:
+  /api/controllers:
     get:
       tags: [service]
       operationId: listControllers
@@ -54,7 +54,7 @@ paths:
                 properties:
                   ok: {type: boolean}
                   detail: {type: string}
-  /v1/models/{model_id}/artifact:
+  /api/models/{model_id}/artifact:
     get:
       tags: [models]
       operationId: getModelArtifact
@@ -68,7 +68,7 @@ paths:
             text/plain: {schema: {type: string}}
         '404':
           $ref: '#/components/responses/NotFound'
-  /v1/calibration/guideline14:
+  /api/calibration/guideline14:
     get:
       tags: [models]
       operationId: getGuideline14
@@ -79,7 +79,7 @@ paths:
           content:
             application/json:
               schema: {type: object, additionalProperties: true}
-  /v1/models:
+  /api/models:
     post:
       tags: [models]
       operationId: createModel
@@ -127,7 +127,7 @@ paths:
               schema:
                 type: array
                 items: {$ref: '#/components/schemas/Model'}
-  /v1/runs:
+  /api/runs:
     get:
       tags: [runs]
       operationId: listRuns
@@ -170,7 +170,7 @@ paths:
           $ref: '#/components/responses/Conflict'
         '422':
           $ref: '#/components/responses/Invalid'
-  /v1/runs/reset:
+  /api/runs/reset:
     post:
       tags: [runs]
       operationId: resetRuns
@@ -184,7 +184,7 @@ paths:
                 type: object
                 properties:
                   stopped: {type: array, items: {type: string, format: uuid}}
-  /v1/runs/{run_id}:
+  /api/runs/{run_id}:
     parameters:
       - $ref: '#/components/parameters/RunId'
     get:
@@ -210,7 +210,7 @@ paths:
                 worker_id: worker-a
         '404':
           $ref: '#/components/responses/NotFound'
-  /v1/runs/{run_id}/advance:
+  /api/runs/{run_id}/advance:
     parameters:
       - $ref: '#/components/parameters/RunId'
     post:
@@ -250,7 +250,7 @@ paths:
           $ref: '#/components/responses/Conflict'
         '412':
           $ref: '#/components/responses/StaleVersion'
-  /v1/runs/{run_id}/stop:
+  /api/runs/{run_id}/stop:
     parameters:
       - $ref: '#/components/parameters/RunId'
     post:
@@ -268,7 +268,7 @@ paths:
                 $ref: '#/components/schemas/JobAccepted'
         '409':
           $ref: '#/components/responses/Conflict'
-  /v1/runs/{run_id}/points:
+  /api/runs/{run_id}/points:
     parameters:
       - $ref: '#/components/parameters/RunId'
     get:
@@ -283,7 +283,7 @@ paths:
               schema:
                 type: array
                 items: {$ref: '#/components/schemas/Point'}
-  /v1/runs/{run_id}/values:
+  /api/runs/{run_id}/values:
     parameters:
       - $ref: '#/components/parameters/RunId'
     get:
@@ -306,7 +306,7 @@ paths:
                 items: {$ref: '#/components/schemas/PointValue'}
               example:
                 - {point_name: y, ts: '2026-01-01T00:03:00Z', source: engine, value: 0.2592}
-  /v1/runs/{run_id}/inputs:
+  /api/runs/{run_id}/inputs:
     parameters:
       - $ref: '#/components/parameters/RunId'
     post:
@@ -352,7 +352,7 @@ paths:
           $ref: '#/components/responses/StaleVersion'
         '422':
           $ref: '#/components/responses/Invalid'
-  /v1/workers/jobs/claim:
+  /api/workers/jobs/claim:
     post:
       tags: [workers]
       operationId: claimJob
@@ -378,7 +378,7 @@ paths:
                 $ref: '#/components/schemas/ClaimedJob'
         '204':
           description: No job available
-  /v1/workers/jobs/{job_id}/heartbeat:
+  /api/workers/jobs/{job_id}/heartbeat:
     parameters:
       - $ref: '#/components/parameters/JobId'
     post:
@@ -396,7 +396,7 @@ paths:
           description: Lease extended
         '409':
           description: Lease lost (expired, reclaimed or owned by another worker)
-  /v1/workers/jobs/{job_id}/complete:
+  /api/workers/jobs/{job_id}/complete:
     parameters:
       - $ref: '#/components/parameters/JobId'
     post:

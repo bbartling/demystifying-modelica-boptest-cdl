@@ -12,7 +12,9 @@ const manifest = require('../labs/tutorial10/nf_app/app.legacy-boptest.json');
 const port = Number(process.argv[2] || 18090);
 const token = process.argv[3] || '';
 const packaged = path.resolve(__dirname, '..', 'labs', 'tutorial10', 'results', 'nf_app', 'static') + path.sep;
-const HOOKS = '/api/v1/apps/boptest-twin/hooks/';
+const NF_APP = 'boptest-twin';
+const HOOKS = `/api/v1/apps/${NF_APP}/hooks/`;
+const STATIC_APPS = [`/api/v1/apps/static/${NF_APP}/`, '/api/v1/apps/static/energyplus-twin/'];
 const hooks = new Map(manifest.hooks.map((h) => {
   const labels = new Set(h.points.globalVariables.map((g) => g.label));
   const gv = { byLabel: (label) => (labels.has(label)
@@ -52,8 +54,8 @@ http.createServer((req, res) => {
     const offset = Number(url.searchParams.get('page_offset') || 0);
     const size = Number(url.searchParams.get('page_size') || 100);
     if (token && req.headers.authorization !== 'Bearer ' + token) return send(res, 401, { error: 'unauthorized' });
-    if (p === '/api/v1/apps' && req.method === 'GET') return send(res, 200, { applications: [{ id: 'boptest-twin', status: 'STATUS_INSTALLED' }] });
-    if (p.startsWith('/api/v1/apps/boptest-twin/files/') && req.method === 'POST') {
+    if (p === '/api/v1/apps' && req.method === 'GET') return send(res, 200, { applications: [{ id: NF_APP, status: 'STATUS_INSTALLED' }] });
+    if (p.startsWith(`/api/v1/apps/${NF_APP}/files/`) && req.method === 'POST') {
       files.set(p, data.length);
       return send(res, 200, {});
     }
@@ -92,9 +94,10 @@ http.createServer((req, res) => {
       if (!pt) return send(res, 200, { data: [] });
       return send(res, 200, { data: [{ uuid, values: [{ real: pt.real, ts: pt.ts }] }] });
     }
-    if (p.startsWith('/api/v1/apps/static/boptest-twin/')) {
+    const staticPrefix = STATIC_APPS.find((prefix) => p.startsWith(prefix));
+    if (staticPrefix) {
       // The packaged viewer, when deploy_nf.py --package-only has built it: open this URL in a browser.
-      const file = path.join(packaged, path.normalize(p.slice('/api/v1/apps/static/boptest-twin/'.length)));
+      const file = path.join(packaged, path.normalize(p.slice(staticPrefix.length)));
       if (!file.startsWith(packaged) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return send(res, 404, 'not packaged', 'text/plain');
       const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm' };
       return send(res, 200, fs.readFileSync(file), types[path.extname(file)] || 'application/octet-stream');

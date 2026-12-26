@@ -4,7 +4,7 @@
 // command back and stores the result as Normal Framework points (ept_*). It never touches BACnet: bench relays are the
 // job of the page, behind its Arm button.
 //
-// Trigger:  POST /api/v1/apps/eplus-twin/hooks/eplus-twin   {"action": "start", "twin_url": "http://<twin-host>:5010", ...}
+// Trigger:  POST /api/v1/apps/energyplus-twin/hooks/eplus-twin   {"action": "start", "twin_url": "http://<twin-host>:5010", ...}
 // Actions:
 //   start    clock = live (the server ticks once a minute) | fast (this hook asks for every minute), hours, start_at,
 //            heat_sp_c, cool_sp_c, fan = auto | on, owner, takeover
@@ -94,7 +94,7 @@ function settings(args) {
 }
 
 async function readLatest() {
-  const rows = await call('GET', '/v1/runs/' + session.runId + '/values?source=engine');
+  const rows = await call('GET', '/api/runs/' + session.runId + '/values?source=engine');
   if (!rows.length) throw new Error('twin server has no values yet');
   take(rows[0].step_index, Object.fromEntries(rows.map((r) => [r.point_name, r.value])));
 }
@@ -102,7 +102,7 @@ async function readLatest() {
 async function stopRun() {
   if (!session.runId) return 'no_run';
   try {
-    await call('POST', '/v1/runs/' + session.runId + '/stop', {});
+    await call('POST', '/api/runs/' + session.runId + '/stop', {});
   } catch (e) {
     if (e.status !== 404) throw e; // 404: the server restarted without its history, so the run is gone
   }
@@ -121,7 +121,7 @@ async function start(args) {
   await stopRun().catch(() => {}); // a server that has gone must not block a new start; it ends idle runs itself
   Object.assign(session, fresh(), wanted, { url, clock, seq: session.seq, owner: args.owner ? String(args.owner) : null, status: 'starting' });
   try {
-    const run = await call('POST', '/v1/runs', {
+    const run = await call('POST', '/api/runs', {
       controller_id: 'cdl_edge_hook', fan_mode: wanted.fan || 'auto',
       clock_mode: clock === 'live' ? 'realtime' : 'external', duration_s: Math.round(hours * 3600), config: { start_at: String(args.start_at || 'now') },
       // On the live clock the server keeps the last command. On the fast clock every step brings its own.
@@ -130,7 +130,7 @@ async function start(args) {
     session.runId = run.run_id;
     const until = Date.now() + 120000;
     for (;;) {
-      session.run = await call('GET', '/v1/runs/' + session.runId);
+      session.run = await call('GET', '/api/runs/' + session.runId);
       if (['ready', 'running'].includes(session.run.status)) break;
       if (session.run.status === 'failed' || Date.now() > until) throw new Error('the house did not start: ' + (session.run.error_text || session.run.status));
       await sleep(300);
@@ -145,7 +145,7 @@ async function start(args) {
   }
 }
 
-const write = (inputs) => call('POST', '/v1/runs/' + session.runId + '/inputs', { inputs });
+const write = (inputs) => call('POST', '/api/runs/' + session.runId + '/inputs', { inputs });
 
 /** After a restart of this hook the page still knows the run. */
 async function adopt(args) {
@@ -164,14 +164,14 @@ async function work(action, args) {
     const steps = number(args, 'steps', 60);
     if (!Number.isInteger(steps) || steps < 1 || steps > MAX_STEPS) throw new Error('steps must be a whole number from 1 to ' + MAX_STEPS);
     for (let i = 0; i < steps; i++) {
-      const job = await call('POST', '/v1/runs/' + session.runId + '/advance', { wait: true, inputs: decide() });
+      const job = await call('POST', '/api/runs/' + session.runId + '/advance', { wait: true, inputs: decide() });
       take(job.result.step_index, job.result.points);
       judge(session.step, session.sample);
       session.run = { ...session.run, ...job.result, points: undefined };
       if (job.result.finished) break;
     }
   } else {
-    session.run = await call('GET', '/v1/runs/' + session.runId);
+    session.run = await call('GET', '/api/runs/' + session.runId);
     await readLatest();
     judge(session.step, session.sample);
     if (session.run.status === 'running') await write(decide());

@@ -1,6 +1,11 @@
 /** Minimal port of twin_bar.js hook runner (Normal Framework drops returnValue; answers live in run events). */
 
-const HOOKS = '/api/v1/apps/boptest-twin/hooks/';
+const LEGACY_APP = 'boptest-twin';
+function nfAppId(): string {
+  if (typeof window === 'undefined') return 'energyplus-twin';
+  return window.location.pathname.includes(LEGACY_APP) ? LEGACY_APP : 'energyplus-twin';
+}
+const hookBase = () => `/api/v1/apps/${nfAppId()}/hooks/`;
 const ACTIVE = ['STATE_ENQUEUED', 'STATE_SCHEDULED', 'STATE_RUNNING', 'STATE_UNSPECIFIED', 'STATE_UNKNOWN'];
 
 function parseJson(x: unknown): unknown {
@@ -58,7 +63,7 @@ export async function runHookOnce(
   onQueued?: () => void,
   hookId = 'eplus-twin',
 ): Promise<{ ok: boolean; result?: unknown; error?: string }> {
-  const hook = HOOKS + hookId;
+  const hook = hookBase() + hookId;
   // randomUUID exists only on HTTPS and localhost; a Normal Framework box on the LAN is plain HTTP.
   const requestId = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const text = Object.fromEntries(Object.entries({ ...args, request_id: requestId }).map(([k, v]) => [k, String(v)]));
