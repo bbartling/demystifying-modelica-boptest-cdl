@@ -15,6 +15,7 @@ RESULTS = ROOT / "results"
 DT = 600.0
 CDL_HOURS = int(os.environ.get("LESSON15_CDL_HOURS", "72"))
 CDL_RMSE_LIMIT_C = 6.0
+RUN_COMMAND_REGRESSION = os.environ.get("LESSON15_SKIP_COMMAND_REGRESSION", "0") != "1"
 
 
 def lesson15_energyplus_dir() -> Path:
@@ -99,76 +100,28 @@ def run_modelica_cdl_causal(hours: int = CDL_HOURS) -> pd.DataFrame:
 
 
 def run_modelica_edge_closed_loop(hours: int = CDL_HOURS) -> tuple[pd.DataFrame, dict]:
-    """IoT-edge CDL: Python cdl_edge reads this run's zone temperature each 600 s step."""
-    from cdl_edge import BAND_K, EdgeMemory, step  # noqa: WPS433
-    from mat_result import value_at_end  # noqa: WPS433
-    from omc_util import run_cosim_step  # noqa: WPS433
+    """IoT edge: causal Stage06_CosimStep loop (same Python CDL as EnergyPlus)."""
+    from edge_schedule_loop import assert_commands_reachable, causal_edge_closed_loop  # noqa: WPS433
 
     house = json.loads((LABS / "house.json").read_text(encoding="utf-8"))
     heat_sp = float(house["heating_setpoint_c"]) + 273.15
     cool_sp = float(house["cooling_setpoint_c"]) + 273.15
     zone_start_k = float(house.get("freefloat_initial_zone_c", 20.0)) + 273.15
-    volume_m3 = (
-        float(house["length_m"]) * float(house["width_m"]) * float(house["height_m"])
-    )
-    c_air_jk = volume_m3 * 1.2 * 1005.0
-    sys.path.insert(0, str(LABS))
-    from heat_pump_idf import COOLING_CAPACITY_W, HEATING_DX_CAPACITY_W  # noqa: WPS433
 
-    q_heat_cap = float(HEATING_DX_CAPACITY_W)
-    q_cool_cap = float(COOLING_CAPACITY_W)
-    n_steps = max(1, int(hours * 3600.0 / DT))
-
-    mem = EdgeMemory()
-    init_mat = None
-    zone_k = zone_start_k
-    heat_on = 0
-    records: list[dict[str, float]] = []
-
-    for i in range(n_steps):
-        start_s = i * DT
-        stop_s = (i + 1) * DT
-        u_heat, u_cool = step(mem, heat_sp_k=heat_sp, cool_sp_k=cool_sp, zone_k=zone_k)
-        if u_heat:
-            heat_on += 1
-        if u_heat:
-            heat_deliver = min(
-                q_heat_cap,
-                max(0.0, (heat_sp + BAND_K - zone_k) * c_air_jk / DT),
-            )
-        else:
-            heat_deliver = q_heat_cap
-        if u_cool:
-            cool_deliver = min(
-                q_cool_cap,
-                max(0.0, (zone_k - (cool_sp - BAND_K)) * c_air_jk / DT),
-            )
-        else:
-            cool_deliver = q_cool_cap
-        mat = run_cosim_step(
-            start_s=start_s,
-            stop_s=stop_s,
-            u_heat=u_heat,
-            u_cool=u_cool,
-            init_mat=init_mat,
-            init_time_s=start_s if init_mat is not None else None,
-            t_air_start_k=zone_start_k if i == 0 else None,
-            heat_deliver_max_w=heat_deliver,
-            cool_deliver_max_w=cool_deliver,
+    if RUN_COMMAND_REGRESSION:
+        assert_commands_reachable(
+            zone_start_k=zone_start_k,
+            heat_sp_k=heat_sp,
+            cool_sp_k=cool_sp,
         )
-        zone_k = value_at_end(mat)
-        init_mat = mat
-        records.append({"time_s": stop_s, "TRoom_C": zone_k - 273.15, "uHeat": float(u_heat)})
 
-    meta = {
-        "edge_mode": "cosim_step_closed_loop",
-        "cdl_steps": n_steps,
-        "edge_heat_steps_on": heat_on,
-        "edge_heat_fraction_on": heat_on / n_steps if n_steps else 0.0,
-        "modelica_edge_model": "LittleHouse.Stage06_CosimStep",
-        "state_carry": "OpenModelica -iif .mat with -emit_protected between steps",
-    }
-    return pd.DataFrame(records), meta
+    return causal_edge_closed_loop(
+        hours=hours,
+        zone_start_k=zone_start_k,
+        heat_sp_k=heat_sp,
+        cool_sp_k=cool_sp,
+        results_dir=RESULTS,
+    )
 
 
 def _ep_zone_frame(ep_frame: pd.DataFrame) -> pd.DataFrame:
@@ -217,7 +170,7 @@ def main() -> dict:
     rmse_causal_edge, _ = _aligned_rmse(causal_frame, edge_frame, tolerance=DT / 2)
 
     report = {
-        "label": "CDL @ 600 s: EnergyPlus cdl_edge vs Modelica edge cosim_step closed loop",
+        "label": "CDL @ 600 s: EnergyPlus cdl_edge vs Modelica edge (CosimStep causal)",
         "dt_s": DT,
         "hours": CDL_HOURS,
         "temperature_rmse_ep_vs_modelica_inplant_c": rmse_ep_causal,
@@ -235,9 +188,10 @@ def main() -> dict:
     }
     (RESULTS / "cdl_cosim.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(
-        f"CDL: EP vs in-plant RMSE={rmse_ep_causal:.2f} C | EP vs edge closed loop {rmse_ep_edge:.2f} C "
+        f"CDL: EP vs in-plant RMSE={rmse_ep_causal:.2f} C | EP vs edge {rmse_ep_edge:.2f} C "
         f"| causal vs edge {rmse_causal_edge:.2f} C "
-        f"(edge heat on {edge_meta.get('edge_heat_steps_on', '?')}/{edge_meta.get('cdl_steps', '?')} steps)"
+        f"(iter={edge_meta.get('schedule_iterations', '?')}, converged={edge_meta.get('schedule_converged')}, "
+        f"heat on {edge_meta.get('edge_heat_steps_on', '?')}/{edge_meta.get('cdl_steps', '?')})"
     )
     if not report["passes_rmse_limit"]:
         raise SystemExit(

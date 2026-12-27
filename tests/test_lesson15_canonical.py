@@ -32,6 +32,8 @@ class Lesson15CanonicalTests(unittest.TestCase):
         fft = ff.read_text(encoding="utf-8")
         self.assertNotIn("ZoneHVAC:PackagedTerminalHeatPump", fft)
         self.assertNotIn("Lights,", fft)
+        house = json.loads((LESSON.parent / "house.json").read_text(encoding="utf-8"))
+        self.assertEqual(float(house.get("freefloat_initial_zone_c", 20.0)), 20.0)
 
     def test_ep_csv_time_parses_hour_ending_24(self) -> None:
         import pandas as pd

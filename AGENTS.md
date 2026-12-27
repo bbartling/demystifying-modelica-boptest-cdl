@@ -54,6 +54,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 | 2026-12-27 | this change | Lesson 15: EP-matched free-float via `Data.freefloatInitial_K`; calibrate shadowing fix; reuse CosimStep build dir; README door/ground wording. |
 | 2026-12-26 | this change | Lesson 15: opaque north door, ground slab wiring, EP 24:00 CSV parse, `cdl_edge` EP cosim, causal `CosimStep` edge, GL14 grid fix, OMC+EP CI workflow. |
 | 2026-12-26 | this change | Lesson 15: MixedAir `datConExtWin` full-wall areas + north door; EP 26 fenestration IDD; causal/convergent CDL; EP self-consistency GL14; viewer sync without `Data.mo`; CI job rename. |
+| 2026-12-27 | this change | Lesson 15 edge CDL: causal `Stage06_CosimStep` loop (`-iif` thermal carry + per-step `-override` on heatConst/plant.uHeat); command audit JSON; Windows `.exe` binary; drop fixed-point ExternalSchedule; 72 h EP vs edge RMSE ~4.2 C. |
 | 2026-12-27 | this change | Lesson 15 true edge CDL: `Stage06_CosimStep` + `cdl_edge` closed loop with `-iif` state carry; EP vs edge RMSE gate; ZOH delivery caps; free-float hour-ending alignment; fast calibration grid; `EdgeScheduleImpl.mo` runtime-only. |
 | 2026-12-26 | this change | Models tab location row pairs IDF name/coords; separate weather station when EPW differs; `deploy_nf` stale dist rebuild. |
 | 2026-12-26 | this change | EnergyPlus twin Models & sources tab (Pydantic `/api/config`, bundled IDF/Modelica/CDL + offline SVG), Guideline 14 Q4 hold-out, Start/Stop hover in light theme, Prism.js source panes. |

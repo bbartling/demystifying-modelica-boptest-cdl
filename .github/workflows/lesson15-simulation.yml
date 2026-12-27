@@ -57,5 +57,5 @@ jobs:
           python compare_freefloat.py
           LESSON15_CDL_HOURS=12 python cdl_cosim.py
           python generate_synthetic_reference.py
-          LESSON15_FAST_CALIBRATION=1 python calibrate_synthetic.py
+          python calibrate_synthetic.py
           python validation.py

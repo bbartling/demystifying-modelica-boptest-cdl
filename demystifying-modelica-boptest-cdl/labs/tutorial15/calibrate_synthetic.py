@@ -27,6 +27,15 @@ LIGHTS_GRID = (6.0, 9.0, 11.0, 13.0, 15.0)
 HOLDOUT_KWH_PCT_LIMIT = 25.0
 
 
+def calibration_fast_mode() -> bool:
+    """Default tutorial calibration is fast; set LESSON15_FULL_CALIBRATION=1 for the full grid."""
+    if os.environ.get("LESSON15_FULL_CALIBRATION", "0") == "1":
+        return False
+    if os.environ.get("LESSON15_FAST_CALIBRATION", "0") == "1":
+        return True
+    return True
+
+
 def passes_lesson15(nmbe: float, cvrmse: float) -> bool:
     return abs(nmbe) <= NMBE_LIMIT and cvrmse <= CVRMSE_LIMIT
 
@@ -48,9 +57,9 @@ def ep_monthly(ach: float, lights: float) -> pd.DataFrame:
 def fetch_modelica_monthly(ua_scale: float, gain_scale: float) -> pd.DataFrame:
     import modelica_monthly as mo_lib  # noqa: WPS433
 
-    fast = os.environ.get("LESSON15_FAST_CALIBRATION", "0") == "1"
-    intervals = 2 if fast else 4
-    period_days = 120 if fast else 365
+    fast = calibration_fast_mode()
+    intervals = 1 if fast else 2
+    period_days = 90 if fast else 365
     return mo_lib.simulate_monthly(
         ua_scale=ua_scale,
         gain_scale=gain_scale,
@@ -83,12 +92,12 @@ def fetch_modelica_annual_rows(
 ) -> list[dict[str, str]]:
     import modelica_monthly as mo_lib  # noqa: WPS433
 
-    fast = os.environ.get("LESSON15_FAST_CALIBRATION", "0") == "1"
+    fast = calibration_fast_mode()
     return mo_lib.simulate_annual_rows(
         ua_scale=ua_scale,
         gain_scale=gain_scale,
         period_days=period_days,
-        intervals_per_day=2 if fast else 4,
+        intervals_per_day=1 if fast else 2,
     )
 
 
@@ -139,7 +148,7 @@ def main() -> dict:
 
         generate_synthetic_reference.main()
     targets = load_train_bills()
-    fast = os.environ.get("LESSON15_FAST_CALIBRATION", "0") == "1"
+    fast = calibration_fast_mode()
     modelica_months = 4 if fast else len(targets)
     targets_mo = targets[:modelica_months]
 

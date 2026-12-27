@@ -7,6 +7,9 @@ model Stage06_ExternalSchedule
   Modelica.Blocks.Interfaces.RealOutput PeleFacility = plant.PeleFacility;
   Modelica.Blocks.Interfaces.RealOutput QHvac = plant.QHvac;
   Modelica.Blocks.Interfaces.RealOutput QInf = plant.QInf;
+  Modelica.Blocks.Interfaces.RealOutput uHeatEcho = if plant.uHeat then 1.0 else 0.0;
+  Modelica.Blocks.Interfaces.RealOutput uCoolEcho = if plant.uCool then 1.0 else 0.0;
+  Modelica.Blocks.Interfaces.RealOutput QHvacEcho = plant.QHvac;
 equation
   connect(sched.uHeat, plant.uHeat);
   connect(sched.uCool, plant.uCool);

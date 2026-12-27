@@ -55,12 +55,15 @@ def simulate_annual_rows(
     gain_scale: float,
     intervals_per_day: int = 4,
     period_days: int = 365,
+    variable_filter: str | None = None,
 ) -> list[dict[str, str]]:
-    from omc_util import simulate  # noqa: WPS433
+    from omc_util import CALIBRATION_VARIABLE_FILTER, simulate  # noqa: WPS433
 
     days = period_days
     stop = days * 86400.0 - 3600.0
-    from omc_util import CALIBRATION_VARIABLE_FILTER  # noqa: WPS433
+    vfilter = variable_filter or CALIBRATION_VARIABLE_FILTER
+    if period_days >= 365 and variable_filter is None:
+        vfilter = "time|plant.PeleFacility|plant.TRoomSensor"
 
     return simulate(
         "LittleHouse.Stage06_ModelicaOnly",
@@ -71,8 +74,8 @@ def simulate_annual_rows(
             "plant.uaScale": ua_scale,
             "plant.internalGainScale": gain_scale,
         },
-        variable_filter=CALIBRATION_VARIABLE_FILTER,
-        tolerance=1e-5,
+        variable_filter=vfilter,
+        tolerance=1e-4,
     )
 
 

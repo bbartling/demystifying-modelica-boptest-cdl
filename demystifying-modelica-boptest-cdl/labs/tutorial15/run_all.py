@@ -106,7 +106,7 @@ def main() -> int:
 
     print("\nLESSON 15 STEP 5/8: synthetic Guideline 14 reference + calibration", flush=True)
     run_py("generate_synthetic_reference.py")
-    # Full annual calibration: unset LESSON15_FAST_CALIBRATION or set to 0. Smoke/CI may set LESSON15_FAST_CALIBRATION=1.
+    # Default: fast calibration (~90 d grid). Set LESSON15_FULL_CALIBRATION=1 for full annual grid search.
     run_py("calibrate_synthetic.py")
 
     print("\nLESSON 15 STEP 6/8: external CDL co-sim + detailed replay", flush=True)

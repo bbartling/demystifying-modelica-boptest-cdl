@@ -82,6 +82,32 @@ def check_calibration() -> None:
         raise RuntimeError("EnergyPlus after case must come from grid search, not truth injection")
 
 
+def _check_edge_commands() -> None:
+    path = RESULTS / "cdl_edge_commands.json"
+    if not path.is_file():
+        raise RuntimeError(f"Missing {path} (edge command audit)")
+    block = json.loads(path.read_text(encoding="utf-8"))
+    issued = block.get("issued")
+    applied = block.get("applied")
+    if not isinstance(issued, list) or not isinstance(applied, list) or not issued:
+        raise RuntimeError("cdl_edge_commands.json must list issued and applied rows")
+    n = min(len(issued), len(applied))
+    mismatches = 0
+    for i in range(n):
+        if bool(issued[i].get("uHeat_issued")) != bool(applied[i].get("uHeat_applied")):
+            mismatches += 1
+        if bool(issued[i].get("uCool_issued")) != bool(applied[i].get("uCool_applied")):
+            mismatches += 1
+    if mismatches > max(2, n // 20):
+        raise RuntimeError(f"CDL issued vs applied commands mismatch on {mismatches} fields")
+    heat_off = sum(1 for row in applied if not row.get("uHeat_applied"))
+    heat_on = sum(1 for row in applied if row.get("uHeat_applied"))
+    if heat_on > 0 and heat_off == 0 and n > 24:
+        raise RuntimeError(
+            "CDL applied heat never turned off — schedule may be stuck (regression guard)"
+        )
+
+
 def check_cdl() -> None:
     data = _load_json("cdl_cosim.json")
     rmse = float(data.get("temperature_rmse_ep_vs_modelica_closed_loop_c", float("nan")))
@@ -97,9 +123,12 @@ def check_cdl() -> None:
     aligned = int(data.get("aligned_steps", 0))
     if aligned < 12:
         raise RuntimeError(f"cdl_cosim too few aligned steps: {aligned}")
+    if data.get("edge_mode") != "cosim_step_causal":
+        raise RuntimeError(f"unexpected edge_mode: {data.get('edge_mode')!r}")
     inplant = data.get("temperature_rmse_ep_vs_modelica_inplant_c")
     if inplant is not None and not math.isfinite(float(inplant)):
         raise RuntimeError("cdl_cosim in-plant RMSE field is not finite")
+    _check_edge_commands()
 
 
 def main() -> None:

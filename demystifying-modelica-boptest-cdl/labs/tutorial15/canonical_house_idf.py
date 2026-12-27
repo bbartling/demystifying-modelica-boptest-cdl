@@ -23,6 +23,7 @@ BASELINE_ACH = 1.20
 BASELINE_LIGHTS_W_M2 = 14.0
 
 ZONE = "ZONE ONE"
+FREEFLOAT_INIT_C = float(HOUSE.get("freefloat_initial_zone_c", 20.0))
 
 
 def _weather_fields() -> tuple[str, float, float, float, float]:
@@ -266,7 +267,6 @@ def write_freefloat_idf(*, days: int = 3, ach: float | None = None, path: Path |
 
 ZoneInfiltration:DesignFlowRate,
   Infiltration, {ZONE}, AlwaysOn, AirChanges/Hour, , , , {ach_val}, 1, 0, 0, 0;
-
 {_outputs().strip()}
 """
     )

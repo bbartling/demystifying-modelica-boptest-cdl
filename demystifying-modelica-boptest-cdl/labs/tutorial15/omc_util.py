@@ -64,7 +64,27 @@ def model_sources(model: str | None = None) -> tuple[Path, ...]:
 COSIM_STEP_MODEL = "LittleHouse.Stage06_CosimStep"
 COSIM_STEP_WORK = "cdl_cosim_step"
 DEFAULT_VARIABLE_FILTER = "time|plant.TRoomSensor|plant.PeleFacility|plant.QHvac"
-CALIBRATION_VARIABLE_FILTER = "time|plant.PeleFacility|plant.TRoomSensor"
+EDGE_SCHEDULE_FILTER = (
+    "time|plant.TRoomSensor|plant.PeleFacility|plant.QHvac|uHeatEcho|uCoolEcho"
+)
+CALIBRATION_VARIABLE_FILTER = "time|plant.PeleFacility"
+
+
+def modelica_simulation_binary(work: Path, model: str) -> Path:
+    """Return the compiled Modelica executable (handles Windows .exe suffix)."""
+    stem = f"LittleHouse.{model.split('.')[-1]}"
+    if os.name == "nt":
+        exe = work / f"{stem}.exe"
+        if exe.is_file():
+            return exe
+    exe = work / stem
+    if exe.is_file():
+        return exe
+    if os.name == "nt":
+        alt = work / stem
+        if alt.is_file():
+            return alt
+    raise FileNotFoundError(f"No simulation binary for {model} under {work}")
 
 
 def _override_flags(model: str, parameters: dict[str, float] | None) -> str:
@@ -174,10 +194,14 @@ def cosim_step_work() -> Path:
 def ensure_cosim_step_built() -> Path:
     """Compile Stage06_CosimStep once; subsequent steps call the binary directly."""
     work = cosim_step_work()
-    exe = work / "LittleHouse.Stage06_CosimStep"
     stamp = work / ".cosim_step_built"
     data_mo = MODELS / "Data.mo"
-    stamp_ok = stamp.is_file() and exe.is_file()
+    try:
+        exe = modelica_simulation_binary(work, COSIM_STEP_MODEL)
+        stamp_ok = stamp.is_file() and exe.is_file()
+    except FileNotFoundError:
+        stamp_ok = False
+        exe = None
     if stamp_ok:
         try:
             stamp_ok = stamp.read_text(encoding="utf-8").strip() == str(int(data_mo.stat().st_mtime))
@@ -196,8 +220,7 @@ def ensure_cosim_step_built() -> Path:
         variable_filter=".*",
     )
     stamp.write_text(f"{int(data_mo.stat().st_mtime)}\n", encoding="utf-8")
-    if not exe.is_file():
-        raise RuntimeError(f"Expected compiled cosim executable at {exe}")
+    exe = modelica_simulation_binary(work, COSIM_STEP_MODEL)
     return work
 
 
@@ -210,29 +233,27 @@ def run_cosim_step(
     init_mat: Path | None = None,
     init_time_s: float | None = None,
     t_air_start_k: float | None = None,
-    heat_deliver_max_w: float | None = None,
-    cool_deliver_max_w: float | None = None,
 ) -> Path:
     """Run one 600 s CDL window; return path to the result .mat (with protected states for -iif)."""
     work = ensure_cosim_step_built()
-    exe = work / "LittleHouse.Stage06_CosimStep"
-    prefix = f"step_{int(start_s):d}"
+    exe = modelica_simulation_binary(work, COSIM_STEP_MODEL)
+    prefix = f"step_{int(start_s):d}_{int(stop_s)}_{1 if u_heat else 0}{1 if u_cool else 0}"
     mat = work / f"{prefix}.mat"
+    heat_lit = "true" if u_heat else "false"
+    cool_lit = "true" if u_cool else "false"
     overrides = [
         f"uHeatCmd={1.0 if u_heat else 0.0}",
         f"uCoolCmd={1.0 if u_cool else 0.0}",
+        f"heatConst.k={heat_lit}",
+        f"coolConst.k={cool_lit}",
+        f"plant.uHeat={heat_lit}",
+        f"plant.uCool={cool_lit}",
     ]
     if init_mat is None and t_air_start_k is not None:
         overrides.append(f"TAir_start={t_air_start_k}")
-    if heat_deliver_max_w is not None:
-        overrides.append(f"heatDeliverMax_W={heat_deliver_max_w}")
-    if cool_deliver_max_w is not None:
-        overrides.append(f"coolDeliverMax_W={cool_deliver_max_w}")
     step = stop_s - start_s
     cmd = [
         str(exe),
-        "-override",
-        ",".join(overrides),
         f"-startTime={start_s}",
         f"-stopTime={stop_s}",
         f"-stepSize={step}",
@@ -246,6 +267,8 @@ def run_cosim_step(
             raise FileNotFoundError(f"Missing cosim init mat {init_abs}")
         iit = init_time_s if init_time_s is not None else start_s
         cmd.extend(["-iif", str(init_abs), "-iim", "none", "-iit", str(iit)])
+    # Apply heat/cool after -iif so carry files cannot stick the first step's commands (Windows/Linux).
+    cmd.extend(["-override", ",".join(overrides)])
     proc = subprocess.run(
         cmd,
         cwd=work,
