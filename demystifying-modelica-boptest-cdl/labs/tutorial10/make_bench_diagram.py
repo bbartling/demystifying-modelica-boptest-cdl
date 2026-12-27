@@ -1,4 +1,4 @@
-"""Draw the Lesson 10 split-host bench schematic (SVG, plus PNG when a converter is available).
+"""Draw the Lesson 10 split-host bench schematic as SVG.
 
   python make_bench_diagram.py      # writes images/bench_architecture.svg
 """
@@ -38,7 +38,7 @@ def build() -> str:
         "<defs><marker id='arrow' viewBox='0 0 10 10' refX='9' refY='5' markerWidth='8' markerHeight='8' orient='auto-start-reverse'>"
         "<path d='M 0 0 L 10 5 L 0 10 z' fill='#334155'/></marker></defs>",
         f"<rect width='{W}' height='{H}' fill='#ffffff'/>",
-        label(W / 2, 40, ["Lesson 10 bench: Windows BOPTEST  -  LAN  -  BOSSPI Normal Framework  -  BACnet  -  JCI FEC"], size=22, weight="700"),
+        label(W / 2, 40, ["Lesson 10 bench: Windows BOPTEST  -  LAN  -  Edge gateway / NF  -  BACnet  -  JCI FEC"], size=22, weight="700"),
         # Windows workstation
         box(40, 90, 380, 300, "Windows workstation", [
             "Docker Desktop or WSL2, linux/amd64",
@@ -55,8 +55,8 @@ def build() -> str:
         "<rect x='445' y='80' width='200' height='600' rx='10' fill='#fff7ed' stroke='#ea580c' stroke-width='2' stroke-dasharray='8 6'/>",
         label(545, 110, ["LAN boundary"], color="#9a3412", size=16),
         label(545, 136, ["Windows Firewall"], color="#9a3412", size=16),
-        # BOSSPI
-        box(670, 90, 360, 330, "BOSSPI - Raspberry Pi (1 GB RAM)", [
+        # edge gateway
+        box(670, 90, 360, 330, "Edge gateway - Pi (1 GB RAM)", [
             "Normal Framework",
             "serves the browser twin",
             "/api/v1/apps/static/boptest-twin/",
@@ -77,20 +77,20 @@ def build() -> str:
         # Browser
         box(670, 500, 360, 150, "Engineer's browser", [
             "Opens the browser twin from NF",
-            "http://<bosspi>:8090/api/v1/apps/",
+            "http://<edge-host>:8090/api/v1/apps/",
             "static/boptest-twin/index.html",
             "Reads bop_* points through the NF API",
         ], "#f8fafc", "#475569"),
     ]
-    # arrows windows <-> bosspi across firewall
+    # arrows windows <-> edge gateway across firewall
     parts.append(arrow(420, 240, 670, 240))
     parts.append(label(545, 170, ["HTTP REST, TCP 5000", "inbound rule scoped", "to the LAN subnet"], color="#9a3412", size=13.5))
     parts.append(label(545, 270, ["POST /advance", "PUT /initialize", "PUT /scenario", "GET /measurements", "GET /kpi", "PUT /stop"], size=13, weight="500"))
-    # bosspi <-> FEC
+    # edge gateway <-> FEC
     parts.append(arrow(1030, 255, 1085, 255))
     parts.append(label(1057, 222, ["BACnet"], size=11.5))
     parts.append(label(1057, 280, ["UDP 47808"], size=11, weight="500"))
-    # browser -> bosspi
+    # browser -> edge gateway
     parts.append(arrow(850, 420, 850, 500))
     parts.append(label(866, 455, ["HTTP 8090: static UI + /api/v1 points, hooks"], size=13.5, anchor="start"))
     parts.append(label(40, 720, ["BOPTEST is the virtual building. The JCI FEC is real hardware on the bench; once armed, the page lets the CDL call command two relays on it.",
@@ -103,12 +103,6 @@ def main() -> None:
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(build(), encoding="utf-8")
     print(f"wrote {OUT}")
-    try:
-        import cairosvg  # optional
-        cairosvg.svg2png(url=str(OUT), write_to=str(OUT.with_suffix(".png")), scale=2)
-        print(f"wrote {OUT.with_suffix('.png')}")
-    except ImportError:
-        print("PNG skipped: pip install cairosvg (Typst and browsers read the SVG directly)")
 
 
 if __name__ == "__main__":

@@ -8,11 +8,11 @@
 
 [Lesson 9](../tutorial09/README.md) put a Flask app between BOPTEST and a browser twin. Lesson 10 removes Flask: **Normal Framework serves the default [React Three Fiber twin](../../../energyplus-twin/viewer/README.md)** at `static/index.html`, stores BOPTEST values as NF virtual points, runs commands through the hook, and hosts functional performance test checks. The original **Unity WebGL** viewer remains under `static/unity/` (with `twin_ui.js` / `unity_bridge.js`) so the Unity lesson path stays documented. The same BOPTEST Docker service and Lesson 2 CDL thermostat are reused.
 
-![Split-host bench: Windows BOPTEST, LAN firewall, BOSSPI Normal Framework, BACnet JCI FEC, browser](images/bench_architecture.png)
+![Split-host bench: Windows BOPTEST, LAN firewall, the edge gateway running Normal Framework, BACnet JCI FEC, browser](images/bench_architecture.svg)
 
 **What you see in the browser.** The temperatures and power come from BOPTEST and pass through Normal Framework. The house on screen is the Lesson 1 house and is there for display only: BOPTEST simulates a different building, and EnergyPlus does not run in this lesson. The bar above the viewer says so. The panels inside the Unity viewer still carry some "EnergyPlus" labels from Lesson 5, because changing them needs a new Unity build.
 
-![The Lesson 10 page served from BOSSPI with live BOPTEST samples](images/boptest_twin_live.jpg)
+![The Lesson 10 page served from the edge gateway with live BOPTEST samples](images/boptest_twin_live.jpg)
 
 **Evidence: `live_nf`.** On 2026-12-23 the functional performance test passed 10 of 10 checks on a real Normal Framework server on the Pi, with the real BOPTEST 0.9.0 service as the plant. The [report](evidence/fpt_live_nf_2026-12-23.json) is in the repository. The plant is a simulation; no equipment was commanded.
 
@@ -44,7 +44,7 @@ Browser  <-->  Normal Framework (edge): React viewer + eplus-twin hook  --HTTP J
 Deploy it from a PC:
 
 ~~~powershell
-$env:NF_URL = "http://<bosspi>:8090"
+$env:NF_URL = "http://<edge-host>:8090"
 python labs\tutorial10\deploy_nf.py --twin http://<twin-server>:5010 --zone-temp ai.<n> --duct-temp av.<n> --heat-relay bo.<n> --cool-relay bo.<n>
 ~~~
 
@@ -63,7 +63,7 @@ The rest of this lesson is about the BOPTEST engine.
 ```mermaid
 flowchart LR
     BR["Browser<br/>Unity WebGL twin + control bar"]
-    subgraph PI ["BOSSPI: 1 GB Raspberry Pi"]
+    subgraph PI ["edge gateway: 1 GB Raspberry Pi"]
         NF["Normal Framework :8090<br/>static Unity files: unity_bridge.js,<br/>plain Build/webgl.framework.js,<br/>compressed webgl.wasm.gz and webgl.data.gz<br/>bop_* virtual points<br/>boptest-twin hook"]
     end
     subgraph PC ["Desktop or WSL2: x86"]
@@ -74,24 +74,24 @@ flowchart LR
 ```
 
 ```text
-Browser  <-- plain HTTP :8090 -->  Normal Framework on BOSSPI  <-- REST :5000 -->  BOPTEST 0.9.0 on desktop/WSL2
+Browser  <-- plain HTTP :8090 -->  Normal Framework on the edge gateway  <-- REST :5000 -->  BOPTEST 0.9.0 on desktop/WSL2
            (LAN IP, no Caddy,       serves Unity + unity_bridge.js,                 web API, FMU worker,
             no service worker,      bop_* points, boptest-twin hook                 Redis, MinIO
             no SSH tunnel)                                                         (never runs on the Pi)
 ```
 
-- **Browser to BOSSPI.** The browser opens `http://<bosspi>:8090/api/v1/apps/static/energyplus-twin/index.html` over plain HTTP. Normal Framework serves the Unity files, and the in-page bridge `unity_bridge.js` answers Unity's `api/live` from the `bop_*` points. No reverse proxy, service worker or tunnel is needed.
-- **BOSSPI to the desktop.** The `boptest-twin` hook calls the BOPTEST REST API at `http://<desktop-ip>:5000`. The heavy simulation (Modelica/FMU worker, Redis, MinIO) stays on the x86 desktop or WSL2, because BOPTEST 0.9.0 is linux/amd64 only.
-- **Path through the course.** [Lesson 9](../tutorial09/README.md) is the single-host setup: Flask serves Unity and talks to BOPTEST on one computer. Lesson 10 is this split-host setup with Normal Framework on BOSSPI. [Lesson 14](../tutorial14/README.md) walks through the root [`energyplus-twin`](../../../energyplus-twin/README.md) container (external control, agent IDF workspace); the same README documents the longer-term Postgres worker design.
-- **Memory on the 1 GB Pi.** Only `boptest-twin` runs on BOSSPI now; the Lesson 8 app `cdl-fpt-demo` was removed from it on 2026-12-24 (its files stay in [Lesson 8](../tutorial08/README.md)). With both apps installed available RAM was mostly 120–180 MB. It fell to 105 MB just after a browser loaded the Unity files and took several minutes to recover. This works for one viewer at a time on a test bench; use a larger machine for anything more.
-- **What was checked on BOSSPI (2026-12-23).** The functional test passed 10 of 10 checks in 58 s. In headless Chrome on the Windows PC, the Unity viewer loaded the house geometry, showed live BOPTEST samples with **Live** ticked, and Start, Live play and Stop worked.
+- **Browser to the edge gateway.** The browser opens `http://<edge-host>:8090/api/v1/apps/static/energyplus-twin/index.html` over plain HTTP. Normal Framework serves the Unity files, and the in-page bridge `unity_bridge.js` answers Unity's `api/live` from the `bop_*` points. No reverse proxy, service worker or tunnel is needed.
+- **Edge gateway to the desktop.** The `boptest-twin` hook calls the BOPTEST REST API at `http://<desktop-ip>:5000`. The heavy simulation (Modelica/FMU worker, Redis, MinIO) stays on the x86 desktop or WSL2, because BOPTEST 0.9.0 is linux/amd64 only.
+- **Path through the course.** [Lesson 9](../tutorial09/README.md) is the single-host setup: Flask serves Unity and talks to BOPTEST on one computer. Lesson 10 is this split-host setup with Normal Framework on the edge gateway. [Lesson 14](../tutorial14/README.md) walks through the root [`energyplus-twin`](../../../energyplus-twin/README.md) container (external control, agent IDF workspace); the same README documents the longer-term Postgres worker design.
+- **Memory on the 1 GB Pi.** Only `boptest-twin` runs on the edge gateway now; the Lesson 8 app `cdl-fpt-demo` was removed from it on 2026-12-24 (its files stay in [Lesson 8](../tutorial08/README.md)). With both apps installed available RAM was mostly 120–180 MB. It fell to 105 MB just after a browser loaded the Unity files and took several minutes to recover. This works for one viewer at a time on a test bench; use a larger machine for anything more.
+- **What was checked on the edge gateway (2026-12-23).** The functional test passed 10 of 10 checks in 58 s. In headless Chrome on the Windows PC, the Unity viewer loaded the house geometry, showed live BOPTEST samples with **Live** ticked, and Start, Live play and Stop worked.
 
 ## Lesson 9 vs Lesson 10
 
 | | Lesson 9 | Lesson 10 |
 | --- | --- | --- |
 | Serves the Unity viewer | `labs/tutorial09/flask_app.py` | Normal Framework static app hosting: `/api/v1/apps/static/energyplus-twin/index.html` |
-| Talks to BOPTEST | Python `boptest_client.py` inside Flask | NF Node.js hook `boptest-twin`, from BOSSPI over the LAN |
+| Talks to BOPTEST | Python `boptest_client.py` inside Flask | NF Node.js hook `boptest-twin`, from the edge gateway over the LAN |
 | Steps the simulation | Flask timer thread | Browser "Live play" or `fpt.py` triggers hook `step` actions |
 | Data for Unity `/api/live` | Flask memory | NF virtual points `bop_*`, mapped by an in-page bridge script |
 | Commands | Flask `/api/boptest/command` | `POST /api/v1/apps/boptest-twin/hooks/boptest-twin` |
@@ -108,7 +108,7 @@ $env:BOPTEST_BIND = "0.0.0.0"
 docker compose up -d --build
 docker compose --profile provision run --rm provision
 
-# Allow BOSSPI (LAN subnet) to reach the BOPTEST REST port. Run PowerShell as Administrator.
+# Allow the edge gateway (LAN subnet) to reach the BOPTEST REST port. Run PowerShell as Administrator.
 New-NetFirewallRule -DisplayName "BOPTEST REST 5000 from LAN" -Direction Inbound -Protocol TCP -LocalPort 5000 -RemoteAddress LocalSubnet -Profile Private -Action Allow
 
 # WSL2 without mirrored networking: forward the Windows LAN port into WSL2 (replace <WSL_IP> from `wsl hostname -I`).
@@ -117,25 +117,25 @@ New-NetFirewallRule -DisplayName "BOPTEST REST 5000 from LAN" -Direction Inbound
 ipconfig   # note the Windows LAN IPv4 address
 ~~~
 
-From BOSSPI, verify: `curl http://<WINDOWS_LAN_IP>:5000/version`.
+From the edge gateway, verify: `curl http://<WINDOWS_LAN_IP>:5000/version`.
 
-### B. BOSSPI: deploy the NF app that serves Unity
+### B. Edge gateway: deploy the NF app that serves Unity
 
 ~~~powershell
 # On the Windows PC, from the repository root
-$env:NF_URL = "http://<bosspi>:8090"
+$env:NF_URL = "http://<edge-host>:8090"
 .\.venv\Scripts\python.exe labs\tutorial10\deploy_nf.py --package-only   # builds results/nf_app; rebuilds energyplus-twin/viewer when dist/ is stale
 .\.venv\Scripts\python.exe labs\tutorial10\deploy_nf.py
 ~~~
 
 `deploy_nf.py` creates the `boptest-twin` app if needed, uploads the hook and the Lesson 5 prebuilt Unity viewer with the control bar and the in-page Unity bridge, registers the hook with its `bop_*` virtual points, and restarts the app. Credentials come from `NF_TOKEN` or `NF_USER`/`NF_PASS`.
 
-Open `http://<bosspi>:8090/api/v1/apps/static/energyplus-twin/index.html?boptest=http://<WINDOWS_LAN_IP>:5000` directly in the browser, press **Start peak heat day**, then **Live play**, and tick **Live** in the viewer.
+Open `http://<edge-host>:8090/api/v1/apps/static/energyplus-twin/index.html?boptest=http://<WINDOWS_LAN_IP>:5000` directly in the browser, press **Start peak heat day**, then **Live play**, and tick **Live** in the viewer.
 
 ### C. Functional performance test
 
 ~~~powershell
-$env:NF_URL = "http://<bosspi>:8090"
+$env:NF_URL = "http://<edge-host>:8090"
 .\.venv\Scripts\python.exe labs\tutorial10\fpt.py --boptest http://<WINDOWS_LAN_IP>:5000
 ~~~
 
@@ -156,7 +156,7 @@ $env:NF_URL = "http://<bosspi>:8090"
 
 Two things are easy to get wrong here. `reaTSetHea_y` is the native *schedule*, so comparing two copies of it proves nothing about a release; `oveTSet_u` is the output of the overwrite block and does change. The radiant floor is slow, so recovery is not judged before 4 h.
 
-**Measured on BOSSPI, 2026-12-23 (evidence tier `live_nf`):** 10/10 PASS with a real Normal Framework and the real Docker BOPTEST 0.9.0. After 6 h the CDL zone was 21.11 °C and the setback zone 19.05 °C. After release the overwrite block output was 20.50 °C in both runs, the zone gap went from 2.14 K below native to 0.50 K above it in 6 h, and mean floor heat went from 0 W to 8.6 kW. An earlier run through a local stand-in for the NF API (tier `docker`) gave the same numbers, as it should: the plant and the start are the same.
+**Measured on the edge gateway, 2026-12-23 (evidence tier `live_nf`):** 10/10 PASS with a real Normal Framework and the real Docker BOPTEST 0.9.0. After 6 h the CDL zone was 21.11 °C and the setback zone 19.05 °C. After release the overwrite block output was 20.50 °C in both runs, the zone gap went from 2.14 K below native to 0.50 K above it in 6 h, and mean floor heat went from 0 W to 8.6 kW. An earlier run through a local stand-in for the NF API (tier `docker`) gave the same numbers, as it should: the plant and the start are the same.
 
 ### What the hook promises
 
@@ -190,7 +190,7 @@ The thermostat runs by one of these routes, and each result names its route:
 
 ### D. BACnet FEC
 
-BOSSPI's Normal Framework keeps its existing BACnet/IP connection to the Johnson Controls FEC on the bench (UDP 47808). The hook does not write to the FEC. The page can: once armed, it lets the CDL call command two relay outputs, as described in the [twin viewer README](../../../energyplus-twin/viewer/README.md). Optionally, the `boptest-sdk` BACnet bridge can expose a BOPTEST test case as a BACnet device.
+The edge gateway's Normal Framework keeps its existing BACnet/IP connection to the Johnson Controls FEC on the bench (UDP 47808). The hook does not write to the FEC. The page can: once armed, it lets the CDL call command two relay outputs, as described in the [twin viewer README](../../../energyplus-twin/viewer/README.md). Optionally, the `boptest-sdk` BACnet bridge can expose a BOPTEST test case as a BACnet device.
 
 ### E. Shared twin overlay and the live bench zone temperature
 
@@ -202,7 +202,7 @@ The cards show the **bench sensor** (live zone temperature), the **BOPTEST digit
 stored in the repository:
 
 ```
-http://<bosspi>:8090/api/v1/apps/static/energyplus-twin/index.html?boptest=http://<WINDOWS_LAN_IP>:5000&bench=<ZONE_TEMP_POINT>
+http://<edge-host>:8090/api/v1/apps/static/energyplus-twin/index.html?boptest=http://<WINDOWS_LAN_IP>:5000&bench=<ZONE_TEMP_POINT>
 ```
 
 `bench_unit=F` or `bench_unit=C` overrides the unit; otherwise the point's Normal Framework units decide, and °F is
@@ -216,7 +216,7 @@ The Unity WebGL build is unchanged. Its panels inside the canvas are compiled in
 ## Normal Framework hosting details
 
 - NF serves an app's `static/` folder at `/api/v1/apps/static/<app-id>/` on the console origin, with `cache-control: max-age=300`. `deploy_nf.py` adds `?v=<hash>` to every script address, so a changed script is fetched at once.
-- The Unity player polls `api/live` relative to its own folder. NF has no such route, so the in-page bridge [`unity_bridge.js`](nf_app/static/unity_bridge.js) wraps `window.fetch` (and `XMLHttpRequest` as a guard) and answers those requests from the `bop_*` NF points. It needs no service worker, so it works on plain `http://<bosspi-ip>:8090/...` as well as on `localhost` or HTTPS, with no SSH tunnel, HTTPS front end or browser flags.
+- The Unity player polls `api/live` relative to its own folder. NF has no such route, so the in-page bridge [`unity_bridge.js`](nf_app/static/unity_bridge.js) wraps `window.fetch` (and `XMLHttpRequest` as a guard) and answers those requests from the `bop_*` NF points. It needs no service worker, so it works on plain `http://<edge-host>:8090/...` as well as on `localhost` or HTTPS, with no SSH tunnel, HTTPS front end or browser flags.
 - `deploy_nf.py` loads `twin_points.js` and `unity_bridge.js` in `<head>`, before the inline script that starts `webgl.loader.js`, so the bridge is in place before Unity fetches its `.gz` build files.
 - The bridge also decompresses Unity's `.gz` build files if the static server sends them without `Content-Encoding: gzip` (`DecompressionStream` works on plain HTTP). If the server already sends `Content-Encoding: gzip`, the browser decompresses them and the bridge leaves them alone.
 - That covers `webgl.wasm.gz` and `webgl.data.gz`, which Unity loads with `fetch`. The loader adds `webgl.framework.js.gz` with a `<script>` tag instead, which never goes through `fetch`, so `deploy_nf.py` unpacks it and ships plain `Build/webgl.framework.js` (about 0.44 MB) with `frameworkUrl` pointing at it. Otherwise a server that omits `Content-Encoding: gzip`, such as Normal Framework, makes the browser report `Unable to parse Build/webgl.framework.js.gz`.
@@ -234,9 +234,9 @@ Read at commit `32ae540` ("Document independent standalone thermostat trial for 
 1. **It is not an installable SDK.** There is no Python or npm package, no `nf-boptest-sdk` module to import. It is a repository with a pinned BOPTEST submodule (v0.9.0, `9b1610b`), Docker bench compose files, a BACnet/IP bridge (`boptest_bridge/`, `app.py`), a graph binding helper (`project_model/graph.py`) and examples. Lesson 10 therefore follows its documented client contract instead of importing it.
 2. **Its own architecture says BOPTEST REST stays the session owner.** `docs/BOPTEST_NF_ARCHITECTURE.md` places the NF adapter in the NF repository as a thin binding over upstream endpoints and warns against a second session API. The Lesson 10 hook does exactly that.
 3. **`docs/CLIENT_CONTRACT.md` rules used here:** async select plus status polling, bounded timeouts, one advance at a time, check that model time advances by exactly one step, treat missing/non-finite observations as faults, `_activate = 1` for an active command and `_activate = 0` to release, stop the session you own, and accept plain-text answers from stop.
-4. **linux/amd64 only.** The README states arm64 is unsupported because the worker image and FMUs ship x86_64 binaries. A Raspberry Pi BOSSPI cannot run BOPTEST itself; this is the reason for the split-host bench.
+4. **linux/amd64 only.** The README states arm64 is unsupported because the worker image and FMUs ship x86_64 binaries. A Raspberry Pi edge gateway cannot run BOPTEST itself; this is the reason for the split-host bench.
 5. **MinIO images.** The SDK notes public `minio/minio` images could not be pulled (2026-12-01) and uses the `ghcr.io/natlabrockies/alfalfa` mirror. We confirmed upstream v0.9.0 `docker-compose.yml` fails with "pull access denied for minio/mc"; the Lesson 9 compose file uses the same mirror.
-6. **Bench API is localhost-only.** `docker-compose.bench.yml` publishes the REST API on `127.0.0.1:18080`. That is right for a single host but blocks BOSSPI from reaching it over the LAN; bind `0.0.0.0` (Lesson 9 compose: `BOPTEST_BIND=0.0.0.0`) and scope the firewall.
+6. **Bench API is localhost-only.** `docker-compose.bench.yml` publishes the REST API on `127.0.0.1:18080`. That is right for a single host but blocks the edge gateway from reaching it over the LAN; bind `0.0.0.0` (Lesson 9 compose: `BOPTEST_BIND=0.0.0.0`) and scope the firewall.
 7. **One worker, one test at a time.** A session that is never stopped holds the worker until `BOPTEST_TIMEOUT` (900 s) and later selects queue behind it. Always stop sessions.
 8. **Default test case differs.** The SDK single-zone example uses `bestest_air`; the BACnet bridge default is also `bestest_air`. Lesson 10 uses the heat-pump case `bestest_hydronic_heat_pump`.
 9. **Status and stop responses are not enveloped.** `GET /status/{testid}` is a JSON string and `PUT /stop/{testid}` may be plain text. The clients accept both.

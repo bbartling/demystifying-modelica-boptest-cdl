@@ -315,10 +315,13 @@ const fails = async (args) => { try { await run(args); return 'no error'; } catc
             self.assertIn(label, hook)
 
     def test_bench_diagram_files(self):
-        svg = (L10 / "images" / "bench_architecture.svg").read_text(encoding="utf-8")
-        for word in ("BOSSPI", "BACnet", "JCI FEC", "Windows Firewall", "BOPTEST", "browser"):
+        from xml.etree import ElementTree
+
+        path = L10 / "images" / "bench_architecture.svg"
+        self.assertEqual(ElementTree.parse(path).getroot().tag, "{http://www.w3.org/2000/svg}svg")
+        svg = path.read_text(encoding="utf-8")
+        for word in ("Edge gateway", "BACnet", "JCI FEC", "Windows Firewall", "BOPTEST", "browser"):
             self.assertIn(word, svg)
-        self.assertTrue((L10 / "images" / "bench_architecture.png").is_file())
 
 
 class LessonStructureTests(unittest.TestCase):

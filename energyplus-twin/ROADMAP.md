@@ -64,3 +64,7 @@ Build a fixture with one AHU, outdoor and return air, a cooling coil, supply fan
 - [ ] Verify retry safety and atomic run updates, especially for duplicate advances, concurrent edits, stale versions and interrupted restarts. Document recovery and storage retention on the edge.
 
 The original review did not verify the live NF hook, physical BACnet, compiled FMU, container replacement or browser rendering. Keep those as integration gates.
+
+### Deployment verification and persistence
+
+The Windows verification passed 353 Python tests with four skips and 55 viewer tests, and the viewer production build completed. The Python run emitted SQLite unclosed-connection resource warnings. Investigate connection cleanup before extended operation. The Compose volume covers `/data`, which stores the SQLite run database. Model history lives in the application’s `data/model_workspace` directory and the active IDF under `model/`, both outside that volume. Verify restoration of the active revision across container replacement before relying on persistent edits.
