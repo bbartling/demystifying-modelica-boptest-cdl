@@ -39,7 +39,7 @@ Full runbook, OpenAPI, and Postgres design notes live in [`energyplus-twin/READM
 
 ## 2. Near real time with 10-minute steps
 
-The container defaults to **`clock_mode=realtime`** and **`step_seconds=600`** (ten simulated minutes per wall-clock ten minutes). Override with env `TWIN_STEP_SECONDS` (must be a multiple of 60).
+The container defaults to **`clock_mode=realtime`** and **`step_seconds=60`** (one simulated minute per wall-clock minute). Override with env `TWIN_STEP_SECONDS` (must be a multiple of 60).
 
 ~~~bash
 # Start a realtime run (comfort setpoints held until refreshed)

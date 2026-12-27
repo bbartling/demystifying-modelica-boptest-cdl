@@ -43,7 +43,7 @@ def ensure_baseline() -> None:
     HISTORY.mkdir(parents=True, exist_ok=True)
     if BASELINE.is_file():
         return
-    text = model.IDF.read_text(encoding="utf-8")
+    text = model.calibrated_idf()
     BASELINE.write_text(text, encoding="utf-8", newline="\n")
     doc = _load_manifest()
     if not doc["versions"]:
@@ -108,6 +108,14 @@ def version_text(version_id: str) -> str:
     ensure_baseline()
     if version_id == "baseline":
         return BASELINE.read_text(encoding="utf-8")
+    if version_id == "calibrated":
+        return model.calibrated_idf()
+    if version_id == "active":
+        return current_idf()
+    if not re.fullmatch(r"[0-9a-f]{12}", version_id) or version_id not in {
+        v["id"] for v in _load_manifest()["versions"]
+    }:
+        raise KeyError(f"no such version {version_id}")
     path = HISTORY / f"{version_id}.idf"
     if not path.is_file():
         raise KeyError(f"no such version {version_id}")
@@ -127,11 +135,7 @@ def compare_versions(a: str, b: str) -> dict[str, Any]:
             text = BASELINE.read_text(encoding="utf-8")
             return "baseline", text
         if key == "calibrated":
-            text = model.IDF.read_text(encoding="utf-8")
-            cal = model.calibration()["model"]["idf_sha256"]
-            if model.sha256(text) != cal:
-                text = BASELINE.read_text(encoding="utf-8")
-            return "calibrated", text
+            return "calibrated", model.calibrated_idf()
         return key, version_text(key)
 
     id_a, text_a = resolve(a)

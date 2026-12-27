@@ -251,6 +251,7 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
     @app.post("/api/model/apply", tags=["models"])
     def model_apply(body: IdfBody, reset_runs: bool = Query(True), _auth: None = Depends(require_mutating_auth)):
         try:
+            model_workspace.validate_idf(body.idf)
             stopped = _stop_active_runs() if reset_runs else []
             answer = model_workspace.apply_idf(body.idf, body.note or "api")
             answer["stopped_runs"] = stopped
@@ -261,6 +262,7 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
     @app.post("/api/model/revert", tags=["models"])
     def model_revert(body: RevertBody, reset_runs: bool = Query(True), _auth: None = Depends(require_mutating_auth)):
         try:
+            model_workspace.validate_idf(model_workspace.version_text(body.version_id))
             stopped = _stop_active_runs() if reset_runs else []
             answer = model_workspace.revert(body.version_id)
             answer["stopped_runs"] = stopped

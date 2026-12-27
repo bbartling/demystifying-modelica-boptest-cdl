@@ -13,7 +13,7 @@ services:
       - "${TWIN_BIND:-127.0.0.1}:${TWIN_PORT:-5010}:5010"
     environment:
       TWIN_MAX_RUNS: "3"
-      TWIN_STEP_SECONDS: "${TWIN_STEP_SECONDS:-600}"
+      TWIN_STEP_SECONDS: "${TWIN_STEP_SECONDS:-60}"
     volumes:
       - twin-data:/data
     init: true

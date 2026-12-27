@@ -238,7 +238,7 @@ def run(backend, url: str, minutes: int, start: str, heat: float, cool: float, f
     for attempt in range(60):  # the twin container may still be starting
         try:
             run_id = request(runs, {
-                "clock_mode": "external", "duration_s": minutes * 60, "controller_id": controller_id,
+                "clock_mode": "external", "step_seconds": 60, "duration_s": minutes * 60, "controller_id": controller_id,
                 "config": {"start_at": start},
             })["run_id"]
             break
@@ -251,6 +251,8 @@ def run(backend, url: str, minutes: int, start: str, heat: float, cool: float, f
             if status["status"] == "failed":
                 raise ControllerError("the house did not start: " + str(status["error_text"]))
             time.sleep(0.2)
+        if status.get("step_seconds") != 60:
+            raise ControllerError("the twin did not accept the 60 s communication step")
         zone = next(v["value"] for v in request(f"{runs}/{run_id}/values?point=zone_temp_c"))
         memory, changed_at, checks = dict(IDLE), 0, {"passed": 0, "failed": 0}
         zones, calls, begin, done = [], 0, time.perf_counter(), 0

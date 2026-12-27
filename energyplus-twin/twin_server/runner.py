@@ -126,7 +126,6 @@ class RunThread(threading.Thread):
             self.state = self.adapter.start(RunConfig(self.run_id, self.artifact, self.adapter.engine, self.adapter.engine_version,
                                                       run["step_seconds"], run["clock_mode"], run["config"]))
             _, actuator = control_run.split_inputs(run.get("controller_id") or "", run.get("inputs") or {}, self.adapter)
-            actuator = control_run.expand_equipment_calls(actuator, self.run_doc.get("inputs") or {})
             if actuator:
                 self.adapter.write_points(self.state, actuator)
             self.repo.add_values(self.run_id, 0, self.model_time(), "engine", self.adapter.read_points(self.state))
@@ -194,14 +193,16 @@ class RunThread(threading.Thread):
         pace = run["step_seconds"] / run["speed"] if realtime else (1 / run["steps_per_second"] if run["steps_per_second"] else 0)
         shown = 0.0
         first = time.monotonic()
+        advances = 0
         while not self.at_end():
             if pace:
-                due = first + pace * (self.state.step_index + 1)
+                due = first + ((self.state.time_s + run["step_seconds"]) / run["speed"] if realtime else pace * (advances + 1))
                 if self.stop_now.wait(max(0.0, due - time.monotonic())):
                     return
             elif self.stop_now.is_set():
                 return
             self.step({})
+            advances += 1
             now = time.monotonic()
             if pace >= 0.05 or now - shown > 0.1:  # a fast run does not write its status for every step
                 shown = now
@@ -251,7 +252,6 @@ class Runner:
         comfort, actuator = control_run.split_inputs(thread.run_doc.get("controller_id") or "", inputs, self.adapter)
         if comfort:
             thread.run_doc = self.repo.update_run(run_id, inputs=control_run.merge_comfort(thread.run_doc.get("inputs") or {}, comfort))
-        actuator = control_run.expand_equipment_calls(actuator, thread.run_doc.get("inputs") or {})
         job = Job(next(self.ids), run_id, "advance", steps, actuator)
         thread.jobs.put(job)
         return job
@@ -266,7 +266,6 @@ class Runner:
         comfort, actuator = control_run.split_inputs(thread.run_doc.get("controller_id") or "", inputs, self.adapter)
         if comfort:
             thread.run_doc = self.repo.update_run(run_id, inputs=control_run.merge_comfort(thread.run_doc.get("inputs") or {}, comfort))
-        actuator = control_run.expand_equipment_calls(actuator, thread.run_doc.get("inputs") or {})
         with thread.lock:
             if actuator:
                 self.adapter.write_points(thread.state, actuator)

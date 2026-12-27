@@ -129,7 +129,7 @@ async function start(args) {
   try {
     const run = await call('POST', '/api/runs', {
       controller_id: 'cdl_edge_hook', fan_mode: wanted.fan || 'auto',
-      clock_mode: clock === 'live' ? 'realtime' : 'external', duration_s: Math.round(hours * 3600), config: { start_at: String(args.start_at || 'now') },
+      clock_mode: clock === 'live' ? 'realtime' : 'external', step_seconds: 60, duration_s: Math.round(hours * 3600), config: { start_at: String(args.start_at || 'now') },
       ...(session.owner ? { control_owner: session.owner } : {}),
       inputs: { heating_setpoint_c: wanted.heatSpC, cooling_setpoint_c: wanted.coolSpC },
     });
@@ -141,6 +141,7 @@ async function start(args) {
       if (session.run.status === 'failed' || Date.now() > until) throw new Error('the house did not start: ' + (session.run.error_text || session.run.status));
       await sleep(300);
     }
+    if (session.run.step_seconds !== 60) throw new Error('the twin did not accept the 60 s communication step');
     await readLatest();
     session.status = 'running';
     if (clock === 'live') await write(decide());

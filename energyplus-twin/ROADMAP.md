@@ -4,17 +4,31 @@ Review baseline `d6b148b`. This is a working checklist for one increasingly comp
 
 Start with A, then run the two-zone experiment in B before investing in a full building. Keep the edge and cloud runtime independent of Normal Framework (NF). Use NF as one data source and controller host. Open a GitHub issue for a checkbox when implementation starts, link the PR and record evidence before checking it off.
 
+## Deployment choices
+
+| Placement | Edge responsibility | Simulation responsibility |
+| --- | --- | --- |
+| Small bench | NF serves the viewer and hook on a small Pi. Keep builds off the device. | Run EnergyPlus on a separate workstation. |
+| Larger edge host | Run the selected integration adapter alongside the twin. Keep local control available during network loss. | Size the host from the large-model benchmark and verify engine CPU architecture support. |
+| Hosted service | Buffer field data locally and initiate authenticated outbound connections. Retain local safety logic. | Isolate sites, authorize access, meter resource use and enforce quotas before offering a paid service. |
+
+- [ ] Replay one timestamped fixture through NF and a standalone adapter with no NF installation. Compare normalized points, actuator inputs and predictions within documented tolerances. Keep framework IDs, authentication and point discovery out of the physics model. Change only adapter settings and service URLs when moving the same model between hosts.
+
 ## A. Make a single simulated day trustworthy
 
 The following observations came from local EnergyPlus 26.1 probes and code review. The baseline passed 40 targeted Python tests and 53 viewer tests despite these gaps.
 
-- [ ] **A1. Fix scheduling.** At 600× speed, two 600-second updates arrived at 1 and 11 seconds. Expect 1 and 2. Test elapsed model time independently of internal minute count, including paced batch, cancellation and a slow step. See `twin_server/runner.py` and `eplus_adapter.py`.
-- [ ] **A2. Synchronize controls.** Default to 60 seconds and explicitly request it for minute-based CDL, FMU and NF loops. Verify the accepted interval. A day should have 1,440 controller advances. Preserve explicit coarse runs and label their sample resolution. The baseline stored 145 samples at 600 s and 1,441 at 60 s including initialization.
-- [ ] **A3. Release equipment calls.** In January, heat 1 then 0 retained 23 °C and 3,500 W. Define off, omitted, relinquished and simultaneous requests. Test both command paths, cooling transitions, stale inputs and precedence. Keep simulated control separate from field writes.
-- [ ] **A4. Protect model edits.** A comment-only edit succeeded but the calibrated artifact returned HTTP 500. Preserve the scored original. Reject invalid edits and unknown reverts before stopping active runs. Test apply, download, comparison and revert.
+- [x] **A1. Fix scheduling.** At 600× speed, two 600-second updates arrived at 1 and 11 seconds. Expect 1 and 2. Test elapsed model time independently of internal minute count, including paced batch, cancellation and a slow step. See `twin_server/runner.py` and `eplus_adapter.py`.
+- [x] **A2. Synchronize controls.** Default to 60 seconds and explicitly request it for minute-based CDL, FMU and NF loops. Verify the accepted interval. A day should have 1,440 controller advances. Preserve explicit coarse runs and label their sample resolution. The baseline stored 145 samples at 600 s and 1,441 at 60 s including initialization.
+- [x] **A3. Release equipment calls.** In January, heat 1 then 0 retained 23 °C and 3,500 W. Define off, omitted, relinquished and simultaneous requests. Test both command paths, cooling transitions, stale inputs and precedence. Keep simulated control separate from field writes.
+- [x] **A4. Protect model edits.** A comment-only edit succeeded but the calibrated artifact returned HTTP 500. Preserve the scored original. Reject invalid edits and unknown reverts before stopping active runs. Test apply, download, comparison and revert.
 - [ ] **A5. Validate candidate models.** Parse IDF or epJSON, check references, run an isolated smoke simulation and resolve required handles before publication. Test legal IDF whitespace and alternate timesteps. Store diagnostics on failure.
 - [ ] **A6. Make runs reproducible.** Pin each run to immutable model, bindings, geometry, weather, controller and engine versions. Persist revisions alongside the database across container replacement. Replay an older run after an edit.
 - [ ] **A7. Check time boundaries.** A midnight start currently yields its first end-of-minute sample at 00:01. Specify initialization, interval start/end, spin-up, leap days, local standard time, DST, restarts and gaps. Verify a day against a timestamped input fixture.
+
+### Verification after the first fixes
+
+Local EnergyPlus 26.1 returned the two coarse updates at 1.02 and 2.00 seconds. The default daily run stored 1,441 samples. The January heating test dropped from 3,500 W to zero on the next sample. The scored download returned HTTP 200 after a comment edit. The controller loop test uses a simulated HTTP peer. Live FMU and NF commissioning remain separate checks.
 
 ## B. Prove the design on one larger air system
 

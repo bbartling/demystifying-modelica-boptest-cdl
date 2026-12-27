@@ -108,7 +108,7 @@
     if (n % 60 === 0 && n >= 60) return `${n / 60} min (${n} s)`;
     return `${n} s`;
   };
-  const stepS = (health, demo) => health?.defaults?.step_seconds ?? demo?.defaults?.step_seconds ?? 600;
+  const stepS = (health, demo) => health?.defaults?.step_seconds ?? demo?.defaults?.step_seconds ?? 60;
   const facts = (health, demo) => {
     const w = health.weather || demo?.weather || {};
     const ctrl = (demo?.controllers || [])[0] || {};

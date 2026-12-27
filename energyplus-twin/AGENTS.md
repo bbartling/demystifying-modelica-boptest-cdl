@@ -40,7 +40,7 @@ python -m twin_server.cli reset-model --url http://127.0.0.1:5010 --reset-runs
 
 ## Control and simulation
 
-Generic I/O names: `GET /api/model/io_map`. Default run: `clock_mode=realtime`, `step_seconds=600` (override with `TWIN_STEP_SECONDS`).
+Generic I/O names: `GET /api/model/io_map`. Default run: `clock_mode=realtime`, `step_seconds=60` (override with `TWIN_STEP_SECONDS`).
 
 - `POST /api/runs` — start simulation.
 - `POST /api/runs/{id}/inputs` — actuator overrides (`Idempotency-Key` required); omit or stale inputs fall back to IDF controls.
