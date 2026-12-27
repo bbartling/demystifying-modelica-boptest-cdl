@@ -404,7 +404,9 @@ class RecoveryCase(Case):
 
     def files(self) -> dict:
         """Every file that matters, by content. Reading a run database can leave an empty -wal and a -shm index, which hold no data."""
-        found = {p.name: p.read_bytes() for p in self.path.parent.iterdir() if p.suffix != ".lock" and not p.name.endswith("-shm")}
+        found = {p.name: p.read_bytes() for p in self.path.parent.iterdir() if p.is_file() and p.suffix != ".lock" and not p.name.endswith("-shm")}
+        if "models.db.restoring" not in found:
+            found.pop("twin.db.restoring", None)  # a mark without its record means nothing; a crash can leave it
         return {name: hashlib.sha256(data).hexdigest() for name, data in found.items() if data or not name.endswith("-wal")}
 
     @contextlib.contextmanager
@@ -721,12 +723,143 @@ class PendingRestoreTests(PendingRestoreCase):
         with self.unchanged():
             for option in ("--resume", "--abort"):
                 self.assertEqual(self.cli("model-restore", option)[0], 1)
-        # The documented way out: move everything aside and restore into the empty place.
-        (self.root / "aside").mkdir()
-        for path in list(self.path.parent.iterdir()):
-            shutil.move(path, self.root / "aside")
-        self.assertEqual(self.cli("model-restore", self.pair)[0], 0)
+            self.assertEqual(self.cli("model-restore", self.pair, "--set-aside", "--dry-run")[0], 0)
+            self.assertEqual(self.cli("model-restore", self.pair / "models.db", "--set-aside")[0], 1, "it needs both databases")
+            self.assertEqual(self.cli("model-restore", kept, "--runs", self.pair / "twin.db", "--set-aside")[0], 1, "not from a file it would move")
+        before = self.files()
+        code, done = self.cli("model-restore", self.pair, "--set-aside")
+        self.assertEqual(code, 0, done)
+        folder = Path(done["set_aside"][0])
+        moved = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in folder.iterdir() if p.stat().st_size and not p.name.endswith("-shm")}
+        self.assertEqual(moved, before, "every file is still there")
         self.assert_state(A, {self.first})
+        self.assertEqual(self.cli("model-restore", self.pair, "--set-aside")[0], 1, "only for an interrupted restore")
+
+    def test_setting_aside_leaves_other_files_and_folders_alone(self):
+        folder = self.path.parent / "models.db-backups"
+        shutil.copytree(self.pair, folder / "p1")
+        (self.path.parent / "models.db.notes").write_text("mine", encoding="utf-8")
+        self.interrupt()
+        code, answer = self.cli("model-restore", folder / "p1", "--set-aside")
+        self.assertEqual(code, 0, answer)
+        self.assertTrue((folder / "p1" / "manifest.json").exists() and (self.path.parent / "models.db.notes").exists())
+        self.assert_state(A, {self.first})
+
+    def test_setting_aside_with_one_name_inside_the_other(self):
+        place = self.root / "names"
+        place.mkdir()
+        with mock.patch.dict(os.environ, TWIN_MODEL_DB=str(place / "twin"), TWIN_DB=str(place / "twin.db")):
+            self.path, self.run_db, self.record = place / "twin", place / "twin.db", place / "twin.restoring"
+            self.assertEqual(self.cli("model-restore", self.pair)[0], 0)
+            self.interrupt()
+            self.assertEqual(self.cli("model-restore", self.pair, "--set-aside")[0], 0)
+            self.assert_state(A, {self.first})
+
+    def test_setting_aside_in_two_folders_that_stops_half_way_continues_in_the_same_place(self):
+        runs = self.root / "runs"
+        runs.mkdir()
+        shutil.move(self.run_db, runs / "twin.db")
+        with mock.patch.dict(os.environ, TWIN_DB=str(runs / "twin.db")):
+            self.run_db = runs / "twin.db"
+            self.interrupt()
+            with mock.patch.dict(os.environ, TWIN_DB=str(self.root / "another.db")):
+                self.assertEqual(self.cli("model-restore", self.pair, "--set-aside")[0], 1, "not the run database of the record")
+            real, left = os.replace, [4]
+
+            def replace(a, b):
+                left[0] -= 1
+                if not left[0]:
+                    raise OSError(5, "Input/output error")
+                return real(a, b)
+
+            with mock.patch.object(recovery.os, "replace", replace):
+                self.assertEqual(self.cli("model-restore", self.pair, "--set-aside")[0], 1)
+            self.refuses_to_start("interrupted")
+            answer = self.cli("model-restore", self.pair, "--set-aside")[1]
+            self.assertEqual(len(answer["set_aside"]), 2)
+            self.assertEqual(len(list(self.path.parent.glob("set-aside-*"))), 1)
+            found = {p.name for folder in answer["set_aside"] for p in Path(folder).iterdir()}
+            self.assertLessEqual({"models.db", "twin.db", "models.db.restoring"}, found)
+            self.assert_state(A, {self.first})
+
+    @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0, "file rights do not stop this user")
+    def test_a_mark_that_this_user_can_not_write_does_not_block_abort(self):
+        self.interrupt()
+        Path(f"{self.run_db}.restoring").chmod(0o444)
+        self.assertEqual(self.cli("model-restore", "--abort")[0], 0)
+        self.assert_original_files()
+
+    def test_setting_aside_killed_at_any_file_operation_never_opens_an_empty_place(self):
+        self.interrupt(1)["runs"].unlink()
+        start = self.root / "start"
+        shutil.copytree(self.path.parent, start)
+        code = KILL_CODE + """
+recovery.restore(*map(pathlib.Path, sys.argv[3:6]), set_aside=True)
+"""
+        for step in range(1, 100):
+            shutil.rmtree(self.path.parent)
+            shutil.copytree(start, self.path.parent)
+            done = subprocess.run([sys.executable, "-c", code, str(APP), str(step), str(self.pair), str(self.path), str(self.run_db)], capture_output=True, text=True, timeout=60)
+            if done.returncode == 0:
+                break
+            self.assertEqual(done.returncode, 9, done.stderr)
+            with self.subTest(step=step):
+                if self.record.exists():
+                    self.refuses_to_start("interrupted")
+                    if self.cli("model-restore", "--resume")[0]:
+                        self.assertEqual(self.cli("model-restore", self.pair, "--set-aside")[0], 0)
+                self.assert_state(A, {self.first})
+        self.assertGreater(step, 15)
+
+    def test_no_original_is_replaced_while_its_safety_copy_is_damaged(self):
+        for name, harm in {"missing": Path.unlink, "damaged": lambda p: p.write_bytes(p.read_bytes()[:-1] + b"X")}.items():
+            for which in ("models.db", "twin.db"):
+                with self.subTest(copy=which, harm=name):
+                    self.interrupt()
+                    harm(next(self.path.parent.glob(f"{which}.replaced-*")))
+                    with self.unchanged():
+                        self.assertEqual(self.cli("model-restore", "--resume", "--dry-run")[1]["ok"], False)
+                        self.assertIn("safety copy", self.cli("model-restore", "--resume")[1]["detail"])
+                    self.assertEqual(self.cli("model-restore", "--abort")[0], 0)
+                    self.assertEqual(self.files(), self.original)
+
+    def test_something_written_after_the_interruption_is_not_lost(self):
+        """An older image does not know the record and could open the run database."""
+        code = """
+import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1]); db.execute("PRAGMA journal_mode=WAL")
+db.execute("INSERT INTO meta VALUES ('later', 'work')"); db.commit(); os._exit(0)
+"""
+        for replaced in (0, 1):
+            with self.subTest(replaced=replaced):
+                self.interrupt(replaced)
+                subprocess.run([sys.executable, "-c", code, str(self.run_db)], check=True, timeout=30)
+                with self.unchanged():
+                    for option in ("--resume", "--abort"):
+                        answer = self.cli("model-restore", option)
+                        self.assertEqual(answer[0], 1)
+                        self.assertIn("something changed it", answer[1]["detail"])
+                folder = Path(self.cli("model-restore", self.pair, "--set-aside")[1]["set_aside"][0])
+                with contextlib.closing(sqlite3.connect(folder / "twin.db")) as db:
+                    self.assertEqual(db.execute("SELECT value FROM meta WHERE key = 'later'").fetchone(), ("work",))
+                for path in self.path.parent.iterdir():  # back to the state of setUp for the next round
+                    shutil.rmtree(path) if path.is_dir() else path.unlink()
+                self.assertEqual(self.cli("model-restore", self.pair)[0], 0)
+                with self.server():
+                    pass
+
+    def test_another_server_can_not_use_a_run_database_that_is_being_replaced(self):
+        other = ModelStore.create(self.root / "other.db", HOUSE)
+        self.interrupt()
+        with mock.patch.dict(os.environ, TWIN_MODEL_DB=str(other.path)), self.unchanged():
+            self.refuses_to_start("interrupted restore of")
+            self.assertEqual(self.cli("model-restore", self.pair, "--replace")[0], 1)
+        self.assertEqual(self.cli("model-restore", "--abort")[0], 0)
+        self.assert_original_files()
+        # A mark that a crash left behind blocks nobody.
+        Path(f"{self.run_db}.restoring").write_text(f"{other.path}\n", encoding="utf-8")
+        with self.server() as c:
+            self.assertEqual(c.get("/health").status_code, 200)
 
     def test_an_unreadable_record_blocks_everything(self):
         self.interrupt()
@@ -763,7 +896,7 @@ class PendingRestoreTests(PendingRestoreCase):
 
         def replace(a, b):
             real(a, b)
-            if str(b).endswith(".restoring"):
+            if str(b) == str(self.record):
                 raise KeyboardInterrupt
 
         with mock.patch.object(recovery.os, "replace", replace), self.assertRaises(KeyboardInterrupt):
@@ -788,6 +921,27 @@ class PendingRestoreTests(PendingRestoreCase):
         self.refuses_to_start("interrupted")
         self.assertEqual(self.cli("model-restore", "--abort")[0], 0)
         self.assert_original_files()
+
+    def test_a_folder_in_the_place_of_a_database_is_refused_before_anything_is_decided(self):
+        for path in (self.path, self.run_db):
+            kept = path.read_bytes()
+            path.unlink()
+            path.mkdir()
+            for option in ("--dry-run", "--replace"):
+                self.assertEqual(self.cli("model-restore", self.pair, option)[0], 1)
+            self.assertFalse(self.record.exists())
+            path.rmdir()
+            path.write_bytes(kept)
+        self.assert_original_files()
+
+    def test_a_restore_never_deletes_its_own_source(self):
+        for name in ("models.db.incoming-saved", "models.db.incoming-20260101T000000000000Z"):
+            source = self.path.with_name(name)
+            shutil.copy(self.pair / "models.db", source)
+            self.assertEqual(self.cli("model-restore", source, "--runs", self.pair / "twin.db", "--replace")[0], 0)
+            self.assertEqual(source.read_bytes(), (self.pair / "models.db").read_bytes())
+            source.unlink()
+        self.assert_state(A, {self.first})
 
     def test_a_disk_that_fills_before_the_decision_leaves_nothing_behind(self):
         with mock.patch.object(recovery.shutil, "copy2", side_effect=OSError(28, "No space left on device")):
@@ -957,9 +1111,133 @@ class RunDatabaseTests(RecoveryCase):
         self.assertEqual(self.cli("model-restore", self.root / "pair", "--replace")[0], 0)
         with self.server() as c:
             self.assertEqual(len(c.get("/api/runs").json()), 1)
-        self.run_db.unlink()  # dropping the runs on purpose stays possible
+        for lost in (b"", None):
+            self.run_db.unlink() if lost is None else self.run_db.write_bytes(lost)
+            self.refuses_to_start("is missing" if lost is None else "is empty")
+            self.assertEqual(self.cli("model-status")[0], 1)
+        self.assertEqual(self.cli("model-init", "--discard-runs")[0], 0)
         with self.server() as c:
             self.assertEqual(c.get("/api/runs").json(), [])
+
+    def test_discarding_runs_keeps_every_part_of_them(self):
+        """A run that a killed server committed can be in the -wal file only."""
+        with self.server() as c:
+            c.post("/api/model/apply", json={"idf": A})
+            run = self.finished_run(c)
+        code = """
+import json, os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1]); db.execute("PRAGMA journal_mode=WAL"); db.execute("PRAGMA wal_autocheckpoint=0")
+db.execute("INSERT INTO runs VALUES ('late', '2099', 'stopped', ?)", (json.dumps({"run_id": "late", "created_at": "2099", "status": "stopped", "version": 0}),))
+db.commit(); os._exit(0)
+"""
+        subprocess.run([sys.executable, "-c", code, str(self.run_db)], check=True, timeout=30)
+        elsewhere = self.root / "moved by hand.db"
+        shutil.move(self.run_db, elsewhere)
+        self.refuses_to_start("twin.db-wal is still there")
+        shutil.move(elsewhere, self.run_db)
+        code, answer = self.cli("model-init", "--discard-runs")
+        self.assertEqual(code, 0, answer)
+        kept = Path(answer["earlier_runs_kept_in"][0]) / "twin.db"
+        self.assertEqual(read_run_links(kept).run_ids(), {run, "late"})
+        with self.server() as c:
+            self.assertEqual((c.get("/api/runs").json(), c.get("/api/model/idf").text), ([], A))
+
+    def test_discarding_runs_of_a_file_without_tables(self):
+        with self.server() as c:
+            self.finished_run(c)
+        self.run_db.unlink()
+        with contextlib.closing(sqlite3.connect(self.run_db)) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+        self.refuses_to_start("--discard-runs")
+        self.assertEqual(self.cli("model-init", "--discard-runs")[0], 0)
+        with self.server() as c:
+            self.assertEqual(c.get("/api/runs").json(), [])
+
+    def test_a_left_over_journal_is_not_applied_to_a_new_store(self):
+        Path(f"{self.path}-journal").write_bytes(b"work of a lost store")
+        self.refuses_to_start("models.db-journal is still there")
+
+    def test_a_restore_of_the_models_does_not_hide_that_the_runs_are_gone(self):
+        with self.server() as c:
+            self.finished_run(c)
+            self.cli("model-backup", self.root / "models.db")
+        self.run_db.unlink()
+        with self.unchanged():
+            code, answer = self.cli("model-restore", self.root / "models.db", "--replace")
+            self.assertEqual(code, 1)
+            self.assertIn("--discard-runs", answer["detail"])
+
+    def test_a_pair_from_a_run_database_of_an_older_version_can_be_restored(self):
+        with self.server() as c:
+            run = self.finished_run(c)
+        with contextlib.closing(sqlite3.connect(self.run_db)) as db:
+            db.execute("DROP TABLE meta")
+            db.commit()
+        self.assertEqual(self.cli("model-backup", self.root / "pair", "--with-runs")[0], 0)
+        self.assertEqual(self.cli("model-restore", self.root / "pair", "--replace")[0], 0)
+        with self.server() as c:
+            self.assertEqual(c.get(f"/api/runs/{run}").status_code, 200)
+
+    def test_a_killed_model_writer_blocks_neither_backup_nor_undo(self):
+        with self.server() as c:
+            c.post("/api/model/apply", json={"idf": A})
+            self.finished_run(c)
+            self.cli("model-backup", self.root / "pair", "--with-runs")
+        code = f"""
+import os, sys
+sys.path.insert(0, {str(APP)!r})
+from twin_server.model_store import ModelStore
+with ModelStore({str(self.path)!r})._open(write=True) as db:
+    db.execute("PRAGMA cache_size=1")
+    db.execute("INSERT INTO objects VALUES ('x', zeroblob(3000000))")
+    os._exit(9)
+"""
+        def kill_writer():
+            self.assertEqual(subprocess.run([sys.executable, "-c", code], timeout=30).returncode, 9)
+            self.assertTrue(Path(f"{self.path}-journal").stat().st_size)
+
+        kill_writer()
+        self.assertEqual(self.cli("model-backup", self.root / "after a kill.db")[0], 0)
+        kill_writer()
+        models, runs = self.cli("model-restore", self.root / "pair", "--replace")[1]["previous_kept_as"]
+        self.assertTrue(Path(f"{models}-journal").exists())
+        code, answer = self.cli("model-restore", models, "--runs", runs, "--replace")
+        self.assertEqual(code, 0, answer)
+        self.assertEqual(ws.current_idf(), A)
+
+    def test_a_model_that_came_back_is_protected_again(self):
+        with self.server() as c:
+            self.cli("model-backup", self.root / "old.db")
+            c.post("/api/model/apply", json={"idf": A})
+            run = self.finished_run(c)
+            self.cli("model-backup", self.root / "new.db")
+        self.assertEqual(self.cli("model-restore", self.root / "old.db", "--replace", "--accept-loss")[0], 0)
+        with self.server() as c:  # the same text published again counts as well
+            c.post("/api/model/apply", json={"idf": A})
+            c.post("/api/model/apply", json={"idf": B})
+        self.assertEqual(self.cli("model-prune", "--keep", 1, "--yes")[1]["removed"], [])
+        self.assertEqual(self.cli("model-restore", self.root / "new.db", "--replace")[0], 0)
+        with self.server() as c:
+            self.assertNotIn("model_missing", c.get(f"/api/runs/{run}").json())
+            self.assertEqual(ModelStore(self.path).verify()["pinned_runs"], 1)
+
+    def test_models_restored_without_runs_start_clean_also_after_a_killed_first_start(self):
+        with self.server() as c:
+            c.post("/api/model/apply", json={"idf": A})
+            self.finished_run(c)
+            self.cli("model-backup", self.root / "models.db")
+        self.use(self.root / "new place")
+        self.assertEqual(self.cli("model-restore", self.root / "models.db")[0], 0)
+        Path(os.environ["TWIN_DB"]).write_bytes(b"")
+        with self.server() as c:
+            self.assertEqual((c.get("/api/model/idf").text, c.get("/api/runs").json()), (A, []))
+
+    def test_runs_in_memory_leave_no_pins(self):
+        os.environ.pop("TWIN_DB")
+        with self.server() as c:
+            self.finished_run(c)
+            self.assertEqual(ModelStore(self.path).verify()["pinned_runs"], 1)
+        self.assertEqual(ModelStore(self.path).verify()["pinned_runs"], 0)
 
     def test_an_interrupted_first_start_is_repeated(self):
         self.run_db.write_bytes(b"")

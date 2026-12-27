@@ -93,7 +93,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         if repo is not None:
             recovery.require_agreement(repo.run_links(), revisions.store_id(), revisions.available(), revisions.path)
         repo = repo or SqliteRepository(str(run_db or ":memory:"))
-        revisions.protect_runs(repo.run_links().recorded())
+        revisions.protect_runs(repo.run_links().with_model(revisions.available()))
         repo.bind_model_store(revisions.store_id())
     except BaseException:
         if repo is not None:
@@ -119,6 +119,8 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
             yield
         finally:
             if runner.close():
+                if run_db is None and isinstance(repo, SqliteRepository) and repo.path == ":memory:":
+                    release_models(list(repo.run_links().run_ids()))  # these runs end with the process
                 repo.close()
                 for guard in guards:
                     guard.release()

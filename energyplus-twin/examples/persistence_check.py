@@ -152,6 +152,13 @@ def main() -> int:
         docker(*restore, "--abort", "--dry-run")
         docker(*restore, "--abort")
         check(docker(*inside, "ls", "/data").split().count("models.db") == 0, "abort puts back the state from before, here a missing store")
+        docker(*inside, "python", "-c", INTERRUPT, ok=False)
+        docker(*inside, "sh", "-c", "rm /data/twin.db.incoming-* && echo changed >> /data/twin.db")
+        stuck = [docker(*restore, option, ok=False) for option in ("--resume", "--abort")]
+        check("is missing" in stuck[0] and "neither the old nor the new" in stuck[1], "a damaged restore is neither completed nor taken back")
+        docker(*restore, "/data/pair", "--set-aside")
+        moved = docker(*inside, "sh", "-c", "ls /data/set-aside-*").split()
+        check({"twin.db", "models.db", "models.db.restoring"} <= set(moved), "setting everything aside keeps every file and restores the pair")
         # As root, which is easy to do by accident. The files must still belong to the server's user.
         docker("run", "--rm", "--user", "root", "-v", f"{volumes[0]}:/data", image, "python", "-m", "twin_server.cli", "model-restore", "/data/pair", "--replace")
         three = start(volumes[0])

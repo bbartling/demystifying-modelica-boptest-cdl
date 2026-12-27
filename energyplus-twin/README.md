@@ -200,7 +200,7 @@ What this does not show: the bills are the made-up example bills of Lesson 0, no
 | Published versions, candidates, publication log, active revision | `TWIN_MODEL_DB`: `/data/models.db` in the container, `data/model_workspace/models.db` in a checkout | The server and the CLI |
 | Runs, samples, idempotency answers | `TWIN_DB`: `/data/twin.db` in the container, memory when unset | The server |
 
-Both databases sit on the `twin-data` volume, so revisions stay when the container is replaced. `docker compose down -v` deletes them. They are two files on purpose: runs can be dropped without touching a model. The volume must belong to the container user `twin`; put it on a local disk, because SQLite locks are unreliable on network shares.
+Both databases sit on the `twin-data` volume, so revisions stay when the container is replaced. `docker compose down -v` deletes them. They are two files on purpose: runs can be dropped without touching a model, with `model-init --discard-runs` while the server is stopped. It moves every part of the run database to a folder `set-aside-<time>`; do not move the files by hand, because the last runs can be in `twin.db-wal`. The volume must belong to the container user `twin`; put it on a local disk, because SQLite locks are unreliable on network shares.
 
 - **Publication is all or nothing.** Text is stored under its SHA-256 and the new active revision is one SQLite transaction. A crash or a full disk leaves the earlier revision active. The log only grows; a revert is a new revision. A stored copy is compared before it is used again, so a damaged one is never published.
 - **Stale edits.** `GET /api/model/history` returns `active_token`. Send it as `If-Match-Version` (CLI `--if-version`) on apply, revert or a new candidate, and an edit based on an older model gets `412`. Treat it as opaque: revision numbers can repeat after a restore, tokens do not. Without the header the last writer wins.
@@ -211,7 +211,7 @@ Both databases sit on the `twin-data` volume, so revisions stay when the contain
 
 #### Backup and restore
 
-The two databases belong together, so back them up as a pair. One run database serves one server at a time; a second server is refused, because it would mark the running jobs of the first as lost. The commands work from `energyplus-twin/`; a backup is safe while the server runs.
+The two databases belong together, so back them up as a pair. Use one run database with one model store. It serves one server at a time; a second server is refused, because it would mark the running jobs of the first as lost. The commands work from `energyplus-twin/`; a backup is safe while the server runs.
 
 ~~~bash
 docker compose exec twin python -m twin_server.cli model-status
@@ -238,14 +238,16 @@ tar -cf - backup-1 | docker compose run --rm -T twin tar -xf - -C /data
 | The server or another command still uses the databases | Refused |
 | The run database is empty, damaged, another kind of file or belongs to another store | Refused, also with `--accept-loss`. A valid one without any run is fine |
 | The restore is interrupted | Before the replacement is decided, nothing has changed. After that the server refuses to start until you choose `--resume` or `--abort`, see below |
+| `twin.db` is gone or empty although the store knows runs | The server refuses to start. Restore a pair, or go on without the earlier runs with `model-init --discard-runs`. The same message can appear when you set `TWIN_DB` for the first time after a server without it was killed |
 | `models.db` is gone and there is no backup | `model-init --discard-missing` starts again from the scored house and marks the runs whose model is lost |
 | A valid store of another twin lies in this place | Refused. To use it on purpose, make a backup of it with `model-backup` and restore that with `--replace --accept-loss` |
 
 ##### When a restore was interrupted
 
-Before it replaces anything, a restore writes `models.db.restoring` with the size and SHA-256 of every new and old file. While that record exists, no server and no command opens the databases. Both ways on check every file first and change nothing when one is wrong; both can be repeated when they are interrupted themselves.
+Before it replaces anything, a restore writes `models.db.restoring` with the size and SHA-256 of every new and old file. While that record exists, no server and no command opens the databases. Both ways on check every file first, also the safety copies, and change nothing when one is wrong; both can be repeated when they are interrupted themselves.
 
 ~~~bash
+docker compose stop twin
 docker compose run --rm twin python -m twin_server.cli model-restore --resume --dry-run   # what it would do; or --abort --dry-run
 docker compose run --rm twin python -m twin_server.cli model-restore --resume             # complete the restore
 docker compose run --rm twin python -m twin_server.cli model-restore --abort              # or put back the exact files from before
@@ -253,11 +255,11 @@ docker compose run --rm twin python -m twin_server.cli model-restore --abort    
 
 If a prepared file is damaged or missing, `--resume` says so. Use `--abort`, then restore again from the backup.
 
-**When a restore can not be completed** either way, because the old copies are damaged too or the record is unreadable, do not delete anything. Move all files of both databases, with the record, out of the data folder, and restore the backup into the empty place:
+**When a restore can not be completed** either way, because the old copies are damaged too, the record is unreadable, or something changed a file in between, do not delete or move anything by hand. Restore a paired backup with `--set-aside`. It moves every file of both databases to a new folder `set-aside-<time>` beside them, and it blocks every start until the backup is in place:
 
 ~~~bash
-docker compose run --rm twin sh -c 'mkdir /data/aside && mv /data/models.db* /data/twin.db* /data/aside/'
-docker compose run --rm twin python -m twin_server.cli model-restore /data/backup-1
+docker compose stop twin
+docker compose run --rm twin python -m twin_server.cli model-restore /data/backup-1 --set-aside
 ~~~
 
 Restore only with this command. It checks the runs, and it ends old edit tokens and candidates: a candidate from before a restore must be staged again. A backup file copied over `models.db` by hand is refused. To undo a restore, give it the files it kept aside: `model-restore /data/models.db.replaced-<time> --runs /data/twin.db.replaced-<time> --replace`. Leave out `--runs` when only the models were replaced.

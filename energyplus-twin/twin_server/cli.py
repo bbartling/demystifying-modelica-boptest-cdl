@@ -132,14 +132,15 @@ def cmd_model_restore(args: argparse.Namespace) -> int:
     path = model_workspace.store_path()
     run_db = model_workspace.run_db_path()
     if args.resume or args.abort:
-        given = [name for name, value in (("a backup", args.backup), ("--replace", args.replace), ("--accept-loss", args.accept_loss), ("--runs", args.runs)) if value]
+        given = [name for name, value in (("a backup", args.backup), ("--replace", args.replace), ("--accept-loss", args.accept_loss), ("--runs", args.runs), ("--set-aside", args.set_aside)) if value]
         if given:
             raise ValueError(f"--resume and --abort take only --dry-run, not {' or '.join(given)}; nothing was changed")
         doc = (recovery.resume if args.resume else recovery.abort)(path, run_db, dry_run=args.dry_run)
     elif args.backup is None:
         raise ValueError("give a backup, or --resume or --abort for an interrupted restore")
     else:
-        doc = recovery.restore(args.backup, path, run_db, replace=args.replace, dry_run=args.dry_run, accept_loss=args.accept_loss, runs=args.runs)
+        doc = recovery.restore(args.backup, path, run_db, replace=args.replace, dry_run=args.dry_run, accept_loss=args.accept_loss, runs=args.runs,
+                               set_aside=args.set_aside)
     print(json.dumps(doc, indent=2))
     return 0 if doc["ok"] else 1
 
@@ -151,6 +152,10 @@ def cmd_model_import(args: argparse.Namespace) -> int:
 
 def cmd_model_init(args: argparse.Namespace) -> int:
     path = model_workspace.store_path()
+    if args.discard_runs:
+        folders = model_workspace.discard_runs()
+        print(json.dumps({"ok": True, "earlier_runs_kept_in": folders}, indent=2))
+        return 0
     if path.exists():
         raise StoreError(f"{path} already exists; nothing was changed")
     if args.discard_missing:
@@ -215,6 +220,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--replace", action="store_true", help="Keep the present files aside as *.replaced-<time>")
     s.add_argument("--accept-loss", action="store_true", help="Restore although it is another store or stored runs lose their model; those runs are marked")
     s.add_argument("--runs", type=Path, metavar="FILE", help="Run database that goes with a single store file; undoes a restore from its *.replaced files")
+    s.add_argument("--set-aside", action="store_true", help="For an interrupted restore that can be neither completed nor aborted: "
+                                                            "move every present file to a new folder, then restore")
     pending = s.add_mutually_exclusive_group()
     pending.add_argument("--resume", action="store_true", help="Complete a restore that was interrupted; only with --dry-run")
     pending.add_argument("--abort", action="store_true", help="Put the files from before an interrupted restore back; only with --dry-run")
@@ -227,6 +234,7 @@ def build_parser() -> argparse.ArgumentParser:
     i.set_defaults(func=cmd_model_import)
     n = sub.add_parser("model-init", help="Create the local model store on a first run")
     n.add_argument("--discard-missing", action="store_true", help="Start again although this server had a store that is now gone")
+    n.add_argument("--discard-runs", action="store_true", help="Go on without the earlier runs; what is left of the run database moves to a set-aside folder")
     n.set_defaults(func=cmd_model_init)
     q = sub.add_parser("model-prune", help="List old versions that nothing needs; --yes removes them")
     q.add_argument("--keep", type=int, default=20, help="Newest published models to keep (default 20)")
@@ -248,7 +256,7 @@ def main(argv: list[str] | None = None) -> int:
         # Commands on the local store share it with a server, and never overlap a restore. Restore, import and discard lock it themselves.
         if args.cmd in LOCAL_STORE and not getattr(args, "url", ""):
             with recovery.StoreLock(model_workspace.store_path()):
-                recovery.require_finished(model_workspace.store_path())
+                recovery.require_finished(model_workspace.store_path(), model_workspace.run_db_path())
                 return int(args.func(args))
         return int(args.func(args))
     except (StoreError, StaleRevision, KeyError, ValueError, OSError) as exc:

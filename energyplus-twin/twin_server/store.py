@@ -61,6 +61,10 @@ class RunLinks:
     def missing(self, available: set[str]) -> list[tuple[str, Any]]:
         return [(run_id, sha) for run_id, sha in self.recorded().items() if sha not in available]
 
+    def with_model(self, available: set[str]) -> dict[str, Any]:
+        """Every run whose model is here, also one that was given up earlier. These models must stay."""
+        return {run_id: sha for run_id, sha in self.models.items() if sha in available}
+
     def run_ids(self) -> set[str]:
         return {*self.models, *self.unrecorded}
 
@@ -133,7 +137,7 @@ def read_run_links(path: Path | str) -> RunLinks | None:
 
 class SqliteRepository:
     def __init__(self, path: str = ":memory:"):
-        self.lock = threading.RLock()
+        self.lock, self.path = threading.RLock(), path
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         try:
             self._prepare()

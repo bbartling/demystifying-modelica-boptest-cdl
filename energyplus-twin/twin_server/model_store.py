@@ -178,7 +178,7 @@ class ModelStore:
             problems = [r[0] for r in db.execute("PRAGMA integrity_check") if r[0] != "ok"]
             problems += [f"broken reference in {r[0]}" for r in db.execute("PRAGMA foreign_key_check")]
             for sha, content in db.execute("SELECT sha256, content FROM objects"):
-                if hashlib.sha256(content).hexdigest() != sha:
+                if not isinstance(content, bytes) or hashlib.sha256(content).hexdigest() != sha:
                     problems.append(f"content of {sha[:12]} does not match its SHA-256")
             problems += [f"version {i} does not match its SHA-256" for i, sha in db.execute("SELECT id, sha256 FROM versions") if sha[:12] != i]
             for revision, vid, sha in db.execute("SELECT revision, version_id, sha256 FROM publications"):
@@ -198,6 +198,8 @@ class ModelStore:
         if out.exists():
             raise FileExistsError(f"{out} already exists")
         temp = out.with_name(f".{out.name}.{uuid.uuid4().hex}")
+        with self._open():
+            pass  # completes the transaction of a writer that was killed; a read-only copy could not
         try:
             self.copy_to(temp)
             copy = ModelStore(temp, backup=True)
@@ -244,7 +246,7 @@ class ModelStore:
         row = db.execute("SELECT content FROM objects WHERE sha256 = ?", (sha,)).fetchone()
         if row is None:
             raise KeyError(f"no model content {sha[:12]}")
-        if hashlib.sha256(row[0]).hexdigest() != sha:
+        if not isinstance(row[0], bytes) or hashlib.sha256(row[0]).hexdigest() != sha:
             raise StoreError(f"model content {sha[:12]} does not match its SHA-256")
         return row[0].decode("utf-8")
 
@@ -411,6 +413,10 @@ class ModelStore:
         """Make sure that every stored run has its pin. The caller has checked that the models are here."""
         with self._open(write=True) as db:
             self._pin(db, runs)
+
+    def release_all_runs(self) -> None:
+        with self._open(write=True) as db:
+            db.execute("DELETE FROM pins")
 
     def unpin(self, run_ids: Iterable[str]) -> None:
         with self._open(write=True) as db:
