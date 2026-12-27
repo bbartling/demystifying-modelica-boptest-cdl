@@ -1,6 +1,6 @@
 """Minimal external controller: hold comfort setpoints on a realtime twin run.
 
-The twin service steps EnergyPlus on its own (default 600 s). Refresh inputs before
+The twin service steps EnergyPlus on its own (default 60 s). Refresh inputs before
 they go stale so actuators stay under your control; otherwise the IDF takes over.
 
   python energyplus-twin/examples/edge_client.py --url http://127.0.0.1:5010 --minutes 20
@@ -63,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
         idem=f"edge-run-{uuid.uuid4()}",
     )
     run_id = run["run_id"]
-    step_s = int(run.get("step_seconds") or 600)
+    step_s = int(run.get("step_seconds") or 60)
     print(f"run {run_id}: realtime, step {step_s} s, heat {args.heat} C, cool {args.cool} C")
 
     deadline = time.time() + args.minutes * 60 + step_s * 2

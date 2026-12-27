@@ -112,6 +112,7 @@ class DeployTests(unittest.TestCase):
         self.files = {"hooks/eplus_twin.js": b"hook", "static/index.html": b"page"}
 
         def package(**_kwargs):
+            self.package_options = _kwargs
             for rel, body in self.files.items():
                 (out / rel).parent.mkdir(parents=True, exist_ok=True)
                 (out / rel).write_bytes(body)
@@ -183,11 +184,31 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(set(self.nf.apps), {"energyplus-twin"})
         self.nf.apps.clear()
         self.nf.apps["energyplus-digital-twin"] = "STATUS_INSTALLED"
+        self.nf.apps["boptest-twin"] = "STATUS_INSTALLED"
+        self.nf.apps["unrelated"] = "STATUS_INSTALLED"
         self.nf.files["static/twin_config.json"] = b'{"twin":"http://saved:5010"}'
         out = self.deploy()
         self.assertEqual(out["app_id"], "energyplus-twin")
-        self.assertEqual(set(self.nf.apps), {"energyplus-twin"})
-        self.assertNotIn("energyplus-digital-twin", self.nf.apps)
+        self.assertEqual(set(self.nf.apps), {"energyplus-twin", "energyplus-digital-twin", "boptest-twin", "unrelated"})
+        self.assertFalse(any(m == "DELETE" and p.count("/") == 4 for m, p in self.nf.log))
+
+    def test_existing_settings_are_preserved_verbatim_without_flags(self):
+        saved = {"twin": "http://saved:5010", "future": {"mode": "test"},
+                 "bindings": [{"id": "zone_temp", "real_point": "ai.1", "future": 42}]}
+        self.nf.files["static/twin_config.json"] = json.dumps(saved).encode()
+        self.deploy()
+        self.assertEqual(self.package_options["settings"], saved)
+
+    def test_unreadable_settings_abort_before_mutation(self):
+        self.nf.files["static/twin_config.json"] = b"broken json"
+        with self.assertRaises(ValueError):
+            self.deploy()
+        self.assertTrue(all(m in ("GET", "HEAD") for m, _ in self.nf.log))
+        self.nf.log.clear()
+        self.nf.fail = [{"path": "twin_config.json", "code": 503, "times": 3}]
+        with self.assertRaises(deploy_nf.urllib.error.HTTPError):
+            self.deploy()
+        self.assertTrue(all(m in ("GET", "HEAD") for m, _ in self.nf.log))
     def test_the_description_names_what_is_deployed(self):
         manifest = json.loads((deploy_nf.APP_DIR / "app.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["name"], "energyplus-twin")

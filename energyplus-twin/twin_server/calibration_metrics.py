@@ -1,4 +1,4 @@
-"""Extra Guideline 14 views derived from data/guideline14.json (held-out months)."""
+"""Retrospective subsets of the synthetic bills used to fit the model."""
 from __future__ import annotations
 
 import math
@@ -34,7 +34,9 @@ def holdout_months(months: list[int] | None = None) -> dict[str, Any]:
     return {
         "scored": True,
         "months": months,
-        "label": "held-out Q4 (Oct–Dec)",
+        # Keep the legacy API key for clients, but disclose the training overlap.
+        "independent": False,
+        "label": "Q4 (used in fitting)" if months == [10, 11, 12] else "Subset used in fitting",
         "nmbe_pct": round(nmbe, 4),
         "cvrmse_pct": round(cv, 4),
         "limits": limits,

@@ -54,10 +54,17 @@ def calibration() -> dict:
 
 def calibrated_idf() -> str:
     """The Guideline-14-scored IDF (strict SHA check)."""
-    text = IDF.read_text(encoding="utf-8")
-    if sha256(text) != calibration()["model"]["idf_sha256"]:
-        raise RuntimeError("model/house.idf is not the file that was scored with Guideline 14; run python -m twin_server.guideline14 again")
-    return text
+    from . import model_workspace
+
+    expected = calibration()["model"]["idf_sha256"]
+    # The working copy may have been edited. The workspace baseline preserves
+    # the original scored text before the first edit.
+    for path in (IDF, model_workspace.BASELINE):
+        if path.is_file():
+            text = path.read_text(encoding="utf-8")
+            if sha256(text) == expected:
+                return text
+    raise RuntimeError("The scored Guideline 14 IDF is missing or has a different SHA-256")
 
 
 def active_idf() -> str:

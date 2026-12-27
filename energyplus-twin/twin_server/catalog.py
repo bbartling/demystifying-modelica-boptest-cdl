@@ -40,11 +40,11 @@ DEFAULT_CONTROLLER = SERVICE_CONTROLLER
 
 
 def default_step_seconds() -> int:
-    raw = (os.environ.get("TWIN_STEP_SECONDS") or "600").strip()
+    raw = (os.environ.get("TWIN_STEP_SECONDS") or "60").strip()
     try:
         step = int(raw)
     except ValueError:
-        step = 600
+        step = 60
     return max(60, step - step % 60)
 
 

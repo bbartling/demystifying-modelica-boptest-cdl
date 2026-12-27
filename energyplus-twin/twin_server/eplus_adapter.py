@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Mapping
 
-from . import eplus_worker, model
+from . import control_run, eplus_worker, model
 
 sys.path.insert(0, str(model.LAB))
 from adapter_contract import AdapterState, Health, PointSpec, PointValue, RunConfig, StepResult  # noqa: E402
@@ -70,7 +70,9 @@ class EnergyPlusAdapter:
         if dt <= 0 or dt % 60:
             raise ValueError("dt must be a multiple of 60 seconds")
         d = state.data
-        self._check({**self._effective(state), **{k: v for k, v in inputs.items() if v is not None}}, inputs)
+        commands = dict(d["commands"])
+        self._merge(commands, inputs)
+        self._check({**commands, **d["overrides"]}, inputs)
         self._merge(d["commands"], inputs)
         for _ in range(int(dt // 60)):
             try:
@@ -79,7 +81,7 @@ class EnergyPlusAdapter:
             except (OSError, EOFError) as exc:
                 raise RuntimeError(f"EnergyPlus ended: {exc or 'process closed'}") from exc
             state.time_s += 60
-            state.step_index += 1
+        state.step_index += 1
         return StepResult(state.time_s, state.step_index, self.read_points(state))
 
     def read_points(self, state: AdapterState) -> Mapping[str, PointValue]:
@@ -87,8 +89,9 @@ class EnergyPlusAdapter:
         return {**state.data["sample"], **{n: effective.get(n) for n in INPUTS}}
 
     def write_points(self, state: AdapterState, overrides: Mapping[str, PointValue]) -> None:
-        merged = {**self._effective(state), **{k: v for k, v in overrides.items() if v is not None}}
-        self._check(merged, overrides)
+        candidate = dict(state.data["overrides"])
+        self._merge(candidate, overrides)
+        self._check({**state.data["commands"], **candidate}, overrides)
         self._merge(state.data["overrides"], overrides)
 
     def stop(self, state: AdapterState) -> None:
@@ -121,6 +124,8 @@ class EnergyPlusAdapter:
     @staticmethod
     def check_inputs(values: Mapping[str, PointValue]) -> None:
         """Refuse an unknown point or a value outside its limits, before anything is applied."""
+        if values.get("heat_call") == 1 and values.get("cool_call") == 1:
+            raise ValueError("heat_call and cool_call cannot both be 1")
         for name, value in values.items():
             if name not in INPUTS:
                 raise KeyError(f"point is not writable: {name}")
@@ -132,6 +137,7 @@ class EnergyPlusAdapter:
 
     def _check(self, merged: Mapping[str, PointValue], changed: Mapping[str, PointValue]) -> None:
         self.check_inputs(changed)
+        merged = self._expand(merged)
         heat = merged.get("heating_setpoint_c")
         cool = merged.get("cooling_setpoint_c")
         heat = float(heat if heat is not None else model.calibration()["model"]["heating_setpoint_c"])
@@ -149,7 +155,12 @@ class EnergyPlusAdapter:
 
     @staticmethod
     def _effective(state: AdapterState) -> dict:
-        return {**state.data["commands"], **state.data["overrides"]}
+        raw = {**state.data["commands"], **state.data["overrides"]}
+        return {**EnergyPlusAdapter._expand(raw), **{k: v for k, v in raw.items() if k in control_run.EQUIPMENT_KEYS}}
+
+    @staticmethod
+    def _expand(raw: Mapping[str, PointValue]) -> dict:
+        return control_run.expand_equipment_calls(raw, model.calibration()["model"])
 
     @staticmethod
     def _receive(state: AdapterState, timeout: float) -> dict:

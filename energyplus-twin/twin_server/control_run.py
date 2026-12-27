@@ -37,16 +37,28 @@ def split_inputs(_controller_id: str, inputs: Mapping[str, Any], adapter: Any | 
 
 
 def expand_equipment_calls(actuator: Mapping[str, Any], stored: Mapping[str, Any]) -> dict[str, Any]:
-    """Map explicit heat/cool commands into actuator setpoints."""
+    """Map calls to simulated setpoints. Missing/null calls relinquish control.
+
+    Zero inhibits the corresponding coil, while one requests operation. Calls
+    take precedence over setpoints for their own mode. Explicit enable takes
+    precedence over the generated enable value.
+    """
     out = dict(actuator)
-    heat_c = float(stored.get("heating_setpoint_c", 21))
-    cool_c = float(stored.get("cooling_setpoint_c", 24))
-    if out.pop("heat_call", None) == 1:
-        out.setdefault("heating_setpoint_c", heat_c + MARGIN_K)
-        out["unit_enable"] = 1
-    if out.pop("cool_call", None) == 1:
-        out.setdefault("cooling_setpoint_c", cool_c - MARGIN_K)
-        out["unit_enable"] = 1
+    heat, cool = out.pop("heat_call", None), out.pop("cool_call", None)
+    if heat == 1 and cool == 1:
+        raise ValueError("heat_call and cool_call cannot both be 1")
+    if heat is not None:
+        base = out.get("heating_setpoint_c")
+        if base is None:
+            base = stored.get("heating_setpoint_c") or 21
+        out["heating_setpoint_c"] = min(35.0, float(base) + MARGIN_K) if heat else 5.0
+    if cool is not None:
+        base = out.get("cooling_setpoint_c")
+        if base is None:
+            base = stored.get("cooling_setpoint_c") or 24
+        out["cooling_setpoint_c"] = max(10.0, float(base) - MARGIN_K) if cool else 45.0
+    if heat == 1 or cool == 1:
+        out.setdefault("unit_enable", 1)
     return out
 
 

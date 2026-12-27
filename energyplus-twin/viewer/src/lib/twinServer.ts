@@ -7,6 +7,7 @@ export type Run = {
   status: 'created' | 'starting' | 'ready' | 'running' | 'stopping' | 'stopped' | 'failed' | 'lost';
   clock_mode: 'external' | 'realtime' | 'batch';
   step_index: number;
+  step_seconds: number;
   sim_time_s: number;
   duration_s: number | null;
   model_time: string | null;

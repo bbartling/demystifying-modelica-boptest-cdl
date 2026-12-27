@@ -67,7 +67,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
   const [error, setError] = useState('');
   const [address, setAddress] = useState(config.twin);
   const [now, setNow] = useState(Date.now());
-  const [stepSeconds, setStepSeconds] = useState(600);
+  const [stepSeconds, setStepSeconds] = useState(60);
   const [outdoorPinLabel, setOutdoorPinLabel] = useState('Outdoor');
   const hostMeta = TWIN_HOST_CONTROLLERS[0];
 
@@ -77,12 +77,13 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
     () => (onNf ? new NfController(config.twin, owner) : new TwinHostController(server, hostMeta.id, hostMeta.label, hostMeta.runsOn)),
     [config.twin, server, owner, hostMeta.id, hostMeta.label, hostMeta.runsOn],
   );
+  const sampleSeconds = isActive(run) ? (run?.step_seconds ?? 60) : onNf ? 60 : stepSeconds;
   const liveClockLabel = useMemo(() => {
-    const s = stepSeconds;
+    const s = sampleSeconds;
     if (s >= 3600 && s % 3600 === 0) return `Live ${s / 3600} h`;
     if (s >= 60 && s % 60 === 0) return `Live ${s / 60}-min`;
     return `Live ${s} s`;
-  }, [stepSeconds]);
+  }, [sampleSeconds]);
   const sensors = useMemo(() => (onNf ? config.bindings.filter((b) => !isRelay(b.id)) : []), [config.bindings]);
   const points = useRealPoints(sensors);
   const real = useZoneOf(points.zone_temp);
@@ -90,8 +91,8 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
   const active = isActive(run);
   const runId = active ? run!.run_id : null;
   const command = useMemo<Command>(() => ({ sp, fan }), [sp, fan]);
-  const latest = useRef({ command, clock });
-  latest.current = { command, clock };
+  const latest = useRef(command);
+  latest.current = command;
   const key = JSON.stringify(command);
 
   useEffect(() => void loadGeometry().then(setGeo).catch((e) => setError(String(e))), []);
@@ -126,7 +127,6 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
     if (!id) return;
     let off = false;
     let timer = 0;
-    let turn = 0;
     let failed = 0;
     const look = async () => {
       try {
@@ -135,7 +135,6 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
         failed = 0;
         setRun(r);
         setSample(s);
-        if (turn++ % (latest.current.clock === 'fast' ? 2 : 10) === 0 || r.finished) await server.trace(id);
         if (!isActive(r)) return;
       } catch (e) {
         if (off) return;
@@ -193,7 +192,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
     let off = false;
     void (async () => {
       for (let lost = 0; !off && lost < 3; ) {
-        const c = latest.current.command;
+        const c = latest.current;
         const ok = await decide(() => controller.run(runId, c), JSON.stringify(c));
         lost = ok ? 0 : lost + 1;
         if (!ok) await new Promise((r) => setTimeout(r, 2000));
@@ -321,7 +320,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
         {tab !== 'gl14' && tab !== 'models' && (
           <>
             <div className="seg" role="group" aria-label="Clock">
-              <button type="button" aria-pressed={clock === 'live'} disabled={active} data-testid="clock-live" title={`${stepSeconds} simulated seconds per wall-clock ${stepSeconds} s`} onClick={() => setClock('live')}>{liveClockLabel}</button>
+              <button type="button" aria-pressed={clock === 'live'} disabled={active} data-testid="clock-live" title={`${sampleSeconds} simulated seconds per wall-clock ${sampleSeconds} s`} onClick={() => setClock('live')}>{liveClockLabel}</button>
               <button type="button" aria-pressed={clock === 'fast'} disabled={active} data-testid="clock-fast" title="A whole day in a few seconds" onClick={() => setClock('fast')}>Fast 24 h</button>
             </div>
             <select aria-label="Simulated day" data-testid="start-at" value={startAt} disabled={active} onChange={(e) => setStartAt(e.target.value)}>
@@ -333,6 +332,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
               <button type="button" className="start" data-testid="start" disabled={busy !== null || (onNf && !config.twin)} onClick={() => void start()}>{busy === 'start' ? 'Starting…' : 'Start'}</button>
             )}
             <ProgressBar run={run} />
+            {active && sampleSeconds > 60 && <span className="note">Samples every {sampleSeconds} s</span>}
             <span className="note" data-testid="controller-label" title={runCtrl.runsOn}>{runCtrl.label}</span>
           </>
         )}

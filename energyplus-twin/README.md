@@ -1,6 +1,6 @@
 # EnergyPlus twin service and Postgres design
 
-[Course home](../demystifying-modelica-boptest-cdl/README.md) | [Lesson 14 walkthrough](../demystifying-modelica-boptest-cdl/labs/tutorial14/README.md) | [Agent guide](AGENTS.md) | [Bindings](bindings/README.md)
+[Course home](../demystifying-modelica-boptest-cdl/README.md) | [Lesson 14 walkthrough](../demystifying-modelica-boptest-cdl/labs/tutorial14/README.md) | [Agent guide](AGENTS.md) | [Bindings](bindings/README.md) | [Engineering roadmap](ROADMAP.md)
 
 This lesson has two parts:
 
@@ -51,7 +51,7 @@ curl -s http://127.0.0.1:5010/api/agent | jq .
 
 curl -s http://127.0.0.1:5010/api/demo | jq .
 
-# Near real time: default step 600 s (override TWIN_STEP_SECONDS)
+# Near real time: default step 60 s (override TWIN_STEP_SECONDS)
 curl -s -X POST http://127.0.0.1:5010/api/runs -H 'Content-Type: application/json' \
   -d '{"clock_mode":"realtime","duration_s":86400,"inputs":{"heating_setpoint_c":21,"cooling_setpoint_c":24}}'
 
@@ -112,8 +112,17 @@ Normal Framework is one client of the twin server. The server does not load the 
 | `clock_mode` | Who moves time | Use |
 | --- | --- | --- |
 | `realtime` | The server: one simulated minute per real minute (`speed` 1 to 3600) | A live twin beside a real room |
-| `batch` | The server, as fast as it can (or `steps_per_second`) | A whole day in under a second |
+| `batch` | The server, as fast as it can (or `steps_per_second`) | Accelerated daily replay |
 | `external` | The client, with `advance` | Your controller, step by step |
+
+The default communication interval is 60 s. A 24-hour run stores 1,440
+advances and 1,441 samples including initialization. The Python CDL/FMU
+sidecars and NF EnergyPlus hook request and verify 60 s explicitly. Set
+`step_seconds` or `TWIN_STEP_SECONDS` for a coarse run. At 600 s, a day
+has 144 advances and 145 stored samples, including initialization. EnergyPlus
+still advances internally in minute increments.
+
+Here, `step_index` counts completed communication intervals and `sim_time_s` counts simulated seconds. For the house, `heat_call` and `cool_call` adjust the corresponding model setpoint by 2 K when asserted. A zero requests the low heating or high cooling limit (5 or 45 °C). These simulated setpoints do not guarantee physical relay state. A null releases that layer, and omission retains the previous value. An explicit unit enable takes priority over a generated enable. To change modes, clear the old call and assert the new one together.
 
 EnergyPlus runs in its own process, so the server answers while a run is going: poll `GET /api/runs/{run_id}` for the model time, `progress_pct` and `eta_s`.
 

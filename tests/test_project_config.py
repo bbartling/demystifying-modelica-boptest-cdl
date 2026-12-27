@@ -78,6 +78,8 @@ class ProjectConfigTests(unittest.TestCase):
         c = self.client()
         gl = c.get("/api/calibration/guideline14").json()
         self.assertIn("holdout", gl)
+        self.assertFalse(gl["holdout"]["independent"])
+        self.assertIn("used in fitting", gl["holdout"]["label"])
         listed = c.get("/api/sources").json()
         self.assertTrue(any(s["id"] == "cdl" for s in listed["sources"]))
         mo = c.get("/api/sources/modelica")

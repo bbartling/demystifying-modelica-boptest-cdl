@@ -22,7 +22,7 @@ function server() {
     s.zone += p.heating_power_w ? 0.2 : p.cooling_power_w ? -0.2 : -0.05;
     s.step += 1;
   };
-  const run = () => ({ run_id: 'r1', status: s.running ? 'running' : 'stopped', step_index: s.step, sim_time_s: s.step * 60, model_time: '2026-01-15T00:01:00', progress_pct: s.step / 14.4, finished: s.step >= 1440, error_text: null });
+  const run = () => ({ run_id: 'r1', status: s.running ? 'running' : 'stopped', step_seconds: 60, step_index: s.step, sim_time_s: s.step * 60, model_time: '2026-01-15T00:01:00', progress_pct: s.step / 14.4, finished: s.step >= 1440, error_text: null });
   const app = http.createServer((req, res) => {
     let raw = '';
     req.on('data', (c) => { raw += c; });
@@ -82,6 +82,7 @@ test('a fast day follows the setpoint, the unit follows the call and the points 
     const first = await act({ action: 'start', twin_url: url, clock: 'fast', start_at: '01-15', heat_sp_c: 20, cool_sp_c: 22, owner: 'a' });
     assert.equal(first.answer.run_id, 'r1');
     assert.equal(s.clock, 'external');
+    assert.equal(s.log.find((l) => l[1] === '/api/runs')[2].step_seconds, 60);
     let last;
     for (let i = 0; i < 6; i += 1) last = await act({ action: 'run', steps: 60, owner: 'a' });
     assert.ok(Math.abs(last.answer.sample.zone_temp_c - 20) < 0.9, String(last.answer.sample.zone_temp_c));

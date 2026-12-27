@@ -14,6 +14,7 @@ export default function Guideline14({ server }: { server: TwinServer }) {
   const h = doc.hourly;
   return (
     <main className="gl14" data-testid="gl14">
+      {!doc.same_model_as_live_twin && <p role="status">The working model has changed. These scores apply only to the calibrated version.</p>}
       <div className="scores">
         <Score name="NMBE" value={`${signed(m.nmbe_pct, 2)} %`} limit={`limit ±${m.limits.nmbe_pct} %`} pass={Math.abs(m.nmbe_pct) <= m.limits.nmbe_pct} />
         <Score name="CV(RMSE)" value={`${m.cvrmse_pct.toFixed(2)} %`} limit={`limit ${m.limits.cvrmse_pct} %`} pass={m.cvrmse_pct <= m.limits.cvrmse_pct} />
@@ -39,7 +40,7 @@ export default function Guideline14({ server }: { server: TwinServer }) {
               <tr><th>Live 60 s model</th><td>{signed(doc.live_step_check.nmbe_pct, 2)} %</td><td>{doc.live_step_check.cvrmse_pct.toFixed(2)} %</td><td className={doc.live_step_check.pass ? 'good' : 'bad'}>{doc.live_step_check.pass ? 'pass' : 'fail'}</td></tr>
               {doc.holdout?.scored && (
                 <tr data-testid="gl14-holdout">
-                  <th>{doc.holdout.label || 'Held-out months'}</th>
+                  <th>{doc.holdout.label || 'Monthly subset'}</th>
                   <td>{signed(doc.holdout.nmbe_pct ?? 0, 2)} %</td>
                   <td>{(doc.holdout.cvrmse_pct ?? 0).toFixed(2)} %</td>
                   <td className={doc.holdout.pass ? 'good' : 'bad'}>{doc.holdout.pass ? 'pass' : 'fail'}</td>
@@ -48,7 +49,7 @@ export default function Guideline14({ server }: { server: TwinServer }) {
             </tbody>
           </table>
           <p>{doc.simulated_days} days, EnergyPlus {doc.model.engine_version}, all electric. {doc.target.note} {h.note}</p>
-          <p>Fitted: {doc.model.inputs.infiltration_ach.toFixed(3)} ACH, {doc.model.inputs.lighting_w_per_m2.toFixed(2)} W/m². The live twin runs <a href={server.artifact(doc.model_id)}>this same model</a> <code>{doc.model.idf_sha256.slice(0, 12)}</code>.</p>
+          <p>Fitted infiltration {doc.model.inputs.infiltration_ach.toFixed(3)} ACH, lighting {doc.model.inputs.lighting_w_per_m2.toFixed(2)} W/m². <a href={server.artifact(doc.model_id)}>Download calibrated model</a> <code>{doc.model.idf_sha256.slice(0, 12)}</code>.</p>
         </div>
       </div>
     </main>
