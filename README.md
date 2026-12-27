@@ -1,6 +1,6 @@
-# EnergyPlus twin
+# open-building-twin
 
-Generic **EnergyPlus 26.1** simulation service: HTTP API, Docker image, React 3D viewer, and agent-oriented CLI. Control logic (CDL, BACnet, schedulers) runs **outside** the container on an edge device, in another service, or via `POST /api/runs/{id}/inputs`.
+Open **building digital twin** around a generic **EnergyPlus 26.1** simulation service: HTTP API, Docker image, React 3D viewer, and agent-oriented CLI. Control logic (CDL, BACnet, schedulers) runs **outside** the container on an edge device, in another service, or via `POST /api/runs/{id}/inputs`.
 
 | Start here | Path |
 | --- | --- |
