@@ -2,7 +2,7 @@
 
 [Course home](../../README.md) | [Previous: Lesson 14](../tutorial14/README.md) | [Root twin app](../../../energyplus-twin/README.md)
 
-**Goal:** Build a staged **Modelica** `LittleHouse` that ends in **`Buildings.ThermalZones.Detailed.MixedAir`**, compare it to **EnergyPlus**, and run **ASHRAE 231 CDL** on the **IoT edge** (shared modulating Python `cdl_edge.py` @ 600 s; Modelica edge via **FMPy** + exported **`Stage06_EdgeFMU.fmu`**).
+**Goal:** Build a staged **Modelica** `LittleHouse` that ends in **`Buildings.ThermalZones.Detailed.MixedAir`**, compare it to **EnergyPlus**, and run **ASHRAE 231 CDL** on the **IoT edge** (Lesson 2 **`Reals.Hysteresis`** thermostat in **`cdl_edge.py`** + **`edge_cdl.js`** @ **60 s**; Modelica edge via **FMPy** + exported **`Stage06_EdgeFMU.fmu`**).
 
 ## Architecture
 
@@ -21,16 +21,16 @@ flowchart LR
   subgraph gl14["Guideline 14 (synthetic bills)"]
     CAL["NMBE & CV(RMSE)\n+ hold-out month"]
   end
-  CDL <-->|"600 s"| EP
-  CDL <-->|"600 s"| MO
+  CDL <-->|"60 s"| EP
+  CDL <-->|"60 s"| MO
   BUILD --> EP
   BUILD --> MO
   EP --> CAL
   MO --> CAL
 ```
 
-- **CDL** reads **zone temperature from the simulator** and sends **heat/cool commands** every **600 s** (Lesson 2 band).
-- **EnergyPlus** closed loop uses Lesson 3 `cdl_edge` (**`--controller cdl_edge`**, no FMU). The **same** Python `cdl_edge.py` drives **Modelica** on the IoT edge via **`LittleHouse.Stage06_EdgeFMU`** (FMI 2.0 co-simulation, exported to `build/Stage06_EdgeFMU.fmu`): every **600 s** Python reads **that instance’s** `TRoomSensor`, sets **`uHeatFrac` / `uCoolFrac`**, integrates with **CVODE** inside the FMU (`resources/Stage06_EdgeFMU_flags.json`), and uses internal **60 s** physics substeps per 600 s control step — **no OpenModelica init-file restarts** (required for Windows 1.26.3). Validation compares issued fractions to **applied `QHvac`** (`results/cdl_edge_commands.json`), checks **20–24 °C** comfort, and requires **EP vs edge** RMSE ≤ **2 °C**. Guideline 14 targets are **EnergyPlus self-consistency** on **synthetic** monthly electricity (`synthetic_manifest.json`); calibration grids omit truth ACH/lights. December is an **independent hold-out month** on that synthetic reference, not site data.
+- **CDL** reads **zone temperature from each simulator** and sends **heat/cool Booleans** every **60 s** (±**0.5 K** hysteresis band, same graph as Lesson 2 `HeatingThermostat.mo`).
+- **EnergyPlus** closed loop uses Lesson 3 co-sim (**`--controller cdl_edge`**, no FMU). The **same** `cdl_edge.py` and **`edge_cdl.js`** (Normal Framework hook twin) drive **Modelica** on the IoT edge via **`LittleHouse.Stage06_EdgeFMU`** (FMI 2.0 co-simulation, `build/Stage06_EdgeFMU.fmu`): **`--fmiFlags=s:euler`** (Windows 1.26.3 cannot tear down CVODE FMUs safely) with **10 s** internal physics substeps per CDL interval — **no OpenModelica init-file restarts**. Validation audits **issued vs applied** heat/cool (`results/cdl_edge_commands.json`, zero tolerance), limits step-to-step temperature swings vs EP, checks **20–24 °C** comfort, and requires **EP vs edge** RMSE ≤ **2 °C** (12 h CI and 72 h default). **`fmu_native_check.py`** compares HVAC-off FMU output to native **`Stage06_EdgeIdle`**. Guideline 14 targets are **EnergyPlus self-consistency** on **synthetic** monthly electricity (`synthetic_manifest.json`); calibration grids omit truth ACH/lights. December is an **independent hold-out month** on that synthetic reference, not site data.
 - **72 h January CDL** is mostly below the **2 °C** compressor lockout: backup heat dominates (**~101 kWh** room / **~0.3 kWh** compressor / **~105 kWh** backup typical). Modelica Stage06 applies **`Data.qHeatCap_W` (5500 W DX nameplate)** when heat is on—ideal MixedAir delivery, not EnergyPlus PTHP staging curves. Zone-temperature CDL tests the **control path**; kWh can still diverge.
 - **Guideline 14** scores **both** engines against **synthetic** monthly electricity (`generate_synthetic_reference.py`), with **December** held out. Default monthly thresholds: **|NMBE| ≤ 10 %**, **CV(RMSE) ≤ 30 %** (ASHRAE Guideline 14 Table B-1, monthly electric).
 - **ASHRAE Standard 140** is only for published test cases when you doubt the *engine*; it does not replace site calibration.
@@ -63,7 +63,7 @@ flowchart LR
 - OpenModelica **1.26+** with **Buildings 13.0.1** (`labs/tutorial02/install.mos`)
 - EnergyPlus **26.1** + Chicago EPW (`labs/house.json` or `ENERGYPLUS_DIR`)
 - Python **3.10+** (repo `.venv`, includes **`fmpy`**)
-- After changing `Stage06_EdgeFMU.mo` / plant: **`python export_edge_fmu.py`** (CVODE co-simulation flags)
+- After changing `Stage06_EdgeFMU.mo` / plant: **`python export_edge_fmu.py --force`** (Euler co-simulation flags)
 
 ## Run
 
@@ -87,9 +87,11 @@ Optional: `LESSON15_CI_SKIP=1` skips the lesson when `omc` is missing (CI only).
 | `generate_synthetic_reference.py` | Synthetic train/holdout monthly bills |
 | `calibrate_synthetic.py` | GL14 before/after for EP + Modelica |
 | `compare_freefloat.py` | 3-day free float: EP vs `Stage06_DetailedFreeFloat` |
-| `export_edge_fmu.py` | Build `build/Stage06_EdgeFMU.fmu` (CVODE integrator flags) |
+| `export_edge_fmu.py` | Build `build/Stage06_EdgeFMU.fmu` (Euler integrator flags) |
 | `edge_fmu_loop.py` | FMPy edge co-simulation driver |
-| `cdl_cosim.py` | EP and Modelica closed-loop modulating CDL @ 600 s |
+| `edge_cdl.js` | NF hook CDL twin of `cdl_edge.py` |
+| `fmu_native_check.py` | FMU idle vs native `Stage06_EdgeIdle` + teardown smoke |
+| `cdl_cosim.py` | EP and Modelica closed-loop CDL @ 60 s |
 | `validation.py` | Fail-loud checks on `results/*.json` |
 | `make_plots.py` | `results/images/*.png` |
 

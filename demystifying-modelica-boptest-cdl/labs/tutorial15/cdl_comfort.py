@@ -1,6 +1,7 @@
-"""Comfort statistics for Lesson 15 CDL traces."""
+"""Comfort and step-to-step stability for Lesson 15 CDL traces."""
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 COMFORT_LOW_C = 20.0
@@ -24,6 +25,20 @@ def trace_comfort_stats(frame: pd.DataFrame, *, dt_s: float) -> dict:
         "hours_below_18_c": float((temps < ABS_LOW_LIMIT_C).sum() * step_h),
         "hours_above_24_5_c": float((temps > 24.5).sum() * step_h),
         "cooling_steps_on": 0,
+    }
+
+
+def step_oscillation_stats(frame: pd.DataFrame) -> dict:
+    col = "TRoom_C" if "TRoom_C" in frame.columns else "zone_C"
+    temps = pd.to_numeric(frame[col], errors="coerce").dropna().to_numpy(dtype=float)
+    if len(temps) < 3:
+        raise RuntimeError("Too few samples for oscillation stats")
+    delta = np.abs(np.diff(temps))
+    return {
+        "mean_abs_step_delta_c": float(delta.mean()),
+        "max_abs_step_delta_c": float(delta.max()),
+        "steps_delta_over_2c": int((delta > 2.0).sum()),
+        "n_steps": int(len(delta)),
     }
 
 

@@ -56,7 +56,7 @@ jobs:
         run: |
           python derive_parameters.py
           python export_edge_fmu.py --force
-          python -c "from edge_fmu_loop import assert_commands_reachable; assert_commands_reachable(zone_start_k=293.15, heat_sp_k=294.15, cool_sp_k=297.15); print('edge FMU regression OK')"
+          python -c "from edge_fmu_loop import assert_commands_reachable, assert_fmu_teardown_clean; assert_fmu_teardown_clean(zone_start_k=293.15); assert_commands_reachable(zone_start_k=293.15, heat_sp_k=294.15, cool_sp_k=297.15); print('edge FMU regression OK')"
           python -c "
           import zipfile
           from pathlib import Path

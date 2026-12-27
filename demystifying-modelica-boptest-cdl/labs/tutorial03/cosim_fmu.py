@@ -268,9 +268,7 @@ class CdlEdgePythonController:
         self.half_band = float(half_band)
         self.dt_s = float(dt_s) if dt_s is not None else CONTROL_DT_S
 
-    def advance(self, theat_c: float, tcool_c: float, room_c: float) -> tuple[float, float]:
-        from cdl_edge import CONTROL_DT_S  # noqa: WPS433
-
+    def advance(self, theat_c: float, tcool_c: float, room_c: float) -> tuple[bool, bool]:
         heat_k = kelvin(theat_c) if theat_c < 200 else theat_c
         cool_k = kelvin(tcool_c) if tcool_c < 200 else tcool_c
         zone_k = kelvin(room_c) if room_c < 200 else room_c
@@ -279,7 +277,7 @@ class CdlEdgePythonController:
             heat_sp_k=heat_k,
             cool_sp_k=cool_k,
             zone_k=zone_k,
-            dt_s=self.dt_s or CONTROL_DT_S,
+            band_k=self.half_band,
         )
 
     def close(self):

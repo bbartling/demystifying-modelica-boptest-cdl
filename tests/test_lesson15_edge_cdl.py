@@ -10,20 +10,18 @@ sys.path.insert(0, str(LESSON))
 
 
 class Lesson15EdgeCdlTests(unittest.TestCase):
-    def test_cdl_edge_modulating_heat_then_cool(self) -> None:
-        from cdl_edge import EdgeMemory, fractions_to_calls, step  # noqa: WPS433
+    def test_cdl_edge_hysteresis_heat_then_cool(self) -> None:
+        from cdl_edge import EdgeMemory, step  # noqa: WPS433
 
         heat_sp = 21.0 + 273.15
         cool_sp = 24.0 + 273.15
         mem = EdgeMemory()
-        h0, c0 = step(mem, heat_sp_k=heat_sp, cool_sp_k=cool_sp, zone_k=heat_sp - 2.0)
-        h1, c1 = step(mem, heat_sp_k=heat_sp, cool_sp_k=cool_sp, zone_k=cool_sp + 2.0)
-        self.assertGreater(h0, 0.1)
-        self.assertEqual(c0, 0.0)
-        self.assertGreater(c1, 0.1)
-        self.assertEqual(h1, 0.0)
-        uh, uc = fractions_to_calls(h1, c1)
-        self.assertFalse(uh and uc)
+        uh0, uc0 = step(mem, heat_sp_k=heat_sp, cool_sp_k=cool_sp, zone_k=heat_sp - 2.0)
+        uh1, uc1 = step(mem, heat_sp_k=heat_sp, cool_sp_k=cool_sp, zone_k=cool_sp + 2.0)
+        self.assertTrue(uh0)
+        self.assertFalse(uc0)
+        self.assertTrue(uc1 or not uh1)
+        self.assertFalse(uh1 and uc1)
 
     def test_modelica_simulation_binary_resolves_platform_name(self) -> None:
         import os

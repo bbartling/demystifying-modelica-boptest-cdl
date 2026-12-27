@@ -34,7 +34,6 @@ from cosim_lib import (  # noqa: E402
     cooling_command,
     heating_command,
     heat_pump_actuator_targets,
-    heat_pump_modulating_targets,
     live_packet,
     load_setpoints,
     make_controller,
@@ -188,22 +187,16 @@ def run_cosim(
                 controller = make_controller(fmu_path, dt, mode=controller_mode)[0]
                 prev_calls = (False, False)
             last_env = env
-            if controller_mode == "cdl_edge":
-                from cdl_edge import fractions_to_calls  # noqa: WPS433
-
-                heat_frac, cool_frac = controller.advance(heat_sp, cool_sp, room)
-                heat_on, cool_on = fractions_to_calls(heat_frac, cool_frac)
-                hsp, csp, avail = heat_pump_modulating_targets(heat_frac, cool_frac)
-            else:
-                heat_on, cool_on = controller.advance(heat_sp, cool_sp, room)
+            heat_on, cool_on = controller.advance(heat_sp, cool_sp, room)
+            if controller_mode != "cdl_edge":
                 expect = (
                     heating_command(heat_sp, room, prev_calls[0]),
                     cooling_command(cool_sp, room, prev_calls[1]),
                 )
                 if (heat_on, cool_on) != expect:
                     raise CosimCheckError(f"FMU calls {(heat_on, cool_on)} != expected {expect}")
-                prev_calls = heat_on, cool_on
-                hsp, csp, avail = heat_pump_actuator_targets(heat_on, cool_on)
+            prev_calls = heat_on, cool_on
+            hsp, csp, avail = heat_pump_actuator_targets(heat_on, cool_on)
         except Exception as exc:
             stop(f"Controller failed: {exc}")
             return

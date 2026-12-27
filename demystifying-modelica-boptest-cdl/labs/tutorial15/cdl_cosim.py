@@ -61,7 +61,7 @@ def run_energyplus_cdl(hours: int = CDL_HOURS) -> pd.DataFrame:
         fmu,
         controller_mode="cdl_edge",
         end_day=end_day,
-        steps_per_hour=6,
+        steps_per_hour=int(3600 // DT),
     )
     frame = pd.read_csv(csv_path, encoding="utf-8")
     if frame.empty:
@@ -82,7 +82,7 @@ def run_modelica_cdl_causal(hours: int = CDL_HOURS) -> pd.DataFrame:
     from omc_util import DEFAULT_VARIABLE_FILTER, simulate  # noqa: WPS433
 
     stop_s = hours * 3600.0
-    intervals = max(6, int(hours * 6))
+    intervals = max(6, int(hours * 3600 / DT))
     rows = simulate(
         "LittleHouse.Stage06_ModelicaOnly",
         stop=stop_s,
@@ -171,16 +171,24 @@ def main() -> dict:
     rmse_ep_edge, aligned = _aligned_rmse(ep_t, edge_frame, tolerance=DT / 2)
     rmse_causal_edge, _ = _aligned_rmse(causal_frame, edge_frame, tolerance=DT / 2)
 
-    from cdl_comfort import cooling_steps_from_trace, trace_comfort_stats  # noqa: WPS433
+    from cdl_comfort import (  # noqa: WPS433
+        cooling_steps_from_trace,
+        step_oscillation_stats,
+        trace_comfort_stats,
+    )
 
     ep_comfort = trace_comfort_stats(ep_t.rename(columns={"TRoom_C": "TRoom_C"}), dt_s=DT)
     edge_comfort = trace_comfort_stats(edge_frame, dt_s=DT)
     inplant_comfort = trace_comfort_stats(causal_frame, dt_s=DT)
+    ep_osc = step_oscillation_stats(ep_t)
+    edge_osc = step_oscillation_stats(edge_frame)
     edge_comfort["cooling_steps_on"] = int(edge_meta.get("edge_cool_steps_on", 0))
     ep_comfort["cooling_steps_on"] = cooling_steps_from_trace(ep_frame)
 
     report = {
-        "label": "CDL @ 600 s: EnergyPlus cdl_edge vs Modelica edge (FMU co-simulation)",
+        "label": f"CDL @ {int(DT)} s: EnergyPlus cdl_edge vs Modelica edge (FMU Euler)",
+        "oscillation_energyplus": ep_osc,
+        "oscillation_modelica_edge": edge_osc,
         "dt_s": DT,
         "hours": CDL_HOURS,
         "temperature_rmse_ep_vs_modelica_inplant_c": rmse_ep_causal,

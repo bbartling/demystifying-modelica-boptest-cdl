@@ -27,6 +27,7 @@ STAGE_FILES = (
     "Stage06_Cosim.mo",
     "Stage06_CosimStep.mo",
     "Stage06_EdgeFMU.mo",
+    "Stage06_EdgeIdle.mo",
     "Stage06_ExternalSchedule.mo",
     "Stage06_ModelicaOnly.mo",
     "Stage06_MixedAirReference.mo",

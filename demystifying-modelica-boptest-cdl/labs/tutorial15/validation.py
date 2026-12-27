@@ -16,11 +16,14 @@ RESULTS = ROOT / "results"
 
 FREEFLOAT_RMSE_LIMIT_C = 5.0
 CDL_RMSE_LIMIT_C = 2.0
+OSC_STEPS_OVER_2C_MAX_EXTRA = 12
+OSC_MEAN_DELTA_RATIO_MAX = 1.35
+OSC_MEAN_DELTA_FLOOR_C = 1.25
+OSC_MAX_DELTA_LIMIT_C = 2.5
 NMBE_LIMIT = 10.0
 CVRMSE_LIMIT = 30.0
 HOLDOUT_ZONE_RMSE_LIMIT_C = 8.0
 HOLDOUT_KWH_PCT_LIMIT = 25.0
-Q_FRAC_MISMATCH_TOL = 0.15
 
 
 def _load_json(name: str) -> dict:
@@ -89,7 +92,7 @@ def check_calibration() -> None:
         raise RuntimeError("EnergyPlus after case must come from grid search, not truth injection")
 
 
-def _check_comfort_block(label: str, block: dict, *, require_cooling_ok: bool = False) -> None:
+def _check_comfort_block(label: str, block: dict) -> None:
     if not block:
         raise RuntimeError(f"cdl_cosim missing comfort block {label}")
     lo = float(block.get("zone_min_c", float("nan")))
@@ -101,10 +104,31 @@ def _check_comfort_block(label: str, block: dict, *, require_cooling_ok: bool = 
         raise RuntimeError(f"{label} zone range {lo:.2f}..{hi:.2f} C outside {ABS_LOW_LIMIT_C}..{ABS_HIGH_LIMIT_C} C")
     if frac < MIN_IN_COMFORT_FRAC:
         raise RuntimeError(f"{label} in-comfort fraction {frac:.2%} below {MIN_IN_COMFORT_FRAC:.0%}")
-    if require_cooling_ok:
-        cool_steps = int(block.get("cooling_steps_on", 0))
-        if cool_steps > 0:
-            raise RuntimeError(f"{label} reported cooling on for {cool_steps} steps when EP had none")
+
+
+def _check_oscillation(ep_osc: dict, edge_osc: dict) -> None:
+    ep_mean = float(ep_osc.get("mean_abs_step_delta_c", float("nan")))
+    edge_mean = float(edge_osc.get("mean_abs_step_delta_c", float("nan")))
+    edge_max = float(edge_osc.get("max_abs_step_delta_c", float("nan")))
+    ep_big = int(ep_osc.get("steps_delta_over_2c", 0))
+    edge_big = int(edge_osc.get("steps_delta_over_2c", 0))
+    if not all(math.isfinite(v) for v in (ep_mean, edge_mean, edge_max)):
+        raise RuntimeError("oscillation metrics not finite")
+    if edge_max > OSC_MAX_DELTA_LIMIT_C:
+        raise RuntimeError(
+            f"edge max |ΔT| {edge_max:.2f} C exceeds {OSC_MAX_DELTA_LIMIT_C} C between CDL steps"
+        )
+    allowed_mean = max(OSC_MEAN_DELTA_FLOOR_C, OSC_MEAN_DELTA_RATIO_MAX * ep_mean)
+    if edge_mean > allowed_mean:
+        raise RuntimeError(
+            f"edge mean |ΔT| {edge_mean:.2f} C exceeds EP-scaled limit {allowed_mean:.2f} C "
+            f"(EP mean {ep_mean:.2f} C)"
+        )
+    if edge_big > ep_big + OSC_STEPS_OVER_2C_MAX_EXTRA:
+        raise RuntimeError(
+            f"edge reported {edge_big} steps with |ΔT|>2 C vs EP {ep_big} "
+            f"(allowed +{OSC_STEPS_OVER_2C_MAX_EXTRA})"
+        )
 
 
 def _check_edge_commands() -> None:
@@ -119,15 +143,17 @@ def _check_edge_commands() -> None:
     n = min(len(issued), len(applied))
     mismatches = 0
     for i in range(n):
-        ih = float(issued[i].get("heat_frac_issued", 0.0))
-        ic = float(issued[i].get("cool_frac_issued", 0.0))
-        ah = float(applied[i].get("heat_frac_applied", 0.0))
-        ac = float(applied[i].get("cool_frac_applied", 0.0))
-        if abs(ih - ah) > Q_FRAC_MISMATCH_TOL or abs(ic - ac) > Q_FRAC_MISMATCH_TOL:
+        if bool(issued[i].get("uHeat_issued")) != bool(applied[i].get("uHeat_applied")):
+            mismatches += 1
+        if bool(issued[i].get("uCool_issued")) != bool(applied[i].get("uCool_applied")):
             mismatches += 1
     if mismatches:
+        raise RuntimeError(f"CDL issued vs QHvac-derived applied commands mismatch on {mismatches} fields")
+    heat_off = sum(1 for row in applied if not row.get("uHeat_applied"))
+    heat_on = sum(1 for row in applied if row.get("uHeat_applied"))
+    if heat_on > 0 and heat_off == 0 and n > 24:
         raise RuntimeError(
-            f"CDL issued vs QHvac-derived fractions mismatch on {mismatches} of {n} steps"
+            "CDL applied heat never turned off — schedule may be stuck (regression guard)"
         )
 
 
@@ -148,6 +174,8 @@ def check_cdl() -> None:
         raise RuntimeError(f"cdl_cosim too few aligned steps: {aligned}")
     if data.get("edge_mode") != "fmu_cosimulation":
         raise RuntimeError(f"unexpected edge_mode: {data.get('edge_mode')!r}")
+    if data.get("fmu_integrator") != "euler":
+        raise RuntimeError(f"unexpected fmu_integrator: {data.get('fmu_integrator')!r}")
     inplant = data.get("temperature_rmse_ep_vs_modelica_inplant_c")
     if inplant is not None and not math.isfinite(float(inplant)):
         raise RuntimeError("cdl_cosim in-plant RMSE field is not finite")
@@ -160,6 +188,7 @@ def check_cdl() -> None:
         raise RuntimeError(
             "Modelica edge cooled while EnergyPlus never called for cooling in this window"
         )
+    _check_oscillation(data.get("oscillation_energyplus") or {}, data.get("oscillation_modelica_edge") or {})
     _check_edge_commands()
 
 
