@@ -259,20 +259,14 @@ def nf_slug_from_name(name: str) -> str:
 
 def load_twin_settings(base: str, app_id: str, token: str = "", basic: str = "") -> dict:
     try:
-        return json.loads(request(base, "GET", f"/api/v1/apps/static/{app_id}/{CONFIG}", None, token, basic)[1])
-    except (OSError, ValueError):
-        return {}
-
-
-def remove_stray_eplus_app(call, app_id: str) -> str | None:
-    """Drop a mis-slugged EnergyPlus viewer app so static URLs stay at energyplus-twin."""
-    if app_id == EPLUS_APP or app_id == BOPTEST_HOOK:
-        return None
-    try:
-        call("DELETE", f"/api/v1/apps/{app_id}")
-        return app_id
+        value = json.loads(request(base, "GET", f"/api/v1/apps/static/{app_id}/{CONFIG}", None, token, basic)[1])
     except urllib.error.HTTPError as exc:
-        return f"{app_id} (HTTP {exc.code})" if exc.code != 404 else None
+        if exc.code == 404:
+            return {}  # older installs may have no settings file
+        raise
+    if not isinstance(value, dict):
+        raise ValueError(f"invalid settings for {app_id}")
+    return value
 
 
 def ensure_eplus_app(call, manifest: dict) -> tuple[str, str]:
@@ -283,8 +277,6 @@ def ensure_eplus_app(call, manifest: dict) -> tuple[str, str]:
     if want in ids:
         return want, "existing"
     stray = EPLUS_APP_SLUG_MISTAKE
-    if stray in ids:
-        remove_stray_eplus_app(call, stray)
     payload = {k: manifest[k] for k in ("id", "name", "description", "runtime", "auth")}
     call("POST", "/api/v1/apps", payload)
     for _ in range(30):
@@ -295,7 +287,7 @@ def ensure_eplus_app(call, manifest: dict) -> tuple[str, str]:
         if stray in ids and want not in ids:
             raise SystemExit(
                 f"FAIL: Normal Framework created app id {stray!r} from name {payload['name']!r}; "
-                f"set name to {want!r} (see labs/tutorial10/nf_app/app.json) and remove {stray} before redeploying"
+                f"set name to {want!r} (see labs/tutorial10/nf_app/app.json); existing apps were preserved"
             )
         time.sleep(2)
     raise SystemExit(f"FAIL: app {want!r} did not reach STATUS_INSTALLED within 60s")
@@ -320,11 +312,13 @@ def stop_session(call, app_id: str, hook: str = BOPTEST_HOOK, wait_s: float = 90
 
 def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", settings: dict | None = None,
            bindings: dict | None = None) -> dict:
-    old = load_twin_settings(base, EPLUS_APP, token, basic) or load_twin_settings(base, EPLUS_APP_SLUG_MISTAKE, token, basic)
     pack_engine = engine if engine != "all" else "energyplus"
+    target_id = EPLUS_APP if pack_engine == "energyplus" else LEGACY_APP
+    apps = api(base, "GET", "/api/v1/apps", token=token, basic=basic).get("applications", [])
+    old = load_twin_settings(base, target_id, token, basic) if any(a.get("id") == target_id for a in apps) else {}
     options: dict = {"engine": pack_engine}
     if old or settings or bindings:
-        options["settings"] = point_settings(old, settings or {}, bindings)
+        options["settings"] = point_settings(old, settings or {}, bindings) if settings or bindings else old
     files = package(**options)
     manifest = json.loads((OUT / "app.json").read_text(encoding="utf-8"))
     app_id = manifest["id"]
@@ -396,17 +390,8 @@ def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", set
             except urllib.error.HTTPError as exc:
                 if exc.code not in (400, 404):
                     raise
-    legacy_removed = None
-    stray_removed = None
-    if eplus:
-        try:
-            call("DELETE", f"/api/v1/apps/{LEGACY_APP}")
-            legacy_removed = LEGACY_APP
-        except urllib.error.HTTPError as exc:
-            legacy_removed = f"{LEGACY_APP} (HTTP {exc.code})" if exc.code != 404 else None
-        stray_removed = remove_stray_eplus_app(call, EPLUS_APP_SLUG_MISTAKE)
     call("PATCH", f"/api/v1/apps/{app_id}/restart", {})
-    return {"app_id": app_id, "legacy_app_removed": legacy_removed, "stray_app_removed": stray_removed, "session_stop": stopped, "files_uploaded": len(changed), "files_unchanged": len(local) - len(changed),
+    return {"app_id": app_id, "session_stop": stopped, "files_uploaded": len(changed), "files_unchanged": len(local) - len(changed),
             "old_files_removed": removed,
             "viewer": f"{base.rstrip('/')}/api/v1/apps/static/{app_id}/index.html"}
 

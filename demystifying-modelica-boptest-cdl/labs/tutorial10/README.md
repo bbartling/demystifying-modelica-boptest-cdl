@@ -26,7 +26,7 @@ The Normal Framework app **`energyplus-twin`** (display name **EnergyPlus digita
 
 ### Migrating from `boptest-twin`
 
-Earlier releases used app id **`boptest-twin`** for the same static URL shape. Redeploy with `deploy_nf.py` (default `energyplus` engine). The script registers **`energyplus-twin`**, uploads the viewer and hook, restarts the new app, and **deletes the old `boptest-twin` app** when Normal Framework allows it. Open the viewer at `/api/v1/apps/static/energyplus-twin/index.html`. Saved settings in `twin_config.json` are recreated from deploy flags (`--twin`, `--bindings`, …) on first deploy to the new id. The twin server HTTP API no longer uses a `/v1` prefix; clients call `/api/runs`, `/api/demo`, and `/health` on the twin host. Historical Lesson 9/10 BOPTEST benches still use app id `boptest-twin` only with `--engine legacy-boptest`.
+Earlier releases used app id **`boptest-twin`** for the same static URL shape. Redeploy with `deploy_nf.py` (default `energyplus` engine). The script registers **`energyplus-twin`**, uploads the viewer and hook, and restarts that app. Other installed apps are preserved. Open the viewer at `/api/v1/apps/static/energyplus-twin/index.html`. Saved settings in `twin_config.json` are recreated from deploy flags (`--twin`, `--bindings`, …) on first deploy to the new id. The twin server HTTP API no longer uses a `/v1` prefix; clients call `/api/runs`, `/api/demo`, and `/health` on the twin host. Historical Lesson 9/10 BOPTEST benches still use app id `boptest-twin` only with `--engine legacy-boptest`.
 
 ~~~text
 Browser  <-->  Normal Framework (edge): React viewer + eplus-twin hook  --HTTP JSON-->  twin server :5010 (EnergyPlus + Chicago EPW)
