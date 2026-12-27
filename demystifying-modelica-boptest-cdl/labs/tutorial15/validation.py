@@ -5,15 +5,22 @@ import json
 import math
 from pathlib import Path
 
+from cdl_comfort import (
+    ABS_HIGH_LIMIT_C,
+    ABS_LOW_LIMIT_C,
+    MIN_IN_COMFORT_FRAC,
+)
+
 ROOT = Path(__file__).resolve().parent
 RESULTS = ROOT / "results"
 
 FREEFLOAT_RMSE_LIMIT_C = 5.0
-CDL_RMSE_LIMIT_C = 6.0
+CDL_RMSE_LIMIT_C = 2.0
 NMBE_LIMIT = 10.0
 CVRMSE_LIMIT = 30.0
 HOLDOUT_ZONE_RMSE_LIMIT_C = 8.0
 HOLDOUT_KWH_PCT_LIMIT = 25.0
+Q_FRAC_MISMATCH_TOL = 0.15
 
 
 def _load_json(name: str) -> dict:
@@ -82,6 +89,24 @@ def check_calibration() -> None:
         raise RuntimeError("EnergyPlus after case must come from grid search, not truth injection")
 
 
+def _check_comfort_block(label: str, block: dict, *, require_cooling_ok: bool = False) -> None:
+    if not block:
+        raise RuntimeError(f"cdl_cosim missing comfort block {label}")
+    lo = float(block.get("zone_min_c", float("nan")))
+    hi = float(block.get("zone_max_c", float("nan")))
+    frac = float(block.get("fraction_in_comfort_20_24_c", float("nan")))
+    if not all(math.isfinite(v) for v in (lo, hi, frac)):
+        raise RuntimeError(f"{label} comfort metrics not finite")
+    if lo < ABS_LOW_LIMIT_C or hi > ABS_HIGH_LIMIT_C:
+        raise RuntimeError(f"{label} zone range {lo:.2f}..{hi:.2f} C outside {ABS_LOW_LIMIT_C}..{ABS_HIGH_LIMIT_C} C")
+    if frac < MIN_IN_COMFORT_FRAC:
+        raise RuntimeError(f"{label} in-comfort fraction {frac:.2%} below {MIN_IN_COMFORT_FRAC:.0%}")
+    if require_cooling_ok:
+        cool_steps = int(block.get("cooling_steps_on", 0))
+        if cool_steps > 0:
+            raise RuntimeError(f"{label} reported cooling on for {cool_steps} steps when EP had none")
+
+
 def _check_edge_commands() -> None:
     path = RESULTS / "cdl_edge_commands.json"
     if not path.is_file():
@@ -94,17 +119,15 @@ def _check_edge_commands() -> None:
     n = min(len(issued), len(applied))
     mismatches = 0
     for i in range(n):
-        if bool(issued[i].get("uHeat_issued")) != bool(applied[i].get("uHeat_applied")):
-            mismatches += 1
-        if bool(issued[i].get("uCool_issued")) != bool(applied[i].get("uCool_applied")):
+        ih = float(issued[i].get("heat_frac_issued", 0.0))
+        ic = float(issued[i].get("cool_frac_issued", 0.0))
+        ah = float(applied[i].get("heat_frac_applied", 0.0))
+        ac = float(applied[i].get("cool_frac_applied", 0.0))
+        if abs(ih - ah) > Q_FRAC_MISMATCH_TOL or abs(ic - ac) > Q_FRAC_MISMATCH_TOL:
             mismatches += 1
     if mismatches:
-        raise RuntimeError(f"CDL issued vs QHvac-derived applied commands mismatch on {mismatches} fields")
-    heat_off = sum(1 for row in applied if not row.get("uHeat_applied"))
-    heat_on = sum(1 for row in applied if row.get("uHeat_applied"))
-    if heat_on > 0 and heat_off == 0 and n > 24:
         raise RuntimeError(
-            "CDL applied heat never turned off — schedule may be stuck (regression guard)"
+            f"CDL issued vs QHvac-derived fractions mismatch on {mismatches} of {n} steps"
         )
 
 
@@ -128,6 +151,15 @@ def check_cdl() -> None:
     inplant = data.get("temperature_rmse_ep_vs_modelica_inplant_c")
     if inplant is not None and not math.isfinite(float(inplant)):
         raise RuntimeError("cdl_cosim in-plant RMSE field is not finite")
+    ep_c = data.get("comfort_energyplus") or {}
+    edge_c = data.get("comfort_modelica_edge") or {}
+    _check_comfort_block("EnergyPlus", ep_c)
+    _check_comfort_block("Modelica edge", edge_c)
+    ep_cool = int(ep_c.get("cooling_steps_on", 0))
+    if ep_cool == 0 and int(edge_c.get("cooling_steps_on", 0)) > 0:
+        raise RuntimeError(
+            "Modelica edge cooled while EnergyPlus never called for cooling in this window"
+        )
     _check_edge_commands()
 
 

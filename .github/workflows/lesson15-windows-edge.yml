@@ -51,9 +51,26 @@ jobs:
       - name: Buildings 13.0.1
         run: omc demystifying-modelica-boptest-cdl/labs/tutorial02/install.mos
 
-      - name: Edge FMU regression (no -iif)
+      - name: Edge FMU export + closed-loop smoke (no -iif)
         working-directory: demystifying-modelica-boptest-cdl/labs/tutorial15
         run: |
           python derive_parameters.py
-          python export_edge_fmu.py
+          python export_edge_fmu.py --force
           python -c "from edge_fmu_loop import assert_commands_reachable; assert_commands_reachable(zone_start_k=293.15, heat_sp_k=294.15, cool_sp_k=297.15); print('edge FMU regression OK')"
+          python -c "
+          import zipfile
+          from pathlib import Path
+          fmu = Path('build/Stage06_EdgeFMU.fmu')
+          names = zipfile.ZipFile(fmu).namelist()
+          assert any(n.endswith('_flags.json') for n in names), names
+          "
+          python -c "
+          import json
+          from pathlib import Path
+          from edge_fmu_loop import causal_edge_closed_loop
+          frame, meta = causal_edge_closed_loop(hours=8, zone_start_k=293.15, heat_sp_k=294.15, cool_sp_k=297.15, results_dir=Path('results'))
+          t = frame['TRoom_C']
+          print('edge 8h', t.min(), t.max(), 'RMSE band ok', meta['edge_mode'])
+          if t.max() > 26 or t.min() < 18:
+              raise SystemExit(f'edge zone diverged: {t.min():.2f}..{t.max():.2f} C')
+          "

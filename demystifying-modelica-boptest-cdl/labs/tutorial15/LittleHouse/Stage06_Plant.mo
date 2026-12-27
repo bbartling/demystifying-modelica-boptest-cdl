@@ -9,8 +9,16 @@ model Stage06_Plant
     "Initial zone air temperature (matches EnergyPlus free-float init).";
   parameter Boolean enableInternalGains = true;
   parameter Boolean enableHvac = true;
+  parameter Boolean modulatingHvac = false "When true, uHeatFrac/uCoolFrac set ideal capacity.";
   Modelica.Blocks.Interfaces.BooleanInput uHeat;
   Modelica.Blocks.Interfaces.BooleanInput uCool;
+  Modelica.Blocks.Interfaces.RealInput uHeatFrac(
+    min=0,
+    max=1) annotation(Dialog(enabled=modulatingHvac));
+  Modelica.Blocks.Interfaces.RealInput uCoolFrac(
+    min=0,
+    max=1) annotation(Dialog(enabled=modulatingHvac));
+  Modelica.Blocks.Sources.Constant uFracZero(k=0);
   Modelica.Blocks.Interfaces.RealOutput TRoomSensor(unit="K");
   Modelica.Blocks.Interfaces.RealOutput PeleFacility(unit="W");
   Modelica.Blocks.Interfaces.RealOutput QHvac(unit="W");
@@ -181,16 +189,24 @@ equation
   connect(weaDat.weaBus, roo.weaBus);
   connect(uSha.y, replicatorSha.u);
   connect(roo.uSha, replicatorSha.y);
-  hvac.Q_flow = if enableHvac then (if uHeat then Data.qHeatCap_W elseif uCool then -Data.qCoolCap_W else 0) else 0;
+  if not modulatingHvac then
+    connect(uFracZero.y, uHeatFrac);
+    connect(uFracZero.y, uCoolFrac);
+  end if;
+  hvac.Q_flow = if enableHvac then (
+    if modulatingHvac then uHeatFrac * Data.qHeatCap_W - uCoolFrac * Data.qCoolCap_W
+    elseif uHeat then Data.qHeatCap_W
+    elseif uCool then -Data.qCoolCap_W
+    else 0) else 0;
   connect(hvac.port, senHvac.port_a);
   connect(senHvac.port_b, roo.heaPorAir);
   QHvac = senHvac.Q_flow;
   TRoomSensor = roo.heaPorAir.T;
   PeleFacility =
     (if enableInternalGains then (Data.lights_W + Data.equipment_W) * internalGainScale else 0)
-    + (if enableHvac and (uHeat or uCool) then Data.fanPower_W else 0)
-    + (if enableHvac and (uHeat or uCool) then abs(hvac.Q_flow) / max(COP_inst, 1.2) else 0)
-    + (if enableHvac and uHeat and abs(hvac.Q_flow) > Data.qHeatDx_W then abs(hvac.Q_flow) - Data.qHeatDx_W else 0);
+    + (if enableHvac and (uHeat or uCool or uHeatFrac > 0.01 or uCoolFrac > 0.01) then Data.fanPower_W else 0)
+    + (if enableHvac and abs(hvac.Q_flow) > 1 then abs(hvac.Q_flow) / max(COP_inst, 1.2) else 0)
+    + (if enableHvac and hvac.Q_flow > Data.qHeatDx_W then hvac.Q_flow - Data.qHeatDx_W else 0);
   annotation(
     experiment(StopTime=Data.compareStop_s, Interval=600, Tolerance=1e-5),
     Documentation(info="<html>

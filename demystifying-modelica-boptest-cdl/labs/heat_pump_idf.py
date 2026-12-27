@@ -55,6 +55,30 @@ def cdl_operating_setpoints(heating_on: bool, cooling_on: bool) -> tuple[float, 
     return IDLE_HEAT_SP_C, IDLE_COOL_SP_C, 0.0
 
 
+def cdl_modulating_actuator_targets(
+    heat_frac: float,
+    cool_frac: float,
+    *,
+    frac_eps: float = 0.05,
+) -> tuple[float, float, float]:
+    """Map modulating CDL fractions to zone setpoints (C) and availability (0–1)."""
+    hf = max(0.0, min(1.0, float(heat_frac)))
+    cf = max(0.0, min(1.0, float(cool_frac)))
+    if hf < frac_eps:
+        hf = 0.0
+    if cf < frac_eps:
+        cf = 0.0
+    if hf > 0.0 and cf > 0.0:
+        raise ValueError("heating and cooling fractions cannot both be positive")
+    if hf > 0.0:
+        hsp, csp, _ = cdl_operating_setpoints(True, False)
+        return hsp, csp, hf
+    if cf > 0.0:
+        hsp, csp, _ = cdl_operating_setpoints(False, True)
+        return hsp, csp, cf
+    return cdl_operating_setpoints(False, False)
+
+
 def _curve_block() -> str:
     return """
 Curve:Quadratic, LH_CoolCapFFF, 0.8, 0.2, 0.0, 0.5, 1.5;

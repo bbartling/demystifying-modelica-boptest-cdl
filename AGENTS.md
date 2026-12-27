@@ -54,7 +54,8 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 | 2026-12-27 | this change | Lesson 15: EP-matched free-float via `Data.freefloatInitial_K`; calibrate shadowing fix; reuse CosimStep build dir; README door/ground wording. |
 | 2026-12-26 | this change | Lesson 15: opaque north door, ground slab wiring, EP 24:00 CSV parse, `cdl_edge` EP cosim, causal `CosimStep` edge, GL14 grid fix, OMC+EP CI workflow. |
 | 2026-12-26 | this change | Lesson 15: MixedAir `datConExtWin` full-wall areas + north door; EP 26 fenestration IDD; causal/convergent CDL; EP self-consistency GL14; viewer sync without `Data.mo`; CI job rename. |
-| 2026-12-27 | this change | Lesson 15 edge CDL: `Stage06_EdgeFMU` FMI co-simulation (`hvacMode`, no `-iif`); QHvac audit requires zero mismatches; December holdout zone `merge_asof`; fast cal 90 d + 2×2 EP grid; Windows edge FMU workflow; `fmpy` in requirements. |
+| 2026-12-27 | this change | Lesson 15 edge: modulating `cdl_edge` PI + CVODE FMU (`uHeatFrac`/`uCoolFrac`, 60 s substeps); comfort + 2 °C RMSE gates; extended Windows closed-loop CI smoke. |
+| 2026-12-27 | this change | Lesson 15 edge CDL: `Stage06_EdgeFMU` FMI co-simulation (no `-iif`); QHvac fraction audit; December holdout `merge_asof`; fast cal 90 d + 2×2 EP grid; Windows FMU workflow; `fmpy` in requirements. |
 | 2026-12-27 | this change | Lesson 15 fast GL14: score Jan–Mar only for 90 d Modelica calibration runs (fixes CI CVRMSE). |
 | 2026-12-27 | this change | Lesson 15 true edge CDL: `Stage06_CosimStep` + `cdl_edge` closed loop with `-iif` state carry; EP vs edge RMSE gate; ZOH delivery caps; free-float hour-ending alignment; fast calibration grid; `EdgeScheduleImpl.mo` runtime-only. |
 | 2026-12-26 | this change | Models tab location row pairs IDF name/coords; separate weather station when EPW differs; `deploy_nf` stale dist rebuild. |

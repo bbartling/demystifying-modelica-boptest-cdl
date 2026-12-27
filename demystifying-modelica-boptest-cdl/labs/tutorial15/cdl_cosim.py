@@ -12,9 +12,11 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent
 LABS = ROOT.parent
 RESULTS = ROOT / "results"
-DT = 600.0
+from cdl_edge import CONTROL_DT_S
+
+DT = CONTROL_DT_S
 CDL_HOURS = int(os.environ.get("LESSON15_CDL_HOURS", "72"))
-CDL_RMSE_LIMIT_C = 6.0
+CDL_RMSE_LIMIT_C = 2.0
 RUN_COMMAND_REGRESSION = os.environ.get("LESSON15_SKIP_COMMAND_REGRESSION", "0") != "1"
 
 
@@ -169,6 +171,14 @@ def main() -> dict:
     rmse_ep_edge, aligned = _aligned_rmse(ep_t, edge_frame, tolerance=DT / 2)
     rmse_causal_edge, _ = _aligned_rmse(causal_frame, edge_frame, tolerance=DT / 2)
 
+    from cdl_comfort import cooling_steps_from_trace, trace_comfort_stats  # noqa: WPS433
+
+    ep_comfort = trace_comfort_stats(ep_t.rename(columns={"TRoom_C": "TRoom_C"}), dt_s=DT)
+    edge_comfort = trace_comfort_stats(edge_frame, dt_s=DT)
+    inplant_comfort = trace_comfort_stats(causal_frame, dt_s=DT)
+    edge_comfort["cooling_steps_on"] = int(edge_meta.get("edge_cool_steps_on", 0))
+    ep_comfort["cooling_steps_on"] = cooling_steps_from_trace(ep_frame)
+
     report = {
         "label": "CDL @ 600 s: EnergyPlus cdl_edge vs Modelica edge (FMU co-simulation)",
         "dt_s": DT,
@@ -184,6 +194,9 @@ def main() -> dict:
         "modelica_causal_rows": len(causal_frame),
         "modelica_edge_rows": len(edge_frame),
         "modelica_causal_model": "LittleHouse.Stage06_ModelicaOnly",
+        "comfort_energyplus": ep_comfort,
+        "comfort_modelica_edge": edge_comfort,
+        "comfort_modelica_inplant": inplant_comfort,
         **edge_meta,
     }
     (RESULTS / "cdl_cosim.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

@@ -4,7 +4,12 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from heat_pump_idf import cdl_operating_setpoints, heat_pump_fields, heat_pump_unit_name
+from heat_pump_idf import (
+    cdl_modulating_actuator_targets,
+    cdl_operating_setpoints,
+    heat_pump_fields,
+    heat_pump_unit_name,
+)
 
 import cosim_config
 from cosim_config import EQUIPMENT_REPORTS, SUPPLY_FLOW_KG_S, SUPPLY_REPORTS
@@ -17,6 +22,10 @@ def kelvin(celsius: float) -> float:
 def heat_pump_actuator_targets(heating_on: bool, cooling_on: bool) -> tuple[float, float, float]:
     """Map CDL Booleans to zone setpoints (C) and heat-pump availability (0–1)."""
     return cdl_operating_setpoints(heating_on, cooling_on)
+
+
+def heat_pump_modulating_targets(heat_frac: float, cool_frac: float) -> tuple[float, float, float]:
+    return cdl_modulating_actuator_targets(heat_frac, cool_frac)
 
 
 def heating_schedule_name(idf_text: str) -> str:
