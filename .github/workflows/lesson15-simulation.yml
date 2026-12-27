@@ -16,7 +16,8 @@ on:
 jobs:
   lesson15-modelica:
     name: Lesson 15 Modelica + EnergyPlus smoke
-    runs-on: ubuntu-latest
+    # ubuntu-latest is 26.04; Jammy OpenModelica packages do not satisfy deps there. Use Noble + EP 24.04 bundle.
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -24,9 +25,9 @@ jobs:
       - name: Install OpenModelica
         run: |
           wget -q https://build.openmodelica.org/apt/openmodelica.asc -O- | sudo gpg --dearmor -o /usr/share/keyrings/openmodelica-archive-keyring.gpg
-          echo "deb [signed-by=/usr/share/keyrings/openmodelica-archive-keyring.gpg] https://build.openmodelica.org/apt jammy stable" | sudo tee /etc/apt/sources.list.d/openmodelica.list
+          echo "deb [signed-by=/usr/share/keyrings/openmodelica-archive-keyring.gpg] https://build.openmodelica.org/apt noble stable" | sudo tee /etc/apt/sources.list.d/openmodelica.list
           sudo apt-get update
-          sudo apt-get install -y openmodelica
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y openmodelica
 
       - name: Install Buildings 13.0.1
         run: omc demystifying-modelica-boptest-cdl/labs/tutorial02/install.mos
