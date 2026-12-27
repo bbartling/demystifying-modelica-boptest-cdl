@@ -14,6 +14,16 @@ export default function Guideline14({ server }: { server: TwinServer }) {
   const h = doc.hourly;
   return (
     <main className="gl14" data-testid="gl14">
+      <header className="gl14-intro">
+        <small>Calibration · ASHRAE Guideline 14</small>
+        <h1>Annual energy calibration</h1>
+        <p>{doc.target.kind === 'synthetic' ? 'Synthetic reference bills' : 'Calibration target'} · {doc.simulated_days} simulated days. {doc.target.note}</p>
+        <div className="gl14-links">
+          <a href="?lab=calibration">Explore calibration &amp; sensitivity →</a>
+          <a href="?lab=physics">Explore heat balance →</a>
+        </div>
+        <p>Monthly limits shown below assess aggregate energy agreement. Hourly performance requires hourly observations. A monthly pass does not establish minute-level temperature accuracy.</p>
+      </header>
       {!doc.same_model_as_live_twin && <p role="status">The working model has changed. These scores apply only to the calibrated version.</p>}
       <div className="scores">
         <Score name="NMBE" value={`${signed(m.nmbe_pct, 2)} %`} limit={`limit ±${m.limits.nmbe_pct} %`} pass={Math.abs(m.nmbe_pct) <= m.limits.nmbe_pct} />

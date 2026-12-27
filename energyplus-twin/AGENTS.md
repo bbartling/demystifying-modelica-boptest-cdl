@@ -1,5 +1,7 @@
 # EnergyPlus twin — agent guide
 
+Before proposing a model fit, read [the calibration guide](CALIBRATION.md) and the `calibration` block of `GET /api/agent`. Keep site data out of source control. Fit-plan exports contain candidate evidence for review, never permission to edit a model or write to devices.
+
 Read **`GET /api/agent`** (or `agent.json` at the service root) first. It lists bootstrap commands, API paths, defaults, and error shape.
 
 ## Bootstrap (Docker + UI)

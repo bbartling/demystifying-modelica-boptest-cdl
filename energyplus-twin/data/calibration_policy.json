@@ -1,0 +1,157 @@
+{
+  "schema": "calibration-plan/v1",
+  "mode": "offline_proposal_only",
+  "guide": "energyplus-twin/CALIBRATION.md",
+  "rules": [
+    "Use site weather and actual meter intervals. Separate fuels and record missing periods.",
+    "Freeze measured schedules, known capacities and solver settings before fitting.",
+    "Only unlock an input with a prior, bounds, evidence and an observable sensitivity distinct from other free inputs.",
+    "Use separate training, model selection and final chronological evaluation periods. Abstain if evidence is insufficient.",
+    "Score each fuel separately. Retain the original model, commands and predictions. Never issue field writes from calibration."
+  ],
+  "parameters": [
+    {
+      "id": "ach",
+      "label": "Infiltration",
+      "unit": "ACH",
+      "stage": "Bills",
+      "object": "ZoneInfiltration:DesignFlowRate",
+      "evidence": "Leakage test or unoccupied heating response. Check wind and ventilation first.",
+      "confounds": "Outdoor air, envelope U-value, heat efficiency",
+      "locked": true,
+      "house_example": true
+    },
+    {
+      "id": "lights_w_m2",
+      "label": "Lighting",
+      "unit": "W/m²",
+      "stage": "Bills",
+      "object": "Lights",
+      "evidence": "Fixture inventory and occupied hours. Lock if audited.",
+      "confounds": "Plug loads on the same schedule",
+      "locked": true,
+      "house_example": true
+    },
+    {
+      "id": "plugs_w_m2",
+      "label": "Plug loads",
+      "unit": "W/m²",
+      "stage": "Bills",
+      "object": "ElectricEquipment",
+      "evidence": "Nighttime interval demand after subtracting fans, refrigeration and other continuous loads.",
+      "confounds": "Lighting, scheduled process loads",
+      "locked": true,
+      "house_example": true
+    },
+    {
+      "id": "hvac_hours",
+      "label": "HVAC availability",
+      "unit": "min from midnight",
+      "stage": "Intervals",
+      "object": "AvailabilityManager:Scheduled",
+      "evidence": "Observe startup and stop edges by day type. Keep verified holidays and overrides fixed.",
+      "confounds": "Optimum start, fan cycling, manual overrides",
+      "locked": true,
+      "house_example": false
+    },
+    {
+      "id": "cooling_window",
+      "label": "Mechanical cooling availability",
+      "unit": "calendar",
+      "stage": "Intervals",
+      "object": "Cooling coil availability schedule",
+      "evidence": "Confirm enable conditions, lockouts and economizer state. Enumerate documented operating modes.",
+      "confounds": "Cooling calls, valve feedback and compressor power",
+      "locked": true,
+      "house_example": false
+    },
+    {
+      "id": "people",
+      "label": "Occupancy",
+      "unit": "people/m²",
+      "stage": "Intervals",
+      "object": "People",
+      "evidence": "Use counts, access logs or calibrated CO₂ with known outdoor airflow. Preserve peak times.",
+      "confounds": "Activity, outdoor air, plug use",
+      "locked": true,
+      "house_example": false
+    },
+    {
+      "id": "plug_fraction",
+      "label": "After-hours plug fraction",
+      "unit": "fraction",
+      "stage": "Intervals",
+      "object": "ElectricEquipment schedule",
+      "evidence": "Measure overnight base load and verify design power before tuning the fraction.",
+      "confounds": "Plug density, always-on plant",
+      "locked": true,
+      "house_example": false
+    },
+    {
+      "id": "oa",
+      "label": "Minimum outdoor air",
+      "unit": "m³/s",
+      "stage": "Telemetry",
+      "object": "Controller:OutdoorAir",
+      "evidence": "Compare measured intake during stable non-economizer periods. Preserve ventilation requirements.",
+      "confounds": "Infiltration, demand control, damper position",
+      "locked": true,
+      "house_example": false
+    },
+    {
+      "id": "fan",
+      "label": "Fan performance",
+      "unit": "W per m³/s",
+      "stage": "Telemetry",
+      "object": "Fan:VariableVolume",
+      "evidence": "Fit power versus airflow at several speeds and static pressures.",
+      "confounds": "Filter pressure, efficiency, sensor offsets",
+      "locked": true,
+      "house_example": false
+    },
+    {
+      "id": "vav_min",
+      "label": "Terminal minimum",
+      "unit": "fraction",
+      "stage": "Telemetry",
+      "object": "AirTerminal:SingleDuct:VAV:Reheat",
+      "evidence": "Use box flow and damper trends with TAB design records. Preserve approved limits.",
+      "confounds": "Flow bias, duct pressure and reheat",
+      "locked": true,
+      "house_example": false
+    },
+    {
+      "id": "coil",
+      "label": "Coil capacity multiplier",
+      "unit": "ratio",
+      "stage": "Telemetry",
+      "object": "Cooling coil model",
+      "evidence": "Use steady nonzero airflow, entering and leaving enthalpy and compressor or water conditions.",
+      "confounds": "Valve leakage, flow error, sensor bias",
+      "locked": true,
+      "house_example": false
+    },
+    {
+      "id": "heating_eff",
+      "label": "Heating efficiency",
+      "unit": "ratio",
+      "stage": "Telemetry",
+      "object": "Boiler:HotWater",
+      "evidence": "Use fuel and load measurements at multiple load fractions after separating domestic hot water.",
+      "confounds": "Envelope loss, ventilation, auxiliary consumption",
+      "locked": true,
+      "house_example": false
+    },
+    {
+      "id": "mass",
+      "label": "Internal mass",
+      "unit": "m² exposed",
+      "stage": "Telemetry",
+      "object": "InternalMass",
+      "evidence": "Use material takeoffs and unoccupied temperature decay with HVAC off.",
+      "confounds": "Envelope, solar gains, infiltration and sensor lag",
+      "locked": true,
+      "house_example": false
+    }
+  ]
+}

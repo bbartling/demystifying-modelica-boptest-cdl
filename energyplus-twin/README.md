@@ -1,5 +1,7 @@
 # EnergyPlus twin service and Postgres design
 
+**Start with the [calibration guide](CALIBRATION.md).** Open the viewer's **Calibration & VAV lab** for a synthetic 27-case bill fit, an exportable parameter plan, a solver comparison and a [two-zone VAV replay](examples/two_zone/README.md). These static experiments run independently of the active house and edge framework. The [SciPy example](examples/calibration/README.md) runs offline.
+
 [Course home](../demystifying-modelica-boptest-cdl/README.md) | [Lesson 14 walkthrough](../demystifying-modelica-boptest-cdl/labs/tutorial14/README.md) | [Agent guide](AGENTS.md) | [Bindings](bindings/README.md) | [Engineering roadmap](ROADMAP.md)
 
 This lesson has two parts:
@@ -23,6 +25,9 @@ Open <http://127.0.0.1:5010/>. You need only Docker. The first build downloads E
 | `/docs` | Every endpoint, ready to try |
 | `/health` | Engine state and active runs |
 | `/api/calibration/guideline14` | The 365-day result of the same model as JSON |
+| `/api/model/heat-transfer` | Global heat-transfer settings, their IDF or EnergyPlus 26.1 default source, and the live timestep |
+
+The heat-transfer endpoint reports global settings for the current working IDF. Zone and surface overrides may take precedence. The declared zone timestep can differ from the live worker's one-minute timestep.
 
 To use it from other computers, set `TWIN_BIND=0.0.0.0` first. **The server has no login. Keep it on a network you trust.**
 

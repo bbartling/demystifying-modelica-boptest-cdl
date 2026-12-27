@@ -4,6 +4,9 @@
 !energyplus-twin/**
 energyplus-twin/viewer/node_modules
 energyplus-twin/viewer/dist
+energyplus-twin/data/model_workspace
+energyplus-twin/**/.env*
+energyplus-twin/**/*.db*
 
 !demystifying-modelica-boptest-cdl
 !demystifying-modelica-boptest-cdl/labs

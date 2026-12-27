@@ -51,6 +51,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-27 | this change | Link Lesson 0 to the offline fit and solver experiments. Add a synthetic two-zone VAV replay and calibration lab to the viewer. |
 | 2026-12-27 | this change | Lessons 10 and 14 request one-minute control intervals. Twin clocks, call release, model history and calibration labels have regression coverage. See the [building roadmap](energyplus-twin/ROADMAP.md). |
 | 2026-12-27 | this change | Lesson 15 README/docs: Python closes both loops, `edge_cdl.js` parity; 60 s wording; Jan backup-heat note; twin Start/Stop light hover. |
 | 2026-12-27 | this change | Lesson 15: CDL Hysteresis @ 60 s (`cdl_edge.py`, `edge_cdl.js`); Euler FMU edge + `Stage06_EdgeIdle` native check; strict bool command audit; drop CVODE/modulating PI. |

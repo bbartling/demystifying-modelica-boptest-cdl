@@ -1,6 +1,7 @@
 """Single JSON document agents read first."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from . import catalog, model
@@ -11,6 +12,7 @@ def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: b
     step = catalog.default_step_seconds()
     return {
         "schema": "energyplus-twin-agent/v1",
+        "calibration": json.loads((Path(__file__).resolve().parents[1] / "data" / "calibration_policy.json").read_text(encoding="utf-8")),
         "service_version": version,
         "title": "Generic EnergyPlus simulation service",
         "summary": "Run a calibrated house IDF behind a stable HTTP API. Control logic stays outside the container.",
@@ -29,6 +31,7 @@ def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: b
             "demo": "/api/demo",
             "openapi": "/openapi.json" if openapi else "/docs",
             "io_map": "/api/model/io_map",
+            "heat_transfer": "/api/model/heat-transfer",
             "idf": "/api/model/idf",
             "validate": "POST /api/model/validate",
             "apply": "POST /api/model/apply",

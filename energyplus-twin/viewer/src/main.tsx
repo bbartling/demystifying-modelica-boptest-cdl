@@ -8,7 +8,8 @@ applyTheme(loadTheme());
 
 // Two pages share the house: the EnergyPlus twin (Lesson 14 server) and the BOPTEST twin (Lessons 5, 9 and 10).
 const backend = document.querySelector('meta[name="twin-backend"]')?.getAttribute('content') || 'flask';
-const Page = pageFor(location.search, backend) === 'twin' ? lazy(() => import('./TwinApp')) : lazy(() => import('./App'));
+const Page = new URLSearchParams(location.search).has('lab') ? lazy(() => import('./lab/Lab'))
+  : pageFor(location.search, backend) === 'twin' ? lazy(() => import('./TwinApp')) : lazy(() => import('./App'));
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

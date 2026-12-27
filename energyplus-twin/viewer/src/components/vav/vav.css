@@ -1,0 +1,92 @@
+.vav-replay {
+  --vav-bg: #091522;
+  --vav-card: #101f2e;
+  --vav-line: #293e50;
+  --vav-text: #e2edf4;
+  --vav-muted: #9cb1c1;
+  --vav-cyan: #51d8eb;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 100vh;
+  padding: clamp(16px, 3vw, 42px);
+  color: var(--vav-text);
+  background: radial-gradient(ellipse at 10% 0%, #173348 0%, transparent 44%), var(--vav-bg);
+  font-family: Inter, system-ui, sans-serif;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.vav-replay *, .vav-replay *::before, .vav-replay *::after { box-sizing: border-box; }
+.vav-replay h1, .vav-replay h2, .vav-replay p { margin: 0; }
+.vav-replay h1 { font-size: clamp(26px, 4vw, 46px); letter-spacing: -.045em; line-height: 1.08; margin: 8px 0; font-weight: 700; }
+.vav-replay h2 { font-size: clamp(18px, 2vw, 24px); line-height: 1.2; letter-spacing: -.025em; font-weight: 650; }
+.vav-header, .vav-card-head, .vav-detail, .vav-scrub > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.vav-header { align-items: flex-start; margin-bottom: 24px; flex-wrap: wrap; }
+.vav-header p, .vav-caption { color: var(--vav-muted); font-size: 14px; }
+.vav-eyebrow { color: var(--vav-muted); font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .16em; margin-bottom: 5px; }
+.vav-source { border: 1px solid #345466; background: #112b3a; color: #bceaf1; padding: 8px 12px; border-radius: 8px; font-size: 12px; font-weight: 600; }
+.vav-source small { display: block; color: var(--vav-muted); font-weight: 400; margin: 3px 0 0 15px; }
+.vav-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--vav-cyan); margin-right: 5px; box-shadow: 0 0 10px #51d8eb55; }
+.vav-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.vav-stat, .vav-card, .vav-player { background: var(--vav-card); border: 1px solid var(--vav-line); border-radius: 13px; }
+.vav-stat { padding: 14px 17px; min-width: 0; }
+.vav-stat > span { display: block; color: var(--vav-muted); font-size: 12px; font-weight: 600; }
+.vav-stat strong { display: block; font-size: clamp(22px, 3vw, 34px); font-variant-numeric: tabular-nums; letter-spacing: -.045em; line-height: 1.35; }
+.vav-stat strong small { font-size: 13px; letter-spacing: 0; font-weight: 500; color: var(--vav-muted); }
+.vav-panels { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 14px; }
+.vav-card { padding: clamp(13px, 1.6vw, 23px); min-width: 0; }
+.vav-card-head { margin-bottom: 12px; flex-wrap: wrap; }
+.vav-schematic, .vav-rooms, .vav-chart { display: block; width: 100%; height: auto; overflow: hidden; }
+.vav-schematic { border: 1px solid var(--vav-line); border-radius: 9px; background: #0b1926; }
+.vav-card { container-type: inline-size; }
+.vav-schematic-compact { display: none; }
+.vav-compact-title { fill: #e2edf4; font-size: 15px; font-weight: 700; }
+.vav-compact-label { fill: #b6c9d6; font-size: 13px; }
+@container (max-width: 500px) {
+  .vav-schematic-wide { display: none; }
+  .vav-schematic-compact { display: block; max-height: 340px; }
+}
+.vav-duct, .vav-air { fill: none; stroke-linejoin: round; }
+.vav-duct { stroke: #385368; stroke-width: 14; stroke-linecap: round; }
+.vav-air { stroke: #58cfe2; stroke-width: 2; stroke-dasharray: 5 6; }
+.vav-machine { fill: #152c3c; stroke: #537386; stroke-width: 1.5; }
+.vav-svg-label { font-size: 13px; fill: #a5bac9; }
+.vav-svg-title { font-size: 15px; font-weight: 700; }
+.vav-select { cursor: pointer; outline: none; }
+.vav-select:focus-visible > rect, .vav-select:focus-visible > polygon { stroke: white; stroke-width: 3; }
+.vav-caption { margin-top: 10px !important; font-size: 12px; }
+.vav-rooms { max-height: 290px; }
+.vav-detail { padding: 9px 12px; border: 1px solid var(--vav-line); background: #0b1926; border-radius: 8px; color: var(--vav-muted); font-size: 12px; }
+.vav-detail strong { color: var(--vav-text); font-variant-numeric: tabular-nums; }
+.vav-replay button { font: inherit; cursor: pointer; color: var(--vav-text); }
+.vav-replay button:focus-visible, .vav-replay input:focus-visible { outline: 2px solid var(--vav-cyan); outline-offset: 3px; }
+.vav-tabs { display: flex; gap: 3px; padding: 3px; background: #0a1723; border: 1px solid var(--vav-line); border-radius: 8px; }
+.vav-tabs button { border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--vav-muted); padding: 5px 9px; font-size: 12px; font-weight: 600; }
+.vav-tabs button[aria-pressed="true"] { background: #213c4c; border-color: #34576a; color: #c7f3fa; }
+.vav-trend { margin-top: 14px; }
+.vav-chart { cursor: crosshair; touch-action: pan-y; }
+.vav-chart text { font-size: 12px; }
+@container (max-width: 500px) {
+  .vav-chart text { font-size: 11px; }
+}
+.vav-legend { display: flex; gap: 16px; align-items: center; color: var(--vav-muted); font-size: 12px; }
+.vav-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.vav-legend span:last-child { margin-left: auto; }
+.vav-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; }
+.vav-player { margin-top: 14px; padding: 14px 18px; display: flex; align-items: center; gap: 17px; }
+.vav-play { min-width: 70px; border: 1px solid #4eb7c9; background: #173c4b; border-radius: 8px; padding: 9px 14px; font-weight: 650 !important; }
+.vav-play:disabled { opacity: .5; cursor: default; }
+.vav-scrub { flex: 1; min-width: 0; }
+.vav-scrub > div { color: var(--vav-muted); font-size: 12px; }
+.vav-scrub strong { color: var(--vav-text); font-variant-numeric: tabular-nums; font-size: 16px; }
+.vav-scrub input { display: block; width: 100%; margin: 7px 0 0; accent-color: var(--vav-cyan); cursor: pointer; }
+.vav-count { color: var(--vav-muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 850px) {
+  .vav-panels { grid-template-columns: minmax(0, 1fr); }
+  .vav-rooms { max-height: 260px; }
+}
+@media (max-width: 520px) {
+  .vav-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .vav-stat { padding: 10px 12px; }
+  .vav-player { flex-wrap: wrap; gap: 9px; }
+  .vav-count { flex-basis: 100%; }
+}

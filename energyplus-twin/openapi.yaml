@@ -115,6 +115,35 @@ paths:
           description: IDF text
           content:
             text/plain: {schema: {type: string}}
+  /api/model/heat-transfer:
+    get:
+      tags: [models]
+      operationId: getHeatTransfer
+      summary: Global heat-transfer settings of the working IDF
+      description: Reports declared fields or EnergyPlus 26.1 IDD defaults. Zone and surface overrides may apply. Live runs use the reported live timestep.
+      responses:
+        '200':
+          description: Settings and their sources
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sha256, engine_version, live_step_seconds, settings]
+                properties:
+                  sha256: {type: string}
+                  engine_version: {type: string}
+                  live_step_seconds: {type: integer}
+                  settings:
+                    type: array
+                    items:
+                      type: object
+                      required: [label, object, value, source, description]
+                      properties:
+                        label: {type: string}
+                        object: {type: string}
+                        value: {type: string}
+                        source: {type: string}
+                        description: {type: string}
   /api/model/io_map:
     get:
       tags: [models]

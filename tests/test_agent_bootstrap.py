@@ -56,6 +56,11 @@ class AgentBootstrapTests(unittest.TestCase):
         doc = c.get("/api/agent").json()
         self.assertEqual(doc["schema"], "energyplus-twin-agent/v1")
         self.assertIn("bootstrap", doc)
+        policy = doc["calibration"]
+        self.assertEqual(policy["mode"], "offline_proposal_only")
+        self.assertTrue(all(p["locked"] and p["evidence"] for p in policy["parameters"]))
+        self.assertEqual({p["id"] for p in policy["parameters"] if p["house_example"]},
+                         {"ach", "lights_w_m2", "plugs_w_m2"})
         self.assertIn("validate-idf", doc["cli"]["commands"])
         out = cli_main(["bootstrap"])
         self.assertEqual(out, 0)
