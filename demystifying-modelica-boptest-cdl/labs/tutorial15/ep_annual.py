@@ -47,10 +47,12 @@ def december_zone_series(csv_path: Path) -> pd.Series:
 
     frame = pd.read_csv(csv_path, encoding="utf-8")
     temp_col = zone_mean_air_column(list(frame.columns))
-    stamps = frame["Date/Time"].astype(str).str.strip()
-    parsed = pd.to_datetime(stamps, format="%m/%d %H:%M:%S", errors="coerce")
+    from ep_csv_time import parse_eplus_datetime  # noqa: WPS433
+
+    parsed = parse_eplus_datetime(frame["Date/Time"])
     if parsed.isna().any():
-        raise RuntimeError(f"Invalid timestamps in {csv_path}")
+        bad = int(parsed.isna().sum())
+        raise RuntimeError(f"Invalid timestamps in {csv_path} ({bad} rows)")
     mask = parsed.dt.month == 12
     temps = pd.to_numeric(frame.loc[mask, temp_col], errors="coerce").dropna()
     if temps.empty:

@@ -5,8 +5,8 @@ model Stage06_Plant
   parameter Real uaScale(min=0.5, max=1.5) = Data.uaScaleDefault
     "Scales envelope conductance and infiltration (1 = house.json defaults).";
   parameter Real internalGainScale(min=0.5, max=1.5) = Data.internalGainScaleDefault;
-  parameter Modelica.Units.SI.Temperature TAir_start = 293.15
-    "Initial zone air temperature (chunked external CDL).";
+  parameter Modelica.Units.SI.Temperature TAir_start = Data.freefloatInitial_K
+    "Initial zone air temperature (matches EnergyPlus free-float init).";
   parameter Boolean enableInternalGains = true;
   parameter Boolean enableHvac = true;
   Modelica.Blocks.Interfaces.BooleanInput uHeat;
@@ -24,10 +24,9 @@ protected
   parameter Modelica.Units.SI.Area AFlo = Data.floorArea_m2;
   parameter Modelica.Units.SI.Length hWin = Data.windowHeight_m;
   parameter Modelica.Units.SI.Length wWin = Data.windowWidth_m;
-  parameter Modelica.Units.SI.Length wDoor = Data.doorWidth_m;
-  parameter Modelica.Units.SI.Length hDoor = Data.doorHeight_m;
-  parameter Modelica.Units.SI.Area A_SouthWall = L*H "Full south facade (window area carved in datConExtWin).";
-  parameter Modelica.Units.SI.Area A_NorthWall = L*H "Full north facade (door opening in datConExtWin).";
+  parameter Modelica.Units.SI.Area A_SouthWall = L*H "Full south facade (window carved in datConExtWin).";
+  parameter Modelica.Units.SI.Area A_NorthOpaque = L*H - Data.doorArea_m2 "North wall minus door.";
+  parameter Modelica.Units.SI.Area A_NorthDoor = Data.doorArea_m2;
   parameter Modelica.Units.SI.Area A_EastWall = W*H;
   parameter Modelica.Units.SI.Area A_WestWall = W*H;
   parameter Buildings.HeatTransfer.Data.Solids.Generic matInsWall(
@@ -37,6 +36,13 @@ protected
     d=200,
     nStaRef=nStaRef)
     "Insulation layer matching wall RSI (simplified multilayer).";
+  parameter Buildings.HeatTransfer.Data.Solids.Generic matInsDoor(
+    x=max(0.02, Data.door_rsi_equiv_m) / uaScale,
+    k=0.04,
+    c=900,
+    d=200,
+    nStaRef=2)
+    "Door insulation layer from door RSI in house.json.";
   parameter Buildings.HeatTransfer.Data.Solids.Generic matInsRoof(
     x=max(0.08, Data.roof_rsi_equiv_m) / uaScale,
     k=0.04,
@@ -61,7 +67,11 @@ protected
   parameter Buildings.HeatTransfer.Data.OpaqueConstructions.Generic conExtWal(
     final nLay=2,
     material={matInsWall, matGyp})
-    "Opaque exterior wall (no mass door lumped into north wall).";
+    "Opaque exterior wall.";
+  parameter Buildings.HeatTransfer.Data.OpaqueConstructions.Generic conExtDoor(
+    final nLay=2,
+    material={matInsDoor, matGyp})
+    "Opaque north door (not glazing).";
   parameter Buildings.HeatTransfer.Data.OpaqueConstructions.Generic conRoof(
     final nLay=2,
     material={matInsRoof, matGyp})
@@ -74,8 +84,8 @@ protected
     haveExteriorShade=false,
     haveInteriorShade=false,
     glass={Buildings.HeatTransfer.Data.Glasses.Generic(
-      x=6e-3,
-      k=1.0,
+      x=Data.windowGlassThickness_m,
+      k=Data.windowGlassCond_WmK,
       tauSol={Data.windowSHGC},
       rhoSol_a={0.06},
       rhoSol_b={0.06},
@@ -84,72 +94,63 @@ protected
       absIR_b=0.84)},
     gas={Buildings.HeatTransfer.Data.Gases.Air(x=12.7e-3)},
     UFra=Data.uWin_Wm2K)
-    "South window matched to EP SimpleGlazing (U and SHGC from house.json).";
-  parameter Buildings.HeatTransfer.Data.GlazingSystems.Generic glaSysNorthDoor(
-    haveExteriorShade=false,
-    haveInteriorShade=false,
-    glass={Buildings.HeatTransfer.Data.Glasses.Generic(
-      x=45e-3,
-      k=0.2,
-      tauSol={0.0},
-      rhoSol_a={0.45},
-      rhoSol_b={0.45},
-      tauIR=0.0,
-      absIR_a=0.9,
-      absIR_b=0.9)},
-    gas={Buildings.HeatTransfer.Data.Gases.Air(x=1e-3)},
-    UFra=Data.uDoor_Wm2K)
-    "North door (opaque; U from door RSI in house.json).";
+    "South window tuned for overall U ≈ EP SimpleGlazing (2.8 W/m2K).";
   Buildings.BoundaryConditions.WeatherData.ReaderTMY3 weaDat(
     filNam=Data.weatherMos,
     calTSky=Buildings.BoundaryConditions.Types.SkyTemperatureCalculation.HorizontalRadiation,
     computeWetBulbTemperature=false);
+  Modelica.Thermal.HeatTransfer.Sources.PrescribedTemperature groundT;
+  Modelica.Blocks.Sources.Constant TGround(k=Data.groundBuilding_K);
   Buildings.ThermalZones.Detailed.MixedAir roo(
     redeclare package Medium = MediumA,
     AFlo=AFlo,
     hRoo=H,
     linearizeRadiation=true,
-    nConExt=3,
+    nConExt=5,
     datConExt(
-      layers={conRoof, conExtWal, conExtWal},
-      A={AFlo, A_EastWall, A_WestWall},
+      layers={conRoof, conExtWal, conExtWal, conExtWal, conExtDoor},
+      A={AFlo, A_EastWall, A_WestWall, A_NorthOpaque, A_NorthDoor},
       til={
         Buildings.Types.Tilt.Ceiling,
+        Buildings.Types.Tilt.Wall,
+        Buildings.Types.Tilt.Wall,
         Buildings.Types.Tilt.Wall,
         Buildings.Types.Tilt.Wall},
       azi={
         Buildings.Types.Azimuth.S,
         Buildings.Types.Azimuth.E,
-        Buildings.Types.Azimuth.W}),
-    nConExtWin=2,
-    datConExtWin(
-      layers={conExtWal, conExtWal},
-      A={A_SouthWall, A_NorthWall},
-      glaSys={glaSysSouth, glaSysNorthDoor},
-      wWin={wWin, wDoor},
-      hWin={hWin, hDoor},
-      fFra={0.08, 0.04},
-      til={
-        Buildings.Types.Tilt.Wall,
-        Buildings.Types.Tilt.Wall},
-      azi={
-        Buildings.Types.Azimuth.S,
+        Buildings.Types.Azimuth.W,
+        Buildings.Types.Azimuth.N,
         Buildings.Types.Azimuth.N}),
+    nConExtWin=1,
+    datConExtWin(
+      layers={conExtWal},
+      A={A_SouthWall},
+      glaSys={glaSysSouth},
+      wWin={wWin},
+      hWin={hWin},
+      fFra={0.01},
+      til={Buildings.Types.Tilt.Wall},
+      azi={Buildings.Types.Azimuth.S}),
     nConPar=0,
     nConBou=1,
     datConBou(
       layers={conFlo},
       A={AFlo},
-      til={Buildings.Types.Tilt.Floor}),
+      til={Buildings.Types.Tilt.Floor},
+      each stateAtSurface_a=false),
     nSurBou=0,
     energyDynamics=Modelica.Fluid.Types.Dynamics.FixedInitial,
     T_start=TAir_start);
   Modelica.Blocks.Sources.RealExpression qRadGai_per_m2(
     y=if enableInternalGains then 0.75 * Data.internalGain_W * internalGainScale / AFlo else 0);
   Modelica.Blocks.Sources.RealExpression qConGai_per_m2(
-    y=if enableInternalGains then 0.25 * Data.internalGain_W * internalGainScale / AFlo else 0);
-  Modelica.Blocks.Sources.RealExpression qLatGai_per_m2(
-    y=if enableInternalGains then Data.latentGain_W * internalGainScale / AFlo else 0);
+    y=if enableInternalGains then
+      (0.25 * Data.internalGain_W + Data.latentGain_W) * internalGainScale / AFlo
+    else 0
+    "Latent added as sensible: ideal HVAC has no moisture coupling (avoids Xi>1 on annual runs).");
+  Modelica.Blocks.Sources.RealExpression qLatGai_per_m2(y=0)
+    "Latent moisture disabled until a coupled HVAC moisture path is modeled.";
   Modelica.Blocks.Routing.Multiplex3 multiplexGains;
   Modelica.Blocks.Sources.Constant uSha(k=0);
   Modelica.Blocks.Routing.Replicator replicatorSha(nout=1);
@@ -162,6 +163,8 @@ protected
   Real infiltration_W;
 equation
   connect(weaDat.weaBus, weaBus);
+  connect(TGround.y, groundT.T);
+  connect(groundT.port, roo.surf_conBou[1]);
   infiltration_W = Data.uaInfiltration_WK * uaScale * (weaBus.TDryBul - roo.heaPorAir.T);
   QInf = infiltration_W;
   infilHeat.Q_flow = infiltration_W;
@@ -192,8 +195,8 @@ equation
     experiment(StopTime=Data.compareStop_s, Interval=600, Tolerance=1e-5),
     Documentation(info="<html>
 <p>Detailed zone model using <code>Buildings.ThermalZones.Detailed.MixedAir</code>
-with the Lesson 1 footprint (10 m x 8 m x 3 m), south glazing, multilayer opaque envelope,
-slab-on-grade boundary, Chicago TMY3 weather, ACH infiltration applied to the air node,
-and ideal heat/cool limits sized like the course PTHP.</p>
+with the Lesson 1 footprint (10 m x 8 m x 3 m), south glazing, north opaque door,
+slab-on-grade boundary tied to <code>Data.groundBuilding_K</code>, Chicago TMY3 weather,
+ACH infiltration applied to the air node, and ideal heat/cool limits sized like the course PTHP.</p>
 </html>"));
 end Stage06_Plant;

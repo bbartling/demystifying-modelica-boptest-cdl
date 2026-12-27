@@ -78,6 +78,9 @@ def simulate(
     start: float = 0.0,
     work_name: str | None = None,
     parameters: dict[str, float | bool] | None = None,
+    init_mat: Path | None = None,
+    init_time: float | None = None,
+    output_format: str = "csv",
 ) -> list[dict[str, str]]:
     omc = find_omc()
     work = BUILD / (work_name or model.replace(".", "_"))
@@ -85,16 +88,25 @@ def simulate(
     prefix = model.split(".")[-1]
     result = work / f"LittleHouse.{prefix}_res.csv"
     alt = work / f"{model}_res.csv"
-    result.unlink(missing_ok=True)
+    if init_mat is None:
+        result.unlink(missing_ok=True)
     loads = "".join(f'loadFile("{p.as_posix()}");\ngetErrorString();\n' for p in model_sources(model))
     float_params = {k: float(v) for k, v in (parameters or {}).items()}
     flags = _override_flags(model, float_params or None)
+    carry = ""
+    if init_mat is not None:
+        init_abs = init_mat.resolve()
+        if not init_abs.is_file():
+            raise FileNotFoundError(f"Missing Modelica init file {init_abs}")
+        carry = f"-iif={init_abs.as_posix()} -iim=none"
+        if init_time is not None:
+            carry += f" -iit={init_time}"
     extras = "-alarm=0"
-    simflags = f"{flags} {extras}".strip() if flags else extras
+    simflags = " ".join(part for part in (flags, carry, extras) if part).strip()
     script = f"""loadModel(Buildings, {{"13.0.1"}});
 getErrorString();
 {loads}simulate({model}, startTime={start}, stopTime={stop},
-  numberOfIntervals={intervals}, outputFormat="csv", tolerance=1e-6{f', simflags="{simflags}"' if simflags else ""});
+  numberOfIntervals={intervals}, outputFormat="{output_format}", tolerance=1e-6{f', simflags="{simflags}"' if simflags else ""});
 getErrorString();
 """
     (work / "simulate.mos").write_text(script, encoding="utf-8", newline="\n")
@@ -109,7 +121,21 @@ getErrorString();
     (work / "compiler.log").write_text(log, encoding="utf-8", newline="\n")
     if not result.is_file() and alt.is_file():
         result = alt
-    if proc.returncode != 0 or "LOG_SUCCESS" not in log or not result.is_file():
+    if (
+        proc.returncode != 0
+        or "LOG_SUCCESS" not in log
+        or "Simulation execution failed" in log
+        or not result.is_file()
+    ):
         raise RuntimeError(f"Modelica simulate failed for {model}; see {work / 'compiler.log'}")
     with result.open(newline="", encoding="utf-8") as handle:
         return list(csv.DictReader(handle))
+
+
+def result_mat_file(work: Path, model: str) -> Path:
+    prefix = model.split(".")[-1]
+    mat = work / f"LittleHouse.{prefix}_res.mat"
+    if mat.is_file():
+        return mat
+    alt = work / f"{model}_res.mat"
+    return alt

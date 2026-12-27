@@ -45,7 +45,7 @@ def format_table(rows: list[list[float]]) -> str:
     return "\n".join(lines)
 
 
-def main() -> None:
+def main(*, freefloat_initial_k: float | None = None) -> None:
     house = json.loads(HOUSE_PATH.read_text(encoding="utf-8"))
     epw = resolve_epw()
     weather_mos = chicago_weather_mos()
@@ -101,6 +101,16 @@ def main() -> None:
     equip_w = floor_area * float(house["equipment_w_m2"])
 
     shgc = float(win["shgc"])
+    door_rsi = float(house["door_rsi"])
+    door_rsi_equiv_m = door_rsi * 0.04
+    ground_months = house.get("ground_building_surface_c", [18] * 12)
+    ground_building_c = sum(float(t) for t in ground_months) / len(ground_months)
+    ground_building_k = ground_building_c + 273.15
+    if freefloat_initial_k is None:
+        freefloat_initial_k = float(house.get("freefloat_initial_zone_c", 20.0)) + 273.15
+    r_film = 1.0 / 23.0 + 1.0 / 8.0
+    window_glass_thickness_m = 0.006
+    window_glass_cond_wmk = window_glass_thickness_m / max(1.0 / u_win - r_film, 0.005)
     heat_sp = float(house["heating_setpoint_c"]) + 273.15
     cool_sp = float(house["cooling_setpoint_c"]) + 273.15
 
@@ -191,7 +201,12 @@ package Data "Shared geometry and HVAC constants from labs/house.json (Lesson 1 
   constant Real uWall_Wm2K = {u_wall:.6g};
   constant Real uRoof_Wm2K = {u_roof:.6g};
   constant Real wall_rsi_equiv_m = {wall_rsi_equiv_m:.6g};
+  constant Real door_rsi_equiv_m = {door_rsi_equiv_m:.6g};
   constant Real roof_rsi_equiv_m = {roof_rsi_equiv_m:.6g};
+  constant Real groundBuilding_K = {ground_building_k:.6g};
+  constant Real freefloatInitial_K = {freefloat_initial_k:.6g};
+  constant Real windowGlassThickness_m = {window_glass_thickness_m:.6g};
+  constant Real windowGlassCond_WmK = {window_glass_cond_wmk:.6g};
   constant Real uWin_Wm2K = {u_win:.6g};
   constant Real uDoor_Wm2K = {u_door:.6g};
   constant Real internalGain_W = {internal_w:.6g};

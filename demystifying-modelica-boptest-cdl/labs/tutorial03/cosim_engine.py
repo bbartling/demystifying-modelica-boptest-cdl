@@ -58,7 +58,11 @@ def run_cosim(
     if controller_mode == "python" and (udp or update_images):
         raise SystemExit("The test shim cannot publish CDL live data or update lesson images")
     work = ROOT / "energyplus" / "cosim"
-    csv_path = work / ("cosim.csv" if controller_mode == "fmu" else "cosim_python_shim.csv")
+    csv_path = work / {
+        "fmu": "cosim.csv",
+        "python": "cosim_python_shim.csv",
+        "cdl_edge": "cosim_cdl_edge.csv",
+    }.get(controller_mode, "cosim.csv")
     csv_path.unlink(missing_ok=True)
 
     sp = load_setpoints()
@@ -276,7 +280,7 @@ def main(argv=None):
     p.add_argument("--summer-days", type=int, default=3)
     p.add_argument("--steps-per-hour", "--cadence", type=int, default=6)
     p.add_argument("--udp", default="")
-    p.add_argument("--controller", choices=("fmu", "python"), default="fmu")
+    p.add_argument("--controller", choices=("fmu", "python", "cdl_edge"), default="fmu")
     p.add_argument("--update-images", action="store_true")
     args = p.parse_args(argv)
     kw = dict(steps_per_hour=args.steps_per_hour, udp=args.udp or None,

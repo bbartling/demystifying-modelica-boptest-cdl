@@ -30,7 +30,7 @@ flowchart LR
 ```
 
 - **CDL** reads **zone temperature from the simulator** and sends **heat/cool commands** every **600 s** (Lesson 2 band).
-- **EnergyPlus** runs **closed loop** with the python controller (Lesson 3). **Modelica — in-plant CDL** is `Stage06_ModelicaOnly` (causal). **Modelica — IoT edge** uses `Stage06_ExternalSchedule` with a converged `cdl_edge` schedule on **one** continuous plant run (fixed-point; must converge). Guideline 14 targets are **EP self-consistency** (see `synthetic_manifest.json`); calibration grids omit exact truth ACH/lights.
+- **EnergyPlus** closed loop uses Lesson 3 `cdl_edge` (**`--controller cdl_edge`**, no FMU). **Modelica — in-plant** is `Stage06_ModelicaOnly` with `HeatingThermostat` (CDL validation RMSE vs EP). **Modelica — IoT edge** writes a 600 s **`EdgeScheduleImpl`** table and replays it on **`Stage06_ExternalSchedule`** (commands from Python `cdl_edge.py` fed by the in-plant zone trace). Guideline 14 targets are **EP self-consistency** (`synthetic_manifest.json`); calibration grids omit truth ACH/lights.
 - **Guideline 14** scores **both** engines against **synthetic** monthly electricity (`generate_synthetic_reference.py`), with **December** held out. Default monthly thresholds: **|NMBE| ≤ 10 %**, **CV(RMSE) ≤ 30 %** (ASHRAE Guideline 14 Table B-1, monthly electric).
 - **ASHRAE Standard 140** is only for published test cases when you doubt the *engine*; it does not replace site calibration.
 
@@ -42,8 +42,9 @@ flowchart LR
 | Thermal capacitance | 02 RC | Wall/roof/floor layer states |
 | Convection (int/ext) | 02–04 | MixedAir + weather bus |
 | Solar + IR radiation | 04 RC, 06 | `weaBus`, window glazing, `linearizeRadiation` |
-| Windows / north door | 04 | `datConExtWin` (full south/north wall areas; U/SHGC from `house.json`) |
-| Slab to ground | — | EP `Ground` floor; Modelica `nConBou` slab (not interior partition) |
+| South window | 04 | `datConExtWin` on full south wall; overall U ≈ 2.8 W/m²·K from `house.json` |
+| North door | 04 | Opaque `datConExt` (not glazing; `tauSol=0` breaks Modelica init) |
+| Slab to ground | — | EP `Site:GroundTemperature:BuildingSurface`; Modelica `roo.surf_conBou` + prescribed ground |
 | Infiltration | 03 | Prescribed ACH-style air heat exchange |
 | Internal gains | 03–05 | `qGai_flow` (conv/rad/latent split) |
 | Heat pump / HVAC | 05 ideal | Ideal limits + metered `PeleFacility` |

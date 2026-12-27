@@ -38,6 +38,17 @@ def _weather_fields() -> tuple[str, float, float, float, float]:
         return "26.1", 41.978, -87.905, -6.0, 205.0
 
 
+def _ground_temperatures() -> str:
+    temps = HOUSE.get("ground_building_surface_c", [18] * 12)
+    vals = ", ".join(str(float(t)) for t in temps)
+    return f"""
+Site:GroundTemperature:BuildingSurface,
+  {vals};
+"""
+
+
+
+
 def _envelope_objects() -> str:
     win = HOUSE["window"]
     door = HOUSE["door"]
@@ -152,6 +163,8 @@ Site:Location,
 RunPeriod,
   {run_period};
 
+{_ground_temperatures().strip()}
+
 GlobalGeometryRules,
   UpperLeftCorner, CounterClockWise, World;
 
@@ -250,6 +263,7 @@ def write_freefloat_idf(*, days: int = 3, ach: float | None = None, path: Path |
         + _envelope_objects()
         + _surfaces(length, width, height)
         + f"""
+
 ZoneInfiltration:DesignFlowRate,
   Infiltration, {ZONE}, AlwaysOn, AirChanges/Hour, , , , {ach_val}, 1, 0, 0, 0;
 

@@ -45,13 +45,13 @@ def ep_monthly(ach: float, lights: float) -> pd.DataFrame:
     return monthly
 
 
-def modelica_monthly(ua_scale: float, gain_scale: float) -> pd.DataFrame:
-    import modelica_monthly  # noqa: WPS433
+def fetch_modelica_monthly(ua_scale: float, gain_scale: float) -> pd.DataFrame:
+    import modelica_monthly as mo_lib  # noqa: WPS433
 
     fast = os.environ.get("LESSON15_FAST_CALIBRATION", "0") == "1"
     intervals = 2 if fast else 4
     period_days = 120 if fast else 365
-    return modelica_monthly.simulate_monthly(
+    return mo_lib.simulate_monthly(
         ua_scale=ua_scale,
         gain_scale=gain_scale,
         intervals_per_day=intervals,
@@ -75,16 +75,16 @@ def ep_december_zone_c(ach: float, lights: float) -> pd.Series:
     return december_zone_series(csv_path)
 
 
-def modelica_annual_rows(
+def fetch_modelica_annual_rows(
     ua_scale: float,
     gain_scale: float,
     *,
     period_days: int = 365,
 ) -> list[dict[str, str]]:
-    import modelica_monthly  # noqa: WPS433
+    import modelica_monthly as mo_lib  # noqa: WPS433
 
     fast = os.environ.get("LESSON15_FAST_CALIBRATION", "0") == "1"
-    return modelica_monthly.simulate_annual_rows(
+    return mo_lib.simulate_annual_rows(
         ua_scale=ua_scale,
         gain_scale=gain_scale,
         period_days=period_days,
@@ -93,9 +93,9 @@ def modelica_annual_rows(
 
 
 def december_zone_from_annual(rows: list[dict[str, str]]) -> pd.Series:
-    import modelica_monthly  # noqa: WPS433
+    import modelica_monthly as mo_lib  # noqa: WPS433
 
-    return modelica_monthly.december_zone_c(rows)
+    return mo_lib.december_zone_c(rows)
 
 
 def december_kwh_from_monthly(monthly: pd.DataFrame) -> float:
@@ -126,7 +126,7 @@ def search_ep(targets: np.ndarray) -> tuple[dict, pd.DataFrame]:
             monthly_by_key[(ach, lights)] = monthly
     grid = pd.DataFrame(grid_rows)
     grid.to_csv(RESULTS / "ep_calibration_grid.csv", index=False)
-    best = best_pass_then_score(grid)
+    best = grid.loc[best_pass_then_score(grid)]
     ach = float(best["ach"])
     lights = float(best["lights_w_m2"])
     return {"ach": ach, "lights_w_m2": lights, **best.to_dict()}, monthly_by_key[(ach, lights)]
@@ -144,7 +144,7 @@ def main() -> dict:
     targets_mo = targets[:modelica_months]
 
     ep_before = ep_monthly(BASELINE_ACH, BASELINE_LIGHTS_W_M2)
-    mo_before = modelica_monthly(1.0, 1.0)
+    mo_before = fetch_modelica_monthly(1.0, 1.0)
     nmbe_ep_b, cv_ep_b = gl14(targets, ep_before["electricity_kwh"].iloc[: len(targets)].to_numpy())
     nmbe_mo_b, cv_mo_b = gl14(
         targets_mo, mo_before["electricity_kwh"].iloc[:modelica_months].to_numpy()
@@ -163,7 +163,7 @@ def main() -> dict:
     gain_grid = (0.75, 0.85, 0.95, 1.0, 1.05, 1.15, 1.25)
     for ua in ua_grid:
         for gain in gain_grid:
-            trial = modelica_monthly(ua, gain)
+            trial = fetch_modelica_monthly(ua, gain)
             modeled = trial["electricity_kwh"].iloc[:modelica_months].to_numpy()
             nmbe, cv = gl14(targets_mo, modeled)
             score = abs(nmbe) + cv
@@ -190,8 +190,10 @@ def main() -> dict:
     )
     ep_holdout_kwh_pct = 100.0 * abs(ep_holdout_kwh - holdout_truth_kwh) / max(holdout_truth_kwh, 1.0)
 
-    mo_annual = modelica_annual_rows(best_params[0], best_params[1], period_days=365)
-    mo_monthly_full = modelica_monthly.monthly_kwh_from_csv(mo_annual)
+    import modelica_monthly as mo_lib  # noqa: WPS433
+
+    mo_annual = fetch_modelica_annual_rows(best_params[0], best_params[1], period_days=365)
+    mo_monthly_full = mo_lib.monthly_kwh_from_csv(mo_annual)
     mo_holdout_rmse = holdout_zone_rmse_c(december_zone_from_annual(mo_annual))
     mo_holdout_kwh = december_kwh_from_monthly(mo_monthly_full)
     mo_holdout_kwh_pct = 100.0 * abs(mo_holdout_kwh - holdout_truth_kwh) / max(holdout_truth_kwh, 1.0)

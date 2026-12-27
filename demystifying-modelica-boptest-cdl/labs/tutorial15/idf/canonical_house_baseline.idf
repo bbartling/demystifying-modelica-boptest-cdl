@@ -16,6 +16,9 @@ Site:Location,
 RunPeriod,
   Annual, 1, 1, , 12, 31, , Monday, Yes, Yes, No, Yes, Yes;
 
+Site:GroundTemperature:BuildingSurface,
+  18.0, 18.0, 18.0, 18.0, 18.0, 18.0, 18.0, 18.0, 18.0, 18.0, 18.0, 18.0;
+
 GlobalGeometryRules,
   UpperLeftCorner, CounterClockWise, World;
 
