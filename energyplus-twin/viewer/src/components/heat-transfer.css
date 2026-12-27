@@ -33,6 +33,7 @@
 .heat-setting-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px; }
 .heat-badge { color: var(--sim); }
 .heat-badge.heat-default { color: var(--real); }
-.heat-settings article > strong { display: block; font-size: 21px; margin: 7px 0 1px; color: var(--sim); }
+.heat-settings article > strong { display: block; font-size: 17px; overflow-wrap: anywhere; margin: 7px 0 1px; color: var(--sim); }
+.heat-settings { grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); }
 .heat-settings article p { margin-top: 8px; }
 .heat-note p + p { margin-top: 8px; }
