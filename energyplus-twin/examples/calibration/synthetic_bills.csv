@@ -1,0 +1,13 @@
+start,end,fuel,kwh,split
+2025-01-01,2025-02-01,electricity,1897.51,train
+2025-02-01,2025-03-01,electricity,1482.56,train
+2025-03-01,2025-04-01,electricity,1159.24,train
+2025-04-01,2025-05-01,electricity,978.73,train
+2025-05-01,2025-06-01,electricity,1016.17,train
+2025-06-01,2025-07-01,electricity,1153.15,train
+2025-07-01,2025-08-01,electricity,1278.62,train
+2025-08-01,2025-09-01,electricity,1202.25,train
+2025-09-01,2025-10-01,electricity,1060.71,train
+2025-10-01,2025-11-01,electricity,930.26,validation
+2025-11-01,2025-12-01,electricity,1321.58,validation
+2025-12-01,2026-01-01,electricity,1768.85,validation

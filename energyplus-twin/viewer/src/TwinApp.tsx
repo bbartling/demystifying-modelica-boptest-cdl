@@ -317,6 +317,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
           <button type="button" role="tab" aria-selected={tab === 'models'} data-testid="tab-models" onClick={() => setTab('models')}>Models &amp; sources</button>
           <button type="button" role="tab" aria-selected={tab === 'gl14'} data-testid="tab-gl14" onClick={() => setTab('gl14')}>365 days · Guideline 14</button>
         </div>
+        <a href="?lab=calibration" target="_blank" rel="noopener" style={{ color: 'var(--sim)', fontWeight: 600 }}>Calibration &amp; VAV lab ↗</a>
         {tab !== 'gl14' && tab !== 'models' && (
           <>
             <div className="seg" role="group" aria-label="Clock">

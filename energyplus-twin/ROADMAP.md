@@ -32,6 +32,8 @@ Local EnergyPlus 26.1 returned the two coarse updates at 1.02 and 2.00 seconds. 
 
 ## B. Prove the design on one larger air system
 
+- [x] Generate and [replay one day](examples/two_zone/README.md) of minute samples for two unequal zones with a shared DX VAV air handler. The static viewer uses a simplified isometric diagram. Live bindings and plant extensions remain open.
+
 Build a fixture with one AHU, outdoor and return air, a cooling coil, supply fan and two VAV boxes with reheat serving zones with different loads. Then replicate terminals and add a second AHU sharing a chilled-water loop. Reuse the [equipment inventories](../demystifying-modelica-boptest-cdl/labs/tutorial11/README.md), [bindings](bindings/README.md) and [replay pilot](../demystifying-modelica-boptest-cdl/labs/tutorial12/README.md).
 
 - [ ] **B1. Define the equipment graph.** Stable IDs connect zones, air and water ports, equipment, points and control sequences. Preserve flow direction, units, location relative to fan/coil, quality, source and writable capability. Check missing, duplicate, ambiguous and incompatible bindings.

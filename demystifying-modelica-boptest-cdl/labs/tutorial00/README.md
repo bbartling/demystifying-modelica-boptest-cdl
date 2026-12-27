@@ -1,5 +1,7 @@
 # Lesson 0 — EnergyPlus does the heat balance
 
+For the next step, see [field calibration and heat balance choices](../../../energyplus-twin/CALIBRATION.md) and the [offline meter-interval fitter](../../../energyplus-twin/examples/calibration/README.md). This lesson retains its original two-parameter synthetic comparison.
+
 [Course home](../../README.md) | [Next: Lesson 1](../tutorial01/README.md)
 
 ![The little house used throughout the course](../tutorial01/images/openstudio_app_house.png)
