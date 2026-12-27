@@ -34,7 +34,7 @@ jobs:
 
       - name: Install EnergyPlus 26.1
         run: |
-          wget -q https://github.com/ngr/energyplus/releases/download/v26.1.0/EnergyPlus-26.1.0-6f2e40d102-Linux-Ubuntu24.04-x86_64.tar.gz
+          wget -q https://github.com/NatLabRockies/EnergyPlus/releases/download/v26.1.0/EnergyPlus-26.1.0-6f2e40d102-Linux-Ubuntu24.04-x86_64.tar.gz
           tar -xzf EnergyPlus-26.1.0-6f2e40d102-Linux-Ubuntu24.04-x86_64.tar.gz
           echo "ENERGYPLUS_DIR=$PWD/EnergyPlus-26.1.0-6f2e40d102-Linux-Ubuntu24.04-x86_64" >> "$GITHUB_ENV"
 
