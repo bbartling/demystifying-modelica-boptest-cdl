@@ -9,6 +9,10 @@ model Stage06_Plant
     "Initial zone air temperature (matches EnergyPlus free-float init).";
   parameter Boolean enableInternalGains = true;
   parameter Boolean enableHvac = true;
+  parameter Modelica.Units.SI.Power heatDeliverMax_W = Data.qHeatCap_W
+    "Cap ideal heat delivery for edge ZOH (set from Python cdl_cosim).";
+  parameter Modelica.Units.SI.Power coolDeliverMax_W = Data.qCoolCap_W
+    "Cap ideal cool delivery for edge ZOH (set from Python cdl_cosim).";
   Modelica.Blocks.Interfaces.BooleanInput uHeat;
   Modelica.Blocks.Interfaces.BooleanInput uCool;
   Modelica.Blocks.Interfaces.RealOutput TRoomSensor(unit="K");
@@ -181,7 +185,8 @@ equation
   connect(weaDat.weaBus, roo.weaBus);
   connect(uSha.y, replicatorSha.u);
   connect(roo.uSha, replicatorSha.y);
-  hvac.Q_flow = if enableHvac then (if uHeat then Data.qHeatCap_W elseif uCool then -Data.qCoolCap_W else 0) else 0;
+  hvac.Q_flow = if enableHvac then (if uHeat then min(Data.qHeatCap_W, heatDeliverMax_W)
+      elseif uCool then -min(Data.qCoolCap_W, coolDeliverMax_W) else 0) else 0;
   connect(hvac.port, senHvac.port_a);
   connect(senHvac.port_b, roo.heaPorAir);
   QHvac = senHvac.Q_flow;

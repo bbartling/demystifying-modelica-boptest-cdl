@@ -159,8 +159,12 @@ def main() -> dict:
     best_any_score = float("inf")
     mo_after_frame = mo_before
     best_params = (1.0, 1.0)
-    ua_grid = (0.75, 0.85, 0.95, 1.0, 1.05, 1.15, 1.25)
-    gain_grid = (0.75, 0.85, 0.95, 1.0, 1.05, 1.15, 1.25)
+    if fast:
+        ua_grid = (0.75, 0.95, 1.15)
+        gain_grid = (0.85, 1.0, 1.15)
+    else:
+        ua_grid = (0.75, 0.85, 0.95, 1.0, 1.05, 1.15, 1.25)
+        gain_grid = (0.75, 0.85, 0.95, 1.0, 1.05, 1.15, 1.25)
     for ua in ua_grid:
         for gain in gain_grid:
             trial = fetch_modelica_monthly(ua, gain)
@@ -192,7 +196,9 @@ def main() -> dict:
 
     import modelica_monthly as mo_lib  # noqa: WPS433
 
-    mo_annual = fetch_modelica_annual_rows(best_params[0], best_params[1], period_days=365)
+    mo_annual = fetch_modelica_annual_rows(
+        best_params[0], best_params[1], period_days=365
+    )
     mo_monthly_full = mo_lib.monthly_kwh_from_csv(mo_annual)
     mo_holdout_rmse = holdout_zone_rmse_c(december_zone_from_annual(mo_annual))
     mo_holdout_kwh = december_kwh_from_monthly(mo_monthly_full)

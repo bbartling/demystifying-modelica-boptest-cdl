@@ -4,7 +4,12 @@ model Stage06_CosimStep
   parameter Real uHeatCmd = 0 "1 for heating on (overridable from Python).";
   parameter Real uCoolCmd = 0 "1 for cooling on (overridable from Python).";
   parameter Modelica.Units.SI.Temperature TAir_start = 293.15;
-  Stage06_Plant plant(TAir_start=TAir_start);
+  parameter Modelica.Units.SI.Power heatDeliverMax_W = Data.qHeatCap_W;
+  parameter Modelica.Units.SI.Power coolDeliverMax_W = Data.qCoolCap_W;
+  Stage06_Plant plant(
+    TAir_start=TAir_start,
+    heatDeliverMax_W=heatDeliverMax_W,
+    coolDeliverMax_W=coolDeliverMax_W);
   Modelica.Blocks.Sources.BooleanConstant heatConst(k=uHeatCmd >= 0.5);
   Modelica.Blocks.Sources.BooleanConstant coolConst(k=uCoolCmd >= 0.5);
   Modelica.Blocks.Interfaces.RealOutput TRoomSensor = plant.TRoomSensor;

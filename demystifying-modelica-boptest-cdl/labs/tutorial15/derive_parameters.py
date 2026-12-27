@@ -123,7 +123,8 @@ def main(*, freefloat_initial_k: float | None = None) -> None:
     )
 
     fan_power_w = 200.0
-    q_heat_cap = HEATING_DX_CAPACITY_W + SUPPLEMENTAL_HEAT_W
+    # Ideal MixedAir heat: cap at DX nameplate (supplemental in EP is staged backup, not instant air power).
+    q_heat_cap = HEATING_DX_CAPACITY_W
     q_cool_cap = COOLING_CAPACITY_W
     q_hvac_max_w = max(q_heat_cap, q_cool_cap)
 

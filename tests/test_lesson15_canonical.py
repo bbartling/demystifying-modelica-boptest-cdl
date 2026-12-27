@@ -36,7 +36,7 @@ class Lesson15CanonicalTests(unittest.TestCase):
     def test_ep_csv_time_parses_hour_ending_24(self) -> None:
         import pandas as pd
 
-        from ep_csv_time import parse_eplus_datetime  # noqa: WPS433
+        from ep_csv_time import hour_ending_elapsed_seconds, parse_eplus_datetime  # noqa: WPS433
 
         stamps = pd.Series(["01/01 01:00:00", "12/31 24:00:00"])
         parsed = parse_eplus_datetime(stamps, year=2020)
@@ -44,6 +44,8 @@ class Lesson15CanonicalTests(unittest.TestCase):
         self.assertEqual(parsed.iloc[1].month, 1)
         self.assertEqual(parsed.iloc[1].day, 1)
         self.assertEqual(parsed.iloc[1].hour, 0)
+        elapsed = hour_ending_elapsed_seconds(stamps, year=2020)
+        self.assertAlmostEqual(float(elapsed.iloc[0]), 3600.0)
 
     def test_validation_thresholds_documented(self) -> None:
         import validation  # noqa: WPS433

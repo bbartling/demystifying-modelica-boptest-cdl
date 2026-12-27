@@ -61,6 +61,12 @@ def model_sources(model: str | None = None) -> tuple[Path, ...]:
     return tuple(dict.fromkeys(base))
 
 
+COSIM_STEP_MODEL = "LittleHouse.Stage06_CosimStep"
+COSIM_STEP_WORK = "cdl_cosim_step"
+DEFAULT_VARIABLE_FILTER = "time|plant.TRoomSensor|plant.PeleFacility|plant.QHvac"
+CALIBRATION_VARIABLE_FILTER = "time|plant.PeleFacility|plant.TRoomSensor"
+
+
 def _override_flags(model: str, parameters: dict[str, float] | None) -> str:
     if not parameters:
         return ""
@@ -81,6 +87,10 @@ def simulate(
     init_mat: Path | None = None,
     init_time: float | None = None,
     output_format: str = "csv",
+    variable_filter: str | None = None,
+    tolerance: float = 1e-6,
+    emit_protected: bool = False,
+    extra_simflags: str = "",
 ) -> list[dict[str, str]]:
     omc = find_omc()
     work = BUILD / (work_name or model.replace(".", "_"))
@@ -102,11 +112,17 @@ def simulate(
         if init_time is not None:
             carry += f" -iit={init_time}"
     extras = "-alarm=0"
+    if emit_protected:
+        extras += " -emit_protected"
+    if extra_simflags:
+        extras += f" {extra_simflags.strip()}"
     simflags = " ".join(part for part in (flags, carry, extras) if part).strip()
+    vfilter = variable_filter or (DEFAULT_VARIABLE_FILTER if output_format == "csv" else ".*")
     script = f"""loadModel(Buildings, {{"13.0.1"}});
 getErrorString();
 {loads}simulate({model}, startTime={start}, stopTime={stop},
-  numberOfIntervals={intervals}, outputFormat="{output_format}", tolerance=1e-6{f', simflags="{simflags}"' if simflags else ""});
+  numberOfIntervals={intervals}, outputFormat="{output_format}", tolerance={tolerance},
+  variableFilter="{vfilter}"{f', simflags="{simflags}"' if simflags else ""});
 getErrorString();
 """
     (work / "simulate.mos").write_text(script, encoding="utf-8", newline="\n")
@@ -121,21 +137,125 @@ getErrorString();
     (work / "compiler.log").write_text(log, encoding="utf-8", newline="\n")
     if not result.is_file() and alt.is_file():
         result = alt
-    if (
-        proc.returncode != 0
-        or "LOG_SUCCESS" not in log
-        or "Simulation execution failed" in log
-        or not result.is_file()
-    ):
+    mat_path = result_mat_file(work, model)
+    ok = (
+        proc.returncode == 0
+        and "LOG_SUCCESS" in log
+        and "Simulation execution failed" not in log
+        and (result.is_file() or (output_format == "mat" and mat_path.is_file()))
+    )
+    if not ok:
         raise RuntimeError(f"Modelica simulate failed for {model}; see {work / 'compiler.log'}")
+    if output_format == "mat" and not result.is_file():
+        return []
     with result.open(newline="", encoding="utf-8") as handle:
         return list(csv.DictReader(handle))
 
 
-def result_mat_file(work: Path, model: str) -> Path:
+def result_mat_file(work: Path, model: str, *, result_prefix: str | None = None) -> Path:
+    if result_prefix:
+        mat = work / f"{result_prefix}_res.mat"
+        if mat.is_file():
+            return mat
     prefix = model.split(".")[-1]
     mat = work / f"LittleHouse.{prefix}_res.mat"
     if mat.is_file():
         return mat
     alt = work / f"{model}_res.mat"
     return alt
+
+
+def cosim_step_work() -> Path:
+    work = BUILD / COSIM_STEP_WORK
+    work.mkdir(parents=True, exist_ok=True)
+    return work
+
+
+def ensure_cosim_step_built() -> Path:
+    """Compile Stage06_CosimStep once; subsequent steps call the binary directly."""
+    work = cosim_step_work()
+    exe = work / "LittleHouse.Stage06_CosimStep"
+    stamp = work / ".cosim_step_built"
+    data_mo = MODELS / "Data.mo"
+    stamp_ok = stamp.is_file() and exe.is_file()
+    if stamp_ok:
+        try:
+            stamp_ok = stamp.read_text(encoding="utf-8").strip() == str(int(data_mo.stat().st_mtime))
+        except OSError:
+            stamp_ok = False
+    if stamp_ok:
+        return work
+    simulate(
+        COSIM_STEP_MODEL,
+        stop=600.0,
+        intervals=1,
+        work_name=COSIM_STEP_WORK,
+        parameters={"uHeatCmd": 0.0, "uCoolCmd": 0.0},
+        output_format="mat",
+        emit_protected=True,
+        variable_filter=".*",
+    )
+    stamp.write_text(f"{int(data_mo.stat().st_mtime)}\n", encoding="utf-8")
+    if not exe.is_file():
+        raise RuntimeError(f"Expected compiled cosim executable at {exe}")
+    return work
+
+
+def run_cosim_step(
+    *,
+    start_s: float,
+    stop_s: float,
+    u_heat: bool,
+    u_cool: bool,
+    init_mat: Path | None = None,
+    init_time_s: float | None = None,
+    t_air_start_k: float | None = None,
+    heat_deliver_max_w: float | None = None,
+    cool_deliver_max_w: float | None = None,
+) -> Path:
+    """Run one 600 s CDL window; return path to the result .mat (with protected states for -iif)."""
+    work = ensure_cosim_step_built()
+    exe = work / "LittleHouse.Stage06_CosimStep"
+    prefix = f"step_{int(start_s):d}"
+    mat = work / f"{prefix}.mat"
+    overrides = [
+        f"uHeatCmd={1.0 if u_heat else 0.0}",
+        f"uCoolCmd={1.0 if u_cool else 0.0}",
+    ]
+    if init_mat is None and t_air_start_k is not None:
+        overrides.append(f"TAir_start={t_air_start_k}")
+    if heat_deliver_max_w is not None:
+        overrides.append(f"heatDeliverMax_W={heat_deliver_max_w}")
+    if cool_deliver_max_w is not None:
+        overrides.append(f"coolDeliverMax_W={cool_deliver_max_w}")
+    step = stop_s - start_s
+    cmd = [
+        str(exe),
+        "-override",
+        ",".join(overrides),
+        f"-startTime={start_s}",
+        f"-stopTime={stop_s}",
+        f"-stepSize={step}",
+        "-emit_protected",
+        f"-r={mat}",
+        "-alarm=0",
+    ]
+    if init_mat is not None:
+        init_abs = init_mat.resolve()
+        if not init_abs.is_file():
+            raise FileNotFoundError(f"Missing cosim init mat {init_abs}")
+        iit = init_time_s if init_time_s is not None else start_s
+        cmd.extend(["-iif", str(init_abs), "-iim", "none", "-iit", str(iit)])
+    proc = subprocess.run(
+        cmd,
+        cwd=work,
+        capture_output=True,
+        text=True,
+        errors="replace",
+    )
+    log = work / f"{prefix}.log"
+    log.write_text((proc.stdout or "") + "\n" + (proc.stderr or ""), encoding="utf-8")
+    success = proc.returncode == 0 and "LOG_SUCCESS" in (proc.stdout or "")
+    if not success or not mat.is_file():
+        raise RuntimeError(f"Cosim step {start_s}-{stop_s} s failed; see {log}")
+    return mat

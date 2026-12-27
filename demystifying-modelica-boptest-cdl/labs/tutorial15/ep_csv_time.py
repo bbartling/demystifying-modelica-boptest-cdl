@@ -32,3 +32,16 @@ def parse_eplus_datetime(stamps: pd.Series, *, year: int = 2020) -> pd.Series:
             base = base.replace(hour=hour)
         out.append(pd.Timestamp(base))
     return pd.Series(out, index=stamps.index, dtype="datetime64[ns]")
+
+
+def hour_ending_elapsed_seconds(stamps: pd.Series, *, year: int = 2020) -> pd.Series:
+    """Map EnergyPlus hour-ending Date/Time stamps to simulation elapsed seconds.
+
+    The first hourly row (e.g. 01/01 01:00:00) is one hour after the run-period start
+    (midnight on day 1), so elapsed time is 3600 s, not 0.
+    """
+    parsed = parse_eplus_datetime(stamps, year=year)
+    if parsed.isna().all():
+        return pd.Series(dtype=float)
+    run_start = parsed.iloc[0] - pd.Timedelta(hours=1)
+    return (parsed - run_start).dt.total_seconds()

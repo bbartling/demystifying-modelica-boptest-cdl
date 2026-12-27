@@ -84,24 +84,22 @@ def check_calibration() -> None:
 
 def check_cdl() -> None:
     data = _load_json("cdl_cosim.json")
-    rmse = float(
-        data.get(
-            "temperature_rmse_ep_vs_modelica_causal_c",
-            data.get("temperature_rmse_ep_vs_modelica_closed_loop_c", float("nan")),
-        )
-    )
+    rmse = float(data.get("temperature_rmse_ep_vs_modelica_closed_loop_c", float("nan")))
+    if not math.isfinite(rmse):
+        rmse = float(data.get("temperature_rmse_ep_vs_modelica_edge_c", float("nan")))
     limit = float(data.get("rmse_limit_c", CDL_RMSE_LIMIT_C))
     if not math.isfinite(rmse):
-        raise RuntimeError(f"Invalid CDL closed-loop RMSE: {rmse!r}")
+        raise RuntimeError(f"Invalid CDL edge closed-loop RMSE: {rmse!r}")
     if rmse > limit:
-        raise RuntimeError(f"CDL EP vs in-plant RMSE {rmse:.2f} C exceeds limit {limit} C")
+        raise RuntimeError(f"CDL EP vs Modelica edge closed-loop RMSE {rmse:.2f} C exceeds limit {limit} C")
     if data.get("passes_rmse_limit") is False:
         raise RuntimeError("cdl_cosim.json reports passes_rmse_limit=false")
     aligned = int(data.get("aligned_steps", 0))
     if aligned < 12:
         raise RuntimeError(f"cdl_cosim too few aligned steps: {aligned}")
-    if data.get("schedule_converged") is not True:
-        raise RuntimeError("cdl_cosim external schedule did not converge")
+    inplant = data.get("temperature_rmse_ep_vs_modelica_inplant_c")
+    if inplant is not None and not math.isfinite(float(inplant)):
+        raise RuntimeError("cdl_cosim in-plant RMSE field is not finite")
 
 
 def main() -> None:

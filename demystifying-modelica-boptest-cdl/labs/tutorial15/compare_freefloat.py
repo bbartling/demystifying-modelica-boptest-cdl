@@ -14,7 +14,11 @@ LABS = ROOT.parent
 RESULTS = ROOT / "results"
 
 FREEFLOAT_RMSE_LIMIT_C = 5.0
-INITIAL_ZONE_C = 20.0  # house.json freefloat_initial_zone_c; EP uses one-hour init hold in IDF
+
+
+def _documented_initial_zone_c() -> float:
+    house = json.loads((LABS / "house.json").read_text(encoding="utf-8"))
+    return float(house.get("freefloat_initial_zone_c", 20.0))
 
 
 def run_energyplus_freefloat() -> pd.DataFrame:
@@ -45,17 +49,16 @@ def run_energyplus_freefloat() -> pd.DataFrame:
         raise RuntimeError(f"EnergyPlus did not write {csv_path}")
     frame = pd.read_csv(csv_path, encoding="utf-8")
     col = zone_mean_air_column(list(frame.columns))
-    from ep_csv_time import parse_eplus_datetime  # noqa: WPS433
+    from ep_csv_time import hour_ending_elapsed_seconds  # noqa: WPS433
 
-    parsed = parse_eplus_datetime(frame["Date/Time"])
-    ok = parsed.notna()
+    elapsed = hour_ending_elapsed_seconds(frame["Date/Time"])
+    ok = elapsed.notna()
     if not ok.any():
         raise RuntimeError("Could not parse EnergyPlus Date/Time stamps for alignment")
-    parsed = parsed[ok].reset_index(drop=True)
     temps = pd.to_numeric(frame.loc[ok, col], errors="coerce").reset_index(drop=True)
     return pd.DataFrame(
         {
-            "time_s": (parsed - parsed.iloc[0]).dt.total_seconds(),
+            "time_s": elapsed[ok].reset_index(drop=True),
             "T_C": temps,
         }
     )
@@ -96,8 +99,9 @@ def align_and_score(ep: pd.DataFrame, mo: pd.DataFrame) -> dict:
     return {
         "label": "3-day January free float (canonical one-zone house, HVAC and internal gains off)",
         "zone": "ZONE ONE",
-        "initial_zone_c": float(ep["T_C"].iloc[0]),
-        "modelica_start_c": float(mo["T_C"].iloc[0]),
+        "initial_zone_c_documented": _documented_initial_zone_c(),
+        "ep_first_hour_end_c": float(ep["T_C"].iloc[0]),
+        "modelica_t0_c": float(mo.loc[mo["time_s"] <= 1.0, "T_C"].iloc[-1]),
         "hours_aligned": int(len(merged)),
         "modelica_model": "LittleHouse.Stage06_DetailedFreeFloat",
         "temperature_bias_c": float(err.mean()),
@@ -111,9 +115,9 @@ def main() -> dict:
     from derive_parameters import main as write_params  # noqa: WPS433
 
     RESULTS.mkdir(parents=True, exist_ok=True)
+    initial_c = _documented_initial_zone_c()
     ep = run_energyplus_freefloat()
-    zone_start_k = float(ep["T_C"].iloc[0]) + 273.15
-    mo = run_modelica_freefloat(zone_start_k=zone_start_k)
+    mo = run_modelica_freefloat(zone_start_k=initial_c + 273.15)
     ep.to_csv(RESULTS / "freefloat_ep_hourly.csv", index=False, encoding="utf-8")
     mo.to_csv(RESULTS / "freefloat_modelica.csv", index=False, encoding="utf-8")
     report = align_and_score(ep, mo)

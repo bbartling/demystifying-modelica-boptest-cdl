@@ -60,6 +60,8 @@ def simulate_annual_rows(
 
     days = period_days
     stop = days * 86400.0 - 3600.0
+    from omc_util import CALIBRATION_VARIABLE_FILTER  # noqa: WPS433
+
     return simulate(
         "LittleHouse.Stage06_ModelicaOnly",
         start=0.0,
@@ -69,6 +71,8 @@ def simulate_annual_rows(
             "plant.uaScale": ua_scale,
             "plant.internalGainScale": gain_scale,
         },
+        variable_filter=CALIBRATION_VARIABLE_FILTER,
+        tolerance=1e-5,
     )
 
 
