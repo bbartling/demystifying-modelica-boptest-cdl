@@ -251,27 +251,38 @@ def _replace(source: ModelStore, runs_source: Path | None, store: Path, run_db: 
         return _install(store, [(new[key], targets[key]) for key in targets], stamp)
 
 
-def restore(source: Path, store: Path, run_db: Path | None, replace: bool = False, dry_run: bool = False, accept_loss: bool = False) -> dict[str, Any]:
-    """Check a backup against every stored run, then put it in place. A refusal changes nothing."""
+def restore(source: Path, store: Path, run_db: Path | None, replace: bool = False, dry_run: bool = False, accept_loss: bool = False,
+            runs: Path | None = None) -> dict[str, Any]:
+    """Check a backup against every stored run, then put it in place. A refusal changes nothing.
+
+    source is a model store file, or the folder of a paired backup. runs names the run database that goes with a single
+    file, which undoes an earlier restore from its *.replaced-<time> files.
+    """
     with StoreLock(store, exclusive=not dry_run):
         require_finished(store)
-        pair = source.is_dir()
-        if pair:
+        folder = source.is_dir()
+        pair = folder or runs is not None
+        if folder and runs is not None:
+            raise StoreError("a paired backup already has its run database")
+        if folder:
             _read_pair(source)
+        elif runs is not None and not runs.is_file():
+            raise StoreError(f"no run database file {runs}")
+        if pair:
             if run_db is None:
                 raise StoreError("a paired backup needs TWIN_DB to name the run database file")
-        origin = ModelStore(source / PAIR["models"] if pair else source, backup=True)
+        origin = ModelStore(source / PAIR["models"] if folder else source, backup=True)
         if not origin.path.is_file():
             raise StoreError(f"no backup file {source}")
         info = origin.verify(mode="ro")
-        runs_file = source / PAIR["runs"] if pair else run_db
+        runs_file = source / PAIR["runs"] if folder else runs or run_db
         links = read_run_links(runs_file) if runs_file is not None and runs_file.is_file() else None
         found = conflicts(links, info["store_id"], origin.available(mode="ro")) if links else []
         existing = [str(p) for p in ((store, run_db) if pair else (store,)) if p.exists()]
         out = {"dry_run": dry_run, "from": str(source), "to": str(store), "paired": pair, "replaces": existing, "conflicts": found,
                "runs_without_model_record": len(links.unrecorded) if links else 0, "backup": info}
         if pair and found:
-            raise StoreError("the paired backup does not agree with itself: " + "; ".join(found[:5]))
+            raise StoreError("the two files of this backup do not belong together: " + "; ".join(found[:5]))
         if dry_run:
             return {**out, "ok": not found or accept_loss}
         if found and not accept_loss:

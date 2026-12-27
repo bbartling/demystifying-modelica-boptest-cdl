@@ -240,7 +240,7 @@ tar -cf - backup-1 | docker compose run --rm -T twin tar -xf - -C /data
 | `models.db` is gone and there is no backup | `model-init --discard-missing` starts again from the scored house and marks the runs whose model is lost |
 | A valid store of another twin lies in this place | Refused. To use it on purpose, make a backup of it with `model-backup` and restore that with `--replace --accept-loss` |
 
-Restore only with this command. It checks the runs and ends old edit tokens; a backup file copied over `models.db` by hand is refused. To go back after a restore, stop the server and rename the `*.replaced-<time>` files of both databases back, together with their `-wal` or `-journal` file if there is one.
+Restore only with this command. It checks the runs and ends old edit tokens; a backup file copied over `models.db` by hand is refused. To undo a restore, give it the files it kept aside: `model-restore /data/models.db.replaced-<time> --runs /data/twin.db.replaced-<time> --replace`. Leave out `--runs` when only the models were replaced.
 
 #### Upgrade from a version without a model store
 

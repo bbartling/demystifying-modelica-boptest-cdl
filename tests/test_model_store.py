@@ -428,6 +428,21 @@ class RestoreKeepsRunsTests(RecoveryCase):
             self.assertEqual(ws.run_idf("sha256:" + c.get(f"/api/runs/{run}").json()["model_sha256"]), A)
         self.assertEqual(ModelStore(done["previous_kept_as"][0]).active()[1], B)
 
+    def test_a_restore_can_be_undone_and_old_tokens_stay_dead(self):
+        with self.server() as c:
+            c.post("/api/model/apply", json={"idf": A})
+            self.cli("model-backup", self.root / "pair", "--with-runs")
+            token = c.post("/api/model/apply", json={"idf": B}).json()["token"]
+            run = self.finished_run(c)
+        models, runs = self.cli("model-restore", self.root / "pair", "--replace")[1]["previous_kept_as"]
+        with self.unchanged():
+            self.assertEqual(self.cli("model-restore", models, "--runs", self.root / "none", "--replace")[0], 1)
+            self.assertEqual(self.cli("model-restore", self.root / "pair" / "models.db", "--runs", runs, "--replace")[0], 1)
+        self.assertEqual(self.cli("model-restore", models, "--runs", runs, "--replace")[0], 0)
+        with self.server() as c:
+            self.assertEqual((c.get("/api/model/idf").text, c.get(f"/api/runs/{run}").json()["model_sha256"]), (B, digest(B)))
+            self.assertEqual(c.post("/api/model/apply", json={"idf": C}, headers={"If-Match-Version": token}).status_code, 412)
+
     def test_a_backup_from_before_the_run_gets_its_pin_back(self):
         with self.server() as c:
             c.post("/api/model/apply", json={"idf": A})

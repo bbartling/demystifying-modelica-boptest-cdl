@@ -133,7 +133,8 @@ def cmd_model_restore(args: argparse.Namespace) -> int:
     if args.resume == (args.backup is not None):
         raise ValueError("give a backup, or --resume to finish an interrupted restore")
     doc = recovery.resume(path) if args.resume else recovery.restore(
-        args.backup, path, model_workspace.run_db_path(), replace=args.replace, dry_run=args.dry_run, accept_loss=args.accept_loss)
+        args.backup, path, model_workspace.run_db_path(), replace=args.replace, dry_run=args.dry_run, accept_loss=args.accept_loss,
+        runs=args.runs)
     print(json.dumps(doc, indent=2))
     return 0 if doc.get("ok", True) else 1
 
@@ -208,6 +209,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("backup", type=Path, nargs="?", help="Backup file, or the folder of a paired backup")
     s.add_argument("--replace", action="store_true", help="Keep the present files aside as *.replaced-<time>")
     s.add_argument("--accept-loss", action="store_true", help="Restore although it is another store or stored runs lose their model; those runs are marked")
+    s.add_argument("--runs", type=Path, metavar="FILE", help="Run database that goes with a single store file; undoes a restore from its *.replaced files")
     s.add_argument("--resume", action="store_true", help="Finish a restore that was interrupted")
     s.add_argument("--dry-run", action="store_true", help="Check the backup and say what would happen")
     s.set_defaults(func=cmd_model_restore)
