@@ -43,7 +43,7 @@ Never edit `model/house.idf`: it is the scored original. Edits are revisions in 
 4. `GET /api/model/compare?a=active&b=baseline` — SHA and line diff counts.
 5. `POST /api/model/revert` — `{"version_id": "baseline"}` or a history id.
 
-`503` with `"error": "model store"` means the stored revisions are damaged, missing, exchanged or the disk is full. Do not delete or copy database files, and do not use `--accept-loss` or `--discard-missing` without the owner; report it with the output of `model-status`. See [Backup and restore](README.md#backup-and-restore). Tests that import `twin_server` must import `tests/isolated_twin.py` first.
+`503` with `"error": "model store"` means the stored revisions are damaged, missing, exchanged or the disk is full. Do not delete or copy database files, and do not use `--accept-loss` or `--discard-missing` without the owner; report it with the output of `model-status`. Look at an interrupted restore with `model-restore --resume --dry-run` and let the owner choose `--resume` or `--abort`. See [Backup and restore](README.md#backup-and-restore). Tests that import `twin_server` must import `tests/isolated_twin.py` first.
 
 `GET /api/calibration/guideline14` stays valid only while the active IDF still matches the scored SHA (`active_idf_sha256` field reports drift).
 

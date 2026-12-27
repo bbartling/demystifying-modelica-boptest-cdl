@@ -211,7 +211,7 @@ paths:
           application/json:
             schema: {type: object, required: [idf], properties: {idf: {type: string}, note: {type: string}}}
       responses:
-        '201': {description: Candidate with id, sha256 and base_revision}
+        '201': {description: 'Candidate with id, sha256 and base_token. It can be published only while that token is current'}
         '412': {$ref: '#/components/responses/StaleVersion'}
   /api/model/candidates/{candidate_id}:
     delete:

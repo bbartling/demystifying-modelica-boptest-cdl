@@ -67,7 +67,9 @@ Build a fixture with one AHU, outdoor and return air, a cooling coil, supply fan
   - Done for model edits: concurrent, stale and interrupted publications, paired backup, restore and import. Open for storage limits on the edge, and for runs:
   - [ ] **High.** Two requests at the same time with one `Idempotency-Key` create two runs. Reserve the key before anything happens. See `create_run` in `twin_server/api.py`.
   - [ ] **High.** A second `advance` is accepted while the first is still being solved. Reserve the run until the job is done, cancelled or failed. See `Runner.advance`.
+  - [ ] **High.** Two input writes at the same time with one `If-Match-Version` are both accepted. Check the version and apply the write in one step per run. See `write_inputs` in `twin_server/api.py` and `Runner.write`.
   - [ ] **Medium.** `duration_s` is not aligned with `step_seconds`: 61 s at 600 s steps runs 600 s. Refuse it, or round and report the effective length before the start.
+  - [ ] **Medium.** One server owns a run database, now enforced with a file lock on one computer. Define ownership and leases before runs move to several processes or hosts.
   - [ ] **Medium.** An input is still accepted between the stop of the engine and the end of the run. Refuse writes once stopping begins.
 
 The original review did not verify the live NF hook, physical BACnet, compiled FMU, container replacement or browser rendering. Keep those as integration gates.
@@ -80,7 +82,7 @@ On that version, a model edit was lost when its container was replaced on the sa
 
 | Check | Test |
 | --- | --- |
-| Two edits, a short run, a killed and replaced container, exact history and text, revert, second run, second volume, lost store, refused and paired restore, full disk | [`examples/persistence_check.py`](examples/persistence_check.py) on real containers, in CI |
-| Writer killed after pages reached the disk, a restore killed at each file operation, exchanged stores, runs without their model, tokens across a restore, edits against runs being created, damaged, truncated and newer files, database-only volume, import of older files, pruning, closed connections | [`tests/test_model_store.py`](../tests/test_model_store.py) |
+| Two edits, a short run, a killed and replaced container, exact history and text, revert, second run, second volume, lost store, refused, interrupted, aborted and paired restore, restore as root, full disk | [`examples/persistence_check.py`](examples/persistence_check.py) on real containers, in CI |
+| Writer killed after pages reached the disk, a restore, `--resume` and `--abort` killed at each file operation, prepared files missing, damaged or exchanged, wrong and empty run databases, exchanged stores, runs without their model, tokens across a restore, edits against runs being created, damaged, truncated and newer files, database-only volume, import of older files, pruning, closed connections | [`tests/test_model_store.py`](../tests/test_model_store.py) |
 
 Not shown: power loss on real edge storage, network file systems, and the Windows variant of the recovery lock.

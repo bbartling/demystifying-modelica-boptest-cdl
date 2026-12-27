@@ -16,7 +16,7 @@ from typing import Any
 from . import model
 from .model_store import ModelStore, StaleRevision, StoreError, digest
 from . import recovery
-from .store import RunLinks, read_run_links
+from .store import RunLinks, check_run_db, read_run_links
 
 REQUIRED_MARKERS = ("Version,", "Building,", "RunPeriod,", "Timestep,")
 FORBIDDEN_PATTERNS = (
@@ -29,18 +29,29 @@ _lock = threading.RLock()
 
 
 def store_path() -> Path:
-    return Path(os.environ.get("TWIN_MODEL_DB") or model.LAB / "data" / "model_workspace" / "models.db")
+    """The real file, so that a link to it leads to the same lock and is never replaced itself."""
+    return Path(os.environ.get("TWIN_MODEL_DB") or model.LAB / "data" / "model_workspace" / "models.db").resolve()
 
 
 def run_db_path() -> Path | None:
     """The run database file, or None when runs are only kept in memory."""
     name = os.environ.get("TWIN_DB", "")
-    return Path(name) if name and name != ":memory:" else None
+    if not name or name == ":memory:":
+        return None
+    path = Path(name).resolve()
+    if path == store_path() or (path.exists() and store_path().exists() and os.path.samefile(path, store_path())):
+        raise StoreError(f"TWIN_DB and TWIN_MODEL_DB name the same file, {path}")
+    return path
 
 
-def run_links() -> RunLinks:
+def run_links(store: ModelStore | None = None) -> RunLinks:
+    """The stored runs. A run database that lost its content is an error once the store has seen runs."""
     path = run_db_path()
-    return read_run_links(path) if path else RunLinks()
+    links = read_run_links(path) if path else None
+    if links is None and path and path.exists() and store is not None and store.verify()["pinned_runs"]:
+        raise StoreError(f"the run database {path} is empty, but the model store knows runs of it. Nothing was changed. Restore a paired backup, "
+                         "or move the file away to start without the earlier runs")
+    return links or RunLinks()
 
 
 # --- opening and first run -------------------------------------------------------------------------
@@ -51,12 +62,11 @@ def ensure_baseline() -> ModelStore:
         if path.is_file() and path in _verified:
             return ModelStore(path, _verified[path])
         recovery.require_finished(path)
-        links = run_links()
         if not path.exists():
-            require_no_earlier_store(path, links)
+            require_no_earlier_store(path, run_links())
             create_store()
         store = ModelStore(path)
-        info = store.verify()
+        links, info = run_links(store), store.verify()
         recovery.require_agreement(links, info["store_id"], store.available(), path)
         scored = model.calibrated_idf()
         try:
@@ -77,7 +87,7 @@ def require_no_earlier_store(path: Path, links: RunLinks) -> None:
 def discard_missing_store() -> ModelStore:
     """The operator gives up a lost store: start with a new one and mark the runs whose model is gone."""
     path = store_path()
-    with recovery.StoreLock(path, exclusive=True):
+    with recovery.alone(path, run_db_path()):
         recovery.require_finished(path)
         if path.exists():
             raise StoreError(f"{path} already exists; nothing was changed")
@@ -157,7 +167,7 @@ def read_legacy(folder: Path, idf: Path) -> dict[str, Any]:
 def import_legacy(folder: Path, idf: Path, dry_run: bool = False) -> dict[str, Any]:
     """Bring an older workspace into this store. Repeating it changes nothing; it never replaces newer revisions."""
     path = store_path()
-    with recovery.StoreLock(path, exclusive=not dry_run):
+    with recovery.StoreLock(path) if dry_run else recovery.alone(path, run_db_path()):
         recovery.require_finished(path)
         return _import_legacy(path, folder, idf, dry_run)
 
@@ -170,7 +180,7 @@ def _import_legacy(path: Path, folder: Path, idf: Path, dry_run: bool) -> dict[s
                            "active": digest(old["active"])[:12], "manifest_active": old["manifest_active"]}
     if path.exists():
         store = ModelStore(path)
-        recovery.require_agreement(run_links(), store.verify()["store_id"], store.available(), path)
+        recovery.require_agreement(run_links(store), store.verify()["store_id"], store.available(), path)
         history = store.history()
         have = {v["id"] for v in history["versions"]}
         if {*out["versions"], out["active"]} <= have and any(p["action"] == "import" for p in history["publications"]):
@@ -314,7 +324,8 @@ def publish_candidate(candidate_id: str) -> dict[str, Any]:
 
 def prune(keep: int, dry_run: bool = True) -> dict[str, Any]:
     """The models of all stored runs stay, also when a pin was lost. The run database is read again for every call."""
-    store, links = ensure_baseline(), run_links()
+    store = ensure_baseline()
+    links = run_links(store)
     recovery.require_agreement(links, store.store_id(), store.available(), store.path)
     if not dry_run:
         store.protect_runs(links.recorded())
@@ -328,7 +339,8 @@ def status() -> dict[str, Any]:
     if not path.is_file():
         raise StoreError(f"there is no model store at {path}")
     store = ModelStore(path)
-    info, links = store.verify(), run_links()
+    run_db = run_db_path()
+    info, links = store.verify(), check_run_db(run_db) if run_db and run_db.exists() else RunLinks()
     found = recovery.conflicts(links, info["store_id"], store.available())
     return {"ok": not found, **info, "conflicts": found, "stored_runs": len(links.models) + len(links.unrecorded),
             "runs_without_model_record": len(links.unrecorded), "runs_with_accepted_loss": len(links.accepted)}

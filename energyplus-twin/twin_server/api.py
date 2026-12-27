@@ -83,19 +83,23 @@ class RevertBody(BaseModel):
 def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float = 15.0, **limits) -> FastAPI:
     adapter = adapter or EnergyPlusAdapter()
     # The app takes over the repository and closes it on shutdown.
-    guard = recovery.StoreLock(model_workspace.store_path())  # no restore while this server runs
+    guards = [recovery.StoreLock(model_workspace.store_path())]  # no restore while this server runs
     try:
+        run_db = model_workspace.run_db_path()
+        if repo is None and run_db is not None:  # a second server would mark the runs of the first one as lost
+            guards.append(recovery.StoreLock(run_db, exclusive=True, busy=f"another server already uses the run database {run_db}"))
         # Everything is checked before the run database is opened for writing, so that a refusal changes neither file.
         revisions = model_workspace.ensure_baseline()
         if repo is not None:
             recovery.require_agreement(repo.run_links(), revisions.store_id(), revisions.available(), revisions.path)
-        repo = repo or SqliteRepository(os.environ.get("TWIN_DB") or ":memory:")
+        repo = repo or SqliteRepository(str(run_db or ":memory:"))
         revisions.protect_runs(repo.run_links().recorded())
         repo.bind_model_store(revisions.store_id())
     except BaseException:
         if repo is not None:
             repo.close()
-        guard.release()
+        for guard in guards:
+            guard.release()
         raise
     limits = {"max_runs": int(os.environ.get("TWIN_MAX_RUNS", 3)), "idle_stop_s": float(os.environ.get("TWIN_IDLE_STOP_S", 1800)), **limits}
 
@@ -116,7 +120,8 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         finally:
             if runner.close():
                 repo.close()
-                guard.release()
+                for guard in guards:
+                    guard.release()
 
     app = FastAPI(title="Digital-twin server", version=VERSION, lifespan=life,
                   description="An EnergyPlus house behind plain HTTP and JSON. Set setpoints, read sensors, step it or let it run.")

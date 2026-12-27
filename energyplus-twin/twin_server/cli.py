@@ -130,13 +130,18 @@ def cmd_model_backup(args: argparse.Namespace) -> int:
 
 def cmd_model_restore(args: argparse.Namespace) -> int:
     path = model_workspace.store_path()
-    if args.resume == (args.backup is not None):
-        raise ValueError("give a backup, or --resume to finish an interrupted restore")
-    doc = recovery.resume(path) if args.resume else recovery.restore(
-        args.backup, path, model_workspace.run_db_path(), replace=args.replace, dry_run=args.dry_run, accept_loss=args.accept_loss,
-        runs=args.runs)
+    run_db = model_workspace.run_db_path()
+    if args.resume or args.abort:
+        given = [name for name, value in (("a backup", args.backup), ("--replace", args.replace), ("--accept-loss", args.accept_loss), ("--runs", args.runs)) if value]
+        if given:
+            raise ValueError(f"--resume and --abort take only --dry-run, not {' or '.join(given)}; nothing was changed")
+        doc = (recovery.resume if args.resume else recovery.abort)(path, run_db, dry_run=args.dry_run)
+    elif args.backup is None:
+        raise ValueError("give a backup, or --resume or --abort for an interrupted restore")
+    else:
+        doc = recovery.restore(args.backup, path, run_db, replace=args.replace, dry_run=args.dry_run, accept_loss=args.accept_loss, runs=args.runs)
     print(json.dumps(doc, indent=2))
-    return 0 if doc.get("ok", True) else 1
+    return 0 if doc["ok"] else 1
 
 
 def cmd_model_import(args: argparse.Namespace) -> int:
@@ -210,8 +215,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--replace", action="store_true", help="Keep the present files aside as *.replaced-<time>")
     s.add_argument("--accept-loss", action="store_true", help="Restore although it is another store or stored runs lose their model; those runs are marked")
     s.add_argument("--runs", type=Path, metavar="FILE", help="Run database that goes with a single store file; undoes a restore from its *.replaced files")
-    s.add_argument("--resume", action="store_true", help="Finish a restore that was interrupted")
-    s.add_argument("--dry-run", action="store_true", help="Check the backup and say what would happen")
+    pending = s.add_mutually_exclusive_group()
+    pending.add_argument("--resume", action="store_true", help="Complete a restore that was interrupted; only with --dry-run")
+    pending.add_argument("--abort", action="store_true", help="Put the files from before an interrupted restore back; only with --dry-run")
+    s.add_argument("--dry-run", action="store_true", help="Check everything and say what would happen; changes nothing")
     s.set_defaults(func=cmd_model_restore)
     i = sub.add_parser("model-import", help="Import the files of an older version (data/model_workspace and model/house.idf)")
     i.add_argument("workspace", type=Path, help="Copy of the older data/model_workspace folder")

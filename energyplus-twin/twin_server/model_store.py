@@ -3,7 +3,7 @@
 What is kept apart:
   objects       immutable model text, addressed by SHA-256
   versions      models that were published at least once (or are the scored original)
-  candidates    staged text that is not in use, with the revision it was based on
+  candidates    staged text that is not in use, with the token of the model it was based on
   publications  append-only log; the row with the highest revision is the active model
   pins          models that a stored run used; pruning keeps them
 
@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator
 
 APPLICATION_ID = 0x0B7D5EED
-FORMAT = 1
+FORMAT = 2
 VERSION_ID = re.compile(r"[0-9a-f]{12}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 SCHEMA = """
@@ -34,7 +34,7 @@ CREATE TABLE objects (sha256 TEXT PRIMARY KEY, content BLOB NOT NULL);
 CREATE TABLE versions (id TEXT PRIMARY KEY, sha256 TEXT NOT NULL UNIQUE REFERENCES objects (sha256),
                        created_at TEXT NOT NULL, note TEXT NOT NULL, source TEXT NOT NULL);
 CREATE TABLE candidates (id TEXT PRIMARY KEY, sha256 TEXT NOT NULL REFERENCES objects (sha256),
-                         base_revision INTEGER NOT NULL, created_at TEXT NOT NULL, note TEXT NOT NULL);
+                         base_token TEXT NOT NULL, created_at TEXT NOT NULL, note TEXT NOT NULL);
 CREATE TABLE publications (revision INTEGER PRIMARY KEY AUTOINCREMENT, version_id TEXT NOT NULL, sha256 TEXT NOT NULL,
                            published_at TEXT NOT NULL, action TEXT NOT NULL, note TEXT NOT NULL);
 CREATE TABLE pins (run_id TEXT PRIMARY KEY, sha256 TEXT NOT NULL REFERENCES objects (sha256));
@@ -361,18 +361,18 @@ class ModelStore:
         with self._open(write=True) as db:
             active = self._active(db)
             self._check_token(active, expected)
-            row = (str(uuid.uuid4()), self._put_object(db, text), active["revision"], utc(), note)
+            row = (str(uuid.uuid4()), self._put_object(db, text), active["token"], utc(), note)
             db.execute("INSERT INTO candidates VALUES (?, ?, ?, ?, ?)", row)
-            return dict(zip(("id", "sha256", "base_revision", "created_at", "note"), row))
+            return dict(zip(("id", "sha256", "base_token", "created_at", "note"), row))
 
     def candidates(self) -> list[dict[str, Any]]:
         with self._open() as db:
-            rows = db.execute("SELECT id, sha256, base_revision, created_at, note FROM candidates ORDER BY rowid").fetchall()
-            return [dict(zip(("id", "sha256", "base_revision", "created_at", "note"), r)) for r in rows]
+            rows = db.execute("SELECT id, sha256, base_token, created_at, note FROM candidates ORDER BY rowid").fetchall()
+            return [dict(zip(("id", "sha256", "base_token", "created_at", "note"), r)) for r in rows]
 
     @staticmethod
     def _candidate(db: sqlite3.Connection, candidate_id: str) -> tuple:
-        row = db.execute("SELECT sha256, base_revision, note FROM candidates WHERE id = ?", (candidate_id,)).fetchone()
+        row = db.execute("SELECT sha256, base_token, note FROM candidates WHERE id = ?", (candidate_id,)).fetchone()
         if row is None:
             raise KeyError(f"no such candidate {candidate_id}")
         return row
@@ -382,13 +382,10 @@ class ModelStore:
             return self._content(db, self._candidate(db, candidate_id)[0])
 
     def publish_candidate(self, candidate_id: str) -> dict[str, Any]:
-        """Publish against the revision the candidate was staged on; a candidate based on an older one is refused and kept."""
+        """Publish on the model the candidate was staged on. After another publication or a restore it is refused and kept."""
         with self._open(write=True) as db:
             sha, base, note = self._candidate(db, candidate_id)
-            active = self._active(db)
-            if base != active["revision"]:
-                raise StaleRevision(f"the candidate is based on revision {base}, but the active model is at revision {active['revision']}")
-            answer = self._switch(db, self._content(db, sha), "publish", note, "candidate", None)
+            answer = self._switch(db, self._content(db, sha), "publish", note, "candidate", base)
             db.execute("DELETE FROM candidates WHERE id = ?", (candidate_id,))
             return {**answer, "candidate_id": candidate_id}
 

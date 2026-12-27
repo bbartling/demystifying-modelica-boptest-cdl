@@ -71,6 +71,20 @@ class Twin:
         docker("rm", "-f", self.name)
 
 
+# Replaces the model store, then stops as if someone pressed Ctrl-C before the run database followed.
+INTERRUPT = """
+import pathlib
+from twin_server import recovery
+real = recovery.os.replace
+def replace(a, b):
+    if str(b) == "/data/twin.db":
+        raise KeyboardInterrupt
+    return real(a, b)
+recovery.os.replace = replace
+recovery.restore(*map(pathlib.Path, ("/data/pair", "/data/models.db", "/data/twin.db")), replace=True)
+"""
+
+
 def check(ok: bool, what: str) -> None:
     print("ok  " if ok else "FAIL", what)
     if not ok:
@@ -130,7 +144,16 @@ def main() -> int:
         restore = ("run", "--rm", "-v", f"{volumes[0]}:/data", image, "python", "-m", "twin_server.cli", "model-restore")
         refused = docker(*restore, "/data/before-edits.db", "--replace", ok=False)
         check(ran["run_id"] in refused, "a backup without the model of a stored run is refused, and names the run")
-        docker(*restore, "/data/pair", "--replace")
+        inside = ("run", "--rm", "-v", f"{volumes[0]}:/data", image)
+        stopped = docker(*inside, "python", "-c", INTERRUPT, ok=False)
+        check("KeyboardInterrupt" in stopped, "a restore is interrupted between the two files")
+        late = docker(*inside, "python", "-c", "import twin_server.api as a; a.app", ok=False)
+        check("was interrupted" in late, "the server refuses to start on the mixed files")
+        docker(*restore, "--abort", "--dry-run")
+        docker(*restore, "--abort")
+        check(docker(*inside, "ls", "/data").split().count("models.db") == 0, "abort puts back the state from before, here a missing store")
+        # As root, which is easy to do by accident. The files must still belong to the server's user.
+        docker("run", "--rm", "--user", "root", "-v", f"{volumes[0]}:/data", image, "python", "-m", "twin_server.cli", "model-restore", "/data/pair", "--replace")
         three = start(volumes[0])
         check(len(three.history()["publications"]) == 4, "the paired backup brings back every revision")
         check(three.history()["active_token"] != two_token, "and ends the tokens from before it")
