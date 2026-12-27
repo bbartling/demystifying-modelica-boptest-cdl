@@ -1,0 +1,50 @@
+# From the test house to a multi-zone building
+
+Review baseline `d6b148b`. This is a working checklist for one increasingly complex building. The goal is to predict zone and leaving-air temperatures every minute, compare with time-aligned measurements and explain discrepancies. The house and BACnet bench are synthetic. Passing their tests establishes software behavior only.
+
+Start with A, then run the two-zone experiment in B before investing in a full building. Keep the edge and cloud runtime independent of Normal Framework (NF). Use NF as one data source and controller host. Open a GitHub issue for a checkbox when implementation starts, link the PR and record evidence before checking it off.
+
+## A. Make a single simulated day trustworthy
+
+The following observations came from local EnergyPlus 26.1 probes and code review. The baseline passed 40 targeted Python tests and 53 viewer tests despite these gaps.
+
+- [ ] **A1. Fix scheduling.** At 600× speed, two 600-second updates arrived at 1 and 11 seconds. Expect 1 and 2. Test elapsed model time independently of internal minute count, including paced batch, cancellation and a slow step. See `twin_server/runner.py` and `eplus_adapter.py`.
+- [ ] **A2. Synchronize controls.** Default to 60 seconds and explicitly request it for minute-based CDL, FMU and NF loops. Verify the accepted interval. A day should have 1,440 controller advances. Preserve explicit coarse runs and label their sample resolution. The baseline stored 145 samples at 600 s and 1,441 at 60 s including initialization.
+- [ ] **A3. Release equipment calls.** In January, heat 1 then 0 retained 23 °C and 3,500 W. Define off, omitted, relinquished and simultaneous requests. Test both command paths, cooling transitions, stale inputs and precedence. Keep simulated control separate from field writes.
+- [ ] **A4. Protect model edits.** A comment-only edit succeeded but the calibrated artifact returned HTTP 500. Preserve the scored original. Reject invalid edits and unknown reverts before stopping active runs. Test apply, download, comparison and revert.
+- [ ] **A5. Validate candidate models.** Parse IDF or epJSON, check references, run an isolated smoke simulation and resolve required handles before publication. Test legal IDF whitespace and alternate timesteps. Store diagnostics on failure.
+- [ ] **A6. Make runs reproducible.** Pin each run to immutable model, bindings, geometry, weather, controller and engine versions. Persist revisions alongside the database across container replacement. Replay an older run after an edit.
+- [ ] **A7. Check time boundaries.** A midnight start currently yields its first end-of-minute sample at 00:01. Specify initialization, interval start/end, spin-up, leap days, local standard time, DST, restarts and gaps. Verify a day against a timestamped input fixture.
+
+## B. Prove the design on one larger air system
+
+Build a fixture with one AHU, outdoor and return air, a cooling coil, supply fan and two VAV boxes with reheat serving zones with different loads. Then replicate terminals and add a second AHU sharing a chilled-water loop. Reuse the [equipment inventories](../demystifying-modelica-boptest-cdl/labs/tutorial11/README.md), [bindings](bindings/README.md) and [replay pilot](../demystifying-modelica-boptest-cdl/labs/tutorial12/README.md).
+
+- [ ] **B1. Define the equipment graph.** Stable IDs connect zones, air and water ports, equipment, points and control sequences. Preserve flow direction, units, location relative to fan/coil, quality, source and writable capability. Check missing, duplicate, ambiguous and incompatible bindings.
+- [ ] **B2. Generate the worker map.** Replace `ZONE ONE`, PTHP, supply-node and wall constants in `twin_server/eplus_worker.py` with per-model specs. Discover actual handles. Fail clearly on missing required points and mark optional ones unavailable. Add a zone without editing Python or React.
+- [ ] **B3. Test controls.** Log requested command, effective actuator value and sensed feedback separately. Verify supported actuators for each equipment type. Compare native EnergyPlus, replayed BAS commands and external CDL/FMUs under identical weather. Check timers, saturation and simultaneous demands.
+- [ ] **B4. Validate coil physics.** Separate electrical input from delivered thermal rate. Compare entering/leaving temperature, humidity, dry-air mass flow, water flow and valve feedback. Check sensible and total heat balance, fan heat and zero-flow masking. Identify unavailable observations explicitly.
+- [ ] **B5. Benchmark building size.** Run the house, two-zone fixture and a representative large model on the target edge device. Record warm-up, peak memory, step p50/p95/max, missed 60-second deadlines, storage/day and rendering latency. Include simultaneous plant and terminal demand. Decide capacity from these measurements.
+
+## C. Compare field observations without leaking future data
+
+- [ ] Ingest NF, replay files and eventually direct BACnet through a common backend interface. Save source time, arrival time, units and quality. Exercise offline buffering, duplicates, out-of-order data and independent sensor failures with the browser closed.
+- [ ] Separate TMY demonstration, historical weather, measured live weather and forecast runs. Include humidity, solar and wind where available. Flag substitutions and missing inputs. Preserve the weather actually available at prediction time.
+- [ ] At minute t, freeze available inputs and record the prediction for t+1 before reading the target. Distinguish retrospective command replay from a forecast. Compare against persistence and report coverage, bias, MAE and drift by zone, mode and horizon. Check longer horizons as well.
+- [ ] Fit electricity and gas on actual billing intervals with matching weather. Keep parameter bounds and uncertainty. Label the current Q4 subset as retrospective until excluded from fitting. Evaluate unseen periods separately. Monthly energy agreement alone cannot validate minute-level temperature or coil response.
+- [ ] Run blinded synthetic cases with sensor bias, low airflow, fouled coil, stuck damper, clock skew, missing data and no fault. Score false alarms, detection delay and diagnosis ranking. A residual warrants investigation. Require independent evidence before attributing a sensor or balancing fault.
+
+## D. Make the UI and agent workflow scale with the model
+
+- [ ] Generate geometry and schematics from the same revision. Triangulate concave polygons and openings. Test five-sided surfaces, shared walls, multiple floors and selection by stable ID.
+- [ ] Link a zone in 3D to its upstream equipment, schematic, commands and trends. Display actual, predicted, signed difference, timestamp and quality. Mark gaps, stale readings and accelerated runs. Include units and an accessible table.
+- [ ] Replace serial browser point reads and discarded trace requests with batched or incremental updates. Test partial failures and large point counts. Add screenshot tests for dense schematics, overlapping labels, missing data and tablet layouts.
+- [ ] Give agents a schema-driven inspect → propose → validate → preview → compare → publish workflow. Preserve diffs and rollback. Prove an agent can add a zone, bind points and render both views without changing shared components.
+
+## E. Before a field pilot
+
+- [ ] Start read-only. Keep simulated commands out of the physical write path. Any future writes need independent local interlocks, limits, leases, watchdogs, feedback and audited authorization. Test loss of network, browser and controller on the bench.
+- [ ] Wire authentication through deployment and clients, restrict allowed origins, scope model edits and run resets, isolate simulation workers, bound resources and lock dependencies. Verify denied requests leave existing runs intact.
+- [ ] Verify retry safety and atomic run updates, especially for duplicate advances, concurrent edits, stale versions and interrupted restarts. Document recovery and storage retention on the edge.
+
+The original review did not verify the live NF hook, physical BACnet, compiled FMU, container replacement or browser rendering. Keep those as integration gates.
