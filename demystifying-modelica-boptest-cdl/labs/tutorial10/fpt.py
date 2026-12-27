@@ -1,6 +1,6 @@
 """Lesson 10 functional performance test (FPT) of the CDL thermostat through the Normal Framework API.
 
-  NF_URL=http://<bosspi>:8090 python fpt.py --boptest http://<windows-lan-ip>:5000
+  NF_URL=http://<edge-host>:8090 python fpt.py --boptest http://<windows-lan-ip>:5000
 
 The script only calls Normal Framework (/api/v1/apps/boptest-twin/hooks/boptest-twin). NF's hook calls BOPTEST.
 Each check is PASS, FAIL or INCONCLUSIVE (the evidence cannot support either answer):

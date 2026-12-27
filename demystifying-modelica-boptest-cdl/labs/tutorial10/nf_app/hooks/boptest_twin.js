@@ -1,7 +1,7 @@
 // Lesson 10: Normal Framework hook that owns one BOPTEST session and publishes it as NF virtual points.
 //
 // BOPTEST (IBPSA project1-boptest 0.9.0) runs on the Windows workstation in Docker. This hook runs inside
-// Normal Framework (BOSSPI on the bench) and calls the BOPTEST REST API over the LAN, following the client
+// Normal Framework (edge gateway on the bench) and calls the BOPTEST REST API over the LAN, following the client
 // contract in normalframework/boptest-sdk (docs/CLIENT_CONTRACT.md): async select, bounded waits, one advance
 // at a time, check the returned model time, active zero vs release, stop the session you own.
 //

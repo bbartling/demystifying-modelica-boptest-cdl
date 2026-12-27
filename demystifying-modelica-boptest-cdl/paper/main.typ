@@ -545,7 +545,7 @@ model-time checks, and explicit release with `_activate = 0`. The SDK pins BOPTE
 == Split-host bench
 
 BOPTEST needs an x86 computer and more memory than the Raspberry Pi has, so the two are on different machines. The
-Windows computer runs the BOPTEST containers. BOSSPI runs Normal Framework, the hook and the viewer, and reaches BOPTEST
+Windows computer runs the BOPTEST containers. The edge gateway runs Normal Framework, the hook and the viewer, and reaches BOPTEST
 over one firewall rule for the local subnet. The hook writes only virtual points; the relays are commanded by the page.
 
 Memory on the 1 GB Pi is tight. Around the relay test about 120 to 180 MB were available, and once 93 MB; new files are only
@@ -553,7 +553,7 @@ installed above 120 MB. That is enough for one viewer on a test bench and not fo
 
 #figure(
   image("../labs/tutorial10/images/bench_architecture.svg", width: 84%),
-  caption: [Lesson 10 bench topology: Windows BOPTEST host, LAN firewall, BOSSPI Normal Framework, BACnet JCI FEC and the engineer's browser.],
+  caption: [Lesson 10 bench topology: Windows BOPTEST host, LAN firewall, an edge gateway running Normal Framework, BACnet JCI FEC and the engineer's browser.],
 )
 
 == Functional performance test
@@ -574,14 +574,14 @@ check keeps the whole test from passing.
   [6, 7], [Are the KPIs finite and all sessions stopped?], [NaN, infinity and true/false values fail; stop is confirmed],
 )
 
-On December 23, 2026 the test ran against the real Normal Framework on BOSSPI, with the real Docker BOPTEST service as the
+On December 23, 2026 the test ran against the real Normal Framework on the edge gateway, with the real Docker BOPTEST service as the
 plant. It took 58 s and 10 of 10 checks passed. After 6 h the CDL zone
 was at 21.11 °C and the setback zone at 19.05 °C. After the release, the overwrite block output was 20.50 °C in both runs.
 The gap to the native run went from 2.14 K below to 0.50 K above in 6 h, and mean floor heat rose from 0 W to 8.6 kW.
 The 1 K limit belongs to this scenario and is not a general acceptance value.
 
 The runner stores the evidence with the result: `skipped`, `mocked`, `docker` or `live_nf`. Only a missing `NF_URL`
-counts as skipped; a refused login or an unreachable server is a failure. The BOSSPI run is stored as
+counts as skipped; a refused login or an unreachable server is a failure. The edge gateway run is stored as
 `live_nf` in `labs/tutorial10/evidence/fpt_live_nf_2026-12-23.json`. The plant was a simulation.
 
 = Lesson 11: The points a twin can read and write

@@ -51,7 +51,7 @@ docker compose --profile provision run --rm provision
 curl http://127.0.0.1:5000/version
 ~~~
 
-Expected: `{"status":200,...,"payload":{"version":"0.9.0"}}`. The first build downloads several GB (the worker image is about 3.5 GB), which is why this runs on the desktop or WSL2 host and not on a 1 GB Raspberry Pi such as BOSSPI. The compose file builds the unmodified upstream images; it only swaps the MinIO images for the public NREL/NLR Alfalfa mirror, because the `minio/minio` images named by upstream v0.9.0 are no longer publicly pullable. `boptest/` is gitignored.
+Expected: `{"status":200,...,"payload":{"version":"0.9.0"}}`. The first build downloads several GB (the worker image is about 3.5 GB), which is why this runs on the desktop or WSL2 host and not on a 1 GB Raspberry Pi edge gateway. The compose file builds the unmodified upstream images; it only swaps the MinIO images for the public NREL/NLR Alfalfa mirror, because the `minio/minio` images named by upstream v0.9.0 are no longer publicly pullable. `boptest/` is gitignored.
 
 No Docker? The public service `https://api.boptest.net` speaks the same API; pass `--url https://api.boptest.net`. It can leave a session queued for a long time when busy.
 
