@@ -11,8 +11,11 @@ import json
 import sqlite3
 import threading
 import uuid
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Protocol
+
+from .model_store import StoreError
 
 ACTIVE = ("created", "starting", "ready", "running", "stopping")
 
@@ -39,19 +42,52 @@ class Repository(Protocol):
     def replay(self, scope: str, key: str | None, body: str) -> dict | None: ...
     def remember(self, scope: str, key: str | None, body: str, answer: dict) -> None: ...
     def prune(self, keep_runs: int) -> list[str]: ...
+    def run_links(self) -> RunLinks: ...
     def bind_model_store(self, store_id: str) -> None: ...
     def close(self) -> None: ...
 
 
-def bound_model_store(path: str) -> str | None:
-    """Identity of the model store that a run database on disk was last used with. Creates and changes nothing."""
-    if path == ":memory:" or not Path(path).is_file():
-        return None
-    with contextlib.closing(sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True, timeout=10)) as db:
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'meta'").fetchone():
-            return None  # written by a version without a model store
+@dataclass
+class RunLinks:
+    """What a run database says about models: its store, and the model of every stored run."""
+    store_id: str | None = None
+    models: dict[str, Any] = field(default_factory=dict)  # run id -> SHA-256
+    unrecorded: list[str] = field(default_factory=list)  # runs of a version that did not record their model
+    accepted: set[str] = field(default_factory=set)  # runs whose model was given up on purpose
+
+    def recorded(self) -> dict[str, Any]:
+        return {run_id: sha for run_id, sha in self.models.items() if run_id not in self.accepted}
+
+    def missing(self, available: set[str]) -> list[tuple[str, Any]]:
+        return [(run_id, sha) for run_id, sha in self.recorded().items() if sha not in available]
+
+
+def _run_links(db: sqlite3.Connection) -> RunLinks:
+    links = RunLinks()
+    tables = {name for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if "meta" in tables:  # absent in a file written by a version without a model store
         row = db.execute("SELECT value FROM meta WHERE key = 'model_store_id'").fetchone()
-        return row[0] if row else None
+        links.store_id = row[0] if row else None
+    for run_id, text in db.execute("SELECT run_id, doc FROM runs") if "runs" in tables else ():
+        doc = json.loads(text)
+        if doc.get("model_sha256") is None:
+            links.unrecorded.append(run_id)
+            continue
+        links.models[run_id] = doc["model_sha256"]
+        if doc.get("model_missing"):
+            links.accepted.add(run_id)
+    return links
+
+
+def read_run_links(path: Path | str) -> RunLinks:
+    """Read a run database on disk without creating or changing it. A missing file has no links."""
+    if str(path) == ":memory:" or not Path(path).exists():
+        return RunLinks()
+    try:
+        with contextlib.closing(sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True, timeout=10)) as db:
+            return _run_links(db)
+    except (sqlite3.Error, ValueError) as exc:
+        raise StoreError(f"the run database {path} can not be read: {exc}") from exc
 
 
 class SqliteRepository:
@@ -83,8 +119,16 @@ class SqliteRepository:
             self.db.close()
 
     def bind_model_store(self, store_id: str) -> None:
-        """Remember which model store belongs to these runs, so that a lost store is not mistaken for a first run."""
-        self._all("INSERT OR REPLACE INTO meta VALUES ('model_store_id', ?)", (store_id,))
+        """Remember which model store belongs to these runs. An existing link is never overwritten."""
+        with self.lock:
+            self._all("INSERT OR IGNORE INTO meta VALUES ('model_store_id', ?)", (store_id,))
+            bound = self._all("SELECT value FROM meta WHERE key = 'model_store_id'")[0][0]
+        if bound != store_id:
+            raise StoreError(f"the run database belongs to model store {bound}, not {store_id}")
+
+    def run_links(self) -> RunLinks:
+        with self.lock:
+            return _run_links(self.db)
 
     def _all(self, sql: str, args: Iterable = ()) -> list[tuple]:
         with self.lock:

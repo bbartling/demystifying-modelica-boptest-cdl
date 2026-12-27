@@ -179,11 +179,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [active_version_id, active_sha256, active_revision, versions, publications]
+                required: [active_version_id, active_sha256, active_revision, active_token, versions, publications]
                 properties:
                   active_version_id: {type: string}
                   active_sha256: {type: string}
-                  active_revision: {type: integer, description: Send as If-Match-Version to refuse a stale edit}
+                  active_revision: {type: integer, description: Position in the publication log; can repeat after a restore}
+                  active_token: {type: string, description: Send as If-Match-Version to refuse a stale edit}
                   versions:
                     type: array
                     items: {type: object, required: [id, sha256, created_at, note, source]}
@@ -203,7 +204,7 @@ paths:
       operationId: stageCandidate
       summary: Store a candidate without making it active
       parameters:
-        - $ref: '#/components/parameters/IfMatchVersion'
+        - $ref: '#/components/parameters/ActiveToken'
       requestBody:
         required: true
         content:
@@ -260,15 +261,15 @@ paths:
       operationId: applyIdf
       summary: Publish a new active model after validation
       parameters:
-        - $ref: '#/components/parameters/IfMatchVersion'
-        - {name: reset_runs, in: query, description: Stop active runs once the model is stored, schema: {type: boolean, default: true}}
+        - $ref: '#/components/parameters/ActiveToken'
+        - {name: reset_runs, in: query, description: Stop active runs that use another model once the edit is stored; an unchanged model stops none, schema: {type: boolean, default: true}}
       requestBody:
         required: true
         content:
           application/json:
             schema: {type: object, required: [idf], properties: {idf: {type: string}, note: {type: string}}}
       responses:
-        '200': {description: 'Applied, with version_id, sha256, revision and stopped_runs'}
+        '200': {description: 'Applied, with version_id, sha256, revision, token, stopped_runs and still_stopping'}
         '412': {$ref: '#/components/responses/StaleVersion'}
         '422': {$ref: '#/components/responses/Invalid'}
         '503': {$ref: '#/components/responses/ModelStore'}
@@ -278,8 +279,8 @@ paths:
       operationId: revertIdf
       summary: Publish the scored original or an earlier version again
       parameters:
-        - $ref: '#/components/parameters/IfMatchVersion'
-        - {name: reset_runs, in: query, description: Stop active runs once the model is stored, schema: {type: boolean, default: true}}
+        - $ref: '#/components/parameters/ActiveToken'
+        - {name: reset_runs, in: query, description: Stop active runs that use another model once the edit is stored; an unchanged model stops none, schema: {type: boolean, default: true}}
       requestBody:
         required: true
         content:
@@ -696,11 +697,19 @@ components:
       in: header
       required: true
       schema: {type: string, maxLength: 255}
+    ActiveToken:
+      name: If-Match-Version
+      in: header
+      required: false
+      description: >-
+        active_token of GET /api/model/history. Opaque; compare it only for equality. Every restore ends all earlier
+        tokens. A revision number is not a token and gets 412.
+      schema: {type: string, maxLength: 64}
     IfMatchVersion:
       name: If-Match-Version
       in: header
       required: false
-      description: The runs.version, or for a model edit the active_revision, that the client last saw
+      description: runs.version the client last saw
       schema: {type: integer, minimum: 0}
   responses:
     NotFound:
@@ -714,7 +723,7 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
     StaleVersion:
-      description: If-Match-Version, or the revision a candidate is based on, is no longer current
+      description: If-Match-Version, or the model a candidate is based on, is no longer current; nothing was changed
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}

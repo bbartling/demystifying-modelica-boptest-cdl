@@ -9,7 +9,11 @@ import urllib.request
 from pathlib import Path
 
 from . import agent_catalog, model, model_workspace
+from . import recovery
 from .model_store import ModelStore, StaleRevision, StoreError
+
+
+LOCAL_STORE = ("apply-idf", "history", "revert", "compare", "reset-model", "model-status", "model-backup", "model-prune")
 
 
 def _url(base: str, path: str) -> str:
@@ -56,8 +60,8 @@ def cmd_validate_idf(args: argparse.Namespace) -> int:
 
 def _headers(args: argparse.Namespace) -> dict:
     out = {"Authorization": f"Bearer {args.api_key}"} if args.api_key else {}
-    if args.if_revision is not None:
-        out["If-Match-Version"] = str(args.if_revision)
+    if args.if_version is not None:
+        out["If-Match-Version"] = args.if_version
     return out
 
 
@@ -71,7 +75,7 @@ def cmd_apply_idf(args: argparse.Namespace) -> int:
     if args.url:
         print(json.dumps(_http(args.url, "POST", "/api/model/apply" + _runs(args), {"idf": text, "note": args.note or "cli"}, _headers(args)), indent=2))
     else:
-        print(json.dumps(model_workspace.apply_idf(text, args.note or "cli", args.if_revision), indent=2))
+        print(json.dumps(model_workspace.apply_idf(text, args.note or "cli", args.if_version), indent=2))
     return 0
 
 
@@ -87,7 +91,7 @@ def cmd_revert(args: argparse.Namespace) -> int:
     if args.url:
         print(json.dumps(_http(args.url, "POST", "/api/model/revert" + _runs(args), {"version_id": args.version_id}, _headers(args)), indent=2))
     else:
-        print(json.dumps(model_workspace.revert(args.version_id, args.if_revision), indent=2))
+        print(json.dumps(model_workspace.revert(args.version_id, args.if_version), indent=2))
     return 0
 
 
@@ -105,30 +109,33 @@ def cmd_reset_model(args: argparse.Namespace) -> int:
     return cmd_revert(args)
 
 
-def _store() -> ModelStore:
-    return ModelStore(model_workspace.store_path())
-
-
-def _existing_store() -> ModelStore:
-    store = _store()
-    if not store.path.is_file():
-        raise StoreError(f"there is no model store at {store.path}")
-    return store
-
-
 def cmd_model_status(_args: argparse.Namespace) -> int:
-    print(json.dumps({"ok": True, **_existing_store().verify()}, indent=2))
-    return 0
+    doc = model_workspace.status()
+    print(json.dumps(doc, indent=2))
+    return 0 if doc["ok"] else 1
 
 
 def cmd_model_backup(args: argparse.Namespace) -> int:
-    print(json.dumps({"ok": True, "backup": _existing_store().backup(args.out)}, indent=2))
+    store = ModelStore(model_workspace.store_path())
+    if args.with_runs:
+        run_db = model_workspace.run_db_path()
+        if run_db is None:
+            raise StoreError("--with-runs needs TWIN_DB to name the run database file")
+        info = recovery.backup_pair(store, run_db, args.out)
+    else:
+        info = store.backup(args.out)
+    print(json.dumps({"ok": True, "backup": info}, indent=2))
     return 0
 
 
 def cmd_model_restore(args: argparse.Namespace) -> int:
-    print(json.dumps(_store().restore(args.backup, replace=args.replace, dry_run=args.dry_run), indent=2))
-    return 0
+    path = model_workspace.store_path()
+    if args.resume == (args.backup is not None):
+        raise ValueError("give a backup, or --resume to finish an interrupted restore")
+    doc = recovery.resume(path) if args.resume else recovery.restore(
+        args.backup, path, model_workspace.run_db_path(), replace=args.replace, dry_run=args.dry_run, accept_loss=args.accept_loss)
+    print(json.dumps(doc, indent=2))
+    return 0 if doc.get("ok", True) else 1
 
 
 def cmd_model_import(args: argparse.Namespace) -> int:
@@ -137,16 +144,20 @@ def cmd_model_import(args: argparse.Namespace) -> int:
 
 
 def cmd_model_init(args: argparse.Namespace) -> int:
-    if _store().path.exists():
-        raise StoreError(f"{_store().path} already exists; nothing was changed")
+    path = model_workspace.store_path()
+    if path.exists():
+        raise StoreError(f"{path} already exists; nothing was changed")
     if args.discard_missing:
-        model_workspace.create_store()
-    model_workspace.ensure_baseline()
+        model_workspace.discard_missing_store()
+    else:
+        with recovery.StoreLock(path):
+            model_workspace.ensure_baseline()
     return cmd_model_status(args)
 
 
 def cmd_model_prune(args: argparse.Namespace) -> int:
-    _existing_store()
+    if not model_workspace.store_path().is_file():
+        raise StoreError(f"there is no model store at {model_workspace.store_path()}")
     print(json.dumps(model_workspace.prune(args.keep, dry_run=not args.yes), indent=2))
     return 0
 
@@ -190,11 +201,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("model-status", help="Verify the local model store: every hash, reference and the active revision").set_defaults(func=cmd_model_status)
     b = sub.add_parser("model-backup", help="Write a verified copy of the local model store; safe while the server runs")
-    b.add_argument("out", type=Path, help="New file; an existing file is refused")
+    b.add_argument("out", type=Path, help="New file, or new folder with --with-runs; an existing one is refused")
+    b.add_argument("--with-runs", action="store_true", help="Back up the run database too, as one matching pair")
     b.set_defaults(func=cmd_model_backup)
     s = sub.add_parser("model-restore", help="Put a verified backup in place; stop the server first")
-    s.add_argument("backup", type=Path)
-    s.add_argument("--replace", action="store_true", help="Keep an existing store aside as *.replaced-<time>")
+    s.add_argument("backup", type=Path, nargs="?", help="Backup file, or the folder of a paired backup")
+    s.add_argument("--replace", action="store_true", help="Keep the present files aside as *.replaced-<time>")
+    s.add_argument("--accept-loss", action="store_true", help="Restore although it is another store or stored runs lose their model; those runs are marked")
+    s.add_argument("--resume", action="store_true", help="Finish a restore that was interrupted")
     s.add_argument("--dry-run", action="store_true", help="Check the backup and say what would happen")
     s.set_defaults(func=cmd_model_restore)
     i = sub.add_parser("model-import", help="Import the files of an older version (data/model_workspace and model/house.idf)")
@@ -213,7 +227,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _publish_options(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--if-revision", type=int, help="Refuse when the active revision is no longer this one (see history)")
+    parser.add_argument("--if-version", metavar="TOKEN", help="Refuse unless active_token in the history is still this one")
     runs = parser.add_mutually_exclusive_group()
     runs.add_argument("--reset-runs", action="store_true", help="Stop active runs once the model is accepted (the default)")
     runs.add_argument("--keep-runs", action="store_true", help="Let active runs finish on the model they started with")
@@ -222,6 +236,11 @@ def _publish_options(parser: argparse.ArgumentParser) -> None:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        # Commands on the local store share it with a server, and never overlap a restore. Restore, import and discard lock it themselves.
+        if args.cmd in LOCAL_STORE and not getattr(args, "url", ""):
+            with recovery.StoreLock(model_workspace.store_path()):
+                recovery.require_finished(model_workspace.store_path())
+                return int(args.func(args))
         return int(args.func(args))
     except (StoreError, StaleRevision, KeyError, ValueError, OSError) as exc:
         print(json.dumps({"ok": False, "error": type(exc).__name__, "detail": str(exc).strip("'\"")}, indent=2), file=sys.stderr)

@@ -8,13 +8,15 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 import threading
 from pathlib import Path
 from typing import Any
 
 from . import model
 from .model_store import ModelStore, StaleRevision, StoreError, digest
-from .store import bound_model_store
+from . import recovery
+from .store import RunLinks, read_run_links
 
 REQUIRED_MARKERS = ("Version,", "Building,", "RunPeriod,", "Timestep,")
 FORBIDDEN_PATTERNS = (
@@ -30,39 +32,71 @@ def store_path() -> Path:
     return Path(os.environ.get("TWIN_MODEL_DB") or model.LAB / "data" / "model_workspace" / "models.db")
 
 
+def run_db_path() -> Path | None:
+    """The run database file, or None when runs are only kept in memory."""
+    name = os.environ.get("TWIN_DB", "")
+    return Path(name) if name and name != ":memory:" else None
+
+
+def run_links() -> RunLinks:
+    path = run_db_path()
+    return read_run_links(path) if path else RunLinks()
+
+
 # --- opening and first run -------------------------------------------------------------------------
 def ensure_baseline() -> ModelStore:
-    """Open and check the store. Only a first run creates one; a store that was in use and is gone is an error."""
+    """Open and check the store. Only a first run creates one; a store that was in use and is gone, or is another one, is an error."""
     path = store_path()
-    store = ModelStore(path)
     with _lock:
         if path.is_file() and path in _verified:
-            return store
+            return ModelStore(path, _verified[path])
+        recovery.require_finished(path)
+        links = run_links()
         if not path.exists():
-            run_db = os.environ.get("TWIN_DB", "")
-            expected = _verified.get(path) or (bound_model_store(run_db) if run_db else None)
-            if expected:
-                raise StoreError(f"the model store {path} is missing, but this server used store {expected} before. Restore a backup with "
-                                 "'python -m twin_server.cli model-restore', or accept the loss with 'model-init --discard-missing'")
+            require_no_earlier_store(path, links)
             create_store()
+        store = ModelStore(path)
         info = store.verify()
+        recovery.require_agreement(links, info["store_id"], store.available(), path)
         scored = model.calibrated_idf()
         try:
             store.version(digest(scored)[:12])
         except KeyError:  # a newer image brought a newly scored house; the active model stays as it is
             store.keep(scored, "baseline", "calibration")
         _verified[path] = info["store_id"]
-    return store
+        return ModelStore(path, info["store_id"])
 
 
-def create_store() -> ModelStore:
+def require_no_earlier_store(path: Path, links: RunLinks) -> None:
+    expected = _verified.get(path) or links.store_id or next((f"with model {str(sha)[:12]}" for sha in links.recorded().values()), None)
+    if expected:
+        raise StoreError(f"the model store {path} is missing, but this server used store {expected} before. Restore a backup with "
+                         "'python -m twin_server.cli model-restore', or accept the loss with 'model-init --discard-missing'")
+
+
+def discard_missing_store() -> ModelStore:
+    """The operator gives up a lost store: start with a new one and mark the runs whose model is gone."""
+    path = store_path()
+    with recovery.StoreLock(path, exclusive=True):
+        recovery.require_finished(path)
+        if path.exists():
+            raise StoreError(f"{path} already exists; nothing was changed")
+        with tempfile.TemporaryDirectory(prefix=".new-models.", dir=path.parent) as folder:
+            fresh = create_store(Path(folder) / "models.db")
+            recovery.replace_missing(fresh, path, run_db_path())
+        _verified.pop(path, None)
+    return ensure_baseline()
+
+
+def create_store(path: Path | None = None) -> ModelStore:
     """First run: the scored house, or the edits of an older checkout that kept its history in plain files."""
+    path = path or store_path()
     legacy = read_legacy(model.LAB / "data" / "model_workspace", model.IDF)
     if legacy["problems"]:
         raise StoreError("the older model workspace is incomplete and was not imported: " + "; ".join(legacy["problems"]))
     if not legacy["edited"]:
-        return ModelStore.create(store_path(), model.calibrated_idf())
-    return ModelStore.create(store_path(), legacy["scored"], legacy["versions"], legacy["active"], "import", "imported from the older file workspace")
+        return ModelStore.create(path, model.calibrated_idf())
+    return ModelStore.create(path, legacy["scored"], legacy["versions"], legacy["active"], "import", "imported from the older file workspace")
 
 
 # --- the older file workspace ----------------------------------------------------------------------
@@ -122,21 +156,29 @@ def read_legacy(folder: Path, idf: Path) -> dict[str, Any]:
 
 def import_legacy(folder: Path, idf: Path, dry_run: bool = False) -> dict[str, Any]:
     """Bring an older workspace into this store. Repeating it changes nothing; it never replaces newer revisions."""
-    old = read_legacy(folder, idf)
-    out: dict[str, Any] = {"dry_run": dry_run, "problems": old["problems"], "versions": [digest(v["text"])[:12] for v in old["versions"]],
-                           "active": digest(old["active"])[:12] if old["active"] is not None else None, "manifest_active": old["manifest_active"]}
     path = store_path()
+    with recovery.StoreLock(path, exclusive=not dry_run):
+        recovery.require_finished(path)
+        return _import_legacy(path, folder, idf, dry_run)
+
+
+def _import_legacy(path: Path, folder: Path, idf: Path, dry_run: bool) -> dict[str, Any]:
+    old = read_legacy(folder, idf)
+    if old["problems"]:
+        raise StoreError("nothing was imported: " + "; ".join(old["problems"]))
+    out: dict[str, Any] = {"dry_run": dry_run, "problems": [], "versions": [digest(v["text"])[:12] for v in old["versions"]],
+                           "active": digest(old["active"])[:12], "manifest_active": old["manifest_active"]}
     if path.exists():
         store = ModelStore(path)
-        store.verify()
+        recovery.require_agreement(run_links(), store.verify()["store_id"], store.available(), path)
         history = store.history()
         have = {v["id"] for v in history["versions"]}
-        if old["active"] is not None and {*out["versions"], out["active"]} <= have and any(p["action"] == "import" for p in history["publications"]):
+        if {*out["versions"], out["active"]} <= have and any(p["action"] == "import" for p in history["publications"]):
             return {**out, "imported": False, "message": "already imported"}
         if len(history["versions"]) > 1 or store.candidates():
             raise StoreError(f"{path} already has other revisions; import into a new volume or path instead")
-    if old["problems"]:
-        raise StoreError("nothing was imported: " + "; ".join(old["problems"]))
+    else:
+        require_no_earlier_store(path, run_links())
     if dry_run:
         return {**out, "imported": False, "message": "ready to import"}
     if path.exists():
@@ -200,7 +242,7 @@ def run_idf(model_uri: str) -> str:
 def history() -> dict[str, Any]:
     doc = ensure_baseline().history()
     active = doc.pop("active")
-    return {"active_version_id": active["version_id"], "active_sha256": active["sha256"], "active_revision": active["revision"], **doc}
+    return {"active_version_id": active["version_id"], "active_sha256": active["sha256"], "active_revision": active["revision"], "active_token": active["token"], **doc}
 
 
 def list_versions() -> list[dict[str, Any]]:
@@ -244,12 +286,12 @@ def _answer(result: dict[str, Any]) -> dict[str, Any]:
     return {**result, "matches_calibrated_sha256": _is_scored(result["sha256"])}
 
 
-def apply_idf(text: str, note: str = "", expected: int | None = None) -> dict[str, Any]:
+def apply_idf(text: str, note: str = "", expected: str | None = None) -> dict[str, Any]:
     validate_idf(text)
     return _answer(ensure_baseline().publish(text, note or "apply", expected=expected))
 
 
-def revert(version_id: str, expected: int | None = None) -> dict[str, Any]:
+def revert(version_id: str, expected: str | None = None) -> dict[str, Any]:
     validate_idf(version_text(version_id))
     target = model.sha256(version_text(version_id))[:12] if version_id in ALIASES else version_id
     return {**_answer(ensure_baseline().revert(target, expected)), "reverted_from": version_id}
@@ -259,7 +301,7 @@ def reset_to_baseline() -> dict[str, Any]:
     return revert("baseline")
 
 
-def stage(text: str, note: str = "", expected: int | None = None) -> dict[str, Any]:
+def stage(text: str, note: str = "", expected: str | None = None) -> dict[str, Any]:
     validate_idf(text)
     return ensure_baseline().stage(text, note, expected)
 
@@ -271,4 +313,22 @@ def publish_candidate(candidate_id: str) -> dict[str, Any]:
 
 
 def prune(keep: int, dry_run: bool = True) -> dict[str, Any]:
-    return ensure_baseline().prune(keep, model.calibration()["model"]["idf_sha256"], dry_run)
+    """The models of all stored runs stay, also when a pin was lost. The run database is read again for every call."""
+    store, links = ensure_baseline(), run_links()
+    recovery.require_agreement(links, store.store_id(), store.available(), store.path)
+    if not dry_run:
+        store.protect_runs(links.recorded())
+    return store.prune(keep, model.calibration()["model"]["idf_sha256"], dry_run, links.recorded())
+
+
+def status() -> dict[str, Any]:
+    """Full check of the store on disk, and whether it fits the stored runs. Creates nothing."""
+    path = store_path()
+    recovery.require_finished(path)
+    if not path.is_file():
+        raise StoreError(f"there is no model store at {path}")
+    store = ModelStore(path)
+    info, links = store.verify(), run_links()
+    found = recovery.conflicts(links, info["store_id"], store.available())
+    return {"ok": not found, **info, "conflicts": found, "stored_runs": len(links.models) + len(links.unrecorded),
+            "runs_without_model_record": len(links.unrecorded), "runs_with_accepted_loss": len(links.accepted)}

@@ -202,25 +202,45 @@ What this does not show: the bills are the made-up example bills of Lesson 0, no
 
 Both databases sit on the `twin-data` volume, so revisions stay when the container is replaced. `docker compose down -v` deletes them. They are two files on purpose: runs can be dropped without touching a model. The volume must belong to the container user `twin`; put it on a local disk, because SQLite locks are unreliable on network shares.
 
-- **Publication is all or nothing.** Text is stored under its SHA-256 and the new active revision is one SQLite transaction. A crash or a full disk leaves the earlier revision active. The log only grows; a revert is a new revision.
-- **Stale edits.** `GET /api/model/history` returns `active_revision`. Send it as `If-Match-Version` (CLI `--if-revision`) on apply or revert, and an edit based on an older model gets `412`. Without the header the last writer wins.
+- **Publication is all or nothing.** Text is stored under its SHA-256 and the new active revision is one SQLite transaction. A crash or a full disk leaves the earlier revision active. The log only grows; a revert is a new revision. A stored copy is compared before it is used again, so a damaged one is never published.
+- **Stale edits.** `GET /api/model/history` returns `active_token`. Send it as `If-Match-Version` (CLI `--if-version`) on apply, revert or a new candidate, and an edit based on an older model gets `412`. Treat it as opaque: revision numbers can repeat after a restore, tokens do not. Without the header the last writer wins.
 - **Candidates.** `POST /api/model/candidates` stores text without using it. `POST /api/model/candidates/{id}/publish` makes it active, or answers `412` when another model was published since. The checks are still structural; a candidate is not simulated first.
-- **Runs keep their model.** A run is tied to the active version when it is created and reports `model_sha256`. Weather, point map and engine build are not pinned yet.
-- **Nothing is deleted by itself.** `model-prune` lists versions beyond the newest 20 and removes them with `--yes`. The active and scored models, candidates and the models of stored runs always stay.
-- **Damage is an error.** The server checks every hash at start. It stops with a message when the file is damaged, or is missing although this run database used it before. It never falls back to the bundled house. While running, `/health` answers `503`.
+- **Runs keep their model.** A run is tied to the active version when it is created and reports `model_sha256`. An edit stops the runs that were created before it and use another model; it lists them in `stopped_runs`, or in `still_stopping` when one has not confirmed in time. An unchanged model stops nothing; use `POST /api/runs/reset` for that. Weather, point map and engine build are not pinned yet.
+- **Nothing is deleted by itself.** `model-prune` lists versions beyond the newest 20 and removes them with `--yes`. The active and scored models, candidates and the models of all stored runs always stay.
+- **Damage and mix-ups are errors.** At start the server checks every hash and record, that the store is the one this run database belongs to, and that it has the model of every stored run. Otherwise it stops with a message and changes neither file. It never falls back to the bundled house. While running, `/health` answers `503`.
+
+#### Backup and restore
+
+The two databases belong together, so back them up as a pair. The commands work from `energyplus-twin/`; a backup is safe while the server runs.
 
 ~~~bash
-# From energyplus-twin/. Status and backup work while the server runs.
 docker compose exec twin python -m twin_server.cli model-status
-docker compose exec twin python -m twin_server.cli model-backup /data/models-backup.db
-docker compose cp twin:/data/models-backup.db .
+docker compose exec twin python -m twin_server.cli model-backup /data/backup-1 --with-runs
+docker compose exec -T twin tar -cf - -C /data backup-1 | tar -xf -   # copy to this computer
 
-# Restore: stop the server, check, then replace. The earlier file stays as models.db.replaced-<time>.
+# Restore: stop the server, check, then replace. Present files stay as *.replaced-<time>.
 docker compose stop twin
-docker compose run --rm twin python -m twin_server.cli model-restore /data/models-backup.db --dry-run
-docker compose run --rm twin python -m twin_server.cli model-restore /data/models-backup.db --replace
+docker compose run --rm twin python -m twin_server.cli model-restore /data/backup-1 --dry-run
+docker compose run --rm twin python -m twin_server.cli model-restore /data/backup-1 --replace
 docker compose up -d twin
 ~~~
+
+For a new computer or volume, bring the copy back first, then run the restore commands above:
+
+~~~bash
+tar -cf - backup-1 | docker compose run --rm -T twin tar -xf - -C /data
+~~~
+
+| Situation | What happens |
+| --- | --- |
+| Backup of the models only (without `--with-runs`) | Restored when it has the model of every stored run; their pins are rebuilt. Otherwise refused, naming the runs |
+| Backup of another store, or stored runs would lose their model | Refused. `--accept-loss` restores anyway and marks those runs with `model_missing` |
+| The server or another command still uses the store | Refused |
+| The restore is interrupted | Before the replacement starts, nothing has changed. After that, the server refuses to start until `model-restore --resume` has finished it |
+| `models.db` is gone and there is no backup | `model-init --discard-missing` starts again from the scored house and marks the runs whose model is lost |
+| A valid store of another twin lies in this place | Refused. To use it on purpose, make a backup of it with `model-backup` and restore that with `--replace --accept-loss` |
+
+Restore only with this command. It checks the runs and ends old edit tokens; a backup file copied over `models.db` by hand is refused. To go back after a restore, stop the server and rename the `*.replaced-<time>` files of both databases back, together with their `-wal` or `-journal` file if there is one.
 
 #### Upgrade from a version without a model store
 
@@ -238,9 +258,9 @@ docker compose run --rm -v "$PWD/old-model:/old:ro" twin python -m twin_server.c
 docker compose up -d twin
 ~~~
 
-The import checks every file against its SHA-256 and changes nothing when one is missing or different. Repeating it is safe, and it refuses a store that already has other edits. Skip it when the model was never edited: an existing volume that holds only `twin.db` starts with the scored house and keeps its runs. In a checkout, edits found in the old files are imported on the first start; the old files stay, and `model/house.idf` can then be put back with `git restore`.
+The import checks every file against its SHA-256 and changes nothing when one is missing or different, also when it is repeated. Repeating a complete import does nothing, and a store that already has other edits is refused. Skip it when the model was never edited: an existing volume that holds only `twin.db` starts with the scored house and keeps its runs. In a checkout, edits found in the old files are imported on the first start; the old files stay, and `model/house.idf` can then be put back with `git restore`.
 
-**Roll back.** Save the active text first with `curl -s http://127.0.0.1:5010/api/model/idf -o active.idf`. An older image ignores `models.db`, so apply that file there again. The store stays on the volume for the next upgrade.
+**Roll back.** Save the active text first with `curl -s http://127.0.0.1:5010/api/model/idf -o active.idf`. An older image ignores `models.db`, so apply that file there again. The store stays on the volume for the next upgrade. Runs made on the older image have no record of their model; `model-status` counts them.
 
 [`examples/persistence_check.py`](examples/persistence_check.py) repeats all of this except the import on containers and volumes of its own. CI runs it.
 

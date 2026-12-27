@@ -64,6 +64,9 @@ class Twin:
         check(doc["step_index"] == minutes and not doc["error_text"], f"EnergyPlus ran {minutes} minutes on model {doc['model_version_id']}")
         return doc
 
+    def cli(self, *args: str, ok: bool = True) -> str:
+        return docker("exec", self.name, "python", "-m", "twin_server.cli", *args, ok=ok)
+
     def remove(self) -> None:
         docker("rm", "-f", self.name)
 
@@ -92,11 +95,12 @@ def main() -> int:
         one = start(volumes[0])
         scored = one.call("/api/model/idf")
         first = one.history()
+        one.cli("model-backup", "/data/before-edits.db")
         check(first["active_sha256"] == one.health["calibrated_sha256"], f"an empty volume starts with the scored model {first['active_version_id']}")
         edits = [scored + f"\n! persistence check edit {n}\n" for n in (1, 2)]
         answers = [json.loads(one.call("/api/model/apply", {"idf": text, "note": "persistence check"})) for text in edits]
         check([a["revision"] for a in answers] == [2, 3], "two edits published: " + ", ".join(a["version_id"] for a in answers))
-        check(one.refused("/api/model/apply", {"idf": scored + "\n! late\n"}, {"If-Match-Version": "1"}) == 412, "an edit based on revision 1 is refused")
+        check(one.refused("/api/model/apply", {"idf": scored + "\n! late\n"}, {"If-Match-Version": first["active_token"]}) == 412, "an edit based on revision 1 is refused")
         ran = one.simulate()
         before = one.history()
         docker("kill", "--signal", "KILL", one.name)
@@ -115,15 +119,22 @@ def main() -> int:
 
         other = start(volumes[1])
         check(len(other.history()["versions"]) == 1, "a second empty volume sees none of it")
-        docker("exec", two.name, "python", "-m", "twin_server.cli", "model-backup", "/data/copy.db")
+        two_token = two.history()["active_token"]
+        two.cli("model-backup", "/data/pair", "--with-runs")
+        check("stop the server" in two.cli("model-restore", "/data/pair", "--replace", ok=False), "a restore under a running server is refused")
         docker("exec", two.name, "rm", "/data/models.db")
         docker("restart", two.name)
         time.sleep(4)
         check("is missing" in docker("logs", two.name, ok=False), "a lost store stops the server; the bundled model does not replace it")
         two.remove()
-        docker("run", "--rm", "-v", f"{volumes[0]}:/data", image, "python", "-m", "twin_server.cli", "model-restore", "/data/copy.db")
+        restore = ("run", "--rm", "-v", f"{volumes[0]}:/data", image, "python", "-m", "twin_server.cli", "model-restore")
+        refused = docker(*restore, "/data/before-edits.db", "--replace", ok=False)
+        check(ran["run_id"] in refused, "a backup without the model of a stored run is refused, and names the run")
+        docker(*restore, "/data/pair", "--replace")
         three = start(volumes[0])
-        check(len(three.history()["publications"]) == 4, "the restored backup has every revision")
+        check(len(three.history()["publications"]) == 4, "the paired backup brings back every revision")
+        check(three.history()["active_token"] != two_token, "and ends the tokens from before it")
+        check(json.loads(three.cli("model-status"))["pinned_runs"] == 2, "and both stored runs keep their models")
 
         small = start(volumes[2])
         kept = small.history()["active_sha256"]

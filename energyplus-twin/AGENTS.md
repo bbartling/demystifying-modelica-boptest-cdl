@@ -23,26 +23,27 @@ Working directory `energyplus-twin/`, or `PYTHONPATH=energyplus-twin`:
 ```bash
 python -m twin_server.cli bootstrap --url http://127.0.0.1:5010
 python -m twin_server.cli validate-idf model/house.idf
-python -m twin_server.cli apply-idf my_edit.idf --url http://127.0.0.1:5010 --if-revision 1
+python -m twin_server.cli apply-idf my_edit.idf --url http://127.0.0.1:5010 --if-version <active_token>
 python -m twin_server.cli history --url http://127.0.0.1:5010
 python -m twin_server.cli compare active baseline --url http://127.0.0.1:5010
 python -m twin_server.cli revert <version_id> --url http://127.0.0.1:5010
 python -m twin_server.cli reset-model --url http://127.0.0.1:5010
 python -m twin_server.cli model-status
-python -m twin_server.cli model-backup backup.db
+python -m twin_server.cli model-backup backup-1 --with-runs
+python -m twin_server.cli model-restore backup-1 --dry-run
 ```
 
 ## Tune the IDF safely
 
 Never edit `model/house.idf`: it is the scored original. Edits are revisions in the model store; see [Model revisions and recovery](README.md#model-revisions-and-recovery).
 
-1. `GET /api/model/history` for `active_revision`, then `GET /api/model/idf` for the active text.
+1. `GET /api/model/history` for `active_token`, then `GET /api/model/idf` for the active text.
 2. `POST /api/model/validate` — `{"idf": "..."}` before applying.
-3. `POST /api/model/apply` with `If-Match-Version: <active_revision>` — publishes one new revision, or answers `412` when the model changed. Active runs stop only after the edit is stored (`reset_runs=true` by default). To prepare an edit for review, use `POST /api/model/candidates` and publish it later.
+3. `POST /api/model/apply` with `If-Match-Version: <active_token>` — publishes one new revision, or answers `412` when the model changed. Runs on another model stop only after the edit is stored (`reset_runs=true` by default); check `still_stopping` before you rely on it. To prepare an edit for review, use `POST /api/model/candidates` and publish it later.
 4. `GET /api/model/compare?a=active&b=baseline` — SHA and line diff counts.
 5. `POST /api/model/revert` — `{"version_id": "baseline"}` or a history id.
 
-`503` with `"error": "model store"` means the stored revisions are damaged, missing or the disk is full. Do not delete the file or start over; report it and use `model-status` and a backup. Tests that import `twin_server` must import `tests/isolated_twin.py` first.
+`503` with `"error": "model store"` means the stored revisions are damaged, missing, exchanged or the disk is full. Do not delete or copy database files, and do not use `--accept-loss` or `--discard-missing` without the owner; report it with the output of `model-status`. See [Backup and restore](README.md#backup-and-restore). Tests that import `twin_server` must import `tests/isolated_twin.py` first.
 
 `GET /api/calibration/guideline14` stays valid only while the active IDF still matches the scored SHA (`active_idf_sha256` field reports drift).
 

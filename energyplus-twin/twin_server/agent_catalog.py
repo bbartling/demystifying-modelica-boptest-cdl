@@ -37,6 +37,7 @@ def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: b
             "validate": "POST /api/model/validate",
             "apply": "POST /api/model/apply",
             "history": "/api/model/history",
+            "stale_edit_guard": "send active_token of the history as If-Match-Version on apply, revert and candidates",
             "revert": "POST /api/model/revert",
             "compare": "GET /api/model/compare?a=&b=",
             "candidates": "/api/model/candidates",

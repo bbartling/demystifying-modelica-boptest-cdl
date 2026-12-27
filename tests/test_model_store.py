@@ -15,6 +15,7 @@ import tempfile
 import threading
 import unittest
 import warnings
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from pathlib import Path
 from unittest import mock
 
@@ -32,7 +33,8 @@ from twin_server.api import create_app  # noqa: E402
 from twin_server.cli import main as cli  # noqa: E402
 from twin_server.eplus_adapter import EnergyPlusAdapter  # noqa: E402
 from twin_server.model_store import ModelStore, StaleRevision, StoreError, digest  # noqa: E402
-from twin_server.store import SqliteRepository, bound_model_store  # noqa: E402
+from twin_server import recovery  # noqa: E402
+from twin_server.store import SqliteRepository, read_run_links  # noqa: E402
 
 HOUSE = model.IDF.read_text(encoding="utf-8")
 A, B, C = (HOUSE + f"\n! edit {name}\n" for name in "ABC")
@@ -127,7 +129,8 @@ class RefusalTests(Case):
         with self.server() as c:
             c.post("/api/model/apply", json={"idf": A})
             run = c.post("/api/runs", json={"clock_mode": "external"}).json()["run_id"]
-            stale = {"If-Match-Version": "1"}
+            history = c.get("/api/model/history").json()
+            stale = {"If-Match-Version": history["active_token"].replace(".2", ".1")}
             self.assertEqual(c.post("/api/model/apply", json={"idf": B}, headers=stale).status_code, 412)
             self.assertEqual(c.post("/api/model/revert", json={"version_id": "baseline"}, headers=stale).status_code, 412)
             self.assertEqual(c.post("/api/model/candidates", json={"idf": B}, headers=stale).status_code, 412)
@@ -138,7 +141,7 @@ class RefusalTests(Case):
             self.assertEqual(self.active(), digest(A))
             self.assertFalse(c.get(f"/api/runs/{run}").json()["finished"])
             self.assertEqual(c.post(f"/api/runs/{run}/advance", json={"wait": True}).status_code, 200)
-            answer = c.post("/api/model/apply", json={"idf": B}, headers={"If-Match-Version": "2"}).json()
+            answer = c.post("/api/model/apply", json={"idf": B}, headers={"If-Match-Version": history["active_token"]}).json()
             self.assertEqual((answer["revision"], answer["stopped_runs"]), (3, [run]))
 
     def test_candidates_are_separate_until_published(self):
@@ -158,12 +161,12 @@ class RefusalTests(Case):
 
     def test_writers_with_the_same_expected_revision_cannot_both_win(self):
         store = ws.ensure_baseline()
-        gate, results = threading.Barrier(8), []
+        gate, results, token = threading.Barrier(8), [], store.active()[0]["token"]
 
         def write(i):
             gate.wait()
             try:
-                results.append(ModelStore(store.path).publish(HOUSE + f"\n! writer {i}\n", "", expected=1)["revision"])
+                results.append(ModelStore(store.path).publish(HOUSE + f"\n! writer {i}\n", "", expected=token)["revision"])
             except StaleRevision:
                 results.append("stale")
 
@@ -257,7 +260,7 @@ model_workspace.ensure_baseline()
     def test_a_lost_store_is_not_a_first_run(self):
         with self.server() as c:
             c.post("/api/model/apply", json={"idf": A})
-        self.assertIsNotNone(bound_model_store(os.environ["TWIN_DB"]))
+        self.assertIsNotNone(read_run_links(os.environ["TWIN_DB"]).store_id)
         self.path.unlink()
         self.restart_process()
         with self.assertRaisesRegex(StoreError, "missing"):
@@ -267,6 +270,7 @@ model_workspace.ensure_baseline()
         self.assertEqual(self.cli("model-init", "--discard-missing")[0], 0)
         with self.server() as c:
             self.assertEqual(c.get("/api/model/idf").text, HOUSE)
+            self.assertEqual(c.get("/api/runs").status_code, 200)
 
     def test_a_store_that_vanishes_under_a_running_server_is_an_error(self):
         with self.server() as c:
@@ -346,9 +350,9 @@ class BackupTests(Case):
         self.assertEqual(self.cli("model-backup", self.root / "copy.db")[0], 1, "a backup must not be overwritten")
         self.assertEqual(self.cli("model-restore", self.root / "copy.db")[0], 1, "an existing store needs --replace")
         code, plan = self.cli("model-restore", self.root / "copy.db", "--dry-run")
-        self.assertEqual((code, plan["replaces_existing"], ws.current_idf()), (0, True, B))
+        self.assertEqual((code, plan["replaces"], ws.current_idf()), (0, [str(self.path)], B))
         code, done = self.cli("model-restore", self.root / "copy.db", "--replace")
-        self.assertEqual((code, ModelStore(done["previous_kept_as"]).active()[1]), (0, B))
+        self.assertEqual((code, ModelStore(done["previous_kept_as"][0]).active()[1]), (0, B))
         with self.server() as c:
             self.assertEqual(c.get("/api/model/idf").text, A)
         self.path.unlink()
@@ -365,7 +369,489 @@ class BackupTests(Case):
         code, answer = self.cli("model-restore", bad, "--replace")
         self.assertEqual((code, answer["error"]), (1, "StoreError"))
         self.assertEqual(ws.current_idf(), A)
-        self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()), ["models.db"])
+        self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()), ["models.db", "models.db.lock"])
+
+
+class RecoveryCase(Case):
+    """Two databases with a finished run, and helpers to damage or restore them."""
+
+    def setUp(self):
+        super().setUp()
+        self.run_db = Path(os.environ["TWIN_DB"])
+
+    def finished_run(self, c) -> str:
+        run_id = c.post("/api/runs", json={"clock_mode": "external"}).json()["run_id"]
+        self.assertEqual(c.post(f"/api/runs/{run_id}/stop").json()["state"], "done")
+        return run_id
+
+    def files(self) -> dict:
+        """Every byte that matters. Reading a run database can leave an empty -wal and a -shm index, which hold no data."""
+        found = {p.name: p.read_bytes() for p in self.path.parent.iterdir() if p.suffix != ".lock" and not p.name.endswith("-shm")}
+        return {name: hashlib.sha256(data).hexdigest() for name, data in found.items() if data or not name.endswith("-wal")}
+
+    @contextlib.contextmanager
+    def unchanged(self):
+        before = self.files()
+        yield
+        self.assertEqual(self.files(), before, "a refusal must leave every file as it was")
+
+    def refuses_to_start(self, reason: str) -> None:
+        self.restart_process()
+        with self.unchanged(), self.assertRaisesRegex(StoreError, reason):
+            create_app(FirstOrderLagAdapter())
+
+
+class RestoreKeepsRunsTests(RecoveryCase):
+    """Review finding 1: retained runs lost their model after a restore."""
+
+    def test_a_backup_without_the_model_of_a_stored_run_is_refused(self):
+        old, pair = self.root / "old.db", self.root / "pair"
+        with self.server() as c:
+            self.cli("model-backup", old)
+            c.post("/api/model/apply", json={"idf": A})
+            run = self.finished_run(c)
+            code, made = self.cli("model-backup", pair, "--with-runs")
+            self.assertEqual((code, made["backup"]["runs"]), (0, 1))
+            c.post("/api/model/apply", json={"idf": B})
+        with self.unchanged():
+            code, plan = self.cli("model-restore", old, "--dry-run")
+            self.assertEqual((code, plan["ok"]), (1, False))
+            self.assertIn(run, plan["conflicts"][0])
+            code, answer = self.cli("model-restore", old, "--replace")
+            self.assertEqual(code, 1)
+            self.assertIn("paired backup", answer["detail"])
+        # The matching pair brings back both databases.
+        code, done = self.cli("model-restore", pair, "--replace")
+        self.assertEqual((code, len(done["previous_kept_as"]), done["store"]["pinned_runs"]), (0, 2, 1))
+        with self.server() as c:
+            self.assertEqual(c.get("/api/model/idf").text, A)
+            self.assertEqual(ws.run_idf("sha256:" + c.get(f"/api/runs/{run}").json()["model_sha256"]), A)
+        self.assertEqual(ModelStore(done["previous_kept_as"][0]).active()[1], B)
+
+    def test_a_backup_from_before_the_run_gets_its_pin_back(self):
+        with self.server() as c:
+            c.post("/api/model/apply", json={"idf": A})
+            self.cli("model-backup", self.root / "copy.db")
+            run = self.finished_run(c)
+        code, done = self.cli("model-restore", self.root / "copy.db", "--replace")
+        self.assertEqual((code, done["store"]["pinned_runs"]), (0, 1))
+        with self.server() as c:
+            c.post("/api/model/apply", json={"idf": B})
+            self.assertEqual(ws.prune(1, dry_run=False)["removed"], [])
+            self.assertEqual(ws.run_idf("sha256:" + c.get(f"/api/runs/{run}").json()["model_sha256"]), A)
+
+    def test_direct_pruning_and_a_start_both_rebuild_lost_pins(self):
+        with self.server() as c:
+            c.post("/api/model/apply", json={"idf": A})
+            for _ in range(3):
+                self.finished_run(c)
+            c.post("/api/model/apply", json={"idf": B})
+
+        def drop_pins():
+            with contextlib.closing(sqlite3.connect(self.path)) as db:
+                db.execute("DELETE FROM pins")
+                db.commit()
+            self.restart_process()
+
+        drop_pins()
+        self.assertEqual(self.cli("model-prune", "--keep", 1)[1]["would_remove"], [])
+        self.assertEqual(self.cli("model-prune", "--keep", 1, "--yes")[1]["removed"], [])
+        self.assertEqual(ModelStore(self.path).verify()["pinned_runs"], 3)
+        drop_pins()
+        with self.server():
+            self.assertEqual(ModelStore(self.path).verify()["pinned_runs"], 3)
+
+    def test_every_stored_run_is_checked_and_runs_without_a_record_are_counted(self):
+        with self.server():
+            pass
+        repo = SqliteRepository(str(self.run_db))
+        for i in range(150):
+            repo.add_run({"run_id": f"old-{i}", "created_at": f"2026-01-01T00:00:{i:03}", "status": "stopped"})
+        self.assertEqual(self.cli("model-status")[1]["runs_without_model_record"], 150)
+        with self.server():
+            pass
+        repo.add_run({"run_id": "lost", "created_at": "2020", "status": "stopped", "model_sha256": digest(C)})
+        repo.close()
+        code, status = self.cli("model-status")
+        self.assertEqual((code, status["ok"], len(status["conflicts"])), (1, False, 1))
+        self.assertEqual(self.cli("model-prune")[0], 1)
+        self.refuses_to_start("run lost used model")
+
+    def test_accepted_loss_is_explicit_and_recorded(self):
+        with self.server() as c:
+            self.cli("model-backup", self.root / "old.db")
+            c.post("/api/model/apply", json={"idf": A})
+            run = self.finished_run(c)
+        code, done = self.cli("model-restore", self.root / "old.db", "--replace", "--accept-loss")
+        self.assertEqual((code, len(done["previous_kept_as"])), (0, 2))
+        with self.server() as c:
+            doc = c.get(f"/api/runs/{run}").json()
+            self.assertEqual((doc["model_missing"], doc["model_sha256"]), (True, digest(A)))
+        self.assertEqual(self.cli("model-status")[1]["runs_with_accepted_loss"], 1)
+
+    @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0, "needs a folder this user can not write")
+    def test_a_backup_in_a_read_only_folder_restores_into_an_empty_place(self):
+        with self.server() as c:
+            c.post("/api/model/apply", json={"idf": A})
+            run = self.finished_run(c)
+            self.cli("model-backup", self.root / "pair", "--with-runs")
+        (self.root / "pair").chmod(0o500)
+        self.addCleanup((self.root / "pair").chmod, 0o700)
+        self.use(self.root / "new computer")
+        self.assertEqual(self.cli("model-restore", self.root / "pair")[0], 0)
+        with self.server() as c:
+            self.assertEqual((c.get("/api/model/idf").text, c.get(f"/api/runs/{run}").status_code), (A, 200))
+
+    def test_a_paired_backup_must_be_complete_and_unchanged(self):
+        with self.server() as c:
+            c.post("/api/model/apply", json={"idf": A})
+            self.finished_run(c)
+            self.cli("model-backup", self.root / "pair", "--with-runs")
+        self.assertEqual(self.cli("model-backup", self.root / "pair", "--with-runs")[0], 1)
+        for i, damage in enumerate((lambda p: (p / "twin.db").unlink(), lambda p: (p / "manifest.json").write_text("{}"),
+                                    lambda p: (p / "models.db").write_bytes((p / "models.db").read_bytes().replace(b"! edit A", b"! edit Z")))):
+            bad = self.root / f"bad{i}"
+            shutil.copytree(self.root / "pair", bad)
+            damage(bad)
+            with self.unchanged():
+                self.assertEqual(self.cli("model-restore", bad, "--replace", "--accept-loss")[0], 1)
+
+    def test_a_pair_restores_over_damaged_databases(self):
+        with self.server() as c:
+            c.post("/api/model/apply", json={"idf": A})
+            run = self.finished_run(c)
+            self.cli("model-backup", self.root / "pair", "--with-runs")
+        self.path.write_bytes(b"damaged")
+        self.run_db.write_bytes(b"damaged" * 100)
+        self.refuses_to_start("can not be read")
+        self.assertEqual(self.cli("model-restore", self.root / "pair", "--replace")[0], 0)
+        with self.server() as c:
+            self.assertEqual((c.get("/api/model/idf").text, c.get(f"/api/runs/{run}").status_code), (A, 200))
+
+    def test_recovery_needs_the_server_stopped(self):
+        with self.server() as c:
+            c.post("/api/model/apply", json={"idf": A})
+            self.cli("model-backup", self.root / "copy.db")
+            code, answer = self.cli("model-restore", self.root / "copy.db", "--replace")
+            self.assertEqual(code, 1)
+            self.assertIn("stop the server", answer["detail"])
+            self.assertEqual(self.cli("model-restore", self.root / "copy.db", "--dry-run")[0], 0)
+        with recovery.StoreLock(self.path, exclusive=True), self.assertRaisesRegex(StoreError, "being restored"):
+            create_app(FirstOrderLagAdapter())
+        self.assertEqual(self.cli("model-restore", self.root / "copy.db", "--replace")[0], 0)
+
+    def test_a_restore_killed_at_any_file_operation_can_be_finished_or_never_happened(self):
+        with self.server() as c:
+            c.post("/api/model/apply", json={"idf": A})
+            old_run = self.finished_run(c)
+            self.cli("model-backup", self.root / "pair", "--with-runs")
+            c.post("/api/model/apply", json={"idf": B})
+            new_run = self.finished_run(c)
+        folder = self.path.parent
+        shutil.copytree(folder, self.root / "start")
+        code = """
+import os, pathlib, sys
+sys.path.insert(0, sys.argv[1])
+from twin_server import recovery
+left = int(sys.argv[2])
+def counted(real):
+    def call(*args, **kwargs):
+        global left
+        left -= 1
+        if left == 0:
+            os._exit(9)
+        return real(*args, **kwargs)
+    return call
+recovery.sync_file, recovery.sync_dir, recovery.copy_database = map(counted, (recovery.sync_file, recovery.sync_dir, recovery.copy_database))
+os.replace, recovery.shutil.copy2 = counted(os.replace), counted(recovery.shutil.copy2)
+pathlib.Path.unlink = counted(pathlib.Path.unlink)
+recovery.restore(*map(pathlib.Path, sys.argv[3:6]), replace=True)
+"""
+        outcomes = []
+        for step in range(1, 200):
+            shutil.rmtree(folder)
+            shutil.copytree(self.root / "start", folder)
+            done = subprocess.run([sys.executable, "-c", code, str(APP), str(step), str(self.root / "pair"), str(self.path), str(self.run_db)],
+                                  capture_output=True, text=True, timeout=60)
+            if done.returncode == 0:
+                break
+            self.assertEqual(done.returncode, 9, done.stderr)
+            decided = Path(f"{self.path}.restoring").exists()
+            if decided:
+                self.refuses_to_start("interrupted")
+                self.assertEqual(self.cli("model-status")[0], 1)
+                self.assertEqual(self.cli("model-restore", "--resume")[0], 0)
+            with self.server() as c:
+                found = c.get("/api/model/idf").text
+                runs = {r["run_id"] for r in c.get("/api/runs").json()}
+            self.assertIn((found, runs), ((A, {old_run}), (B, {old_run, new_run})), f"mixed databases after step {step}")
+            outcomes.append((decided, found == A))
+        else:
+            self.fail("the restore never finished")
+        self.assertIn((False, False), outcomes)
+        self.assertIn((True, True), outcomes)
+        self.assertNotIn((True, False), outcomes)
+        self.assertGreater(len(outcomes), 15)
+
+
+class StoreIdentityTests(RecoveryCase):
+    """Review finding 2: another valid store was adopted without a word."""
+
+    def test_an_unrelated_store_is_refused_until_it_is_accepted(self):
+        with self.server() as c:
+            c.post("/api/model/apply", json={"idf": A})
+            run = self.finished_run(c)
+        other = ModelStore.create(self.root / "other.db", HOUSE)
+        kept = self.path.read_bytes()
+        shutil.copy(other.path, self.path)
+        self.refuses_to_start("belongs to model store")
+        for command in (("history",), ("revert", "baseline"), ("model-prune", "--yes")):
+            self.restart_process()
+            with self.unchanged():
+                self.assertEqual(self.cli(*command)[0], 1, command)
+        self.path.write_bytes(kept)
+        with self.server() as c:
+            self.assertEqual(c.get("/api/model/idf").text, A)
+        with self.unchanged():
+            self.assertEqual(self.cli("model-restore", other.path, "--replace")[0], 1)
+        self.assertEqual(self.cli("model-restore", other.path, "--replace", "--accept-loss")[0], 0)
+        with self.server() as c:
+            self.assertTrue(c.get(f"/api/runs/{run}").json()["model_missing"])
+            self.assertEqual(c.get("/api/model/idf").text, HOUSE)
+
+    def test_an_empty_unrelated_store_without_any_run_is_refused_too(self):
+        with self.server():
+            pass
+        shutil.copy(ModelStore.create(self.root / "other.db", HOUSE).path, self.path)
+        self.refuses_to_start("belongs to model store")
+
+    def test_a_repository_given_to_the_app_is_checked_as_well(self):
+        os.environ.pop("TWIN_DB")
+        repo = SqliteRepository()
+        repo.bind_model_store("another store")
+        with self.assertRaisesRegex(StoreError, "belongs to model store"):
+            create_app(FirstOrderLagAdapter(), repo)
+
+    def test_a_link_is_never_overwritten(self):
+        repo = SqliteRepository()
+        self.addCleanup(repo.close)
+        repo.bind_model_store("one")
+        repo.bind_model_store("one")
+        with self.assertRaises(StoreError):
+            repo.bind_model_store("two")
+        self.assertEqual(repo.run_links().store_id, "one")
+
+    def test_a_store_exchanged_under_a_running_server_is_noticed(self):
+        with self.server() as c:
+            shutil.copy(ModelStore.create(self.root / "other.db", HOUSE).path, self.path)
+            self.assertEqual(c.get("/health").status_code, 503)
+            self.assertEqual(c.post("/api/model/apply", json={"idf": A}).status_code, 503)
+
+    def test_a_backup_file_copied_into_place_by_hand_is_refused(self):
+        with self.server():
+            self.cli("model-backup", self.root / "copy.db")
+        shutil.copy(self.root / "copy.db", self.path)
+        self.refuses_to_start("backup copy")
+
+    def test_discarding_a_lost_store_marks_the_runs(self):
+        with self.server() as c:
+            c.post("/api/model/apply", json={"idf": A})
+            run = self.finished_run(c)
+            c.post("/api/model/revert", json={"version_id": "baseline"})
+            scored_run = self.finished_run(c)
+        self.path.unlink()
+        self.assertEqual(self.cli("model-init", "--discard-missing")[0], 0)
+        with self.server() as c:
+            self.assertTrue(c.get(f"/api/runs/{run}").json()["model_missing"])
+            self.assertNotIn("model_missing", c.get(f"/api/runs/{scored_run}").json())
+
+
+class StoredCopyTests(RecoveryCase):
+    """Review finding 3: a damaged inactive copy could become active."""
+
+    def test_a_damaged_inactive_copy_is_never_published(self):
+        with self.server() as c:
+            c.post("/api/model/apply", json={"idf": A})
+            c.post("/api/model/apply", json={"idf": B})
+            run = c.post("/api/runs", json={"clock_mode": "external"}).json()["run_id"]
+            before = c.get("/api/model/history").json()
+            self.path.write_bytes(self.path.read_bytes().replace(b"! edit A", b"! edit Z"))
+            for path, body in (("apply", {"idf": A}), ("candidates", {"idf": A}), ("revert", {"version_id": digest(A)[:12]})):
+                self.assertEqual(c.post(f"/api/model/{path}", json=body).status_code, 503, path)
+            self.assertEqual(c.get("/health").status_code, 200)
+            self.assertEqual(c.get("/api/model/history").json(), before)
+            self.assertEqual(c.get("/api/model/candidates").json()["candidates"], [])
+            self.assertEqual(c.post(f"/api/runs/{run}/advance", json={"wait": True}).status_code, 200)
+
+    def test_an_intact_copy_is_reused(self):
+        with self.server() as c:
+            for text in (A, B, A):
+                self.assertTrue(c.post("/api/model/apply", json={"idf": text}).json()["applied"])
+            self.assertEqual(ModelStore(self.path).verify()["versions"], 3)
+
+
+class TokenTests(RecoveryCase):
+    """Review finding 4: a restore made old concurrency tokens valid again."""
+
+    def test_no_token_from_before_a_restore_fits_afterwards(self):
+        tokens = []
+        with self.server() as c:
+            c.post("/api/model/apply", json={"idf": A})
+            tokens.append(c.get("/api/model/history").json()["active_token"])
+            self.cli("model-backup", self.root / "copy.db")
+            tokens.append(c.post("/api/model/apply", json={"idf": B}).json()["token"])
+        self.assertEqual(self.cli("model-restore", self.root / "copy.db", "--replace")[0], 0)
+        with self.server() as c:
+            answer = c.post("/api/model/apply", json={"idf": C}).json()
+            self.assertEqual(answer["revision"], 3)  # the number is used again, the token is not
+            before = c.get("/api/model/history").json()
+            for stale in (*tokens, "3", "2", ""):
+                headers = {"If-Match-Version": stale}
+                self.assertEqual(c.post("/api/model/apply", json={"idf": B}, headers=headers).status_code, 412, stale)
+                self.assertEqual(c.post("/api/model/revert", json={"version_id": "baseline"}, headers=headers).status_code, 412, stale)
+                self.assertEqual(c.post("/api/model/candidates", json={"idf": B}, headers=headers).status_code, 412, stale)
+            self.assertEqual(c.get("/api/model/history").json(), before)
+            self.assertEqual(c.get("/health").json()["active_token"], answer["token"])
+            self.assertEqual(c.post("/api/model/apply", json={"idf": B}, headers={"If-Match-Version": answer["token"]}).status_code, 200)
+
+    def test_the_command_line_uses_the_same_token(self):
+        ws.ensure_baseline()
+        file = self.root / "edit.idf"
+        file.write_text(A, encoding="utf-8")
+        token = self.cli("history")[1]["active_token"]
+        self.assertEqual(self.cli("apply-idf", file, "--if-version", "1")[0], 1)
+        self.assertEqual(self.cli("apply-idf", file, "--if-version", token)[0], 0)
+        self.assertEqual(self.cli("reset-model", "--if-version", token)[0], 1)
+
+
+class PublicationAndRunsTests(RecoveryCase):
+    """Review finding 5: an edit could stop a run that already used the new model."""
+
+    def publish(self, c, how: str):
+        if how == "apply":
+            return c.post("/api/model/apply", json={"idf": A})
+        if how == "revert":
+            return c.post("/api/model/revert", json={"version_id": digest(A)[:12]})
+        return c.post(f"/api/model/candidates/{self.candidate}/publish")
+
+    def test_only_runs_from_before_the_edit_are_stopped(self):
+        for how, name in (("apply", "publish"), ("revert", "revert"), ("candidate", "publish_candidate")):
+            with self.subTest(how):
+                self.use(self.root / how)
+                with self.server() as c:
+                    if how == "revert":
+                        c.post("/api/model/apply", json={"idf": A})
+                        c.post("/api/model/apply", json={"idf": B})
+                    if how == "candidate":
+                        self.candidate = c.post("/api/model/candidates", json={"idf": A}).json()["id"]
+                    old = c.post("/api/runs", json={"clock_mode": "external"}).json()["run_id"]
+                    committed, resume, asked = threading.Event(), threading.Event(), threading.Event()
+                    real, pin = getattr(ModelStore, name), ModelStore.pin_active
+
+                    def paused(store, *args, **kwargs):
+                        result = real(store, *args, **kwargs)
+                        committed.set()
+                        self.assertTrue(resume.wait(10))
+                        return result
+
+                    with mock.patch.object(ModelStore, name, paused), ThreadPoolExecutor(2) as pool:
+                        edit = pool.submit(self.publish, c, how)
+                        self.assertTrue(committed.wait(10))
+
+                        def new_run():
+                            asked.set()
+                            return c.post("/api/runs", json={"clock_mode": "external"}).json()
+
+                        run = pool.submit(new_run)
+                        self.assertTrue(asked.wait(10))
+                        with self.assertRaises(FutureTimeout):  # it waits for the edit instead of slipping in between
+                            run.result(0.3)
+                        resume.set()
+                        answer, new = edit.result(20).json(), run.result(20)
+                    self.assertEqual((new["model_sha256"], answer["stopped_runs"]), (digest(A), [old]))
+                    self.assertFalse(c.get(f"/api/runs/{new['run_id']}").json()["status"] == "stopped")
+
+    def test_a_run_between_its_pin_and_its_registration_is_not_missed(self):
+        with self.server() as c:
+            pinned, resume = threading.Event(), threading.Event()
+            real = ModelStore.pin_active
+
+            def paused(store, run_id):
+                result = real(store, run_id)
+                pinned.set()
+                self.assertTrue(resume.wait(10))
+                return result
+
+            with mock.patch.object(ModelStore, "pin_active", paused), ThreadPoolExecutor(2) as pool:
+                run = pool.submit(c.post, "/api/runs", json={"clock_mode": "external"})
+                self.assertTrue(pinned.wait(10))
+                edit = pool.submit(self.publish, c, "apply")
+                with self.assertRaises(FutureTimeout):
+                    edit.result(0.3)
+                resume.set()
+                run_id, answer = run.result(20).json()["run_id"], edit.result(20).json()
+            self.assertEqual(answer["stopped_runs"], [run_id])
+
+    def test_an_unchanged_model_stops_nothing(self):
+        with self.server() as c:
+            c.post("/api/model/apply", json={"idf": A})
+            run = c.post("/api/runs", json={"clock_mode": "external"}).json()["run_id"]
+            for answer in (self.publish(c, "apply").json(), self.publish(c, "revert").json()):
+                self.assertEqual((answer["applied"], answer["stopped_runs"]), (False, []))
+            self.assertEqual(c.post(f"/api/runs/{run}/advance", json={"wait": True}).status_code, 200)
+            self.assertEqual(c.post("/api/runs/reset").json()["stopped"], [run])
+
+    def test_a_run_that_does_not_stop_in_time_is_not_called_stopped(self):
+        release = threading.Event()
+
+        class Slow(FirstOrderLagAdapter):
+            def stop(self, state):
+                release.wait(10)
+                super().stop(state)
+
+        self.restart_process()
+        with TestClient(create_app(Slow(), stop_wait_s=0.2)) as c:
+            try:
+                run = c.post("/api/runs", json={"clock_mode": "external"}).json()["run_id"]
+                answer = self.publish(c, "apply").json()
+                self.assertEqual((answer["applied"], answer["stopped_runs"], answer["still_stopping"]), (True, [], [run]))
+            finally:
+                release.set()
+
+
+class PublicationRecordTests(RecoveryCase):
+    """Review finding 6: a publication with a wrong version id passed the check."""
+
+    def insert(self, path: Path, version_id: str, sha: str) -> None:
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            db.execute("INSERT INTO publications (version_id, sha256, published_at, action, note) VALUES (?, ?, '2020', 'apply', '')", (version_id, sha))
+            db.commit()
+
+    def test_malformed_records_are_refused_in_the_store_and_in_a_backup(self):
+        with self.server() as c:
+            c.post("/api/model/apply", json={"idf": A})
+            self.cli("model-backup", self.root / "copy.db")
+        good, sha = self.path.read_bytes(), digest(A)
+        for vid, content in (("bad-id", sha), (digest(B)[:12], sha), (sha[:12].upper(), sha), ("not-hex-1234", "not-hex-1234" + "0" * 52), (digest(C)[:12], digest(C))):
+            with self.subTest(vid):
+                self.path.write_bytes(good)
+                self.insert(self.path, vid, content)
+                self.refuses_to_start("publication|active revision")
+                self.path.write_bytes(good)
+                bad = self.root / "bad.db"
+                shutil.copy(self.root / "copy.db", bad)
+                self.insert(bad, vid, content)
+                with self.unchanged():
+                    self.assertEqual(self.cli("model-restore", bad, "--replace", "--accept-loss")[0], 1)
+
+    def test_records_of_pruned_versions_stay_valid(self):
+        with self.server() as c:
+            for text in (A, B, C):
+                c.post("/api/model/apply", json={"idf": text})
+        self.assertEqual(len(self.cli("model-prune", "--keep", 1, "--yes")[1]["removed"]), 2)
+        self.assertEqual(self.cli("model-status")[1]["publications"], 4)
+        with self.server() as c:
+            self.assertEqual(c.get("/health").status_code, 200)
 
 
 class LegacyTests(Case):
@@ -397,6 +883,26 @@ class LegacyTests(Case):
         with self.server() as c:
             self.assertEqual(c.get("/api/model/idf").text, B)
         self.assertEqual(idf.read_text(encoding="utf-8"), B)
+
+    def test_repeating_an_import_with_a_missing_file_fails(self):
+        """Review finding 7: it said 'already imported' and listed a missing file."""
+        folder, idf = self.legacy()
+        self.assertEqual(self.cli("model-import", folder, idf)[0], 0)
+        before = self.path.read_bytes()
+        (folder / "history" / f"{digest(A)[:12]}.idf").unlink()
+        for option in (("--dry-run",), ()):
+            code, answer = self.cli("model-import", folder, idf, *option)
+            self.assertEqual(code, 1)
+            self.assertIn("is missing", answer["detail"])
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_import_does_not_replace_a_lost_store(self):
+        with self.server():
+            pass
+        self.path.unlink()
+        self.restart_process()
+        self.assertEqual(self.cli("model-import", *self.legacy())[0], 1)
+        self.assertFalse(self.path.exists())
 
     def test_import_into_a_volume_the_new_server_already_started_on(self):
         with self.server():
