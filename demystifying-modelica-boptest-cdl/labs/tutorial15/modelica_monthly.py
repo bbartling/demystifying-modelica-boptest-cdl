@@ -21,6 +21,18 @@ def month_bounds() -> list[tuple[int, float, float]]:
     return bounds
 
 
+def months_fully_covered_by_period(period_days: int) -> int:
+    """Calendar months with no partial tail (90 d = Jan–Mar only)."""
+    if period_days >= 365:
+        return 12
+    cumulative = 0
+    for i, nd in enumerate([31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31], start=1):
+        cumulative += nd
+        if cumulative >= period_days:
+            return i
+    return 12
+
+
 def pele_key(columns: list[str]) -> str:
     for key in columns:
         if key.endswith("PeleFacility") or key.endswith(".PeleFacility"):

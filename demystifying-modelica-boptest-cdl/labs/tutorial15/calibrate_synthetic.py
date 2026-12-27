@@ -149,7 +149,10 @@ def main() -> dict:
         generate_synthetic_reference.main()
     targets = load_train_bills()
     fast = calibration_fast_mode()
-    modelica_months = 4 if fast else len(targets)
+    period_days = 90 if fast else 365
+    from modelica_monthly import months_fully_covered_by_period  # noqa: WPS433
+
+    modelica_months = months_fully_covered_by_period(period_days) if fast else len(targets)
     targets_mo = targets[:modelica_months]
 
     ep_before = ep_monthly(BASELINE_ACH, BASELINE_LIGHTS_W_M2)
@@ -250,7 +253,7 @@ def main() -> dict:
             "holdout_kwh_pct_error": ep_holdout_kwh_pct,
         },
         "modelica_stage06": {
-            "period_days": 120 if fast else 365,
+            "period_days": period_days,
             "train_months_scored": int(modelica_months),
             "before": {"ua_scale": 1.0, "gain_scale": 1.0, "nmbe_pct": nmbe_mo_b, "cvrmse_pct": cv_mo_b},
             "after": {
