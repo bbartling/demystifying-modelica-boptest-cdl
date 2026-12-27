@@ -31,6 +31,7 @@ def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: b
             "demo": "/api/demo",
             "openapi": "/openapi.json" if openapi else "/docs",
             "io_map": "/api/model/io_map",
+            "heat_transfer": "/api/model/heat-transfer",
             "idf": "/api/model/idf",
             "validate": "POST /api/model/validate",
             "apply": "POST /api/model/apply",

@@ -25,6 +25,9 @@ Open <http://127.0.0.1:5010/>. You need only Docker. The first build downloads E
 | `/docs` | Every endpoint, ready to try |
 | `/health` | Engine state and active runs |
 | `/api/calibration/guideline14` | The 365-day result of the same model as JSON |
+| `/api/model/heat-transfer` | Global heat-transfer settings, their IDF or EnergyPlus 26.1 default source, and the live timestep |
+
+The heat-transfer endpoint reports global settings for the current working IDF. Zone and surface overrides may take precedence. The declared zone timestep can differ from the live worker's one-minute timestep.
 
 To use it from other computers, set `TWIN_BIND=0.0.0.0` first. **The server has no login. Keep it on a network you trust.**
 

@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import agent_catalog, calibration_metrics, model, model_workspace, project_config, sources
+from . import agent_catalog, calibration_metrics, heat_transfer, model, model_workspace, project_config, sources
 from .eplus_adapter import EnergyPlusAdapter
 from . import control_run
 from .runner import DAY_S, Busy, Runner
@@ -216,6 +216,11 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
     def model_io_map():
         path = model.LAB / "model" / "io_map.json"
         return JSONResponse(json.loads(path.read_text(encoding="utf-8")))
+
+    @app.get("/api/model/heat-transfer", tags=["models"])
+    def model_heat_transfer():
+        """Global heat-transfer settings from the active IDF and EnergyPlus 26.1 defaults."""
+        return heat_transfer.describe(model_workspace.current_idf(), adapter.engine_version)
 
     @app.post("/api/model/validate", tags=["models"])
     def model_validate(body: IdfBody):
