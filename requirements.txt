@@ -2,6 +2,8 @@ numpy>=1.24
 pandas>=2.0
 matplotlib>=3.7
 scipy>=1.11
+DyMat>=0.2.4
+fmpy>=0.3.20
 
 # Lesson 4 CDL translation checks. Always use the latest pybog from PyPI.
 pybog>=0.3.1

@@ -22,6 +22,7 @@ EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Sta
 | [labs/tutorial11](demystifying-modelica-boptest-cdl/labs/tutorial11/README.md) | Standalone EnergyPlus BAS points list (`inventory.py` writes `POINTS_LIST.md`) plus six per-system matrices verified on EnergyPlus 26.1.0 (`vav_box.md`, `ahu.md`, `central_plant.md`, `chiller.md`, `cooling_tower.md`, `heat_pump.md`; 155 readable, 78 writable rows) | run separately |
 | [labs/tutorial12](demystifying-modelica-boptest-cdl/labs/tutorial12/README.md) | Offline field-comparison pilot (`replay.py`, synthetic log); `--publish` refreshes `REPORT.md` and the figure | `run_all.py` |
 | [labs/tutorial13](demystifying-modelica-boptest-cdl/labs/tutorial13/README.md) | Upstream Alfalfa: strengths and limits (reading) | none |
+| [demystifying-modelica-boptest-cdl/labs/tutorial15](demystifying-modelica-boptest-cdl/labs/tutorial15/README.md) | Staged Modelica `LittleHouse` vs EnergyPlus (Lesson 1 house); external CDL; Guideline 14 | `run_all.py` |
 | [energyplus-twin](energyplus-twin/README.md) | Lean FastAPI + EnergyPlus twin server (`twin_server/`, Docker, port 5010) that names no building platform and has exactly one IDF, `model/house.idf` (never add a second; control and setpoints go through the API), plus the engine-agnostic Postgres design: `schema.sql`, `openapi.yaml`, `adapter_contract.py` | Docker, or EnergyPlus 26.1 |
 
 ## Toolchain (Windows)
@@ -50,6 +51,15 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-27 | this change | Lesson 15 README/docs: Python closes both loops, `edge_cdl.js` parity; 60 s wording; Jan backup-heat note; twin Start/Stop light hover. |
+| 2026-12-27 | this change | Lesson 15: CDL Hysteresis @ 60 s (`cdl_edge.py`, `edge_cdl.js`); Euler FMU edge + `Stage06_EdgeIdle` native check; strict bool command audit; drop CVODE/modulating PI. |
+| 2026-12-27 | this change | Lesson 15: EP-matched free-float via `Data.freefloatInitial_K`; calibrate shadowing fix; reuse CosimStep build dir; README door/ground wording. |
+| 2026-12-26 | this change | Lesson 15: opaque north door, ground slab wiring, EP 24:00 CSV parse, `cdl_edge` EP cosim, causal `CosimStep` edge, GL14 grid fix, OMC+EP CI workflow. |
+| 2026-12-26 | this change | Lesson 15: MixedAir `datConExtWin` full-wall areas + north door; EP 26 fenestration IDD; causal/convergent CDL; EP self-consistency GL14; viewer sync without `Data.mo`; CI job rename. |
+| 2026-12-27 | this change | Lesson 15 edge: modulating `cdl_edge` PI + CVODE FMU (`uHeatFrac`/`uCoolFrac`, 60 s substeps); comfort + 2 °C RMSE gates; extended Windows closed-loop CI smoke. |
+| 2026-12-27 | this change | Lesson 15 edge CDL: `Stage06_EdgeFMU` FMI co-simulation (no `-iif`); QHvac fraction audit; December holdout `merge_asof`; fast cal 90 d + 2×2 EP grid; Windows FMU workflow; `fmpy` in requirements. |
+| 2026-12-27 | this change | Lesson 15 fast GL14: score Jan–Mar only for 90 d Modelica calibration runs (fixes CI CVRMSE). |
+| 2026-12-27 | this change | Lesson 15 true edge CDL: `Stage06_CosimStep` + `cdl_edge` closed loop with `-iif` state carry; EP vs edge RMSE gate; ZOH delivery caps; free-float hour-ending alignment; fast calibration grid; `EdgeScheduleImpl.mo` runtime-only. |
 | 2026-12-26 | this change | Models tab location row pairs IDF name/coords; separate weather station when EPW differs; `deploy_nf` stale dist rebuild. |
 | 2026-12-26 | this change | EnergyPlus twin Models & sources tab (Pydantic `/api/config`, bundled IDF/Modelica/CDL + offline SVG), Guideline 14 Q4 hold-out, Start/Stop hover in light theme, Prism.js source panes. |
 | 2026-12-26 | this change | Twin viewer light theme: thermostat tag and Stop/Start contrast; README diagram drops /v1 API wording. |
@@ -59,6 +69,8 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 | 2026-12-26 | this change | Repository split: `energyplus-twin/` generic EP app (agent API/CLI, model workspace, viewer); course in `demystifying-modelica-boptest-cdl/`; paths and CI updated. |
 | 2026-12-26 | this change | Twin viewer UI: bundled `/viewer/` on Lesson 14 container, schematic strip layout, idle surface-type colours, light/dark theme, `createHouseViewer` embed library. |
 | 2026-12-26 | this change | Twin control: comfort vs CDL actuators (`control_run.py`), optional `control_owner` + `X-Control-Owner`, `TWIN_API_KEY` bearer auth, `heat_call`/`cool_call` inputs; viewer `controlPolicy` and `?control=bacnet`; hook passes owner to twin API. |
+| 2026-12-26 | this change | Lesson 15: MixedAir envelope fix (extWin wall areas, north door, ground slab, EP-matched glazing), converged edge CDL, GL14 self-consistency labels + Dec energy hold-out, viewer plant-only sync. |
+| 2026-12-26 | this change | Lesson 15: canonical one-zone IDF + MixedAir plant, continuous external CDL, strict GL14/free-float validation, CI job; viewer Stage06 sources synced from `labs/tutorial15`. |
 | 2026-12-26 | this change | Models tab fixes: Modelica highlight regression test, Stage06_Plant source + connect-derived diagram, `site_display` / weather path layout, Modelica-only thermostat placement. |
 | 2026-12-26 | this change | Models & sources UI follow-ups (PR #70): CDL/house signal-flow SVG, theme-aware code panes, LittleHouse Modelica tab, IDF-derived building/weather, honest mode/controller/calibration labels, config poll on `model_revision`. |
 | 2026-12-26 | this change | Digital twin tab: no 3D callouts; clickable wall thermostat; deploy_nf `energyplus-twin` app id fix; twin service page model summary and layout. |

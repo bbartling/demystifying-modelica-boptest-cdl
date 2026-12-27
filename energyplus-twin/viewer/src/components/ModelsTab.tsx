@@ -193,8 +193,11 @@ export default function ModelsTab({ server, activeControllerId, activeController
       {pane === 'idf' && <CodePanel code={idf || 'Loading…'} language="idf" label="EnergyPlus IDF (working copy on twin host)" />}
       {pane === 'modelica' && (
         <>
-          <DiagramPane svg={moSvg} note="connect() edges among Stage06_Plant overview instances; uHeat/uCool tie to hvac in equations, not connect(). Solving needs OpenModelica + Buildings on a worker." />
-          <CodePanel code={mo || 'Loading…'} language="modelica" label="Modelica — Stage06_Plant (Lesson 15 thermal plant)" />
+          <DiagramPane
+            svg={moSvg}
+            note="Buildings.ThermalZones.Detailed.MixedAir plant (Lesson 15 finale): connect() edges among roo, weather, gains, infiltration, and ideal HVAC limits. Solving needs OpenModelica + Buildings on a worker."
+          />
+          <CodePanel code={mo || 'Loading…'} language="modelica" label="Modelica — Stage06_Plant (MixedAir detailed zone)" />
         </>
       )}
       {pane === 'cdl' && (

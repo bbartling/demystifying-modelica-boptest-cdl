@@ -1,0 +1,63 @@
+name: Lesson 15 simulation
+
+on:
+  push:
+    branches: [cursor/lesson15-modelica-house-804a, main]
+    paths:
+      - demystifying-modelica-boptest-cdl/labs/tutorial15/**
+      - demystifying-modelica-boptest-cdl/labs/house.json
+      - demystifying-modelica-boptest-cdl/labs/tutorial03/cosim_fmu.py
+      - .github/workflows/lesson15-simulation.yml
+  pull_request:
+    paths:
+      - demystifying-modelica-boptest-cdl/labs/tutorial15/**
+      - demystifying-modelica-boptest-cdl/labs/house.json
+
+jobs:
+  lesson15-modelica:
+    name: Lesson 15 Modelica + EnergyPlus smoke
+    # ubuntu-latest is 26.04; Jammy OpenModelica packages do not satisfy deps there. Use Noble + EP 24.04 bundle.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install OpenModelica
+        run: |
+          wget -q https://build.openmodelica.org/apt/openmodelica.asc -O- | sudo gpg --dearmor -o /usr/share/keyrings/openmodelica-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/openmodelica-archive-keyring.gpg] https://build.openmodelica.org/apt noble stable" | sudo tee /etc/apt/sources.list.d/openmodelica.list
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y openmodelica
+
+      - name: Install Buildings 13.0.1
+        run: omc demystifying-modelica-boptest-cdl/labs/tutorial02/install.mos
+
+      - name: Install EnergyPlus 26.1
+        run: |
+          wget -q https://github.com/NatLabRockies/EnergyPlus/releases/download/v26.1.0/EnergyPlus-26.1.0-6f2e40d102-Linux-Ubuntu24.04-x86_64.tar.gz
+          tar -xzf EnergyPlus-26.1.0-6f2e40d102-Linux-Ubuntu24.04-x86_64.tar.gz
+          echo "ENERGYPLUS_DIR=$PWD/EnergyPlus-26.1.0-6f2e40d102-Linux-Ubuntu24.04-x86_64" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: python -m pip install -r requirements.txt
+
+      - name: Lesson 15 derive + MixedAir init + free float
+        working-directory: demystifying-modelica-boptest-cdl/labs/tutorial15
+        run: |
+          python derive_parameters.py
+          python -c "
+          from omc_util import simulate
+          simulate('LittleHouse.Stage06_DetailedFreeFloat', stop=86400, intervals=24)
+          print('Stage06_DetailedFreeFloat 1-day OK')
+          "
+          python compare_freefloat.py
+          python export_edge_fmu.py
+          python fmu_native_check.py
+          LESSON15_CDL_HOURS=12 python cdl_cosim.py
+          python generate_synthetic_reference.py
+          python calibrate_synthetic.py
+          python validation.py

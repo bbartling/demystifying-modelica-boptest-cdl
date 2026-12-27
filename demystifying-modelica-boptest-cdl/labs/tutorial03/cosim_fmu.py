@@ -254,6 +254,36 @@ class CdlFmu:
             shutil.rmtree(self.unzip)
 
 
+class CdlEdgePythonController:
+    """Lesson 15 / IoT edge CDL (cdl_edge.py); not the test hysteresis shim."""
+
+    def __init__(self, half_band: float = DEADBAND_K, *, dt_s: float | None = None):
+        lesson15 = Path(__file__).resolve().parent.parent / "tutorial15"
+        if str(lesson15) not in sys.path:
+            sys.path.insert(0, str(lesson15))
+        from cdl_edge import CONTROL_DT_S, EdgeMemory, step  # noqa: WPS433
+
+        self._step = step
+        self._memory = EdgeMemory()
+        self.half_band = float(half_band)
+        self.dt_s = float(dt_s) if dt_s is not None else CONTROL_DT_S
+
+    def advance(self, theat_c: float, tcool_c: float, room_c: float) -> tuple[bool, bool]:
+        heat_k = kelvin(theat_c) if theat_c < 200 else theat_c
+        cool_k = kelvin(tcool_c) if tcool_c < 200 else tcool_c
+        zone_k = kelvin(room_c) if room_c < 200 else room_c
+        return self._step(
+            self._memory,
+            heat_sp_k=heat_k,
+            cool_sp_k=cool_k,
+            zone_k=zone_k,
+            band_k=self.half_band,
+        )
+
+    def close(self):
+        return None
+
+
 class PythonHysteresisController:
     """Test-only stand-in when OpenModelica/FMPy is unavailable."""
 
@@ -286,11 +316,13 @@ def _announce_python_shim(reason: str) -> None:
 def make_controller(fmu_path: Path, dt: float, *, mode: str = "fmu"):
     import cosim_lib
 
+    if mode == "cdl_edge":
+        return CdlEdgePythonController(dt_s=dt), "cdl-edge"
     if mode == "python":
         _announce_python_shim("requested via --controller python")
         return cosim_lib.PythonHysteresisController(), "python-shim"
     if mode != "fmu":
-        raise SystemExit("--controller must be fmu or python")
+        raise SystemExit("--controller must be fmu, python, or cdl_edge")
     if not fmu_path.is_file():
         raise SystemExit(f"FAIL: missing CDL FMU {fmu_path}. Run labs/tutorial02/export_fmu.py.")
     source = LESSON02 / "models" / "HeatingThermostat.mo"

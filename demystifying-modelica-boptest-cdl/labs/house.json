@@ -37,5 +37,7 @@
   "equipment_w_m2": 6,
   "heating_setpoint_c": 21,
   "cooling_setpoint_c": 24,
-  "weather_file": "USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw"
+  "weather_file": "USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw",
+  "ground_building_surface_c": [18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18],
+  "freefloat_initial_zone_c": 20.0
 }

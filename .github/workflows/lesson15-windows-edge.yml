@@ -1,0 +1,76 @@
+name: Lesson 15 Windows edge smoke
+
+on:
+  push:
+    branches: [cursor/lesson15-modelica-house-804a, main]
+    paths:
+      - demystifying-modelica-boptest-cdl/labs/tutorial15/**
+      - .github/workflows/lesson15-windows-edge.yml
+  pull_request:
+    paths:
+      - demystifying-modelica-boptest-cdl/labs/tutorial15/**
+
+jobs:
+  lesson15-edge-fmu-windows:
+    name: Lesson 15 edge FMU regression (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install OpenModelica 1.26.3
+        shell: pwsh
+        run: |
+          $omc = Get-Command omc -ErrorAction SilentlyContinue
+          if (-not $omc) {
+            $url = "https://build.openmodelica.org/omc/builds/windows/releases/1.26/3/64bit/OpenModelica-v1.26.3-64bit.exe"
+            $installer = "$env:RUNNER_TEMP\OpenModelica-setup.exe"
+            Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
+            Start-Process -FilePath $installer -ArgumentList "/S" -Wait
+          }
+          $omcExe = $env:OMC_EXE
+          if (-not $omcExe) {
+            $omcExe = @(
+              Get-ChildItem "C:\Program Files" -Directory -Filter "OpenModelica*" -ErrorAction SilentlyContinue |
+                ForEach-Object { Join-Path $_.FullName "bin\omc.exe" } | Where-Object { Test-Path $_ } |
+                Sort-Object -Descending | Select-Object -First 1
+            )
+          }
+          if (-not $omcExe) { throw "omc.exe not found after OpenModelica install" }
+          $omcBin = Split-Path $omcExe -Parent
+          "OMC_EXE=$omcExe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $omcBin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - run: python -m pip install -r requirements.txt
+
+      - name: Buildings 13.0.1
+        run: omc demystifying-modelica-boptest-cdl/labs/tutorial02/install.mos
+
+      - name: Edge FMU export + closed-loop smoke (no -iif)
+        working-directory: demystifying-modelica-boptest-cdl/labs/tutorial15
+        run: |
+          python derive_parameters.py
+          python export_edge_fmu.py --force
+          python -c "from edge_fmu_loop import assert_commands_reachable, assert_fmu_teardown_clean; assert_fmu_teardown_clean(zone_start_k=293.15); assert_commands_reachable(zone_start_k=293.15, heat_sp_k=294.15, cool_sp_k=297.15); print('edge FMU regression OK')"
+          python -c "
+          import zipfile
+          from pathlib import Path
+          fmu = Path('build/Stage06_EdgeFMU.fmu')
+          names = zipfile.ZipFile(fmu).namelist()
+          assert any(n.endswith('_flags.json') for n in names), names
+          "
+          python -c "
+          import json
+          from pathlib import Path
+          from edge_fmu_loop import causal_edge_closed_loop
+          frame, meta = causal_edge_closed_loop(hours=8, zone_start_k=293.15, heat_sp_k=294.15, cool_sp_k=297.15, results_dir=Path('results'))
+          t = frame['TRoom_C']
+          print('edge 8h', t.min(), t.max(), 'RMSE band ok', meta['edge_mode'])
+          if t.max() > 26 or t.min() < 18:
+              raise SystemExit(f'edge zone diverged: {t.min():.2f}..{t.max():.2f} C')
+          "

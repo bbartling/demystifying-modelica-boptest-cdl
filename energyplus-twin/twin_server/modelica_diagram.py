@@ -17,9 +17,15 @@ _OVERVIEW = frozenset(
         "TRoomSensor",
         "weaDat",
         "weaBus",
+        "roo",
         "zone",
         "hvac",
+        "senHvac",
+        "infilHeat",
         "infil",
+        "multiplexGains",
+        "qRadGai_per_m2",
+        "qConGai_per_m2",
         "gainRad",
         "gainConv",
     }
@@ -56,6 +62,8 @@ def _labels(mo: str) -> dict[str, str]:
             labels["weaDat"] = "weaDat"
         if "FourElements" in line and "zone" in line:
             labels["zone"] = "zone"
+        if "MixedAir" in line and "roo" in line:
+            labels["roo"] = "MixedAir zone"
     return labels
 
 
@@ -85,7 +93,23 @@ def _layout(nodes: list[str], edges: list[tuple[str, str]]) -> dict[str, tuple[i
     layers: dict[int, list[str]] = {}
     for n in nodes:
         layers.setdefault(rank[n], []).append(n)
-    order = ["uHeat", "uCool", "weaDat", "weaBus", "gainRad", "gainConv", "infil", "hvac", "zone", "TRoomSensor"]
+    order = [
+        "uHeat",
+        "uCool",
+        "weaDat",
+        "weaBus",
+        "qRadGai_per_m2",
+        "multiplexGains",
+        "gainRad",
+        "gainConv",
+        "infilHeat",
+        "infil",
+        "hvac",
+        "senHvac",
+        "roo",
+        "zone",
+        "TRoomSensor",
+    ]
     pos: dict[str, tuple[int, int]] = {}
     col_w = 138
     row_h = 52
