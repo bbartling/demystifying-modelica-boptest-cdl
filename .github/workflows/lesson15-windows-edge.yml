@@ -26,12 +26,25 @@ jobs:
       - name: Install OpenModelica 1.26.3
         shell: pwsh
         run: |
-          $url = "https://build.openmodelica.org/install/windows/OpenModelica-1.26.3-64bit.exe"
-          $installer = "$env:RUNNER_TEMP\OpenModelica-setup.exe"
-          Invoke-WebRequest -Uri $url -OutFile $installer
-          Start-Process -FilePath $installer -ArgumentList "/S" -Wait
-          echo "OMC_EXE=C:\Program Files\OpenModelica1.26.3-64bit\bin\omc.exe" >> $env:GITHUB_ENV
-          echo "C:\Program Files\OpenModelica1.26.3-64bit\bin" >> $env:GITHUB_PATH
+          $omc = Get-Command omc -ErrorAction SilentlyContinue
+          if (-not $omc) {
+            $url = "https://build.openmodelica.org/omc/builds/windows/releases/1.26/3/64bit/OpenModelica-v1.26.3-64bit.exe"
+            $installer = "$env:RUNNER_TEMP\OpenModelica-setup.exe"
+            Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
+            Start-Process -FilePath $installer -ArgumentList "/S" -Wait
+          }
+          $omcExe = $env:OMC_EXE
+          if (-not $omcExe) {
+            $omcExe = @(
+              Get-ChildItem "C:\Program Files" -Directory -Filter "OpenModelica*" -ErrorAction SilentlyContinue |
+                ForEach-Object { Join-Path $_.FullName "bin\omc.exe" } | Where-Object { Test-Path $_ } |
+                Sort-Object -Descending | Select-Object -First 1
+            )
+          }
+          if (-not $omcExe) { throw "omc.exe not found after OpenModelica install" }
+          $omcBin = Split-Path $omcExe -Parent
+          "OMC_EXE=$omcExe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $omcBin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
       - run: python -m pip install -r requirements.txt
 
