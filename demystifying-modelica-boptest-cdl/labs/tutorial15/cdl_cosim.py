@@ -1,4 +1,4 @@
-"""External CDL (10 min): closed-loop EnergyPlus and Modelica edge (same Python cdl_edge)."""
+"""External CDL (60 s): closed-loop EnergyPlus and Modelica edge (same Python cdl_edge)."""
 from __future__ import annotations
 
 import json

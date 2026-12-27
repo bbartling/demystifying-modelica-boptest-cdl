@@ -12,26 +12,25 @@
   background: color-mix(in srgb, var(--accent) 14%, var(--panel));
   border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
 }
-.twin .start:not(:disabled):hover {
+.twin button.start:not(:disabled):hover {
   background: color-mix(in srgb, var(--start-border) 22%, var(--start-bg));
   border-color: var(--start-border);
   color: var(--start-fg);
 }
-.twin .stop:not(:disabled):hover {
+.twin button.stop:not(:disabled):hover {
   background: color-mix(in srgb, var(--stop-border) 22%, var(--stop-bg));
   border-color: var(--stop-border);
   color: var(--stop-fg);
 }
-[data-theme='light'] .twin .start:not(:disabled):hover,
-[data-theme='light'] .twin .stop:not(:disabled):hover {
+[data-theme='light'] .twin button.start:not(:disabled):hover {
   background: var(--start-border);
   border-color: var(--start-border);
-  color: #ffffff;
+  color: var(--start-fg);
 }
-[data-theme='light'] .twin .stop:not(:disabled):hover {
+[data-theme='light'] .twin button.stop:not(:disabled):hover {
   background: var(--stop-border);
   border-color: var(--stop-border);
-  color: #ffffff;
+  color: var(--stop-fg);
 }
 .twin button:disabled, .twin select:disabled { opacity: 0.5; cursor: not-allowed; }
 .twin :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

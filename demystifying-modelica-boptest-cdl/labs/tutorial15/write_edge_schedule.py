@@ -13,7 +13,7 @@ def write(rows: list[tuple[float, bool, bool]]) -> None:
     matrix_rows = [f"{t:.1f}, {1 if h else 0}, {1 if c else 0}" for t, h, c in rows]
     body = ";\n    ".join(matrix_rows)
     text = f"""within LittleHouse;
-model EdgeScheduleImpl "Generated edge uHeat/uCool schedule (10-minute CDL steps)."
+model EdgeScheduleImpl "Generated edge uHeat/uCool schedule (60 s CDL steps)."
   extends EdgeSchedule;
   Modelica.Blocks.Sources.CombiTimeTable tab(
     table=[
