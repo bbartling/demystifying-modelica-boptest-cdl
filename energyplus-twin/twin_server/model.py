@@ -1,6 +1,6 @@
-"""The one model of this server, model/house.idf, and the run control changes that let it run one minute at a time.
+"""The one bundled model, model/house.idf, and the run control changes that let it run one minute at a time.
 
-There is exactly one IDF. It is the calibrated house of Lesson 0, written by twin_server/guideline14.py, and
+There is exactly one bundled IDF, and the server never writes it; user edits are revisions in model_store.py. It is the calibrated house of Lesson 0, written by twin_server/guideline14.py, and
 data/guideline14.json holds its SHA-256 and its 365-day score. Setpoints, control logic and new clients never need
 another IDF: they go through the API. A run gets a temporary copy with a new time step and start date only.
 """
@@ -54,25 +54,21 @@ def calibration() -> dict:
 
 def calibrated_idf() -> str:
     """The Guideline-14-scored IDF (strict SHA check)."""
-    from . import model_workspace
+    from .model_store import ModelStore
+    from .model_workspace import store_path
 
     expected = calibration()["model"]["idf_sha256"]
-    # The working copy may have been edited. The workspace baseline preserves
-    # the original scored text before the first edit.
-    for path in (IDF, model_workspace.BASELINE):
-        if path.is_file():
-            text = path.read_text(encoding="utf-8")
-            if sha256(text) == expected:
-                return text
+    if IDF.is_file():
+        text = IDF.read_text(encoding="utf-8")
+        if sha256(text) == expected:
+            return text
+    # A source checkout may hold a hand-edited file; the store then still has the scored text.
+    if store_path().is_file():
+        try:
+            return ModelStore(store_path()).content(expected)
+        except KeyError:
+            pass
     raise RuntimeError("The scored Guideline 14 IDF is missing or has a different SHA-256")
-
-
-def active_idf() -> str:
-    """Working IDF for runs (validated on disk; may differ from the scored calibration)."""
-    from . import model_workspace
-
-    model_workspace.ensure_baseline()
-    return model_workspace.active_idf()
 
 
 def sha256(text: str) -> str:

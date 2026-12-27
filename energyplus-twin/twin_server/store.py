@@ -5,11 +5,13 @@ its place without a change to the HTTP API.
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import json
 import sqlite3
 import threading
 import uuid
+from pathlib import Path
 from typing import Any, Iterable, Mapping, Protocol
 
 ACTIVE = ("created", "starting", "ready", "running", "stopping")
@@ -36,13 +38,33 @@ class Repository(Protocol):
                end: str | None = None, limit: int = 1000) -> list[dict]: ...
     def replay(self, scope: str, key: str | None, body: str) -> dict | None: ...
     def remember(self, scope: str, key: str | None, body: str, answer: dict) -> None: ...
-    def prune(self, keep_runs: int) -> None: ...
+    def prune(self, keep_runs: int) -> list[str]: ...
+    def bind_model_store(self, store_id: str) -> None: ...
+    def close(self) -> None: ...
+
+
+def bound_model_store(path: str) -> str | None:
+    """Identity of the model store that a run database on disk was last used with. Creates and changes nothing."""
+    if path == ":memory:" or not Path(path).is_file():
+        return None
+    with contextlib.closing(sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True, timeout=10)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'meta'").fetchone():
+            return None  # written by a version without a model store
+        row = db.execute("SELECT value FROM meta WHERE key = 'model_store_id'").fetchone()
+        return row[0] if row else None
 
 
 class SqliteRepository:
     def __init__(self, path: str = ":memory:"):
         self.lock = threading.RLock()
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        try:
+            self._prepare()
+        except BaseException:
+            self.db.close()
+            raise
+
+    def _prepare(self) -> None:
         self.db.executescript("""
             PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
             CREATE TABLE IF NOT EXISTS models (model_id TEXT PRIMARY KEY, created_at TEXT, doc TEXT);
@@ -50,10 +72,19 @@ class SqliteRepository:
             CREATE TABLE IF NOT EXISTS samples (run_id TEXT, step_index INTEGER, ts TEXT, source TEXT, doc TEXT);
             CREATE INDEX IF NOT EXISTS samples_by_run ON samples (run_id, step_index);
             CREATE TABLE IF NOT EXISTS answers (scope TEXT, key TEXT, body TEXT, answer TEXT, PRIMARY KEY (scope, key));
+            CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
         """)
         # Engine processes do not survive a restart of the server.
         for run in self.runs(active_only=True, limit=10000):
             self.update_run(run["run_id"], status="lost", error_text="the server restarted")
+
+    def close(self) -> None:
+        with self.lock:
+            self.db.close()
+
+    def bind_model_store(self, store_id: str) -> None:
+        """Remember which model store belongs to these runs, so that a lost store is not mistaken for a first run."""
+        self._all("INSERT OR REPLACE INTO meta VALUES ('model_store_id', ?)", (store_id,))
 
     def _all(self, sql: str, args: Iterable = ()) -> list[tuple]:
         with self.lock:
@@ -130,8 +161,10 @@ class SqliteRepository:
         if key:
             self._all("INSERT OR REPLACE INTO answers VALUES (?, ?, ?, ?)", (scope, key, body, json.dumps(answer)))
 
-    def prune(self, keep_runs: int) -> None:
+    def prune(self, keep_runs: int) -> list[str]:
+        """Delete the oldest finished runs and return their ids."""
         old = [r["run_id"] for r in self.runs(limit=100000)[keep_runs:] if r["status"] not in ACTIVE]
         for run_id in old:
             for sql in ("DELETE FROM samples WHERE run_id = ?", "DELETE FROM runs WHERE run_id = ?", "DELETE FROM answers WHERE scope LIKE '%' || ?"):
                 self._all(sql, (run_id,))
+        return old

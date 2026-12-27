@@ -180,7 +180,7 @@ They run the vectors through `thermostat_core.js`, the source hook, the hook pac
 | More zones or units, a Modelica FMU, another engine | An adapter behind [`EngineAdapter`](adapter_contract.py). More zones belong in this same IDF, scored again |
 | The building itself | This IDF, through Lesson 0; then `python -m twin_server.guideline14` scores it again |
 
-[`data/guideline14.json`](data/guideline14.json) locks the file by SHA-256. The server refuses an IDF that was not scored, and a test fails when a second one appears.
+[`data/guideline14.json`](data/guideline14.json) locks the bundled file by SHA-256 and the server never writes it. Edits made through the API are revisions in the model store, see [Model revisions and recovery](#model-revisions-and-recovery). A test fails when a second bundled IDF appears.
 
 The live house and the Guideline 14 result therefore use the same file. Each run gets a temporary copy in which only the time step (60 s in place of 15 min) and the start date change and the report requests are left out; a full year at 60 s still passes the monthly limits.
 
@@ -191,6 +191,58 @@ The live house and the Guideline 14 result therefore use the same file. Each run
 | Before calibration | −58.0 % | 60.5 % | fail |
 
 What this does not show: the bills are the made-up example bills of Lesson 0, not a real building. There are no hourly bills, so the hourly limits (10 % / 30 %) are not scored. The solved house is a simple box without a window; the 3D drawing is the Lesson 1 house with a gable roof.
+
+### Model revisions and recovery
+
+| Data | Where | Written by |
+| --- | --- | --- |
+| Scored original | `model/house.idf` in the image or checkout | Only `python -m twin_server.guideline14`; read-only for the container user |
+| Published versions, candidates, publication log, active revision | `TWIN_MODEL_DB`: `/data/models.db` in the container, `data/model_workspace/models.db` in a checkout | The server and the CLI |
+| Runs, samples, idempotency answers | `TWIN_DB`: `/data/twin.db` in the container, memory when unset | The server |
+
+Both databases sit on the `twin-data` volume, so revisions stay when the container is replaced. `docker compose down -v` deletes them. They are two files on purpose: runs can be dropped without touching a model. The volume must belong to the container user `twin`; put it on a local disk, because SQLite locks are unreliable on network shares.
+
+- **Publication is all or nothing.** Text is stored under its SHA-256 and the new active revision is one SQLite transaction. A crash or a full disk leaves the earlier revision active. The log only grows; a revert is a new revision.
+- **Stale edits.** `GET /api/model/history` returns `active_revision`. Send it as `If-Match-Version` (CLI `--if-revision`) on apply or revert, and an edit based on an older model gets `412`. Without the header the last writer wins.
+- **Candidates.** `POST /api/model/candidates` stores text without using it. `POST /api/model/candidates/{id}/publish` makes it active, or answers `412` when another model was published since. The checks are still structural; a candidate is not simulated first.
+- **Runs keep their model.** A run is tied to the active version when it is created and reports `model_sha256`. Weather, point map and engine build are not pinned yet.
+- **Nothing is deleted by itself.** `model-prune` lists versions beyond the newest 20 and removes them with `--yes`. The active and scored models, candidates and the models of stored runs always stay.
+- **Damage is an error.** The server checks every hash at start. It stops with a message when the file is damaged, or is missing although this run database used it before. It never falls back to the bundled house. While running, `/health` answers `503`.
+
+~~~bash
+# From energyplus-twin/. Status and backup work while the server runs.
+docker compose exec twin python -m twin_server.cli model-status
+docker compose exec twin python -m twin_server.cli model-backup /data/models-backup.db
+docker compose cp twin:/data/models-backup.db .
+
+# Restore: stop the server, check, then replace. The earlier file stays as models.db.replaced-<time>.
+docker compose stop twin
+docker compose run --rm twin python -m twin_server.cli model-restore /data/models-backup.db --dry-run
+docker compose run --rm twin python -m twin_server.cli model-restore /data/models-backup.db --replace
+docker compose up -d twin
+~~~
+
+#### Upgrade from a version without a model store
+
+Older versions kept edits inside the container. **Copy them out before the old container is removed or recreated, including by `docker compose up --build`. Nothing can recover them afterwards.** A stopped container still has them.
+
+~~~bash
+mkdir old-model
+docker compose stop twin
+docker compose cp twin:/app/energyplus-twin/data/model_workspace - | tar -xf - -C old-model
+docker compose cp twin:/app/energyplus-twin/model/house.idf - | tar -xf - -C old-model
+
+docker compose build twin
+docker compose run --rm -v "$PWD/old-model:/old:ro" twin python -m twin_server.cli model-import /old/model_workspace /old/house.idf --dry-run
+docker compose run --rm -v "$PWD/old-model:/old:ro" twin python -m twin_server.cli model-import /old/model_workspace /old/house.idf
+docker compose up -d twin
+~~~
+
+The import checks every file against its SHA-256 and changes nothing when one is missing or different. Repeating it is safe, and it refuses a store that already has other edits. Skip it when the model was never edited: an existing volume that holds only `twin.db` starts with the scored house and keeps its runs. In a checkout, edits found in the old files are imported on the first start; the old files stay, and `model/house.idf` can then be put back with `git restore`.
+
+**Roll back.** Save the active text first with `curl -s http://127.0.0.1:5010/api/model/idf -o active.idf`. An older image ignores `models.db`, so apply that file there again. The store stays on the volume for the next upgrade.
+
+[`examples/persistence_check.py`](examples/persistence_check.py) repeats all of this except the import on containers and volumes of its own. CI runs it.
 
 ### This server or BOPTEST?
 
@@ -211,6 +263,7 @@ Use this server for a twin of one building that you calibrate. Use BOPTEST to co
 | Now | Full design | What stays the same |
 | --- | --- | --- |
 | SQLite behind `Repository` in [`store.py`](twin_server/store.py) | Postgres with [`schema.sql`](schema.sql) | The API |
+| Model revisions in [`model_store.py`](twin_server/model_store.py) | Shared content store | Version ids and hashes |
 | One thread for each run in [`runner.py`](twin_server/runner.py) | Workers that claim jobs with leases | `EngineAdapter` |
 | One built-in EnergyPlus model | Any registered model and engine | Runs, points, values, inputs |
 

@@ -5,6 +5,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import isolated_twin  # noqa: E402,F401
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "energyplus-twin"))
 from twin_server.eplus_adapter import EnergyPlusAdapter
 from twin_server.runner import RunThread

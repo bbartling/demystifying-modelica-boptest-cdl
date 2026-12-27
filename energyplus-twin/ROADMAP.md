@@ -24,6 +24,8 @@ The following observations came from local EnergyPlus 26.1 probes and code revie
 - [x] **A4. Protect model edits.** A comment-only edit succeeded but the calibrated artifact returned HTTP 500. Preserve the scored original. Reject invalid edits and unknown reverts before stopping active runs. Test apply, download, comparison and revert.
 - [ ] **A5. Validate candidate models.** Parse IDF or epJSON, check references, run an isolated smoke simulation and resolve required handles before publication. Test legal IDF whitespace and alternate timesteps. Store diagnostics on failure.
 - [ ] **A6. Make runs reproducible.** Pin each run to immutable model, bindings, geometry, weather, controller and engine versions. Persist revisions alongside the database across container replacement. Replay an older run after an edit.
+  - Done: model revisions persist on the data volume, and each run is tied to its model text ([evidence](#deployment-verification-and-persistence)).
+  - Open: pin bindings, geometry, weather, controller and engine build, and replay an older run.
 - [ ] **A7. Check time boundaries.** A midnight start currently yields its first end-of-minute sample at 00:01. Specify initialization, interval start/end, spin-up, leap days, local standard time, DST, restarts and gaps. Verify a day against a timestamped input fixture.
 
 ### Verification after the first fixes
@@ -62,9 +64,19 @@ Build a fixture with one AHU, outdoor and return air, a cooling coil, supply fan
 - [ ] Start read-only. Keep simulated commands out of the physical write path. Any future writes need independent local interlocks, limits, leases, watchdogs, feedback and audited authorization. Test loss of network, browser and controller on the bench.
 - [ ] Wire authentication through deployment and clients, restrict allowed origins, scope model edits and run resets, isolate simulation workers, bound resources and lock dependencies. Verify denied requests leave existing runs intact.
 - [ ] Verify retry safety and atomic run updates, especially for duplicate advances, concurrent edits, stale versions and interrupted restarts. Document recovery and storage retention on the edge.
+  - Done for model edits: concurrent, stale and interrupted publications, backup, restore and import. Open for runs, and for storage limits on the edge.
 
 The original review did not verify the live NF hook, physical BACnet, compiled FMU, container replacement or browser rendering. Keep those as integration gates.
 
 ### Deployment verification and persistence
 
-The Windows verification passed 353 Python tests with four skips and 55 viewer tests, and the viewer production build completed. The Python run emitted SQLite unclosed-connection resource warnings. Investigate connection cleanup before extended operation. The Compose volume covers `/data`, which stores the SQLite run database. Model history lives in the application’s `data/model_workspace` directory and the active IDF under `model/`, both outside that volume. Verify restoration of the active revision across container replacement before relying on persistent edits.
+The first Windows verification passed 353 Python tests with four skips and 55 viewer tests, and the viewer production build completed. The Python run emitted SQLite unclosed-connection resource warnings. The run database was never closed; the server now closes it on shutdown.
+
+On that version, a model edit was lost when its container was replaced on the same volume. Model revisions are now in `/data/models.db`. Evidence, all with the synthetic house:
+
+| Check | Test |
+| --- | --- |
+| Two edits, a short run, a killed and replaced container, exact history and text, revert, second run, second volume, lost store, restore, full disk | [`examples/persistence_check.py`](examples/persistence_check.py) on real containers, in CI |
+| Writer killed after pages reached the disk, concurrent and stale writers, damaged, truncated and newer files, database-only volume, import of older files, pruning, closed connections | [`tests/test_model_store.py`](../tests/test_model_store.py) |
+
+Not shown: power loss on real edge storage, and network file systems.

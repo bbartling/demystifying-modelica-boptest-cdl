@@ -25,7 +25,8 @@ def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: b
         },
         "cli": {
             "module": "python -m twin_server.cli",
-            "commands": ["bootstrap", "health", "validate-idf", "apply-idf", "history", "revert", "compare", "reset-model"],
+            "commands": ["bootstrap", "health", "validate-idf", "apply-idf", "history", "revert", "compare", "reset-model",
+                         "model-status", "model-backup", "model-restore", "model-import", "model-init", "model-prune"],
         },
         "api": {
             "demo": "/api/demo",
@@ -38,6 +39,8 @@ def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: b
             "history": "/api/model/history",
             "revert": "POST /api/model/revert",
             "compare": "GET /api/model/compare?a=&b=",
+            "candidates": "/api/model/candidates",
+            "publish_candidate": "POST /api/model/candidates/{candidate_id}/publish",
             "runs_reset": "POST /api/runs/reset",
             "config": "/api/config",
             "sources": "/api/sources",
@@ -45,7 +48,7 @@ def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: b
         "paths": {
             "idf_file": "energyplus-twin/model/house.idf",
             "io_map_file": "energyplus-twin/model/io_map.json",
-            "workspace": "energyplus-twin/data/model_workspace/",
+            "model_store": "TWIN_MODEL_DB; /data/models.db in the container, energyplus-twin/data/model_workspace/models.db in a checkout",
         },
-        "errors": {"shape": {"error": "code", "detail": "human message"}, "http": {"invalid": 422, "conflict": 409, "unauthorized": 401}},
+        "errors": {"shape": {"error": "code", "detail": "human message"}, "http": {"invalid": 422, "conflict": 409, "stale version": 412, "model store": 503, "unauthorized": 401}},
     }

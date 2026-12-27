@@ -23,22 +23,28 @@ Working directory `energyplus-twin/`, or `PYTHONPATH=energyplus-twin`:
 ```bash
 python -m twin_server.cli bootstrap --url http://127.0.0.1:5010
 python -m twin_server.cli validate-idf model/house.idf
-python -m twin_server.cli apply-idf model/house.idf --url http://127.0.0.1:5010 --reset-runs
+python -m twin_server.cli apply-idf my_edit.idf --url http://127.0.0.1:5010 --if-revision 1
 python -m twin_server.cli history --url http://127.0.0.1:5010
 python -m twin_server.cli compare active baseline --url http://127.0.0.1:5010
-python -m twin_server.cli revert <version_id> --url http://127.0.0.1:5010 --reset-runs
-python -m twin_server.cli reset-model --url http://127.0.0.1:5010 --reset-runs
+python -m twin_server.cli revert <version_id> --url http://127.0.0.1:5010
+python -m twin_server.cli reset-model --url http://127.0.0.1:5010
+python -m twin_server.cli model-status
+python -m twin_server.cli model-backup backup.db
 ```
 
 ## Tune the IDF safely
 
-1. `GET /api/model/idf` — working copy.
+Never edit `model/house.idf`: it is the scored original. Edits are revisions in the model store; see [Model revisions and recovery](README.md#model-revisions-and-recovery).
+
+1. `GET /api/model/history` for `active_revision`, then `GET /api/model/idf` for the active text.
 2. `POST /api/model/validate` — `{"idf": "..."}` before applying.
-3. `POST /api/model/apply` — writes `model/house.idf`, appends history under `data/model_workspace/`. Stops active runs by default (`reset_runs=true`).
+3. `POST /api/model/apply` with `If-Match-Version: <active_revision>` — publishes one new revision, or answers `412` when the model changed. Active runs stop only after the edit is stored (`reset_runs=true` by default). To prepare an edit for review, use `POST /api/model/candidates` and publish it later.
 4. `GET /api/model/compare?a=active&b=baseline` — SHA and line diff counts.
 5. `POST /api/model/revert` — `{"version_id": "baseline"}` or a history id.
 
-`GET /api/calibration/guideline14` stays valid only while the on-disk IDF still matches the scored SHA (`active_idf_sha256` field reports drift).
+`503` with `"error": "model store"` means the stored revisions are damaged, missing or the disk is full. Do not delete the file or start over; report it and use `model-status` and a backup. Tests that import `twin_server` must import `tests/isolated_twin.py` first.
+
+`GET /api/calibration/guideline14` stays valid only while the active IDF still matches the scored SHA (`active_idf_sha256` field reports drift).
 
 ## Control and simulation
 

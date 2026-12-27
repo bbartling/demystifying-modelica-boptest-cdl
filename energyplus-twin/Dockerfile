@@ -39,9 +39,10 @@ COPY energyplus-twin/model ./model
 COPY energyplus-twin/twin_server ./twin_server
 COPY energyplus-twin/controller/controller_service.py ./controller/
 COPY --from=viewer /build/viewer/dist ./viewer/dist
-RUN useradd --create-home twin && mkdir /data && chown twin /data && chown -R twin:twin /app/energyplus-twin/model /app/energyplus-twin/data
+RUN useradd --create-home twin && mkdir /data && chown twin /data
+# Program files, the scored model and its score stay read-only for the server; edits go to the volume.
 USER twin
-ENV ENERGYPLUS_DIR=/opt/energyplus TWIN_DB=/data/twin.db TWIN_VIEWER_DIR=/app/energyplus-twin/viewer/dist PYTHONUNBUFFERED=1
+ENV ENERGYPLUS_DIR=/opt/energyplus TWIN_DB=/data/twin.db TWIN_MODEL_DB=/data/models.db TWIN_VIEWER_DIR=/app/energyplus-twin/viewer/dist PYTHONUNBUFFERED=1
 EXPOSE 5010
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD ["python", "-c", "import json,urllib.request as u; assert json.load(u.urlopen('http://127.0.0.1:5010/health', timeout=4))['ok']"]
 CMD ["python", "-m", "uvicorn", "twin_server.api:app", "--host", "0.0.0.0", "--port", "5010", "--no-access-log"]
