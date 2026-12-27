@@ -100,7 +100,7 @@ def run_modelica_cdl_causal(hours: int = CDL_HOURS) -> pd.DataFrame:
 
 
 def run_modelica_edge_closed_loop(hours: int = CDL_HOURS) -> tuple[pd.DataFrame, dict]:
-    """IoT edge: causal Stage06_CosimStep loop (same Python CDL as EnergyPlus)."""
+    """IoT edge: Stage06_EdgeFMU FMI co-simulation (same Python CDL as EnergyPlus)."""
     from edge_schedule_loop import assert_commands_reachable, causal_edge_closed_loop  # noqa: WPS433
 
     house = json.loads((LABS / "house.json").read_text(encoding="utf-8"))
@@ -170,7 +170,7 @@ def main() -> dict:
     rmse_causal_edge, _ = _aligned_rmse(causal_frame, edge_frame, tolerance=DT / 2)
 
     report = {
-        "label": "CDL @ 600 s: EnergyPlus cdl_edge vs Modelica edge (CosimStep causal)",
+        "label": "CDL @ 600 s: EnergyPlus cdl_edge vs Modelica edge (FMU co-simulation)",
         "dt_s": DT,
         "hours": CDL_HOURS,
         "temperature_rmse_ep_vs_modelica_inplant_c": rmse_ep_causal,
@@ -190,7 +190,7 @@ def main() -> dict:
     print(
         f"CDL: EP vs in-plant RMSE={rmse_ep_causal:.2f} C | EP vs edge {rmse_ep_edge:.2f} C "
         f"| causal vs edge {rmse_causal_edge:.2f} C "
-        f"(iter={edge_meta.get('schedule_iterations', '?')}, converged={edge_meta.get('schedule_converged')}, "
+        f"(mode={edge_meta.get('edge_mode')}, "
         f"heat on {edge_meta.get('edge_heat_steps_on', '?')}/{edge_meta.get('cdl_steps', '?')})"
     )
     if not report["passes_rmse_limit"]:

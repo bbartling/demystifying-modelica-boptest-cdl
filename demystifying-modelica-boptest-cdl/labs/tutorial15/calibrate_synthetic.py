@@ -68,20 +68,32 @@ def fetch_modelica_monthly(ua_scale: float, gain_scale: float) -> pd.DataFrame:
     )
 
 
-def holdout_zone_rmse_c(series_c: pd.Series) -> float:
-    truth = pd.read_csv(RESULTS / "synthetic_holdout_zone_c.csv")["zone_c"]
-    n = min(len(series_c), len(truth))
-    if n < 24:
-        raise RuntimeError("Holdout zone series too short for RMSE")
-    err = series_c.iloc[:n].to_numpy(dtype=float) - truth.iloc[:n].to_numpy(dtype=float)
+def holdout_zone_rmse_c(model: pd.DataFrame) -> float:
+    truth_path = RESULTS / "synthetic_holdout_zone_c.csv"
+    truth = pd.read_csv(truth_path, encoding="utf-8")
+    if "time_s" not in truth.columns:
+        if len(model) != len(truth):
+            raise RuntimeError("Holdout zone truth has no time_s; cannot align with Modelica samples")
+        err = model["zone_c"].to_numpy(dtype=float) - truth["zone_c"].to_numpy(dtype=float)
+        return float(np.sqrt(np.mean(err**2)))
+    merged = pd.merge_asof(
+        truth.sort_values("time_s"),
+        model.sort_values("time_s"),
+        on="time_s",
+        direction="nearest",
+        tolerance=1800.0,
+    ).dropna(subset=["zone_c_x", "zone_c_y"])
+    if len(merged) < 24:
+        raise RuntimeError(f"Holdout zone alignment too short: {len(merged)} rows")
+    err = merged["zone_c_y"].to_numpy(dtype=float) - merged["zone_c_x"].to_numpy(dtype=float)
     return float(np.sqrt(np.mean(err**2)))
 
 
-def ep_december_zone_c(ach: float, lights: float) -> pd.Series:
-    from ep_annual import december_zone_series, run_case  # noqa: WPS433
+def ep_december_zone_c(ach: float, lights: float) -> pd.DataFrame:
+    from ep_annual import december_zone_frame, run_case  # noqa: WPS433
 
     _, csv_path = run_case(f"holdout_ep_ach{ach}_lights{lights}", ach, lights)
-    return december_zone_series(csv_path)
+    return december_zone_frame(csv_path)
 
 
 def fetch_modelica_annual_rows(
@@ -101,10 +113,10 @@ def fetch_modelica_annual_rows(
     )
 
 
-def december_zone_from_annual(rows: list[dict[str, str]]) -> pd.Series:
+def december_zone_from_annual(rows: list[dict[str, str]]) -> pd.DataFrame:
     import modelica_monthly as mo_lib  # noqa: WPS433
 
-    return mo_lib.december_zone_c(rows)
+    return mo_lib.december_zone_frame(rows)
 
 
 def december_kwh_from_monthly(monthly: pd.DataFrame) -> float:
@@ -117,8 +129,14 @@ def december_kwh_from_monthly(monthly: pd.DataFrame) -> float:
 def search_ep(targets: np.ndarray) -> tuple[dict, pd.DataFrame]:
     grid_rows = []
     monthly_by_key: dict[tuple[float, float], pd.DataFrame] = {}
-    for ach in ACH_GRID:
-        for lights in LIGHTS_GRID:
+    if calibration_fast_mode():
+        ach_grid = (0.55, 0.95)
+        lights_grid = (6.0, 13.0)
+    else:
+        ach_grid = ACH_GRID
+        lights_grid = LIGHTS_GRID
+    for ach in ach_grid:
+        for lights in lights_grid:
             monthly = ep_monthly(ach, lights)
             modeled = monthly["electricity_kwh"].iloc[: len(targets)].to_numpy(dtype=float)
             nmbe, cvrmse = gl14(targets, modeled)
@@ -172,8 +190,8 @@ def main() -> dict:
     mo_after_frame = mo_before
     best_params = (1.0, 1.0)
     if fast:
-        ua_grid = (0.75, 0.95, 1.15)
-        gain_grid = (0.85, 1.0, 1.15)
+        ua_grid = (0.85, 1.15)
+        gain_grid = (0.85, 1.15)
     else:
         ua_grid = (0.75, 0.85, 0.95, 1.0, 1.05, 1.15, 1.25)
         gain_grid = (0.75, 0.85, 0.95, 1.0, 1.05, 1.15, 1.25)

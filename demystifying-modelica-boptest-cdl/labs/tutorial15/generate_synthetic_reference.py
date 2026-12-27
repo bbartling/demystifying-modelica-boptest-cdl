@@ -22,7 +22,7 @@ HOLDOUT_MONTH = 12
 
 def main() -> dict:
     RESULTS.mkdir(parents=True, exist_ok=True)
-    from ep_annual import december_zone_series, run_case  # noqa: WPS433
+    from ep_annual import december_zone_frame, run_case  # noqa: WPS433
 
     truth_monthly, truth_csv = run_case("lesson15_truth", TRUTH_ACH, TRUTH_LIGHTS_W_M2)
     rng = np.random.default_rng(SEED)
@@ -41,8 +41,8 @@ def main() -> dict:
     train.to_csv(path_train, index=False)
     holdout.to_csv(path_holdout, index=False)
     truth_monthly.to_csv(path_truth, index=False)
-    dec_zone = december_zone_series(truth_csv)
-    pd.DataFrame({"zone_c": dec_zone}).to_csv(path_holdout_zone, index=False)
+    dec_frame = december_zone_frame(truth_csv)
+    dec_frame.to_csv(path_holdout_zone, index=False)
     manifest = {
         "label": "SYNTHETIC_EXAMPLE_NOT_REAL_UTILITY_DATA",
         "reference_mode": "ep_self_consistency",
@@ -66,7 +66,7 @@ def main() -> dict:
     (RESULTS / "synthetic_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(
         f"SYNTHETIC bills: truth {TRUTH_ACH} ACH, {TRUTH_LIGHTS_W_M2} W/m2 lights; "
-        f"train={len(train)} mo; December holdout zone rows={len(dec_zone)}"
+        f"train={len(train)} mo; December holdout zone rows={len(dec_frame)}"
     )
     return manifest
 

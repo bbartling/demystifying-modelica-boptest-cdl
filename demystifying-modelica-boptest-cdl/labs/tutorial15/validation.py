@@ -98,8 +98,8 @@ def _check_edge_commands() -> None:
             mismatches += 1
         if bool(issued[i].get("uCool_issued")) != bool(applied[i].get("uCool_applied")):
             mismatches += 1
-    if mismatches > max(2, n // 20):
-        raise RuntimeError(f"CDL issued vs applied commands mismatch on {mismatches} fields")
+    if mismatches:
+        raise RuntimeError(f"CDL issued vs QHvac-derived applied commands mismatch on {mismatches} fields")
     heat_off = sum(1 for row in applied if not row.get("uHeat_applied"))
     heat_on = sum(1 for row in applied if row.get("uHeat_applied"))
     if heat_on > 0 and heat_off == 0 and n > 24:
@@ -123,7 +123,7 @@ def check_cdl() -> None:
     aligned = int(data.get("aligned_steps", 0))
     if aligned < 12:
         raise RuntimeError(f"cdl_cosim too few aligned steps: {aligned}")
-    if data.get("edge_mode") != "cosim_step_causal":
+    if data.get("edge_mode") != "fmu_cosimulation":
         raise RuntimeError(f"unexpected edge_mode: {data.get('edge_mode')!r}")
     inplant = data.get("temperature_rmse_ep_vs_modelica_inplant_c")
     if inplant is not None and not math.isfinite(float(inplant)):

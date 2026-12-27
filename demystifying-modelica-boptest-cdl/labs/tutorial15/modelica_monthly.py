@@ -91,7 +91,7 @@ def simulate_annual_rows(
     )
 
 
-def december_zone_c(rows: list[dict[str, str]]) -> pd.Series:
+def december_zone_frame(rows: list[dict[str, str]]) -> pd.DataFrame:
     frame = pd.DataFrame(rows)
     time_col = "time" if "time" in frame.columns else next(c for c in frame.columns if c.lower() == "time")
     t_key = next(c for c in frame.columns if c.endswith("TRoomSensor") or "heaPorAir" in c)
@@ -99,9 +99,15 @@ def december_zone_c(rows: list[dict[str, str]]) -> pd.Series:
     dec = next(b for b in month_bounds() if b[0] == 12)
     mask = (t >= dec[1]) & (t <= dec[2])
     temps = pd.to_numeric(frame.loc[mask, t_key], errors="coerce") - 273.15
-    if temps.empty:
+    out = pd.DataFrame({"time_s": t.loc[mask].to_numpy(dtype=float), "zone_c": temps.to_numpy(dtype=float)})
+    out = out.dropna()
+    if out.empty:
         raise RuntimeError("No December samples in annual Modelica run")
-    return temps.reset_index(drop=True)
+    return out.reset_index(drop=True)
+
+
+def december_zone_c(rows: list[dict[str, str]]) -> pd.Series:
+    return december_zone_frame(rows)["zone_c"].reset_index(drop=True)
 
 
 def simulate_monthly(

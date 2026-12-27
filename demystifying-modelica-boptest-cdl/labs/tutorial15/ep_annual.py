@@ -42,19 +42,25 @@ def run_case(tag: str, ach: float, lights_w_m2: float) -> tuple[pd.DataFrame, Pa
     return monthly, csv_path
 
 
-def december_zone_series(csv_path: Path) -> pd.Series:
+def december_zone_frame(csv_path: Path) -> pd.DataFrame:
     from ep_zone import zone_mean_air_column  # noqa: WPS433
+    from ep_csv_time import hour_ending_elapsed_seconds, parse_eplus_datetime  # noqa: WPS433
 
     frame = pd.read_csv(csv_path, encoding="utf-8")
     temp_col = zone_mean_air_column(list(frame.columns))
-    from ep_csv_time import parse_eplus_datetime  # noqa: WPS433
-
     parsed = parse_eplus_datetime(frame["Date/Time"])
     if parsed.isna().any():
         bad = int(parsed.isna().sum())
         raise RuntimeError(f"Invalid timestamps in {csv_path} ({bad} rows)")
+    elapsed = hour_ending_elapsed_seconds(frame["Date/Time"])
     mask = parsed.dt.month == 12
-    temps = pd.to_numeric(frame.loc[mask, temp_col], errors="coerce").dropna()
-    if temps.empty:
+    temps = pd.to_numeric(frame.loc[mask, temp_col], errors="coerce")
+    out = pd.DataFrame({"time_s": elapsed[mask].to_numpy(dtype=float), "zone_c": temps.to_numpy(dtype=float)})
+    out = out.dropna()
+    if out.empty:
         raise RuntimeError(f"No December zone temperatures in {csv_path}")
-    return temps.reset_index(drop=True)
+    return out.reset_index(drop=True)
+
+
+def december_zone_series(csv_path: Path) -> pd.Series:
+    return december_zone_frame(csv_path)["zone_c"].reset_index(drop=True)

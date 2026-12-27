@@ -55,6 +55,7 @@ jobs:
           print('Stage06_DetailedFreeFloat 1-day OK')
           "
           python compare_freefloat.py
+          python export_edge_fmu.py
           LESSON15_CDL_HOURS=12 python cdl_cosim.py
           python generate_synthetic_reference.py
           python calibrate_synthetic.py
