@@ -1,6 +1,6 @@
 # Finding faults on made days
 
-Written by `evaluate.py`. **Everything here is synthetic.** Building, sensors and faults are made, and the rules were finished before these days were made. They have small faults, and two kinds that no rule was written for: another load, and a fault in the sensor that the controller itself uses. These numbers are no promise for a real building.
+Written by `evaluate.py`. **Everything here is synthetic.** Building, sensors and faults are made, and the rules were finished before these days were made. They have small faults, another load, for which no rule was written, and a fault in the sensor that the controller itself uses. A review had asked about that last one before, so its true cause was added to the possible ones in advance. It is no unseen case. These numbers are no promise for a real building.
 
 EnergyPlus 26.1.0 (6f2e40d102), 5 reference days, 14 hard days.
 
@@ -56,4 +56,4 @@ Modes of operation after the first half hour, and the outdoor temperature they w
 
 No answer: something was noticed, but the true cause was neither named nor among the possible ones. A negative delay: the alarm came before the true values had moved by the amount that counts as visible.
 
-The size is degrees for a bias, degrees per hour for a drift, minutes for a clock, m³/s for a flow, a factor for a load and the capacity factor that is left for a coil. A sensor fault changes only the recording: the controller of the made building reads another, sound sensor. A fault in the sensor that the controller uses looks different and is named by no rule; one such day is among [the harder ones](RESULTS_HARD.md). The delay counts from the arrival of the last reading that was needed. Limits are in the units of the model.
+The size is degrees for a bias, degrees per hour for a drift, minutes for a clock, m³/s for a flow, a factor for a load and the capacity factor that is left for a coil. A sensor fault changes only the recording: the controller of the made building reads another, sound sensor. A fault in the sensor that the controller uses looks different and is named by no rule; one such day is among [the harder ones](RESULTS_HARD.md). The delay counts to the arrival of the last reading that was needed. Limits are in the units of the model.

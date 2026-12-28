@@ -2,7 +2,7 @@
 
 Written by `billing_plan.py`. **Building, bills and weather are made.** The true values are known here only because of that.
 
-EnergyPlus 26.1.0 (6f2e40d102), 222 simulated years. Twelve electricity and twelve gas bills of 2025, read on different days, are for fitting. The 24 bills of 2026, with weather that is 1.2 K warmer and has other cold spells, were compared once at the end.
+EnergyPlus 26.1.0 (6f2e40d102), 279 simulated years. Twelve electricity and twelve gas bills of 2025, read on different days, are for fitting. The 24 bills of 2026, with weather that is 1.2 K warmer and has other cold spells, were compared once at the end.
 
 ## The plan
 
@@ -47,17 +47,17 @@ n is 12 for each line. NMBE is the sum of measured minus simulated over (n − p
 
 ## Two numbers that look alike in a bill: burner_efficiency and infiltration_ach
 
-Their effects have a similarity of -0.994. Each line holds the first at one value and fits only the second.
+Their effects have a similarity of -0.994. Each line holds the first at one value and fits the second and the other fitted numbers again.
 
 | burner_efficiency, held | infiltration_ach, fitted | Misfit | Do the bills allow it? |
 | --- | --- | --- | --- |
-| 0.72 | 0.3817 | 0.5335 | yes |
-| 0.76 | 0.4084 | 0.4928 | yes |
+| 0.72 | 0.3809 | 0.5271 | yes |
+| 0.76 | 0.4081 | 0.4916 | yes |
 | 0.8 | 0.4348 | 0.5733 | yes |
-| 0.84 | 0.461 | 0.7093 | no |
-| 0.88 | 0.487 | 0.8613 | no |
+| 0.84 | 0.4612 | 0.7088 | no |
+| 0.88 | 0.4874 | 0.8601 | no |
 
-The bills allow 3 of 5 lines, with infiltration_ach from 0.3817 to 0.4348. Fitting both at once gives burner_efficiency 0.7507, infiltration_ach 0.4022, misfit 0.4889. With the assumption counted as one more measurement it gives burner_efficiency 0.768, infiltration_ach 0.4137, misfit 0.5017. True values: burner_efficiency 0.79, infiltration_ach 0.44.
+The bills allow 3 of 5 lines, with infiltration_ach from 0.3809 to 0.4348. Fitting both at once gives burner_efficiency 0.7507, infiltration_ach 0.4022, misfit 0.4889. With the assumption counted as one more measurement it gives burner_efficiency 0.768, infiltration_ach 0.4137, misfit 0.5017. True values: burner_efficiency 0.79, infiltration_ach 0.44.
 
 A flue gas test of the burner, or a blower door test of the building, measures one of them directly. An hourly electricity meter hardly helps here: see the last column of the plan.
 
