@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import agent_catalog, api_models, auth, calibration_metrics, checks, clock, heat_transfer, manifest, model, model_workspace, profiles, project_config, recovery, sources
+from . import agent_catalog, api_models, api_physics, auth, calibration_metrics, checks, clock, heat_transfer, manifest, model, model_workspace, profiles, project_config, recovery, sources
 from .eplus_adapter import EnergyPlusAdapter
 from .guard import RequestGuard
 from . import workdir
@@ -128,6 +128,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         try:
             yield
         finally:
+            lab.close()
             if runner.close():
                 if run_db is None and isinstance(repo, SqliteRepository) and repo.path == ":memory:":
                     release_models(list(repo.run_links().run_ids()))  # these runs end with the process
@@ -412,6 +413,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         return {"discarded": str(candidate_id)}
 
     api_models.add_routes(app, adapter, revisions, fail, may_run, may_propose)
+    lab = api_physics.add_routes(app, adapter, revisions, fail, may_propose)
 
     # --- runs ------------------------------------------------------------------------------------
     @app.get("/api/runs", tags=["runs"])

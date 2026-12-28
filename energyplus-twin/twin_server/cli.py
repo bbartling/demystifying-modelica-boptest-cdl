@@ -193,7 +193,8 @@ def _remote(path: str, method: str = "GET"):
     def command(args: argparse.Namespace) -> int:
         if not args.url:
             raise ValueError("this command needs --url")
-        return _show(_http(args.url, method, path.format(**vars(args)), {} if method == "POST" else None, _auth(args)))
+        body = json.loads(args.body.read_text(encoding="utf-8")) if "body" in args else {} if method == "POST" else None
+        return _show(_http(args.url, method, path.format(**vars(args)), body, _auth(args)))
     return command
 
 
@@ -331,10 +332,21 @@ def build_parser() -> argparse.ArgumentParser:
                                             ("run-manifest", "/api/runs/{run_id}/manifest", "GET", ("run_id",), "Everything a run depended on"),
                                             ("run-control", "/api/runs/{run_id}/control", "GET", ("run_id",), "Requested, applied and sensed values"),
                                             ("run-reproduce", "/api/runs/{run_id}/reproduce", "POST", ("run_id",), "Repeat a finished run from its stored inputs"),
-                                            ("run-compare", "/api/runs/{run_id}/compare/{other_id}", "GET", ("run_id", "other_id"), "Differences of two runs")):
+                                            ("run-compare", "/api/runs/{run_id}/compare/{other_id}", "GET", ("run_id", "other_id"), "Differences of two runs"),
+                                            ("physics", "/api/model/physics", "GET", (), "Physics settings of the active model, with findings and answers"),
+                                            ("physics-preview", "/api/model/physics/preview", "POST", ("body",), "Text difference of a physics change"),
+                                            ("physics-stage", "/api/model/physics/stage", "POST", ("body",), "Make a candidate of a physics change"),
+                                            ("experiments", "/api/experiments", "GET", (), "Sensitivity experiments of this server"),
+                                            ("experiment", "/api/experiments/{experiment_id}", "GET", ("experiment_id",), "One experiment with its result"),
+                                            ("experiment-start", "/api/experiments", "POST", ("body",), "Compare variants of a model in the background"),
+                                            ("experiment-cancel", "/api/experiments/{experiment_id}", "DELETE", ("experiment_id",), "Stop an experiment"),
+                                            ("identifiability", "/api/calibration/identifiability", "POST", ("body",), "Ask which parameters the data can determine"),
+                                            ("calibration-tiers", "/api/calibration/tiers", "GET", (), "What each kind of measurement supports"),
+                                            ("uncertainty", "/api/uncertainty", "GET", (), "Sources of uncertainty and how to state them"),
+                                            ("residuals", "/api/uncertainty/residuals", "POST", ("body",), "Compare a measured with a simulated series")):
         w = sub.add_parser(name, parents=[common], help=text + " (needs --url)")
         for word in words:
-            w.add_argument(word)
+            w.add_argument(word, **({"type": Path, "metavar": "JSON_FILE"} if word == "body" else {}))
         w.set_defaults(func=_remote(path, method))
     g = sub.add_parser("model-downgrade", help="Write a copy of the store for the previous server version; the store itself stays")
     g.add_argument("out", type=Path)

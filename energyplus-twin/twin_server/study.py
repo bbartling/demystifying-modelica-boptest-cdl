@@ -21,14 +21,16 @@ from . import idf, model, validate
 from .engine_log import engine_log
 from .workdir import WorkDir
 
-METERS = {"electricity": "Electricity:Facility", "gas": "NaturalGas:Facility", "heating": "Heating:Electricity", "cooling": "Cooling:Electricity", "fans": "Fans:Electricity"}
+METERS = {"electricity": "Electricity:Facility", "gas": "NaturalGas:Facility", "heating": "Heating:Electricity", "cooling": "Cooling:Electricity", "fans": "Fans:Electricity",
+          "heating_load": "Heating:EnergyTransfer", "cooling_load": "Cooling:EnergyTransfer", "hvac": "Electricity:HVAC"}
 # EnergyPlus 26.1 answers "not found" for the first meter in its list, which can be the one of the facility. These add up to it.
 FACILITY = {"electricity": ("Electricity:Building", "Electricity:HVAC", "Electricity:Plant", "ExteriorLights:Electricity", "ExteriorEquipment:Electricity"),
             "gas": ("NaturalGas:Building", "NaturalGas:HVAC", "NaturalGas:Plant", "ExteriorEquipment:NaturalGas")}
 J_PER_KWH = 3.6e6
 DAYS = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
 TIMEOUT_S = 1800
-VERSION = 1  # part of the cache key; raise it when the meaning of a result changes
+ON_W = 50.0  # HVAC electricity above this counts as running
+VERSION = 2  # part of the cache key; raise it when the meaning of a result changes
 
 
 def period_text(text: str, start: tuple[int, int] = (1, 1), days: int = 365, steps: int | None = None) -> str:
@@ -53,7 +55,38 @@ def period_text(text: str, start: tuple[int, int] = (1, 1), days: int = 365, ste
     return m.text
 
 
-def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, zones: list[str]) -> None:
+def peak_memory_mb() -> float | None:
+    """Largest memory of this process so far."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+            from ctypes import wintypes
+
+            class Counters(ctypes.Structure):
+                _fields_ = [("cb", wintypes.DWORD), ("faults", wintypes.DWORD), *((n, ctypes.c_size_t) for n in ("peak", "now", "a", "b", "c", "d", "e", "f"))]
+            counters, kernel = Counters(), ctypes.WinDLL("kernel32")
+            counters.cb = ctypes.sizeof(counters)
+            kernel.GetCurrentProcess.restype = wintypes.HANDLE
+            kernel.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]
+            return round(counters.peak / 1e6, 1) if kernel.K32GetProcessMemoryInfo(kernel.GetCurrentProcess(), ctypes.byref(counters), counters.cb) else None
+        import resource
+        return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1e6 if sys.platform == "darwin" else 1e3), 1)
+    except (ImportError, OSError, AttributeError):
+        return None
+
+
+def series_of(text: str) -> dict[str, list[str]]:
+    """What a study records every hour: air temperature and humidity of each zone, and the supply air of each air loop."""
+    m = idf.Model(text)
+    out = {f"zone_temperature_k|{z.get(0)}": ["Zone Mean Air Temperature", z.get(0)] for z in m.all("Zone")}
+    out |= {f"humidity_pct|{z.get(0)}": ["Zone Air Relative Humidity", z.get(0)] for z in m.all("Zone")}
+    # AirLoopHVAC: name, controllers, managers, flow, branches, connectors, supply inlet, demand outlet, demand inlet, supply outlet.
+    lists = {i.get(0).casefold(): i.get(1) for i in m.all("NodeList")}
+    out |= {f"supply_temperature_k|{a.get(0)}": ["System Node Temperature", lists.get(a.get(9).casefold(), a.get(9))] for a in m.all("AirLoopHVAC") if a.get(9)}
+    return out
+
+
+def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, series: dict[str, list[str]]) -> None:
     for name in [n for n in os.environ if n.startswith("TWIN_")]:
         del os.environ[name]
     sys.path.insert(0, energyplus)
@@ -63,14 +96,15 @@ def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, zones: lis
     ex = api.exchange
     state = api.state_manager.new_state()
     api.runtime.set_console_output_status(state, False)
-    for zone in zones:
-        ex.request_variable(state, "Zone Mean Air Temperature", zone)
+    for variable, key in series.values():
+        ex.request_variable(state, variable, key)
     handles: dict[str, Any] = {}
     hourly: dict[str, list[float]] = {}
     monthly = {name: [0.0] * 12 for name in METERS}
     peaks: dict[str, list[float]] = {}
     part: dict[str, float] = {}
     count = [0, 0]
+    starts = [0, False]
     problem = [""]
 
     def end(s) -> None:
@@ -82,7 +116,7 @@ def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, zones: lis
                 for n, names in FACILITY.items():
                     found[n] = found[n] or [h for m in names if (h := ex.get_meter_handle(s, m)) >= 0]
                 handles["meters"] = {n: h for n, h in found.items() if h}
-                handles["zones"] = {z: ex.get_variable_handle(s, "Zone Mean Air Temperature", z) for z in zones}
+                handles["series"] = {n: h for n, (v, k) in series.items() if (h := ex.get_variable_handle(s, v, k)) >= 0}
             per_hour = ex.num_time_steps_in_hour(s)
             month = ex.month(s) - 1
             for n, h in handles["meters"].items():
@@ -90,9 +124,13 @@ def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, zones: lis
                 monthly[n][month] += joule
                 part[n] = part.get(n, 0.0) + joule
                 peak = peaks.setdefault(n, [0.0, 0])
-                if joule * per_hour / 3600 > peak[0]:
-                    peak[0], peak[1] = joule * per_hour / 3600, count[0]
-            for z, h in handles["zones"].items():
+                watt = joule * per_hour / 3600
+                if watt > peak[0]:
+                    peak[0], peak[1] = watt, count[0]
+                if n == "hvac":
+                    starts[0] += watt > ON_W and not starts[1]
+                    starts[1] = watt > ON_W
+            for z, h in handles["series"].items():
                 part[z] = part.get(z, 0.0) + ex.get_variable_value(s, h) / per_hour
             count[0] += 1
             count[1] = per_hour
@@ -108,21 +146,22 @@ def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, zones: lis
     code = api.runtime.run_energyplus(state, ["-w", epw, "-d", out, idf_path])
     present = list(handles.get("meters", ()))
     conn.send({"code": code, "error": problem[0], "hourly": hourly, "monthly_kwh": {n: [round(v / J_PER_KWH, 6) for v in monthly[n]] for n in present},
-               "peak_w": {n: {"w": round(p[0], 2), "step": p[1]} for n, p in peaks.items()}, "steps": count[0], "steps_per_hour": count[1]})
+               "peak_w": {n: {"w": round(p[0], 2), "step": p[1]} for n, p in peaks.items()}, "steps": count[0], "steps_per_hour": count[1],
+               "hvac_starts": starts[0] if "hvac" in present else None, "memory_mb": peak_memory_mb()})
     conn.close()
 
 
 def simulate(text: str, weather: bytes, root: Path, timeout: float = TIMEOUT_S, stop: threading.Event | None = None) -> dict[str, Any]:
     """Run a prepared text to its end. The answer holds hourly series, monthly energy, peaks, messages and the time it took."""
     validate.require_safe(text)
-    zones = [z.get(0) for z in idf.Model(text).all("Zone")]
+    series = series_of(text)
     began = time.perf_counter()
     with WorkDir("study") as work:
         (work / "model.idf").write_bytes(text.encode("utf-8"))
         (work / "weather.epw").write_bytes(weather)
         context = multiprocessing.get_context("spawn")
         ours, theirs = context.Pipe(duplex=False)
-        process = context.Process(target=_engine, daemon=True, args=(theirs, str(root), str(work / "model.idf"), str(work / "weather.epw"), str(work / "out"), zones))
+        process = context.Process(target=_engine, daemon=True, args=(theirs, str(root), str(work / "model.idf"), str(work / "weather.epw"), str(work / "out"), series))
         process.start()
         theirs.close()
         answer = None
@@ -145,7 +184,10 @@ def simulate(text: str, weather: bytes, root: Path, timeout: float = TIMEOUT_S, 
     if answer["code"] or answer["error"]:
         first = next((m["message"] for m in (log or {}).get("messages", ()) if m["severity"] != "warning"), "")
         raise RuntimeError(answer["error"] or f"EnergyPlus failed: {first}")
-    return {**{k: v for k, v in answer.items() if k not in ("code", "error")}, "zones": zones, "runtime_s": round(time.perf_counter() - began, 2), "log": log}
+    runtime = time.perf_counter() - began
+    minutes = answer["steps"] * 60 / max(answer["steps_per_hour"], 1)
+    return {**{k: v for k, v in answer.items() if k not in ("code", "error")}, "series": [n for n in series if n in answer["hourly"]], "runtime_s": round(runtime, 2),
+            "ms_per_simulated_minute": round(1000 * runtime / max(minutes, 1), 4), "log": log}
 
 
 # --- cache and parallel cases ----------------------------------------------------------------------
@@ -211,15 +253,17 @@ def score(measured: list[float], modeled: list[float], p: int = 1) -> dict[str, 
 
 def differences(base: Mapping[str, Any], other: Mapping[str, Any]) -> dict[str, Any]:
     """How far a variant is from the reference, in units an engineer can judge."""
-    out: dict[str, Any] = {"energy": {}, "peak": {}, "zone_temperature_k": {}}
+    out: dict[str, Any] = {"energy": {}, "peak": {}, "zone_temperature_k": {}, "humidity_pct": {}, "supply_temperature_k": {}}
     for name in base["monthly_kwh"]:
         a, b = sum(base["monthly_kwh"][name]), sum(other["monthly_kwh"].get(name, [0.0]))
-        out["energy"][name] = {"reference_kwh": round(a, 2), "kwh": round(b, 2), "difference_pct": round(100 * (b - a) / a, 3) if a else None}
+        out["energy"][name] = {"reference_kwh": round(a, 2), "kwh": round(b, 2), "difference_pct": round(100 * (b - a) / a, 3) if abs(a) >= 1 else None}  # no percentage of almost nothing
         pa, pb = base["peak_w"].get(name, {}).get("w"), other["peak_w"].get(name, {}).get("w")
-        if pa and pb is not None:
+        if pa and pa >= ON_W and pb is not None:
             out["peak"][name] = {"reference_w": pa, "w": pb, "difference_pct": round(100 * (pb - pa) / pa, 3)}
-    for zone in base["zones"]:
-        gap = [y - x for x, y in zip(base["hourly"].get(zone, ()), other["hourly"].get(zone, ()))]
+    for name in base["series"]:
+        kind, _, where = name.partition("|")
+        gap = [y - x for x, y in zip(base["hourly"].get(name, ()), other["hourly"].get(name, ()))]
         if gap:
-            out["zone_temperature_k"][zone] = {"max": round(max(map(abs, gap)), 4), "rms": round(math.sqrt(sum(g * g for g in gap) / len(gap)), 4), "bias": round(sum(gap) / len(gap), 4)}
+            out[kind][where] = {"max": round(max(map(abs, gap)), 4), "mae": round(sum(map(abs, gap)) / len(gap), 4), "rmse": round(math.sqrt(sum(g * g for g in gap) / len(gap)), 4),
+                                "bias": round(sum(gap) / len(gap), 4)}
     return out

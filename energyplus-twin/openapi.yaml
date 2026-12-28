@@ -13,6 +13,7 @@ servers:
 tags:
   - name: models
   - name: runs
+  - name: physics
   - name: workers
   - name: service
 paths:
@@ -511,6 +512,136 @@ paths:
               schema:
                 type: array
                 items: {$ref: '#/components/schemas/Model'}
+  /api/model/physics:
+    get:
+      tags: [physics]
+      operationId: getModelPhysics
+      summary: Physics settings with declared and effective values, findings and answers
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id or candidate:<id>', schema: {type: string, default: active}}
+      responses:
+        '200': {description: 'Settings by section', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/physics/preview:
+    post:
+      tags: [physics]
+      operationId: previewPhysics
+      summary: Text difference and findings of a change. Stores nothing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {changes: {type: array, maxItems: 60, items: {type: object, required: [id, value], properties: {id: {type: string}, value: {type: [number, string]}, name: {type: [string, 'null']}}}}, profile: {type: [string, 'null']}, version: {type: string, default: active}, note: {type: string}}}
+      responses:
+        '200': {description: 'Difference', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/physics/stage:
+    post:
+      tags: [physics]
+      operationId: stagePhysics
+      summary: Store a change as a candidate. The active model stays
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {changes: {type: array, maxItems: 60, items: {type: object, required: [id, value], properties: {id: {type: string}, value: {type: [number, string]}, name: {type: [string, 'null']}}}}, profile: {type: [string, 'null']}, version: {type: string, default: active}, note: {type: string}}}
+      responses:
+        '201': {description: 'Candidate', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/physics/catalog:
+    get:
+      tags: [physics]
+      operationId: getPhysicsCatalog
+      summary: Settings, room air models, weather inputs, clocks and profiles
+      responses:
+        '200': {description: 'Catalog', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/experiments:
+    get:
+      tags: [physics]
+      operationId: listExperiments
+      summary: Experiments of this server process
+      responses:
+        '200': {description: 'List', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+    post:
+      tags: [physics]
+      operationId: startExperiment
+      summary: Simulate variants of a model in the background and compare them with the first
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {title: {type: string}, version: {type: string, default: active}, cases: {type: array, maxItems: 24, items: {type: object, required: [name], additionalProperties: true}}, start: {type: array, minItems: 2, maxItems: 2, items: {type: integer}, description: Month and day}, days: {type: integer, minimum: 1, maximum: 365}}}
+      responses:
+        '202': {description: 'Accepted', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '501': {description: This engine does not read EnergyPlus models}
+  /api/experiments/{experiment_id}:
+    get:
+      tags: [physics]
+      operationId: getExperiment
+      summary: State and result
+      parameters:
+        - {name: experiment_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Experiment', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [physics]
+      operationId: cancelExperiment
+      summary: Stop an experiment
+      parameters:
+        - {name: experiment_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Experiment', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/calibration/identifiability:
+    post:
+      tags: [physics]
+      operationId: startIdentifiability
+      summary: Ask which parameters the measurements could determine
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [parameters], properties: {version: {type: string, default: active}, tier: {type: integer, enum: [0, 1, 2]}, energy_uncertainty: {type: number}, temperature_uncertainty_k: {type: number}, parameters: {type: array, minItems: 1, maxItems: 12, items: {type: object, required: [id, object, name, field, low, high], additionalProperties: true}}}}
+      responses:
+        '202': {description: 'Accepted', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '501': {description: This engine does not read EnergyPlus models}
+  /api/calibration/tiers:
+    get:
+      tags: [physics]
+      operationId: getCalibrationTiers
+      summary: What each kind of measurement supports
+      responses:
+        '200': {description: 'Tiers', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/uncertainty:
+    get:
+      tags: [physics]
+      operationId: getUncertainty
+      summary: Sources of uncertainty, sensor model and possible causes
+      responses:
+        '200': {description: 'Framework', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/uncertainty/residuals:
+    post:
+      tags: [physics]
+      operationId: compareWithUncertainty
+      summary: Compare a measured with a simulated series. Never names a fault
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [measured, simulated, budget], properties: {measured: {type: array, items: {type: number}}, simulated: {type: array, items: {type: number}}, step_seconds: {type: number}, budget: {type: object, additionalProperties: true}, sensor: {type: [object, 'null'], additionalProperties: {type: number}}, clock_uncertainty_s: {type: number}, hold_s: {type: number}}}
+      responses:
+        '200': {description: 'Residuals', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '422': {$ref: '#/components/responses/Invalid'}
   /api/runs:
     get:
       tags: [runs]

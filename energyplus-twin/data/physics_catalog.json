@@ -1,0 +1,2374 @@
+{
+ "schema": "energyplus-physics-catalog/v1",
+ "energyplus": "26.1",
+ "note": "Defaults, choices, units and limits are those of Energy+.schema.epJSON of EnergyPlus 26.1. Page numbers are of the PDF manuals installed with it. The profiles are starting points for an engineer, not correct answers.",
+ "sections": [
+  {
+   "id": "conduction",
+   "title": "Surface conduction",
+   "summary": "Heat and moisture through walls, roofs and floors."
+  },
+  {
+   "id": "inside",
+   "title": "Inside convection",
+   "summary": "Heat between room air and inside surfaces."
+  },
+  {
+   "id": "outside",
+   "title": "Outside convection",
+   "summary": "Wind and still air on outside surfaces."
+  },
+  {
+   "id": "zone_air",
+   "title": "Zone air heat balance",
+   "summary": "How the mean air temperature of a zone changes in time."
+  },
+  {
+   "id": "room_air",
+   "title": "Room air and layers",
+   "summary": "Whether a zone has one temperature or several, and what a sensor could read."
+  },
+  {
+   "id": "airflow",
+   "title": "Air flow and infiltration",
+   "summary": "Outdoor air that leaks in, air that is brought in, and air between zones."
+  },
+  {
+   "id": "solar",
+   "title": "Solar and radiation",
+   "summary": "Sunlight, shading, windows, long-wave radiation and ground."
+  },
+  {
+   "id": "solver",
+   "title": "HVAC solver and convergence",
+   "summary": "Steps, iterations, warmup and sizing."
+  },
+  {
+   "id": "weather",
+   "title": "Weather and boundaries",
+   "summary": "What a run can override and what must come from the weather file."
+  },
+  {
+   "id": "experiments",
+   "title": "Sensitivity experiments",
+   "summary": "Change one thing, simulate, compare."
+  }
+ ],
+ "settings": [
+  {
+   "id": "conduction",
+   "section": "conduction",
+   "level": "basic",
+   "name": "Conduction through walls, roofs and floors",
+   "object": "HeatBalanceAlgorithm",
+   "field": "algorithm",
+   "idf_field": "Algorithm",
+   "index": 0,
+   "per": null,
+   "type": "choice",
+   "choices": [
+    "CombinedHeatAndMoistureFiniteElement",
+    "ConductionFiniteDifference",
+    "ConductionTransferFunction",
+    "MoisturePenetrationDepthConductionTransferFunction"
+   ],
+   "default": "ConductionTransferFunction",
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "How heat, and optionally moisture, moves through every opaque construction. One choice for the whole building unless a surface or construction has its own.",
+   "applies": "Conduction transfer functions fit ordinary constructions with constant properties.",
+   "companions": [],
+   "limitations": "The other three choices need material data that a normal model does not have.",
+   "cost": "medium",
+   "numerics": "ConductionFiniteDifference and CombinedHeatAndMoistureFiniteElement need at least 20 zone timesteps per hour.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.7, page 56",
+   "choice_help": {
+    "ConductionTransferFunction": "Sensible heat only. Constant properties. Fast. The usual choice.",
+    "MoisturePenetrationDepthConductionTransferFunction": "Adds moisture storage at the inside surface (EMPD). Needs MaterialProperty:MoisturePenetrationDepth:Settings on the inner material.",
+    "ConductionFiniteDifference": "Sensible heat with properties that change with temperature. Needed for phase-change materials. 20 or more timesteps per hour.",
+    "CombinedHeatAndMoistureFiniteElement": "Coupled heat and moisture (HAMT). Every material of a construction needs all six moisture property objects. Slow."
+   }
+  },
+  {
+   "id": "surface_temp_limit",
+   "section": "conduction",
+   "level": "advanced",
+   "name": "Highest surface temperature accepted",
+   "object": "HeatBalanceAlgorithm",
+   "field": "surface_temperature_upper_limit",
+   "idf_field": "Surface Temperature Upper Limit",
+   "index": 1,
+   "per": null,
+   "type": "number",
+   "choices": null,
+   "default": 200.0,
+   "units": "C",
+   "low": 200.0,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "A surface above this temperature stops the simulation.",
+   "applies": "Raise it only when the cause of a hot surface is understood.",
+   "companions": [],
+   "limitations": "A higher limit can hide an error in loads, weather or materials.",
+   "cost": "none",
+   "numerics": "A limit only. The solution below it does not change.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.7, page 56"
+  },
+  {
+   "id": "min_hc",
+   "section": "conduction",
+   "level": "advanced",
+   "name": "Smallest convection coefficient",
+   "object": "HeatBalanceAlgorithm",
+   "field": "minimum_surface_convection_heat_transfer_coefficient_value",
+   "idf_field": "Minimum Surface Convection Heat Transfer Coefficient Value",
+   "index": 2,
+   "per": null,
+   "type": "number",
+   "choices": null,
+   "default": 0.1,
+   "units": "W/m2-K",
+   "low": 0.0,
+   "high": null,
+   "low_exclusive": true,
+   "explanation": "Floor for every surface convection coefficient. It keeps the solution stable when a correlation gives almost zero.",
+   "applies": "Every surface with a computed convection coefficient.",
+   "companions": [],
+   "limitations": "It can hide a fault in geometry or material data.",
+   "cost": "none",
+   "numerics": "Zero can make the heat balance fail.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.7, page 56"
+  },
+  {
+   "id": "max_hc",
+   "section": "conduction",
+   "level": "advanced",
+   "name": "Largest convection coefficient",
+   "object": "HeatBalanceAlgorithm",
+   "field": "maximum_surface_convection_heat_transfer_coefficient_value",
+   "idf_field": "Maximum Surface Convection Heat Transfer Coefficient Value",
+   "index": 3,
+   "per": null,
+   "type": "number",
+   "choices": null,
+   "default": 1000.0,
+   "units": "W/m2-K",
+   "low": 1.0,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Ceiling for every surface convection coefficient.",
+   "applies": "Every surface with a computed convection coefficient.",
+   "companions": [],
+   "limitations": "It can hide a fault in geometry or material data.",
+   "cost": "none",
+   "numerics": "A limit only. It matters when a correlation gives an extreme value.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.7, page 56"
+  },
+  {
+   "id": "condfd_scheme",
+   "section": "conduction",
+   "level": "advanced",
+   "name": "Finite difference scheme",
+   "object": "HeatBalanceSettings:ConductionFiniteDifference",
+   "field": "difference_scheme",
+   "idf_field": "Difference Scheme",
+   "index": 0,
+   "per": null,
+   "type": "choice",
+   "choices": [
+    "CrankNicholsonSecondOrder",
+    "FullyImplicitFirstOrder"
+   ],
+   "default": "FullyImplicitFirstOrder",
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "How the finite difference solution steps in time.",
+   "applies": "Has an effect only with ConductionFiniteDifference.",
+   "companions": [],
+   "limitations": "Without ConductionFiniteDifference it is ignored.",
+   "cost": "low",
+   "numerics": "Crank-Nicholson is second order and may oscillate when boundary conditions jump. Fully implicit is steadier.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.8, page 58",
+   "choice_help": {
+    "CrankNicholsonSecondOrder": "Second order in time. Can be unstable after sudden changes.",
+    "FullyImplicitFirstOrder": "First order in time. More stable. The default."
+   }
+  },
+  {
+   "id": "condfd_space",
+   "section": "conduction",
+   "level": "advanced",
+   "name": "Finite difference node spacing constant",
+   "object": "HeatBalanceSettings:ConductionFiniteDifference",
+   "field": "space_discretization_constant",
+   "idf_field": "Space Discretization Constant",
+   "index": 1,
+   "per": null,
+   "type": "number",
+   "choices": null,
+   "default": 3.0,
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Smaller values put more nodes in each layer. Typical values are 1 to 3.",
+   "applies": "Has an effect only with ConductionFiniteDifference.",
+   "companions": [],
+   "limitations": "Without ConductionFiniteDifference it is ignored.",
+   "cost": "medium",
+   "numerics": "Node spacing is the square root of constant × diffusivity × timestep, so the timestep changes the grid as well.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.8, page 58"
+  },
+  {
+   "id": "condfd_relax",
+   "section": "conduction",
+   "level": "advanced",
+   "name": "Finite difference relaxation factor",
+   "object": "HeatBalanceSettings:ConductionFiniteDifference",
+   "field": "relaxation_factor",
+   "idf_field": "Relaxation Factor",
+   "index": 2,
+   "per": null,
+   "type": "number",
+   "choices": null,
+   "default": 1.0,
+   "units": null,
+   "low": 0.01,
+   "high": 1.0,
+   "low_exclusive": false,
+   "explanation": "Starting value for under-relaxation between surfaces.",
+   "applies": "Has an effect only with ConductionFiniteDifference.",
+   "companions": [],
+   "limitations": "Without ConductionFiniteDifference it is ignored.",
+   "cost": "none",
+   "numerics": "Lower values help a run that does not converge, and take longer.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.8, page 58"
+  },
+  {
+   "id": "condfd_tol",
+   "section": "conduction",
+   "level": "advanced",
+   "name": "Finite difference inside face tolerance",
+   "object": "HeatBalanceSettings:ConductionFiniteDifference",
+   "field": "inside_face_surface_temperature_convergence_criteria",
+   "idf_field": "Inside Face Surface Temperature Convergence Criteria",
+   "index": 3,
+   "per": null,
+   "type": "number",
+   "choices": null,
+   "default": 0.002,
+   "units": null,
+   "low": 1e-07,
+   "high": 0.01,
+   "low_exclusive": false,
+   "explanation": "Change of the inside face temperature at which the iteration ends.",
+   "applies": "Has an effect only with ConductionFiniteDifference.",
+   "companions": [],
+   "limitations": "Without ConductionFiniteDifference it is ignored.",
+   "cost": "low",
+   "numerics": "A smaller tolerance needs more iterations in each step.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.8, page 58"
+  },
+  {
+   "id": "capacitance_t",
+   "section": "zone_air",
+   "level": "advanced",
+   "name": "Zone air heat capacity multiplier",
+   "object": "ZoneCapacitanceMultiplier:ResearchSpecial",
+   "field": "temperature_capacity_multiplier",
+   "idf_field": "Temperature Capacity Multiplier",
+   "index": 2,
+   "per": "object",
+   "type": "number",
+   "choices": null,
+   "default": 1.0,
+   "units": null,
+   "low": 0.0,
+   "high": null,
+   "low_exclusive": true,
+   "explanation": "Multiplies the heat capacity of the zone air. Values above 1 slow every temperature change.",
+   "applies": "Research only. Furniture belongs in InternalMass objects, which have a surface and a material.",
+   "companions": [
+    "Zone or ZoneList"
+   ],
+   "limitations": "Do not use it to force agreement with a measured temperature. A slow sensor, wrong mass and wrong air flow look the same.",
+   "cost": "none",
+   "numerics": "Damps oscillation and hides its cause.",
+   "editable": false,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.15, page 68"
+  },
+  {
+   "id": "capacitance_w",
+   "section": "zone_air",
+   "level": "advanced",
+   "name": "Zone air moisture capacity multiplier",
+   "object": "ZoneCapacitanceMultiplier:ResearchSpecial",
+   "field": "humidity_capacity_multiplier",
+   "idf_field": "Humidity Capacity Multiplier",
+   "index": 3,
+   "per": "object",
+   "type": "number",
+   "choices": null,
+   "default": 1.0,
+   "units": null,
+   "low": 0.0,
+   "high": null,
+   "low_exclusive": true,
+   "explanation": "Multiplies the moisture capacity of the zone air.",
+   "applies": "Research only.",
+   "companions": [
+    "Zone or ZoneList"
+   ],
+   "limitations": "A rough substitute for moisture storage in materials. EMPD models that storage.",
+   "cost": "none",
+   "numerics": "Damps humidity changes and hides their cause.",
+   "editable": false,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.15, page 68"
+  },
+  {
+   "id": "inside_convection",
+   "section": "inside",
+   "level": "basic",
+   "name": "Inside surface convection",
+   "object": "SurfaceConvectionAlgorithm:Inside",
+   "field": "algorithm",
+   "idf_field": "Algorithm",
+   "index": 0,
+   "per": null,
+   "type": "choice",
+   "choices": [
+    "ASTMC1340",
+    "AdaptiveConvectionAlgorithm",
+    "CeilingDiffuser",
+    "Simple",
+    "TARP"
+   ],
+   "default": "TARP",
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Correlation between room air and every inside surface. It changes surface temperatures, comfort and heating or cooling loads.",
+   "applies": "TARP suits still air. CeilingDiffuser suits a ceiling supply with the fan on. AdaptiveConvectionAlgorithm suits zones that change between the two, and heated floors or chilled ceilings.",
+   "companions": [],
+   "limitations": "ASTMC1340 is for attics. TrombeWall exists only as a choice of one zone.",
+   "cost": "low",
+   "numerics": "Coefficients follow the surface temperature, so they are part of the iteration of the surface heat balance. A correlation that jumps between flow regimes can need more iterations.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.5, page 55",
+   "choice_help": {
+    "Simple": "Constant coefficients by surface direction. No air movement.",
+    "TARP": "Natural convection by temperature difference and tilt. The default.",
+    "CeilingDiffuser": "Depends on air changes per hour of a ceiling supply. For mixing systems that run.",
+    "AdaptiveConvectionAlgorithm": "Selects a correlation for each surface from the air flow regime.",
+    "ASTMC1340": "Mixed convection for attics."
+   }
+  },
+  {
+   "id": "zone_inside_convection",
+   "section": "inside",
+   "level": "advanced",
+   "name": "Inside convection of one zone",
+   "object": "Zone",
+   "field": "zone_inside_convection_algorithm",
+   "idf_field": "Zone Inside Convection Algorithm",
+   "index": 10,
+   "per": "zone",
+   "type": "choice",
+   "choices": [
+    "ASTMC1340",
+    "AdaptiveConvectionAlgorithm",
+    "CeilingDiffuser",
+    "Simple",
+    "TARP",
+    "TrombeWall"
+   ],
+   "default": null,
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Replaces the building setting for one zone.",
+   "applies": "TrombeWall is for a narrow sealed cavity.",
+   "companions": [],
+   "limitations": "A correlation that fits one zone says nothing about the others.",
+   "cost": "low",
+   "numerics": "Coefficients follow the surface temperature, so they are part of the iteration of the surface heat balance. A correlation that jumps between flow regimes can need more iterations.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.10.3, page 263",
+   "choice_help": {
+    "Simple": "Constant coefficients by surface direction. No air movement.",
+    "TARP": "Natural convection by temperature difference and tilt. The default.",
+    "CeilingDiffuser": "Depends on air changes per hour of a ceiling supply. For mixing systems that run.",
+    "AdaptiveConvectionAlgorithm": "Selects a correlation for each surface from the air flow regime.",
+    "ASTMC1340": "Mixed convection for attics.",
+    "TrombeWall": "Natural convection in a narrow, sealed cavity."
+   }
+  },
+  {
+   "id": "outside_convection",
+   "section": "outside",
+   "level": "basic",
+   "name": "Outside surface convection",
+   "object": "SurfaceConvectionAlgorithm:Outside",
+   "field": "algorithm",
+   "idf_field": "Algorithm",
+   "index": 0,
+   "per": null,
+   "type": "choice",
+   "choices": [
+    "AdaptiveConvectionAlgorithm",
+    "DOE-2",
+    "MoWiTT",
+    "SimpleCombined",
+    "TARP"
+   ],
+   "default": "DOE-2",
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Correlation between outdoor air and every outside surface. Wind speed at the height of the surface, terrain, roughness and wind direction enter here.",
+   "applies": "DOE-2 suits most buildings. MoWiTT was fitted to very smooth glass.",
+   "companions": [],
+   "limitations": "SimpleCombined already holds long-wave radiation, so sky and ground radiation are not separate then.",
+   "cost": "low",
+   "numerics": "Coefficients are found from wind and surface temperature in every zone step.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.6, page 55",
+   "choice_help": {
+    "DOE-2": "Wind and roughness, from measurements on glass, with natural convection. The default.",
+    "TARP": "Separate natural and wind part, with windward and leeward sides.",
+    "MoWiTT": "Fitted to smooth vertical glass of low buildings.",
+    "SimpleCombined": "One coefficient for convection and long-wave radiation together, from wind speed and roughness.",
+    "AdaptiveConvectionAlgorithm": "Selects a correlation for each surface from wind direction and orientation."
+   }
+  },
+  {
+   "id": "zone_outside_convection",
+   "section": "outside",
+   "level": "advanced",
+   "name": "Outside convection of one zone",
+   "object": "Zone",
+   "field": "zone_outside_convection_algorithm",
+   "idf_field": "Zone Outside Convection Algorithm",
+   "index": 11,
+   "per": "zone",
+   "type": "choice",
+   "choices": [
+    "AdaptiveConvectionAlgorithm",
+    "DOE-2",
+    "MoWiTT",
+    "SimpleCombined",
+    "TARP"
+   ],
+   "default": null,
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Replaces the building setting for one zone.",
+   "applies": "Outside surfaces of one zone, for example of a sheltered wall.",
+   "companions": [],
+   "limitations": "A correlation that fits one zone says nothing about the others.",
+   "cost": "low",
+   "numerics": "Coefficients are found from wind and surface temperature in every zone step.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.10.3, page 263",
+   "choice_help": {
+    "DOE-2": "Wind and roughness, from measurements on glass, with natural convection. The default.",
+    "TARP": "Separate natural and wind part, with windward and leeward sides.",
+    "MoWiTT": "Fitted to smooth vertical glass of low buildings.",
+    "SimpleCombined": "One coefficient for convection and long-wave radiation together, from wind speed and roughness.",
+    "AdaptiveConvectionAlgorithm": "Selects a correlation for each surface from wind direction and orientation."
+   }
+  },
+  {
+   "id": "terrain",
+   "section": "outside",
+   "level": "basic",
+   "name": "Terrain around the site",
+   "object": "Building",
+   "field": "terrain",
+   "idf_field": "Terrain",
+   "index": 2,
+   "per": null,
+   "type": "choice",
+   "choices": [
+    "City",
+    "Country",
+    "Ocean",
+    "Suburbs",
+    "Urban"
+   ],
+   "default": "Suburbs",
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Sets the wind speed profile between the weather station and each surface or opening.",
+   "applies": "Choose what surrounds the building, not the city it belongs to.",
+   "companions": [
+    "Site:WeatherStation if the station is not an airport"
+   ],
+   "limitations": "Changes outside convection and wind-driven air flow together.",
+   "cost": "none",
+   "numerics": "No influence on the solution method. It changes an input.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.4, page 48",
+   "choice_help": {
+    "Country": "Flat, open country.",
+    "Suburbs": "Rough, wooded country and suburbs.",
+    "City": "Towns, outskirts and centres of large cities.",
+    "Ocean": "Ocean or flat bayou country.",
+    "Urban": "Urban, industrial or forest."
+   }
+  },
+  {
+   "id": "wind_exponent",
+   "section": "outside",
+   "level": "advanced",
+   "name": "Wind profile exponent",
+   "object": "Site:HeightVariation",
+   "field": "wind_speed_profile_exponent",
+   "idf_field": "Wind Speed Profile Exponent",
+   "index": 0,
+   "per": null,
+   "type": "number",
+   "choices": null,
+   "default": 0.22,
+   "units": null,
+   "low": 0.0,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Replaces the exponent that belongs to the terrain.",
+   "applies": "Use it with measured local wind.",
+   "companions": [],
+   "limitations": "Needs wind measurements at two heights. Otherwise keep the terrain value.",
+   "cost": "none",
+   "numerics": "No influence on the solution method. It changes an input.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.7.12, page 107"
+  },
+  {
+   "id": "zone_air",
+   "section": "zone_air",
+   "level": "basic",
+   "name": "Zone air temperature solution",
+   "object": "ZoneAirHeatBalanceAlgorithm",
+   "field": "algorithm",
+   "idf_field": "Algorithm",
+   "index": 0,
+   "per": null,
+   "type": "choice",
+   "choices": [
+    "AnalyticalSolution",
+    "EulerMethod",
+    "ThirdOrderBackwardDifference"
+   ],
+   "default": "ThirdOrderBackwardDifference",
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "How the air temperature and humidity of a zone move from one step to the next.",
+   "applies": "The choices solve the same equation. They can not repair a wrong load, schedule or air flow.",
+   "companions": [],
+   "limitations": "Agreement between the choices is no proof against measured data.",
+   "cost": "none",
+   "numerics": "Compare two of them at the same timestep. A large difference means that the timestep is too long.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.9, page 59",
+   "choice_help": {
+    "ThirdOrderBackwardDifference": "Uses three earlier steps. The default.",
+    "AnalyticalSolution": "Exact for constant conditions within a step. Can not overshoot.",
+    "EulerMethod": "First order. Simple and robust, and less exact at long steps."
+   }
+  },
+  {
+   "id": "mass_flow",
+   "section": "airflow",
+   "level": "advanced",
+   "name": "Balance zone mixing and return air",
+   "object": "ZoneAirMassFlowConservation",
+   "field": "adjust_zone_mixing_and_return_for_air_mass_flow_balance",
+   "idf_field": "Adjust Zone Mixing and Return For Air Mass Flow Balance",
+   "index": 0,
+   "per": null,
+   "type": "choice",
+   "choices": [
+    "AdjustMixingOnly",
+    "AdjustMixingThenReturn",
+    "AdjustReturnOnly",
+    "AdjustReturnThenMixing",
+    "None"
+   ],
+   "default": "None",
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Adjusts mixing between zones or return air so that air mass is conserved.",
+   "applies": "For models with ZoneMixing and unequal supply and exhaust.",
+   "companions": [],
+   "limitations": "Changes flows that were entered on purpose.",
+   "cost": "low",
+   "numerics": "Adds an iteration over the zone air flows.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.17.13, page 677"
+  },
+  {
+   "id": "room_air",
+   "section": "room_air",
+   "level": "basic",
+   "name": "Room air model of a zone",
+   "object": "RoomAirModelType",
+   "field": "room_air_modeling_type",
+   "idf_field": "Room-Air Modeling Type",
+   "index": 2,
+   "per": "object",
+   "type": "choice",
+   "choices": [
+    "AirflowNetwork",
+    "CrossVentilation",
+    "Mixing",
+    "OneNodeDisplacementVentilation",
+    "ThreeNodeDisplacementVentilation",
+    "UnderFloorAirDistributionExterior",
+    "UnderFloorAirDistributionInterior",
+    "UserDefined"
+   ],
+   "default": "Mixing",
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Whether the air of a zone has one temperature or several.",
+   "applies": "Everything except Mixing is for a specific air distribution and needs its settings object.",
+   "companions": [
+    "A RoomAirSettings object for the same zone"
+   ],
+   "limitations": "One model for each zone. A mixed zone has no height, so it can not say what a thermostat at 1.5 m reads.",
+   "cost": "low",
+   "numerics": "Models with layers have more states. Short steps and small layers can oscillate.",
+   "editable": false,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.13.2, page 469"
+  },
+  {
+   "id": "infil_a",
+   "section": "airflow",
+   "level": "advanced",
+   "name": "Infiltration, constant part",
+   "object": "ZoneInfiltration:DesignFlowRate",
+   "field": "constant_term_coefficient",
+   "idf_field": "Constant Term Coefficient",
+   "index": 8,
+   "per": "object",
+   "type": "number",
+   "choices": null,
+   "default": 1.0,
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Infiltration is design flow × schedule × (A + B·|Tzone − Tout| + C·wind + D·wind²).",
+   "applies": "The default 1, 0, 0, 0 is a constant flow that ignores weather.",
+   "companions": [],
+   "limitations": "The design flow and the four numbers belong together. Changing one alone changes the yearly mean.",
+   "cost": "none",
+   "numerics": "The flow is found once in each step from the state of the last one. No iteration.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.17.1, page 624"
+  },
+  {
+   "id": "infil_b",
+   "section": "airflow",
+   "level": "advanced",
+   "name": "Infiltration, temperature part",
+   "object": "ZoneInfiltration:DesignFlowRate",
+   "field": "temperature_term_coefficient",
+   "idf_field": "Temperature Term Coefficient",
+   "index": 9,
+   "per": "object",
+   "type": "number",
+   "choices": null,
+   "default": 0.0,
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Infiltration is design flow × schedule × (A + B·|Tzone − Tout| + C·wind + D·wind²).",
+   "applies": "The default 1, 0, 0, 0 is a constant flow that ignores weather.",
+   "companions": [],
+   "limitations": "The design flow and the four numbers belong together. Changing one alone changes the yearly mean.",
+   "cost": "none",
+   "numerics": "The flow is found once in each step from the state of the last one. No iteration.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.17.1, page 624"
+  },
+  {
+   "id": "infil_c",
+   "section": "airflow",
+   "level": "advanced",
+   "name": "Infiltration, wind part",
+   "object": "ZoneInfiltration:DesignFlowRate",
+   "field": "velocity_term_coefficient",
+   "idf_field": "Velocity Term Coefficient",
+   "index": 10,
+   "per": "object",
+   "type": "number",
+   "choices": null,
+   "default": 0.0,
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Infiltration is design flow × schedule × (A + B·|Tzone − Tout| + C·wind + D·wind²).",
+   "applies": "The default 1, 0, 0, 0 is a constant flow that ignores weather.",
+   "companions": [],
+   "limitations": "The design flow and the four numbers belong together. Changing one alone changes the yearly mean.",
+   "cost": "none",
+   "numerics": "The flow is found once in each step from the state of the last one. No iteration.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.17.1, page 624"
+  },
+  {
+   "id": "infil_d",
+   "section": "airflow",
+   "level": "advanced",
+   "name": "Infiltration, wind squared part",
+   "object": "ZoneInfiltration:DesignFlowRate",
+   "field": "velocity_squared_term_coefficient",
+   "idf_field": "Velocity Squared Term Coefficient",
+   "index": 11,
+   "per": "object",
+   "type": "number",
+   "choices": null,
+   "default": 0.0,
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Infiltration is design flow × schedule × (A + B·|Tzone − Tout| + C·wind + D·wind²).",
+   "applies": "The default 1, 0, 0, 0 is a constant flow that ignores weather.",
+   "companions": [],
+   "limitations": "The design flow and the four numbers belong together. Changing one alone changes the yearly mean.",
+   "cost": "none",
+   "numerics": "The flow is found once in each step from the state of the last one. No iteration.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.17.1, page 624"
+  },
+  {
+   "id": "infil_ach",
+   "section": "airflow",
+   "level": "basic",
+   "name": "Infiltration, air changes per hour",
+   "object": "ZoneInfiltration:DesignFlowRate",
+   "field": "air_changes_per_hour",
+   "idf_field": "Air Changes per Hour",
+   "index": 7,
+   "per": "object",
+   "type": "number",
+   "choices": null,
+   "default": null,
+   "units": "1/hr",
+   "low": 0.0,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Design flow when the method is AirChanges/Hour.",
+   "applies": "Operating air changes, not a blower door result at 50 Pa.",
+   "companions": [],
+   "limitations": "Read only when the method is AirChanges/Hour. In the bundled house this value was fitted, so a change ends its calibration.",
+   "cost": "none",
+   "numerics": "The flow is found once in each step from the state of the last one. No iteration.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.17.1, page 624"
+  },
+  {
+   "id": "ela",
+   "section": "airflow",
+   "level": "advanced",
+   "name": "Effective leakage area",
+   "object": "ZoneInfiltration:EffectiveLeakageArea",
+   "field": "effective_air_leakage_area",
+   "idf_field": "Effective Air Leakage Area",
+   "index": 3,
+   "per": "object",
+   "type": "number",
+   "choices": null,
+   "default": null,
+   "units": "cm2",
+   "low": 0.0,
+   "high": null,
+   "low_exclusive": true,
+   "explanation": "Leakage area at 4 Pa. Flow follows temperature difference and wind.",
+   "applies": "Small residential buildings.",
+   "companions": [],
+   "limitations": "Needs a pressure test. Meant for small residential buildings.",
+   "cost": "none",
+   "numerics": "The flow is found once in each step from the state of the last one. No iteration.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.17.2, page 627"
+  },
+  {
+   "id": "flow_coef",
+   "section": "airflow",
+   "level": "advanced",
+   "name": "Flow coefficient model",
+   "object": "ZoneInfiltration:FlowCoefficient",
+   "field": "flow_coefficient",
+   "idf_field": "Flow Coefficient",
+   "index": 3,
+   "per": "object",
+   "type": "number",
+   "choices": null,
+   "default": null,
+   "units": null,
+   "low": 0.0,
+   "high": null,
+   "low_exclusive": true,
+   "explanation": "Enhanced model with stack and wind flow.",
+   "applies": "Small residential buildings.",
+   "companions": [],
+   "limitations": "Needs a pressure test. Meant for small residential buildings.",
+   "cost": "none",
+   "numerics": "The flow is found once in each step from the state of the last one. No iteration.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.17.3, page 629"
+  },
+  {
+   "id": "afn",
+   "section": "airflow",
+   "level": "advanced",
+   "name": "Airflow network",
+   "object": "AirflowNetwork:SimulationControl",
+   "field": "airflownetwork_control",
+   "idf_field": "AirflowNetwork Control",
+   "index": 1,
+   "per": null,
+   "type": "choice",
+   "choices": [
+    "MultizoneWithDistribution",
+    "MultizoneWithDistributionOnlyDuringFanOperation",
+    "MultizoneWithoutDistribution",
+    "NoMultizoneOrDistribution"
+   ],
+   "default": "NoMultizoneOrDistribution",
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Solves pressures and flows between zones, outdoors and ducts.",
+   "applies": "For natural ventilation, pressurisation, door opening and stack effect.",
+   "companions": [
+    "AirflowNetwork:MultiZone:Zone",
+    "AirflowNetwork:MultiZone:Surface",
+    "leakage or opening components"
+   ],
+   "limitations": "While it is active, ZoneInfiltration, ZoneVentilation, ZoneMixing and ZoneCrossMixing objects are not simulated.",
+   "cost": "high",
+   "numerics": "Solves a set of nonlinear pressure equations in every step. Openings that are very large or very small can keep it from converging.",
+   "editable": false,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.27.5, page 1171"
+  },
+  {
+   "id": "solar",
+   "section": "solar",
+   "level": "basic",
+   "name": "Distribution of sunlight",
+   "object": "Building",
+   "field": "solar_distribution",
+   "idf_field": "Solar Distribution",
+   "index": 5,
+   "per": null,
+   "type": "choice",
+   "choices": [
+    "FullExterior",
+    "FullExteriorWithReflections",
+    "FullInteriorAndExterior",
+    "FullInteriorAndExteriorWithReflections",
+    "MinimalShadowing"
+   ],
+   "default": "FullExterior",
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Which outside surfaces are shaded and where sun that enters a zone lands.",
+   "applies": "Matters for perimeter zones with much glass.",
+   "companions": [],
+   "limitations": "Interior distribution needs closed, convex zones. Reflections take much longer.",
+   "cost": "medium",
+   "numerics": "No influence on the heat balance solution. It changes how sunlight is divided.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.4, page 48",
+   "choice_help": {
+    "MinimalShadowing": "No outside shading except window and door reveals. Sun falls on the floor.",
+    "FullExterior": "Outside shading. Sun falls on the floor. The default.",
+    "FullInteriorAndExterior": "Outside shading. Sun is traced to every inside surface. Needs closed, convex zones.",
+    "FullExteriorWithReflections": "As FullExterior, with reflections from ground and other surfaces.",
+    "FullInteriorAndExteriorWithReflections": "As FullInteriorAndExterior, with reflections."
+   }
+  },
+  {
+   "id": "shadow_method",
+   "section": "solar",
+   "level": "advanced",
+   "name": "Shading calculation",
+   "object": "ShadowCalculation",
+   "field": "shading_calculation_method",
+   "idf_field": "Shading Calculation Method",
+   "index": 0,
+   "per": null,
+   "type": "choice",
+   "choices": [
+    "Imported",
+    "PixelCounting",
+    "PolygonClipping",
+    "Scheduled"
+   ],
+   "default": "PolygonClipping",
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "How shaded area is computed.",
+   "applies": "PolygonClipping suits most models.",
+   "companions": [],
+   "limitations": "PixelCounting needs a graphics processor. Imported and Scheduled need schedules for every surface.",
+   "cost": "medium",
+   "numerics": "No influence on the heat balance solution. It changes how sunlight is divided.",
+   "editable": false,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.11, page 62"
+  },
+  {
+   "id": "shadow_update",
+   "section": "solar",
+   "level": "basic",
+   "name": "When shading is computed",
+   "object": "ShadowCalculation",
+   "field": "shading_calculation_update_frequency_method",
+   "idf_field": "Shading Calculation Update Frequency Method",
+   "index": 1,
+   "per": null,
+   "type": "choice",
+   "choices": [
+    "Periodic",
+    "Timestep"
+   ],
+   "default": "Periodic",
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Periodic uses one typical day for a period. Timestep computes it every step.",
+   "applies": "Timestep suits movable shading and one-day studies.",
+   "companions": [],
+   "limitations": "A more frequent update does not correct wrong shading geometry.",
+   "cost": "medium",
+   "numerics": "Periodic keeps the shaded area of one day for the whole period, so solar gains step at its ends.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.11, page 62",
+   "choice_help": {
+    "Periodic": "Every so many days.",
+    "Timestep": "Every timestep. Slower."
+   }
+  },
+  {
+   "id": "shadow_days",
+   "section": "solar",
+   "level": "advanced",
+   "name": "Days between shading updates",
+   "object": "ShadowCalculation",
+   "field": "shading_calculation_update_frequency",
+   "idf_field": "Shading Calculation Update Frequency",
+   "index": 2,
+   "per": null,
+   "type": "integer",
+   "choices": null,
+   "default": 20,
+   "units": null,
+   "low": 1,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Length of the period when the method is Periodic.",
+   "applies": "Used only when the update method is Periodic.",
+   "companions": [],
+   "limitations": "Ignored with the Timestep method.",
+   "cost": "low",
+   "numerics": "A long period makes solar gains jump at its ends.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.11, page 62"
+  },
+  {
+   "id": "sky_diffuse",
+   "section": "solar",
+   "level": "advanced",
+   "name": "Diffuse sky shading",
+   "object": "ShadowCalculation",
+   "field": "sky_diffuse_modeling_algorithm",
+   "idf_field": "Sky Diffuse Modeling Algorithm",
+   "index": 6,
+   "per": null,
+   "type": "choice",
+   "choices": [
+    "DetailedSkyDiffuseModeling",
+    "SimpleSkyDiffuseModeling"
+   ],
+   "default": "SimpleSkyDiffuseModeling",
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Whether the shading of diffuse sky light changes in time.",
+   "applies": "Detailed is for shading surfaces that change.",
+   "companions": [],
+   "limitations": "Useful only with shading that changes in time.",
+   "cost": "medium",
+   "numerics": "No influence on the heat balance solution. It changes how sunlight is divided.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.11, page 62",
+   "choice_help": {
+    "SimpleSkyDiffuseModeling": "Computed once.",
+    "DetailedSkyDiffuseModeling": "Follows changing shading transmittance."
+   }
+  },
+  {
+   "id": "radiant_exchange",
+   "section": "solar",
+   "level": "advanced",
+   "name": "Radiation between inside surfaces",
+   "object": "PerformancePrecisionTradeoffs",
+   "field": "zone_radiant_exchange_algorithm",
+   "idf_field": "Zone Radiant Exchange Algorithm",
+   "index": 1,
+   "per": null,
+   "type": "choice",
+   "choices": [
+    "CarrollMRT",
+    "ScriptF"
+   ],
+   "default": "ScriptF",
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Long-wave exchange inside a zone.",
+   "applies": "ScriptF for radiant floors and ceilings.",
+   "companions": [],
+   "limitations": "ScriptF is an approximation as well.",
+   "cost": "low",
+   "numerics": "Changes the exchange factors between inside surfaces, which are part of the iteration.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.17, page 70",
+   "choice_help": {
+    "ScriptF": "Every surface sees every other one. The default.",
+    "CarrollMRT": "All surfaces see one mean temperature. Faster in zones with many surfaces."
+   }
+  },
+  {
+   "id": "glass_u",
+   "section": "solar",
+   "level": "advanced",
+   "name": "Simple window, U-factor",
+   "object": "WindowMaterial:SimpleGlazingSystem",
+   "field": "u_factor",
+   "idf_field": "U-Factor",
+   "index": 1,
+   "per": "object",
+   "type": "number",
+   "choices": null,
+   "default": null,
+   "units": "W/m2-K",
+   "low": 0.0,
+   "high": null,
+   "low_exclusive": true,
+   "explanation": "U-factor of the whole window, with films.",
+   "applies": "For windows known only by their label.",
+   "companions": [],
+   "limitations": "Used by every construction that has this glazing.",
+   "cost": "none",
+   "numerics": "No influence on the solution method. It is a property of the building.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.9.28, page 197"
+  },
+  {
+   "id": "glass_shgc",
+   "section": "solar",
+   "level": "advanced",
+   "name": "Simple window, solar heat gain coefficient",
+   "object": "WindowMaterial:SimpleGlazingSystem",
+   "field": "solar_heat_gain_coefficient",
+   "idf_field": "Solar Heat Gain Coefficient",
+   "index": 2,
+   "per": "object",
+   "type": "number",
+   "choices": null,
+   "default": null,
+   "units": null,
+   "low": 0.0,
+   "high": null,
+   "low_exclusive": true,
+   "explanation": "Part of the sun on the window that becomes heat in the room.",
+   "applies": "For windows known only by their label.",
+   "companions": [],
+   "limitations": "Used by every construction that has this glazing.",
+   "cost": "none",
+   "numerics": "No influence on the solution method. It is a property of the building.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.9.28, page 197"
+  },
+  {
+   "id": "solar_absorptance",
+   "section": "solar",
+   "level": "advanced",
+   "name": "Solar absorptance of a material",
+   "object": "Material",
+   "field": "solar_absorptance",
+   "idf_field": "Solar Absorptance",
+   "index": 7,
+   "per": "object",
+   "type": "number",
+   "choices": null,
+   "default": 0.7,
+   "units": null,
+   "low": 0.0,
+   "high": 1.0,
+   "low_exclusive": false,
+   "explanation": "Part of sunlight that an outside or inside face absorbs.",
+   "applies": "Matters at the outer and inner layer only.",
+   "companions": [],
+   "limitations": "Paint, dirt and age change it. A data sheet value is for a new surface.",
+   "cost": "none",
+   "numerics": "No influence on the solution method. It is a property of the building.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.9.3, page 153"
+  },
+  {
+   "id": "thermal_absorptance",
+   "section": "solar",
+   "level": "advanced",
+   "name": "Long-wave absorptance of a material",
+   "object": "Material",
+   "field": "thermal_absorptance",
+   "idf_field": "Thermal Absorptance",
+   "index": 6,
+   "per": "object",
+   "type": "number",
+   "choices": null,
+   "default": 0.9,
+   "units": null,
+   "low": 0.0,
+   "high": 0.99999,
+   "low_exclusive": true,
+   "explanation": "Emissivity of a face for long-wave radiation.",
+   "applies": "Low for bare metal.",
+   "companions": [],
+   "limitations": "Paint, dirt and age change it. A data sheet value is for a new surface.",
+   "cost": "none",
+   "numerics": "No influence on the solution method. It is a property of the building.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.9.3, page 153"
+  },
+  {
+   "id": "ground_jan",
+   "section": "solar",
+   "level": "advanced",
+   "name": "Ground temperature in January",
+   "object": "Site:GroundTemperature:BuildingSurface",
+   "field": "january_ground_temperature",
+   "idf_field": "January Ground Temperature",
+   "index": 0,
+   "per": null,
+   "type": "number",
+   "choices": null,
+   "default": 18.0,
+   "units": "C",
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Temperature under surfaces whose outside is Ground.",
+   "applies": "Values below a conditioned slab, about 2 K under the room, and not the undisturbed soil temperature of the weather file.",
+   "companions": [],
+   "limitations": "All twelve months belong together.",
+   "cost": "none",
+   "numerics": "A fixed boundary temperature for each month. It steps at the start of a month.",
+   "editable": false,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.7.13, page 108"
+  },
+  {
+   "id": "ground_jul",
+   "section": "solar",
+   "level": "advanced",
+   "name": "Ground temperature in July",
+   "object": "Site:GroundTemperature:BuildingSurface",
+   "field": "july_ground_temperature",
+   "idf_field": "July Ground Temperature",
+   "index": 6,
+   "per": null,
+   "type": "number",
+   "choices": null,
+   "default": 18.0,
+   "units": "C",
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Temperature under surfaces whose outside is Ground.",
+   "applies": "Values below a conditioned slab, about 2 K under the room, and not the undisturbed soil temperature of the weather file.",
+   "companions": [],
+   "limitations": "All twelve months belong together.",
+   "cost": "none",
+   "numerics": "A fixed boundary temperature for each month. It steps at the start of a month.",
+   "editable": false,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.7.13, page 108"
+  },
+  {
+   "id": "timestep",
+   "section": "solver",
+   "level": "basic",
+   "name": "Zone timesteps per hour",
+   "object": "Timestep",
+   "field": "number_of_timesteps_per_hour",
+   "idf_field": "Number of Timesteps per Hour",
+   "index": 0,
+   "per": null,
+   "type": "choice",
+   "choices": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    10,
+    12,
+    15,
+    20,
+    30,
+    60
+   ],
+   "default": 6,
+   "units": null,
+   "low": 1,
+   "high": 60,
+   "low_exclusive": false,
+   "explanation": "Length of the zone heat balance step. The numbers divide 60.",
+   "applies": "4 without HVAC, 6 with HVAC, 20 or more with finite differences. Live runs of this service always use 60.",
+   "companions": [],
+   "limitations": "A shorter step does not make weather or schedules more detailed.",
+   "cost": "high",
+   "numerics": "Shorter steps couple surface and air temperatures more closely. Hourly weather is interpolated and does not gain detail.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.2, page 45"
+  },
+  {
+   "id": "min_system_step",
+   "section": "solver",
+   "level": "advanced",
+   "name": "Shortest HVAC step",
+   "object": "ConvergenceLimits",
+   "field": "minimum_system_timestep",
+   "idf_field": "Minimum System Timestep",
+   "index": 0,
+   "per": null,
+   "type": "integer",
+   "choices": null,
+   "default": null,
+   "units": "minutes",
+   "low": 0,
+   "high": 60,
+   "low_exclusive": false,
+   "explanation": "EnergyPlus divides a zone step while the HVAC solution moves quickly. 0 means as long as the zone step; blank means one minute.",
+   "applies": "Leave it out unless a run is too slow.",
+   "companions": [],
+   "limitations": "In a live run it can not be shorter than one minute.",
+   "cost": "medium",
+   "numerics": "A longer minimum hides short cycles.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.3, page 47"
+  },
+  {
+   "id": "max_hvac_iter",
+   "section": "solver",
+   "level": "advanced",
+   "name": "HVAC iterations at most",
+   "object": "ConvergenceLimits",
+   "field": "maximum_hvac_iterations",
+   "idf_field": "Maximum HVAC Iterations",
+   "index": 1,
+   "per": null,
+   "type": "integer",
+   "choices": null,
+   "default": 20,
+   "units": null,
+   "low": 1,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Iterations between air loops, zones and plant in one HVAC step.",
+   "applies": "Raise it when the log says that iterations were exceeded.",
+   "companions": [],
+   "limitations": "It can not repair a control loop or plant layout that has no steady solution.",
+   "cost": "low",
+   "numerics": "When it is reached, the last values are used and a warning is written. Raising it hides an oscillating control loop.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.3, page 47"
+  },
+  {
+   "id": "min_plant_iter",
+   "section": "solver",
+   "level": "advanced",
+   "name": "Plant iterations at least",
+   "object": "ConvergenceLimits",
+   "field": "minimum_plant_iterations",
+   "idf_field": "Minimum Plant Iterations",
+   "index": 2,
+   "per": null,
+   "type": "integer",
+   "choices": null,
+   "default": 2,
+   "units": null,
+   "low": 1,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Smallest number of plant loop iterations.",
+   "applies": "Only with plant loops.",
+   "companions": [],
+   "limitations": "It can not repair a control loop or plant layout that has no steady solution.",
+   "cost": "low",
+   "numerics": "More iterations bring plant loops that depend on each other closer to agreement.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.3, page 47"
+  },
+  {
+   "id": "max_plant_iter",
+   "section": "solver",
+   "level": "advanced",
+   "name": "Plant iterations at most",
+   "object": "ConvergenceLimits",
+   "field": "maximum_plant_iterations",
+   "idf_field": "Maximum Plant Iterations",
+   "index": 3,
+   "per": null,
+   "type": "integer",
+   "choices": null,
+   "default": 8,
+   "units": null,
+   "low": 2,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Largest number of plant loop iterations.",
+   "applies": "Only with plant loops. Heat recovery and coupled loops need more.",
+   "companions": [],
+   "limitations": "It can not repair a control loop or plant layout that has no steady solution.",
+   "cost": "low",
+   "numerics": "When it is reached, the last values are used.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.3, page 47"
+  },
+  {
+   "id": "root_finding",
+   "section": "solver",
+   "level": "advanced",
+   "name": "HVAC root finding",
+   "object": "HVACSystemRootFindingAlgorithm",
+   "field": "algorithm",
+   "idf_field": "Algorithm",
+   "index": 0,
+   "per": null,
+   "type": "choice",
+   "choices": [
+    "Alternation",
+    "Bisection",
+    "BisectionThenRegulaFalsi",
+    "RegulaFalsi",
+    "RegulaFalsiThenBisection"
+   ],
+   "default": "RegulaFalsi",
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Search for the part load of a coil or fan.",
+   "applies": "Leave it unless a log shows failed searches.",
+   "companions": [],
+   "limitations": "It can not repair a control loop or plant layout that has no steady solution.",
+   "cost": "low",
+   "numerics": "Another method can find a part load that the usual one misses. The result should agree within the tolerance.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.18, page 79"
+  },
+  {
+   "id": "load_tol",
+   "section": "solver",
+   "level": "advanced",
+   "name": "Warmup load tolerance",
+   "object": "Building",
+   "field": "loads_convergence_tolerance_value",
+   "idf_field": "Loads Convergence Tolerance Value",
+   "index": 3,
+   "per": null,
+   "type": "number",
+   "choices": null,
+   "default": 0.04,
+   "units": "W",
+   "low": 0.0,
+   "high": 0.5,
+   "low_exclusive": true,
+   "explanation": "Warmup ends when peak loads of two days differ by less than this.",
+   "applies": "The warmup before every environment.",
+   "companions": [],
+   "limitations": "It affects start values only, not the physics afterwards.",
+   "cost": "low",
+   "numerics": "Too loose ends the warmup early.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.4, page 48"
+  },
+  {
+   "id": "temp_tol",
+   "section": "solver",
+   "level": "advanced",
+   "name": "Warmup temperature tolerance",
+   "object": "Building",
+   "field": "temperature_convergence_tolerance_value",
+   "idf_field": "Temperature Convergence Tolerance Value",
+   "index": 4,
+   "per": null,
+   "type": "number",
+   "choices": null,
+   "default": 0.4,
+   "units": "deltaC",
+   "low": 0.0,
+   "high": 0.5,
+   "low_exclusive": true,
+   "explanation": "Warmup ends when extreme temperatures of two days differ by less than this.",
+   "applies": "The warmup before every environment.",
+   "companions": [],
+   "limitations": "It affects start values only, not the physics afterwards.",
+   "cost": "low",
+   "numerics": "A loose value leaves heavy walls at a wrong starting temperature.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.4, page 48"
+  },
+  {
+   "id": "max_warmup",
+   "section": "solver",
+   "level": "basic",
+   "name": "Warmup days at most",
+   "object": "Building",
+   "field": "maximum_number_of_warmup_days",
+   "idf_field": "Maximum Number of Warmup Days",
+   "index": 6,
+   "per": null,
+   "type": "integer",
+   "choices": null,
+   "default": 25,
+   "units": null,
+   "low": 0,
+   "high": null,
+   "low_exclusive": true,
+   "explanation": "The first day is repeated until it converges or this number is reached.",
+   "applies": "Raise it for heavy buildings when the log says that warmup did not converge.",
+   "companions": [],
+   "limitations": "It affects start values only, not the physics afterwards.",
+   "cost": "low",
+   "numerics": "Too few days leave the memory of the start values in the first results.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.4, page 48"
+  },
+  {
+   "id": "min_warmup",
+   "section": "solver",
+   "level": "advanced",
+   "name": "Warmup days at least",
+   "object": "Building",
+   "field": "minimum_number_of_warmup_days",
+   "idf_field": "Minimum Number of Warmup Days",
+   "index": 7,
+   "per": null,
+   "type": "integer",
+   "choices": null,
+   "default": 1,
+   "units": null,
+   "low": 0,
+   "high": null,
+   "low_exclusive": true,
+   "explanation": "Days that are repeated in any case.",
+   "applies": "The warmup before every environment.",
+   "companions": [],
+   "limitations": "It affects start values only, not the physics afterwards.",
+   "cost": "low",
+   "numerics": "More days bring heavy constructions closer to their periodic state.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.4, page 48"
+  },
+  {
+   "id": "size_h",
+   "section": "solver",
+   "level": "advanced",
+   "name": "Heating sizing factor",
+   "object": "Sizing:Parameters",
+   "field": "heating_sizing_factor",
+   "idf_field": "Heating Sizing Factor",
+   "index": 0,
+   "per": null,
+   "type": "number",
+   "choices": null,
+   "default": 1.0,
+   "units": null,
+   "low": 0.0,
+   "high": null,
+   "low_exclusive": true,
+   "explanation": "Multiplies every autosized load and flow.",
+   "applies": "Only for equipment that is autosized. Enter the installed size when it is known.",
+   "companions": [],
+   "limitations": "Changes installed capacity, so it is not a solver setting for an existing building.",
+   "cost": "none",
+   "numerics": "No direct influence. Oversized equipment cycles more often.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.18.5, page 709"
+  },
+  {
+   "id": "size_c",
+   "section": "solver",
+   "level": "advanced",
+   "name": "Cooling sizing factor",
+   "object": "Sizing:Parameters",
+   "field": "cooling_sizing_factor",
+   "idf_field": "Cooling Sizing Factor",
+   "index": 1,
+   "per": null,
+   "type": "number",
+   "choices": null,
+   "default": 1.0,
+   "units": null,
+   "low": 0.0,
+   "high": null,
+   "low_exclusive": true,
+   "explanation": "Multiplies every autosized load and flow.",
+   "applies": "Only for equipment that is autosized. Enter the installed size when it is known.",
+   "companions": [],
+   "limitations": "Changes installed capacity, so it is not a solver setting for an existing building.",
+   "cost": "none",
+   "numerics": "No direct influence. Oversized equipment cycles more often.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.18.5, page 709"
+  },
+  {
+   "id": "sc_zone",
+   "section": "solver",
+   "level": "advanced",
+   "name": "Zone sizing calculation",
+   "object": "SimulationControl",
+   "field": "do_zone_sizing_calculation",
+   "idf_field": "Do Zone Sizing Calculation",
+   "index": 0,
+   "per": null,
+   "type": "choice",
+   "choices": [
+    "No",
+    "Yes"
+   ],
+   "default": "No",
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Whether this sizing calculation runs before the simulation.",
+   "applies": "Yes when any size is autosized at this level.",
+   "companions": [],
+   "limitations": "Autosized equipment needs it. Without it such a model stops with an error.",
+   "cost": "low",
+   "numerics": "No influence on the simulation itself, except through the sizes it finds.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.16, page 69",
+   "choice_help": {
+    "No": "Skip.",
+    "Yes": "Run."
+   }
+  },
+  {
+   "id": "sc_system",
+   "section": "solver",
+   "level": "advanced",
+   "name": "System sizing calculation",
+   "object": "SimulationControl",
+   "field": "do_system_sizing_calculation",
+   "idf_field": "Do System Sizing Calculation",
+   "index": 1,
+   "per": null,
+   "type": "choice",
+   "choices": [
+    "No",
+    "Yes"
+   ],
+   "default": "No",
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Whether this sizing calculation runs before the simulation.",
+   "applies": "Yes when any size is autosized at this level.",
+   "companions": [],
+   "limitations": "Autosized equipment needs it. Without it such a model stops with an error.",
+   "cost": "low",
+   "numerics": "No influence on the simulation itself, except through the sizes it finds.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.16, page 69",
+   "choice_help": {
+    "No": "Skip.",
+    "Yes": "Run."
+   }
+  },
+  {
+   "id": "sc_plant",
+   "section": "solver",
+   "level": "advanced",
+   "name": "Plant sizing calculation",
+   "object": "SimulationControl",
+   "field": "do_plant_sizing_calculation",
+   "idf_field": "Do Plant Sizing Calculation",
+   "index": 2,
+   "per": null,
+   "type": "choice",
+   "choices": [
+    "No",
+    "Yes"
+   ],
+   "default": "No",
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Whether this sizing calculation runs before the simulation.",
+   "applies": "Yes when any size is autosized at this level.",
+   "companions": [],
+   "limitations": "Autosized equipment needs it. Without it such a model stops with an error.",
+   "cost": "low",
+   "numerics": "No influence on the simulation itself, except through the sizes it finds.",
+   "editable": true,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.5.16, page 69",
+   "choice_help": {
+    "No": "Skip.",
+    "Yes": "Run."
+   }
+  },
+  {
+   "id": "sky_temp",
+   "section": "weather",
+   "level": "advanced",
+   "name": "Sky temperature model",
+   "object": "WeatherProperty:SkyTemperature",
+   "field": "calculation_type",
+   "idf_field": "Calculation Type",
+   "index": 1,
+   "per": null,
+   "type": "choice",
+   "choices": [
+    "BerdahlMartin",
+    "Brunt",
+    "ClarkAllen",
+    "DifferenceScheduleDewPointValue",
+    "DifferenceScheduleDryBulbValue",
+    "Idso",
+    "ScheduleValue"
+   ],
+   "default": "ClarkAllen",
+   "units": null,
+   "low": null,
+   "high": null,
+   "low_exclusive": false,
+   "explanation": "Where the sky temperature for long-wave radiation comes from.",
+   "applies": "The default uses the horizontal infrared radiation of the weather file or the Clark and Allen model.",
+   "companions": [
+    "a schedule for the schedule choices"
+   ],
+   "limitations": "Needs data in the weather file for the choices that read it.",
+   "cost": "none",
+   "numerics": "No influence on the solution method. It changes an input of the outside surface balance.",
+   "editable": false,
+   "restart": true,
+   "source": "Input Output Reference 26.1, section 1.7.10, page 103"
+  }
+ ],
+ "room_air_models": [
+  {
+   "model": "Mixing",
+   "settings_object": null,
+   "temperatures": [
+    "one mean air temperature"
+   ],
+   "use": "Mixing supply with small height differences.",
+   "sensor": "Thermostat, occupied zone, ceiling and return air all read the same value.",
+   "source": "Input Output Reference 26.1, section 1.13.2, page 469"
+  },
+  {
+   "model": "OneNodeDisplacementVentilation",
+   "settings_object": "RoomAirSettings:OneNodeDisplacementVentilation",
+   "temperatures": [
+    "RoomAir:Node nodes that the model defines, such as floor, control, ceiling and return"
+   ],
+   "use": "Displacement supply with a known share of floor heat.",
+   "sensor": "A control node stands for the thermostat. Its height comes from the RoomAir:Node object.",
+   "source": "Input Output Reference 26.1, section 1.13.9, page 480"
+  },
+  {
+   "model": "ThreeNodeDisplacementVentilation",
+   "settings_object": "RoomAirSettings:ThreeNodeDisplacementVentilation",
+   "temperatures": [
+    "floor layer, 0.2 m deep",
+    "occupied layer",
+    "upper mixed layer"
+   ],
+   "use": "Low velocity floor supply with heat from people and equipment. Use it with care with large facade or solar gains.",
+   "sensor": "thermostat_height selects the point that controls. Ceiling and return air are the upper layer.",
+   "source": "Input Output Reference 26.1, section 1.13.10, page 480"
+  },
+  {
+   "model": "CrossVentilation",
+   "settings_object": "RoomAirSettings:CrossVentilation",
+   "temperatures": [
+    "jet region",
+    "recirculation region"
+   ],
+   "use": "Wind through openings on two sides, with an airflow network.",
+   "sensor": "A sensor is in one of the two regions. The height is not modelled.",
+   "source": "Input Output Reference 26.1, section 1.13.11, page 484"
+  },
+  {
+   "model": "UnderFloorAirDistributionInterior",
+   "settings_object": "RoomAirSettings:UnderFloorAirDistributionInterior",
+   "temperatures": [
+    "occupied layer",
+    "upper layer"
+   ],
+   "use": "Interior zone with floor diffusers.",
+   "sensor": "thermostat_height selects the point that controls.",
+   "source": "Input Output Reference 26.1, section 1.13.12, page 488"
+  },
+  {
+   "model": "UnderFloorAirDistributionExterior",
+   "settings_object": "RoomAirSettings:UnderFloorAirDistributionExterior",
+   "temperatures": [
+    "occupied layer",
+    "upper layer"
+   ],
+   "use": "Perimeter zone with floor diffusers.",
+   "sensor": "thermostat_height selects the point that controls.",
+   "source": "Input Output Reference 26.1, section 1.13.12, page 488"
+  },
+  {
+   "model": "AirflowNetwork",
+   "settings_object": "RoomAirSettings:AirflowNetwork",
+   "temperatures": [
+    "every node of the zone network"
+   ],
+   "use": "Research on flows inside one zone.",
+   "sensor": "One node is named as the control point.",
+   "source": "Input Output Reference 26.1, section 1.13.15, page 496"
+  },
+  {
+   "model": "UserDefined",
+   "settings_object": "RoomAir:TemperaturePattern:UserDefined",
+   "temperatures": [
+    "a fixed pattern around the mean"
+   ],
+   "use": "A pattern known from measurement or CFD.",
+   "sensor": "The pattern gives thermostat and return offsets. It does not react to conditions.",
+   "source": "Input Output Reference 26.1, section 1.13.3, page 471"
+  }
+ ],
+ "weather_inputs": [
+  {
+   "variable": "Outdoor dry-bulb temperature",
+   "weather_file": "Dry bulb",
+   "actuator": [
+    "Weather Data",
+    "Outdoor Dry Bulb",
+    "Environment"
+   ],
+   "runtime": true,
+   "other": "SizingPeriod:DesignDay",
+   "note": ""
+  },
+  {
+   "variable": "Relative humidity",
+   "weather_file": "Relative humidity",
+   "actuator": [
+    "Weather Data",
+    "Outdoor Relative Humidity",
+    "Environment"
+   ],
+   "runtime": true,
+   "other": "",
+   "note": "Humidity follows from dry bulb and either this or the dew point. Override only one of the two."
+  },
+  {
+   "variable": "Dew point",
+   "weather_file": "Dew point",
+   "actuator": [
+    "Weather Data",
+    "Outdoor Dew Point",
+    "Environment"
+   ],
+   "runtime": true,
+   "other": "",
+   "note": "See relative humidity."
+  },
+  {
+   "variable": "Barometric pressure",
+   "weather_file": "Atmospheric pressure",
+   "actuator": null,
+   "runtime": false,
+   "other": "SizingPeriod:DesignDay",
+   "note": "No actuator in EnergyPlus 26.1."
+  },
+  {
+   "variable": "Wind speed",
+   "weather_file": "Wind speed",
+   "actuator": [
+    "Weather Data",
+    "Wind Speed",
+    "Environment"
+   ],
+   "runtime": true,
+   "other": "",
+   "note": ""
+  },
+  {
+   "variable": "Wind direction",
+   "weather_file": "Wind direction",
+   "actuator": [
+    "Weather Data",
+    "Wind Direction",
+    "Environment"
+   ],
+   "runtime": true,
+   "other": "",
+   "note": ""
+  },
+  {
+   "variable": "Direct normal radiation",
+   "weather_file": "Direct normal",
+   "actuator": [
+    "Weather Data",
+    "Direct Solar",
+    "Environment"
+   ],
+   "runtime": true,
+   "other": "",
+   "note": ""
+  },
+  {
+   "variable": "Diffuse horizontal radiation",
+   "weather_file": "Diffuse horizontal",
+   "actuator": [
+    "Weather Data",
+    "Diffuse Solar",
+    "Environment"
+   ],
+   "runtime": true,
+   "other": "",
+   "note": ""
+  },
+  {
+   "variable": "Global horizontal radiation",
+   "weather_file": "Global horizontal",
+   "actuator": null,
+   "runtime": false,
+   "other": "",
+   "note": "EnergyPlus computes it from direct and diffuse. A measured global value must be split first, and the split adds error."
+  },
+  {
+   "variable": "Sky temperature",
+   "weather_file": "Horizontal infrared radiation",
+   "actuator": null,
+   "runtime": false,
+   "other": "WeatherProperty:SkyTemperature with a schedule",
+   "note": "A schedule can be driven at run time. The model must have the object."
+  },
+  {
+   "variable": "Ground temperature",
+   "weather_file": null,
+   "actuator": null,
+   "runtime": false,
+   "other": "Site:GroundTemperature:BuildingSurface, or OtherSideCoefficients with a schedule",
+   "note": "The ground temperatures in the header of a weather file are for undisturbed soil and are not used below a slab."
+  },
+  {
+   "variable": "Local shading",
+   "weather_file": null,
+   "actuator": null,
+   "runtime": false,
+   "other": "Shading objects with a transmittance schedule",
+   "note": "Trees and neighbours are not in the weather file."
+  },
+  {
+   "variable": "Rain and snow",
+   "weather_file": "Present weather, precipitation, snow depth",
+   "actuator": null,
+   "runtime": false,
+   "other": "SizingPeriod:DesignDay",
+   "note": "Wet surfaces use another outside coefficient."
+  }
+ ],
+ "clocks": [
+  {
+   "name": "Zone timestep",
+   "here": "60 per hour in live runs",
+   "text": "Heat balance of surfaces and zone air."
+  },
+  {
+   "name": "HVAC timestep",
+   "here": "one minute, the same as the zone step",
+   "text": "EnergyPlus may divide a zone step while equipment changes. With one-minute zone steps there is nothing left to divide."
+  },
+  {
+   "name": "Communication interval",
+   "here": "step_seconds of a run, 60 s or more",
+   "text": "How often a client may change inputs. Inputs hold for the whole interval."
+  },
+  {
+   "name": "Sensor sampling interval",
+   "here": "not modelled",
+   "text": "A building sensor samples and reports on its own clock. Average simulated values over the same interval before comparing."
+  },
+  {
+   "name": "Controller interval",
+   "here": "set by the external controller",
+   "text": "A controller that acts more often than the communication interval sees old values."
+  },
+  {
+   "name": "Wall-clock speed",
+   "here": "speed of a run",
+   "text": "How fast simulated time passes. It does not change any result."
+  }
+ ],
+ "profiles": [
+  {
+   "id": "office",
+   "name": "Conventional commercial office",
+   "use": "Mixed-air offices with ordinary constructions.",
+   "settings": {
+    "conduction": "ConductionTransferFunction",
+    "inside_convection": "TARP",
+    "outside_convection": "DOE-2",
+    "zone_air": "ThirdOrderBackwardDifference",
+    "solar": "FullExterior",
+    "timestep": 6
+   },
+   "inputs": [
+    "Schedules of people, light and equipment",
+    "Window U-factor and solar heat gain coefficient",
+    "Ground temperatures under the slab"
+   ],
+   "assumes": [
+    "Fully mixed zones",
+    "Constant material properties"
+   ],
+   "avoid": [
+    "Phase-change materials",
+    "Displacement or floor supply"
+   ],
+   "cost": "Low.",
+   "validate": [
+    "Compare 6 and 12 timesteps per hour",
+    "Compare CeilingDiffuser for hours with the fan on"
+   ],
+   "requires": []
+  },
+  {
+   "id": "small_heat_pump",
+   "name": "Small residential heat pump",
+   "use": "One or few zones with a cycling heat pump.",
+   "settings": {
+    "conduction": "ConductionTransferFunction",
+    "inside_convection": "TARP",
+    "outside_convection": "DOE-2",
+    "timestep": 12
+   },
+   "inputs": [
+    "Rated capacity and COP of the installed unit",
+    "Backup heat size and lockout temperature",
+    "Leakage test"
+   ],
+   "assumes": [
+    "EnergyPlus averages cycling within a step"
+   ],
+   "avoid": [
+    "Reading compressor starts from a run"
+   ],
+   "cost": "Low.",
+   "validate": [
+    "Compare 12 and 60 timesteps per hour for peaks"
+   ],
+   "requires": []
+  },
+  {
+   "id": "vav",
+   "name": "Multi-zone VAV building",
+   "use": "Air handlers with terminal units and reheat.",
+   "settings": {
+    "conduction": "ConductionTransferFunction",
+    "inside_convection": "TARP",
+    "timestep": 6,
+    "max_hvac_iter": 20
+   },
+   "inputs": [
+    "Minimum flow of every terminal",
+    "Supply temperature and pressure resets",
+    "Outdoor air per zone"
+   ],
+   "assumes": [
+    "Mixed zones",
+    "Flows without duct pressure unless a network is added"
+   ],
+   "avoid": [
+    "ZoneMixing to hide a flow imbalance"
+   ],
+   "cost": "Medium. HVAC iterations dominate.",
+   "validate": [
+    "Air mass balance of the air handler",
+    "Reheat while cooling",
+    "Log messages about iterations"
+   ],
+   "requires": []
+  },
+  {
+   "id": "heavy",
+   "name": "High thermal mass",
+   "use": "Concrete or earth buildings, night cooling.",
+   "settings": {
+    "conduction": "ConductionTransferFunction",
+    "inside_convection": "AdaptiveConvectionAlgorithm",
+    "max_warmup": 50,
+    "temp_tol": 0.1,
+    "timestep": 6
+   },
+   "inputs": [
+    "Layer thickness, density and heat capacity",
+    "Exposed area of slabs"
+   ],
+   "assumes": [
+    "One-dimensional conduction"
+   ],
+   "avoid": [
+    "Capacitance multipliers in place of real mass"
+   ],
+   "cost": "Low to medium. More warmup days.",
+   "validate": [
+    "Warmup converges",
+    "Compare the free-floating decay with a measured one"
+   ],
+   "requires": []
+  },
+  {
+   "id": "radiant",
+   "name": "Radiant heating and cooling",
+   "use": "Heated floors and chilled ceilings.",
+   "settings": {
+    "conduction": "ConductionTransferFunction",
+    "inside_convection": "AdaptiveConvectionAlgorithm",
+    "radiant_exchange": "ScriptF",
+    "timestep": 12
+   },
+   "inputs": [
+    "Tube depth and spacing (Construction with internal source)",
+    "Water flow and temperature control"
+   ],
+   "assumes": [
+    "Even surface temperature"
+   ],
+   "avoid": [
+    "CeilingDiffuser when no air supply runs"
+   ],
+   "cost": "Medium.",
+   "validate": [
+    "Surface coefficient against measurements",
+    "Condensation control for cooling"
+   ],
+   "requires": [
+    "radiant"
+   ]
+  },
+  {
+   "id": "natural",
+   "name": "Naturally ventilated",
+   "use": "Windows and vents, wind and stack flow.",
+   "settings": {
+    "conduction": "ConductionTransferFunction",
+    "inside_convection": "AdaptiveConvectionAlgorithm",
+    "outside_convection": "TARP",
+    "timestep": 12
+   },
+   "inputs": [
+    "Openings, heights and discharge coefficients (AirflowNetwork)",
+    "Wind pressure coefficients",
+    "Opening control"
+   ],
+   "assumes": [
+    "Steady flow within a step"
+   ],
+   "avoid": [
+    "ZoneInfiltration together with an active airflow network"
+   ],
+   "cost": "High.",
+   "validate": [
+    "Air changes against a tracer gas test"
+   ],
+   "requires": [
+    "afn"
+   ]
+  },
+  {
+   "id": "displacement",
+   "name": "Displacement ventilation",
+   "use": "Low velocity supply at the floor.",
+   "settings": {
+    "conduction": "ConductionTransferFunction",
+    "timestep": 12
+   },
+   "inputs": [
+    "RoomAirModelType with ThreeNodeDisplacementVentilation and its settings for each zone",
+    "Thermostat height",
+    "Plumes per person"
+   ],
+   "assumes": [
+    "Heat from people and equipment dominates"
+   ],
+   "avoid": [
+    "Zones with large facade gains"
+   ],
+   "cost": "Medium.",
+   "validate": [
+    "Temperatures at three heights"
+   ],
+   "requires": [
+    "room_air:ThreeNodeDisplacementVentilation"
+   ]
+  },
+  {
+   "id": "ufad",
+   "name": "Underfloor air distribution",
+   "use": "Floor diffusers with a supply plenum.",
+   "settings": {
+    "conduction": "ConductionTransferFunction",
+    "timestep": 12
+   },
+   "inputs": [
+    "RoomAirModelType with an UnderFloorAirDistribution model and its settings",
+    "Number and type of diffusers",
+    "Plenum as a zone of its own"
+   ],
+   "assumes": [
+    "Two layers"
+   ],
+   "avoid": [
+    "A plenum left out: it warms the supply air"
+   ],
+   "cost": "Medium.",
+   "validate": [
+    "Supply temperature at the diffuser and in the plenum"
+   ],
+   "requires": [
+    "room_air:UnderFloorAirDistribution"
+   ]
+  },
+  {
+   "id": "pcm",
+   "name": "Phase-change construction",
+   "use": "Materials that melt near room temperature.",
+   "settings": {
+    "conduction": "ConductionFiniteDifference",
+    "condfd_scheme": "FullyImplicitFirstOrder",
+    "timestep": 20
+   },
+   "inputs": [
+    "MaterialProperty:PhaseChange or PhaseChangeHysteresis with measured enthalpy"
+   ],
+   "assumes": [
+    "The same curve for melting and freezing unless hysteresis is entered"
+   ],
+   "avoid": [
+    "Conduction transfer functions: they ignore the phase change"
+   ],
+   "cost": "High.",
+   "validate": [
+    "Compare 20, 30 and 60 timesteps per hour",
+    "Compare node spacing constants 3 and 1"
+   ],
+   "requires": [
+    "phase_change"
+   ]
+  },
+  {
+   "id": "moisture",
+   "name": "Moisture-sensitive construction",
+   "use": "Humidity buffering in inner surfaces.",
+   "settings": {
+    "conduction": "MoisturePenetrationDepthConductionTransferFunction",
+    "timestep": 6
+   },
+   "inputs": [
+    "MaterialProperty:MoisturePenetrationDepth:Settings of the inner materials",
+    "Moisture gains and ventilation"
+   ],
+   "assumes": [
+    "Cyclic humidity",
+    "No moisture through the wall. HAMT is for that and needs six property objects for every material"
+   ],
+   "avoid": [
+    "Generic data for walls at risk of damage"
+   ],
+   "cost": "Low.",
+   "validate": [
+    "Humidity swing against measurements"
+   ],
+   "requires": [
+    "empd"
+   ]
+  },
+  {
+   "id": "screening",
+   "name": "Fast calibration screening",
+   "use": "Many yearly runs that compare options.",
+   "settings": {
+    "conduction": "ConductionTransferFunction",
+    "timestep": 4
+   },
+   "inputs": [
+    "The same model at the final timestep for a check"
+   ],
+   "assumes": [
+    "Differences between options are larger than the error of the timestep"
+   ],
+   "avoid": [
+    "Reading peaks and cycling",
+    "Finite differences"
+   ],
+   "cost": "Lowest.",
+   "validate": [
+    "Repeat the best cases at 6 or more timesteps per hour"
+   ],
+   "requires": []
+  },
+  {
+   "id": "transient",
+   "name": "High-resolution transient study",
+   "use": "Hours or days with fast changes.",
+   "settings": {
+    "conduction": "ConductionTransferFunction",
+    "zone_air": "AnalyticalSolution",
+    "shadow_update": "Timestep",
+    "timestep": 60
+   },
+   "inputs": [
+    "Schedules and weather with the same resolution, or the detail is only interpolated"
+   ],
+   "assumes": [
+    "Equipment curves hold in steady state"
+   ],
+   "avoid": [
+    "Claims about seconds: equipment has no start-up in most models"
+   ],
+   "cost": "High.",
+   "validate": [
+    "Compare 30 and 60 timesteps per hour",
+    "Compare ThirdOrderBackwardDifference"
+   ],
+   "requires": []
+  },
+  {
+   "id": "operational",
+   "name": "One-minute operational twin",
+   "use": "A live run next to a building.",
+   "settings": {
+    "conduction": "ConductionTransferFunction",
+    "zone_air": "ThirdOrderBackwardDifference",
+    "timestep": 60
+   },
+   "inputs": [
+    "Commissioned schedules and setpoints",
+    "Local weather",
+    "Sensor positions and response times"
+   ],
+   "assumes": [
+    "A zone temperature is the mean of the air, not a wall sensor"
+   ],
+   "avoid": [
+    "Changing physics settings of a calibrated model without scoring it again"
+   ],
+   "cost": "Medium. Much faster than real time.",
+   "validate": [
+    "Residuals with the model on its own, hour by hour",
+    "Score at one-minute steps against the calibrated timestep"
+   ],
+   "requires": []
+  }
+ ]
+}
