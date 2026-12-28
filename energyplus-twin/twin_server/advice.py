@@ -375,7 +375,7 @@ def questions(b: Building) -> list[dict[str, Any]]:
     if heavy:
         shallow = sorted({x["name"] for s in heavy for x in s["layers"] if x.get("daily_depth_m") and x["thickness_m"] > x["daily_depth_m"]})
         add("high_mass", "Which walls store enough heat to shift the load, and is their method right?", True,
-            f"{len(heavy)} surfaces store {HEAVY:g} kJ/(m² K) or more. Conduction transfer functions are right for them as long as no property changes with temperature."
+            f"{len(heavy)} surface{' stores' if len(heavy) == 1 else 's store'} {HEAVY:g} kJ/(m² K) or more. Conduction transfer functions are right for {'it' if len(heavy) == 1 else 'them'} as long as no property changes with temperature."
             + (f" In {', '.join(shallow[:4])} a daily wave does not reach through the layer, so only a part of the mass takes part in a day." if shallow else ""),
             affected=[_case(s, max(s["layers"], key=lambda x: x.get("storage_kj_m2k") or 0)) for s in heavy], missing=[m for s in heavy for m in s["conduction"]["missing"]], limits=[LIMITS["ctf"]], experiments=["timestep", "conduction", "inside_convection"],
             alternatives=["furniture and inner walls store heat as well and may be missing (InternalMass)", "a wrong inside coefficient looks like wrong mass"], measurements=["inside surface temperature of the wall during a setback", "heat flux plate at the inside face for a week"],
