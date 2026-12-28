@@ -5,10 +5,15 @@ info:
   description: >-
     Engine-agnostic control and data plane for digital-twin runs backed by
     Postgres. engine and engine_version are opaque labels that route jobs to a
-    worker running a matching adapter. twin_server/ implements every path here
-    except the worker queue, for one built-in EnergyPlus model and with SQLite
-    in place of Postgres. A server with tokens answers 401 without a valid one
-    and 403 when its role may not do this. See OPERATIONS.md.
+    worker running a matching adapter. This file is the portable subset that a
+    client can rely on for every engine. twin_server/ implements it with SQLite
+    in place of Postgres and without the worker queue. It starts with one
+    bundled EnergyPlus model and takes any other through /api/model/imports.
+    What a running server really offers is in its own /openapi.json. The order
+    of the steps (inspect, preview, check, stage, publish, run, repeat, revert)
+    and the role that each call needs are in /api/agent. A server with tokens
+    answers 401 without a valid one and 403 when its role may not do this. See
+    OPERATIONS.md.
 servers:
   - url: /
 security:
@@ -304,7 +309,7 @@ paths:
       operationId: modelGraph
       summary: Zones, equipment, connections and points found in a model
       parameters:
-        - {name: version, in: query, description: 'active, baseline, a version id or candidate:<id>', schema: {type: string, default: active}}
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
       responses:
         '200': {description: 'twin-graph/v1 with stable ids', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '404': {$ref: '#/components/responses/NotFound'}
@@ -328,7 +333,7 @@ paths:
       operationId: modelReport
       summary: Stored check of a version with its weather file and this EnergyPlus
       parameters:
-        - {name: version, in: query, description: 'active, baseline, a version id or candidate:<id>', schema: {type: string, default: active}}
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
       responses:
         '200': {description: 'twin-validation/v1', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '404': {$ref: '#/components/responses/NotFound'}
@@ -338,9 +343,29 @@ paths:
       operationId: exportModel
       summary: Model, weather file and report of one version in one document
       parameters:
-        - {name: version, in: query, description: 'active, baseline, a version id or candidate:<id>', schema: {type: string, default: active}}
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
       responses:
         '200': {description: 'twin-model-export/v1', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/model/identity:
+    get:
+      tags: [models]
+      operationId: modelIdentity
+      summary: Which building this is, with weather file, score and whether the viewer has a drawing of it
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+      responses:
+        '200': {description: Text, weather file, zones, drawing and score of one snapshot, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/model/score:
+    get:
+      tags: [models]
+      operationId: modelScore
+      summary: Whether a calibration score applies to this model, weather file and EnergyPlus, and which input decides
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+      responses:
+        '200': {description: 'twin-score/v1 with the identity of the snapshot', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '404': {$ref: '#/components/responses/NotFound'}
   /api/model/candidates/{candidate_id}/check:
     post:
@@ -523,7 +548,7 @@ paths:
       operationId: getModelPhysics
       summary: Physics settings with declared and effective values, findings and answers
       parameters:
-        - {name: version, in: query, description: 'active, baseline, a version id or candidate:<id>', schema: {type: string, default: active}}
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
       responses:
         '200': {description: 'Settings by section', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '404': {$ref: '#/components/responses/NotFound'}
@@ -644,7 +669,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [measured, simulated, budget], properties: {measured: {type: array, items: {type: number}}, simulated: {type: array, items: {type: number}}, step_seconds: {type: number}, budget: {type: object, additionalProperties: true}, sensor: {type: [object, 'null'], additionalProperties: {type: number}}, clock_uncertainty_s: {type: number}, hold_s: {type: number}}}
+            schema: {type: object, required: [measured, simulated, budget], properties: {measured: {type: array, items: {oneOf: [{type: [number, 'null']}, {$ref: '#/components/schemas/Reading'}]}}, simulated: {type: array, items: {oneOf: [{type: [number, 'null']}, {$ref: '#/components/schemas/Reading'}]}}, start: {type: string, format: date-time}, count: {type: integer}, known_at: {type: string, format: date-time}, tz: {type: string}, max_age_s: {type: number}, contiguous: {type: boolean, description: 'Needed for lists of numbers: null marks every gap'}, step_seconds: {type: number}, budget: {type: object, additionalProperties: true}, sensor: {type: [object, 'null'], additionalProperties: {type: number}}, clock_uncertainty_s: {type: number}, hold_s: {type: number}}}
       responses:
         '200': {description: 'Residuals', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '422': {$ref: '#/components/responses/Invalid'}
@@ -1080,6 +1105,7 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
   schemas:
+    Reading: {type: object, required: [ts], properties: {ts: {type: string}, value: {type: [number, 'null']}, arrival: {type: [string, 'null'], format: date-time}, quality: {type: string, enum: [good, uncertain, bad]}, fold: {type: [integer, 'null']}}}
     Error:
       type: object
       required: [error]
