@@ -29,6 +29,7 @@ KINDS: dict[str, dict[str, Any]] = {
 }
 # Written after the rules were finished and the days above were judged, because those faults turned out to be easy. "like" is the kind it varies.
 HARD: dict[str, dict[str, Any]] = {
+    "healthy": KINDS["healthy"],
     **{f"sensor bias {v} K": {**KINDS["sensor bias"], "like": "sensor bias", "size": (v, v)} for v in (0.1, 0.2, 0.4)}, "sensor drift 0.03 K an hour": {**KINDS["sensor drift"], "like": "sensor drift", "size": (0.03, 0.03)},
     **{f"supply sensor bias {v} K": {**KINDS["supply sensor bias"], "like": "supply sensor bias", "size": (v, v)} for v in (0.1, 0.3)}, "clock offset 6 min": {**KINDS["clock offset"], "like": "clock offset", "size": (6, 6)},
     **{f"coil factor {v}": {**KINDS["coil degradation"], "like": "coil degradation", "size": (v, v)} for v in (0.7, 0.85)}, **{f"airflow {v} m³/s": {**KINDS["airflow restriction"], "like": "airflow restriction", "size": (v, v)} for v in (0.2, 0.26)},
@@ -37,9 +38,11 @@ HARD: dict[str, dict[str, Any]] = {
     "sensor of the controller 1.5 K": {"where": "plant", "onset": 480, "like": "sensor of the controller", "size": (1.5, 1.5), "low": 16, "high": 25, "cause": None, "possible": "zone air sensor"},
 }
 HARD_DAYS = [(21, "07-22")]
-# Points that a fault can move. An alarm of any other point is a false one, also on the day of the fault.
+# Points that a fault can move, for every kind of fault. An alarm of any other point is a false one, also on the day of the fault.
 ZONE_B = ("ZB-T", "ZB-FLOW", "ZB-DAMPER", "ZB-DAT", "ZB-REHEAT")
 AFFECTS = {"sensor bias": ("ZB-T",), "sensor drift": ("ZB-T",), "stuck sensor": ("ZB-T",), "clock offset": ZONE_B, "supply sensor bias": ("AHU-SAT",), "airflow restriction": (*ZONE_B, "AHU-FLOW", "AHU-SAT"), "more load": (*ZONE_B, "AHU-FLOW", "AHU-SAT"), "sensor of the controller": (*ZONE_B, "AHU-FLOW", "AHU-SAT")}
+BEHIND_COIL = (*ZONE_B, "ZA-T", "ZA-FLOW", "ZA-DAMPER", "ZA-DAT", "ZA-REHEAT", "AHU-FLOW", "AHU-SAT")
+AFFECTS.update({"coil degradation": BEHIND_COIL, "coil or sensor": BEHIND_COIL})
 DEVELOPMENT = [(1, "07-21")]  # seed and day on which the rules of detect.py were developed
 HELD_OUT = [(11, "07-14"), (12, "07-15"), (13, "07-16")]  # used once the rules were finished
 
@@ -89,8 +92,10 @@ def make(adapter: Any, kind: str, seed: int, day: str = "07-15", low: float | No
         least = {"zone_b_vav_reheat.outlet_flow_kg_s": 0.01, "zone_b_vav_reheat.damper_fraction": 0.03, "zone_b.temp_c": 0.2, "ahu.supply_temp_c": 0.3}
         hit = next((i for i in range(LEAD_IN, len(states)) if any(abs(states[i][n] - sound[i][n]) > v for n, v in least.items())), None)
         visible = begin + dt.timedelta(minutes=hit) if hit is not None else None
-    label = {"kind": name, "affects": AFFECTS.get(kind),  # none given: everything behind the coil
-              "seed": seed, "where": spec["where"], "cause": spec.get("cause"), "possible": spec.get("possible"), "size": size if size is not None else round(left, 3) if broken else round(amount, 3) if spec["where"] == "plant" else None,
+    affects = list(AFFECTS.get(kind, ())) if spec["where"] else []
+    recorded = {r["point"] for r in rows}
+    label = {"kind": name, "affects": affects, "observable": [p for p in affects if p in recorded] if spec["where"] and visible else [],
+             "day": day, "seed": seed, "where": spec["where"], "cause": spec.get("cause"), "possible": spec.get("possible"), "size": size if size is not None else round(left, 3) if broken else round(amount, 3) if spec["where"] == "plant" else None,
              "onset": onset.isoformat() if spec["where"] else None, "visible": visible.isoformat() if spec["where"] and visible else None, "outdoor": [round(low, 1), round(high, 1)]}
     return head, rows, label
 

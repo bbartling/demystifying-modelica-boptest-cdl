@@ -4,6 +4,10 @@ Finding: the difference between a sensor and EnergyPlus alone, averaged over 15 
 showed. The corrected forecast is not used, because its correction follows a faulty sensor.
 Healthy is learned for each mode of operation, which is the set of commands in force, and the first half hour after a change is a mode of
 its own. A mode that the reference days did not have, or not at such an outdoor temperature, is not judged, because the model may err differently there.
+A minute is judged only with a reading, a simulated value, a mode and weather that the reference days had, and a forecast that was not
+withheld. Any other minute, and any jump in the time, ends the stretch: the mean, the count of minutes outside, the onset and an open
+event never reach across it.
+Events are online: what is said at a minute uses nothing later. retrospective_diagnosis reads the whole day.
 Naming: a cause is named only if an independent measurement supports it. Otherwise the answer lists what remains possible and what to measure.
 """
 from __future__ import annotations
@@ -41,7 +45,7 @@ def day(records: Iterable[Mapping[str, Any]], known: Any, bindings: Iterable[Map
         if any(n in r["predictions"] for r in kept):
             rows = [known.newest(n, t, t - forecast.STEP) for t in (dt.datetime.fromisoformat(r["target"]) for r in kept)]
             points[n] = {"twin": b["twin"], "simulated": [(r["predictions"].get(n) or {}).get("simulated") for r in kept], "measured": [r["value"] if r else None for r in rows], "arrived": [forecast.iso(r["receipt"]) if r else None for r in rows]}
-    return {"targets": [r["target"] for r in kept], "modes": modes, "outdoor": [(r["weather"].get("dry_bulb_c") or {}).get("value") for r in kept], "points": points}
+    return {"targets": [r["target"] for r in kept], "withheld": [r["status"] == "withheld" for r in kept], "modes": modes, "outdoor": [(r["weather"].get("dry_bulb_c") or {}).get("value") for r in kept], "points": points}
 
 
 def _means(p: Mapping[str, Sequence[float | None]]) -> list[float | None]:
@@ -51,6 +55,15 @@ def _means(p: Mapping[str, Sequence[float | None]]) -> list[float | None]:
     for i in range(len(gap)):
         good = [g for g in gap[max(0, i - WINDOW + 1):i + 1] if g is not None]
         out.append(math.fsum(good) / len(good) if len(good) >= ENOUGH else None)
+    return out
+
+
+def _starts(d: Day) -> list[int]:
+    """For every minute, the first minute of its run without a jump in the time."""
+    out: list[int] = []
+    times = [dt.datetime.fromisoformat(t) for t in d["targets"]]
+    for i, t in enumerate(times):
+        out.append(out[-1] if i and t - times[i - 1] == forecast.STEP else i)
     return out
 
 
@@ -89,10 +102,10 @@ def learn(days: Sequence[Day]) -> dict[str, Any]:
     return {"points": out, "days": len(days)}
 
 
-def lag(p: Mapping[str, Sequence[float | None]], end: int) -> tuple[int, float, float, float] | None:
+def lag(p: Mapping[str, Sequence[float | None]], end: int, first: int = 0) -> tuple[int, float, float, float] | None:
     """How many minutes the sensor runs behind the model, how much of the difference that explains, and how far the model moved,
-    and what difference stays after the shift."""
-    begin = max(0, end - LAG_WINDOW)
+    and what difference stays after the shift. Nothing before the minute `first` is used."""
+    begin = max(first, end - LAG_WINDOW)
     sim = p["simulated"]
     seen = [(i, v) for i, v in enumerate(p["measured"][begin:end], begin) if v is not None]
     inside = [s for s in sim[begin:end] if s is not None]
@@ -100,7 +113,7 @@ def lag(p: Mapping[str, Sequence[float | None]], end: int) -> tuple[int, float, 
         return None
 
     def left(shift: int) -> tuple[float, float]:
-        gaps = [v - sim[i - shift] for i, v in seen if 0 <= i - shift < end and sim[i - shift] is not None]
+        gaps = [v - sim[i - shift] for i, v in seen if first <= i - shift < end and sim[i - shift] is not None]
         if len(gaps) < len(seen) * 0.7:
             return math.inf, 0.0
         middle = math.fsum(gaps) / len(gaps)
@@ -112,31 +125,52 @@ def lag(p: Mapping[str, Sequence[float | None]], end: int) -> tuple[int, float, 
 
 
 def detect(d: Day, normal: Mapping[str, Any]) -> dict[str, Any]:
-    """Events. alarm is the minute that shows the deviation, alarm_at the time at which every reading it was drawn from had arrived. A late or
-    corrected reading therefore makes the alarm later, never earlier."""
+    """Events, each as known at the last minute given. id, point, kind, sign, limit, from, alarm and alarm_at never change with later data;
+    end, largest and closed follow an event until it closes. alarm is the minute that shows the deviation, alarm_at the time at which every
+    reading it was drawn from had arrived, so a late or corrected reading makes the alarm later, never earlier. judged and limits sum up
+    the data given."""
     events, judged = [], {}
+    starts, withheld = _starts(d), d.get("withheld") or [False] * len(d["targets"])
 
     def fits(limits: Mapping[str, Any], c: float | None) -> bool:
         return limits["outdoor"] is None or (c is not None and limits["outdoor"][0] - WEATHER_ROOM <= c <= limits["outdoor"][1] + WEATHER_ROOM)
+
+    def close(event: dict[str, Any] | None, i: int, why: str) -> None:
+        if event and event["closed"] is None:
+            event["closed"], event["closed_at"] = why, i
+
+    def began(event: dict[str, Any]) -> dict[str, Any]:
+        event["id"] = f"{event['point']}/{event['kind']}/{d['targets'][event['alarm']]}"
+        events.append(event)
+        return event
     for name, p in d["points"].items():
         ref = normal["points"].get(name)
         if not ref:
             continue
-        means, outside, open_, count, since = _means(p), 0, None, 0, 0
-        for i, m in enumerate(means):
+        gaps: list[float] = []  # measured minus simulated, the last minutes of this stretch only
+        outside, open_, count, since, first = 0, None, 0, 0, 0
+        for i, (measured, simulated) in enumerate(zip(p["measured"], p["simulated"])):
             limits = ref["parts"].get(d["modes"][i])
-            if m is None or limits is None or not fits(limits, d["outdoor"][i]):
+            usable_ = measured is not None and simulated is not None and limits is not None and fits(limits, d["outdoor"][i]) and not withheld[i]
+            if not usable_ or starts[i] == i:
+                close(open_, i, f"gap in the time before {d['targets'][i]}" if usable_ else f"not judged from {d['targets'][i]}")
+                gaps, outside, open_, first = [], 0, None, i
+                if not usable_:
+                    first = i + 1
+                    continue
+            gaps = [*gaps[1 - WINDOW:], measured - simulated]
+            if len(gaps) < ENOUGH:
                 continue
             count += 1
-            off = m - limits["usual"]
+            off = math.fsum(gaps) / len(gaps) - limits["usual"]
             if abs(off) > limits["limit"]:
                 side = 1 if off > 0 else -1
                 outside, since = (outside + side, since) if outside * side > 0 else (side, i)
                 if open_ and open_["sign"] != side:
+                    close(open_, i, "deviation of the other sign")
                     open_ = None
                 if abs(outside) >= HOLD and open_ is None:
-                    open_ = {"kind": "deviation", "point": name, "alarm": i, "sign": 1 if off > 0 else -1, "largest": off, "limit": limits["limit"], "end": i, "from": max(0, since - WINDOW + 1)}
-                    events.append(open_)
+                    open_ = began({"kind": "deviation", "point": name, "alarm": i, "sign": side, "largest": off, "limit": limits["limit"], "end": i, "from": max(first, since - WINDOW + 1), "closed": None, "closed_at": None})
                 elif open_:
                     open_["end"] = i
                     if abs(off) > abs(open_["largest"]):
@@ -144,15 +178,31 @@ def detect(d: Day, normal: Mapping[str, Any]) -> dict[str, Any]:
             else:
                 outside = 0
                 if open_ and i - open_["end"] > HOLD:
+                    close(open_, i, f"back inside the limit for {HOLD} minutes")
                     open_ = None
-        judged[name] = round(count / max(1, len(means)), 4)
+        judged[name] = round(count / max(1, len(p["measured"])), 4)
         need = max(STILL, 3 * ref["longest_still"])
-        hit = next((i for i, n in enumerate(_still(p["measured"])) if n >= need), None)
-        if hit is not None:
-            events.append({"kind": "still", "point": name, "alarm": hit, "sign": 0, "largest": 0.0, "limit": need, "end": len(means) - 1, "from": max(0, hit - need)})
+        run, last, stuck = 0, None, None
+        for i, v in enumerate(p["measured"]):
+            if starts[i] == i:
+                if stuck:
+                    close(stuck, i, f"gap in the time before {d['targets'][i]}")
+                    break
+                run, last = 0, None
+            if stuck:
+                if v is not None and v != last:
+                    close(stuck, i, "the value moved again")
+                    break
+                stuck["end"] = i
+                continue
+            if v is not None:
+                run, last = (run + 1, last) if v == last else (0, v)
+            if run >= need:  # one event for a point is enough
+                stuck = began({"kind": "still", "point": name, "alarm": i, "sign": 0, "largest": 0.0, "limit": need, "end": i, "from": max(starts[i], i - need), "closed": None, "closed_at": None})
     for group in _devices(d).values():
         for i in range(120, len(d["targets"]) + 1, 30):
-            found = {n: lag(d["points"][n], i) for n in group}
+            first = starts[i - 1]
+            found = {n: lag({**d["points"][n], "simulated": [None if w else v for v, w in zip(d["points"][n]["simulated"], withheld)]}, i, first) for n in group}
             clear = {}
             for n, v in found.items():
                 own = normal["points"].get(n, {"parts": {}})["parts"].values()
@@ -162,7 +212,7 @@ def detect(d: Day, normal: Mapping[str, Any]) -> dict[str, Any]:
                     clear[n] = v
             shifts = [v[0] for v in clear.values()]
             if len(shifts) >= 2 and max(shifts) - min(shifts) <= 3:
-                events.append({"kind": "lag", "point": ", ".join(sorted(clear)), "alarm": i - 1, "sign": 1 if shifts[0] > 0 else -1, "largest": sorted(shifts)[len(shifts) // 2], "limit": LEAST_LAG, "end": len(d["targets"]) - 1, "from": max(0, i - LAG_WINDOW)})
+                began({"kind": "lag", "point": ", ".join(sorted(clear)), "alarm": i - 1, "sign": 1 if shifts[0] > 0 else -1, "largest": sorted(shifts)[len(shifts) // 2], "limit": LEAST_LAG, "end": i - 1, "from": max(first, i - LAG_WINDOW), "closed": None, "closed_at": None})
                 break
     for e in events:
         came = [dt.datetime.fromisoformat(a) for n in e["point"].split(", ") for a in d["points"][n].get("arrived", ())[e["from"]:e["alarm"] + 1] if a]
@@ -190,8 +240,9 @@ def _devices(d: Day) -> dict[str, list[str]]:
     return out
 
 
-def diagnose(d: Day, found: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Causes that the measurements support, or what they can not tell apart. Reads the whole day, so it is a review and no alarm."""
+def retrospective_diagnosis(d: Day, found: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Causes that the measurements support, or what they can not tell apart. Reads the whole day, so it is a review and no alarm:
+    decided_at is when the last reading of the day had arrived."""
     events = found["events"]
     if not events:
         return []
@@ -204,9 +255,16 @@ def diagnose(d: Day, found: Mapping[str, Any]) -> list[dict[str, Any]]:
     sign = lambda twin: by[names[twin]]["sign"] if twin in names and names[twin] in by else 0
     out: list[dict[str, Any]] = []
     explained: set[str] = set()
+    decided = max(dt.datetime.fromisoformat(t) for t in [d["targets"][-1], *(a for p in d["points"].values() for a in p.get("arrived", ()) if a)]).isoformat()
 
-    def say(cause: str | None, points: Iterable[str], why: str, possible: Sequence[str] = (), measure: str = "") -> None:
-        out.append({"cause": cause, "points": sorted(points), "why": why, "possible": list(possible) or [cause], "measure": measure})
+    def say(cause: str | None, points: Iterable[str], why: str, possible: Sequence[str] = (), measure: str = "", agree: Iterable[str | None] = ()) -> None:
+        points = sorted(points)
+        linked = [e for e in events if set(e["point"].split(", ")) & set(points)]
+        way = {n: "deviates upwards" if e["sign"] > 0 else "deviates downwards" for n, e in by.items()}
+        other = {"still": "does not change", "lag": "runs late or early"}
+        evidence = {n: way.get(n) or next((other[e["kind"]] for e in linked if n in e["point"].split(", ") and e["kind"] in other), "no event") for n in points}
+        evidence.update({n: "as expected" for n in agree if n and n not in by})
+        out.append({"cause": cause, "points": points, "event_ids": [e["id"] for e in linked], "evidence": evidence, "decided_at": decided, "why": why, "possible": list(possible) or [cause], "measure": measure})
         explained.update(points)
     for e in events:
         if e["kind"] == "still":
@@ -231,7 +289,7 @@ def diagnose(d: Day, found: Mapping[str, Any]) -> list[dict[str, Any]]:
             else:
                 say(None, [names[t], *(names[o] for o in same)], "The supply air is colder than it should be at every sensor.", ["controls of the coil", "setpoint not as recorded"], "The valve or stage of the coil.")
         elif both and not same:
-            say("supply air sensor", [names[t]], "Only this sensor deviates. The air at every terminal has the temperature it should have.")
+            say("supply air sensor", [names[t]], "Only this sensor deviates. The air at every terminal has the temperature it should have.", agree=[names[o] for o in both])
         else:
             say(None, [names[t], *warm], "The supply air sensor deviates, and no second sensor sees the same air.", ["supply air sensor", "less cooling from the coil"], "The air temperature at a terminal, or a hand-held thermometer in the duct.")
     zones = {_part_of(t) for t in names if t.endswith(".temp_c")}
@@ -247,13 +305,14 @@ def diagnose(d: Day, found: Mapping[str, Any]) -> list[dict[str, Any]]:
             else:
                 say(None, [names[flow]], "The air flow deviates, and nothing else supports one cause.", ["air flow sensor", "another load in the zone", "damper", *([] if sign(temp) else ["zone air sensor"])], "A flow hood at the terminal, and a second thermometer beside the sensor.")
         if sign(temp) and names[temp] not in explained:
-            i = [k for k in range(by[names[temp]]["alarm"], by[names[temp]]["end"] + 1)]
+            own = [e for e in events if e["kind"] == "deviation" and e["point"] == names[temp] and e["sign"] == sign(temp)]
+            i = sorted({k for e in own for k in range(e["alarm"], e["end"] + 1)})
             opening = [d["points"][names[damper]]["simulated"][k] for k in i] if damper else []
             opening = [v for v in opening if v is not None]
             floor = min((v for v in d["points"][names[damper]]["simulated"] if v), default=0.0) if damper else 0.0
             controls = sum(1 for v in opening if floor * 1.2 < v < 0.95)
             if opening and controls >= 30 and flow and seen(flow) and not sign(flow) and not sign(damper):
-                say("zone air sensor", [names[temp]], f"For {controls} minutes the damper was free to answer to a real change of temperature, and the air flow stayed as it should be.")
+                say("zone air sensor", [names[temp]], f"For {controls} minutes the damper was free to answer to a real change of temperature, and the air flow stayed as it should be.", agree=[names[flow], names.get(damper)])
             else:
                 say(None, [names[temp]], "The zone temperature deviates while the terminal could not answer, so a real change would look the same.", ["zone air sensor", "another load in the zone"], "A second thermometer beside the sensor.")
     rest = sorted(set(by) - explained)

@@ -9,14 +9,17 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import hashlib
 import json
 import math
+import random
+import secrets
+import statistics
 import sys
 import tempfile
 import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+from typing import Callable
 
 HERE = Path(__file__).resolve()
 sys.path[:0] = [str(HERE.parent), str(HERE.parents[1] / "forecast"), str(HERE.parents[2])]
@@ -27,6 +30,7 @@ from twin_server import detect, forecast, telemetry  # noqa: E402
 from twin_server.eplus_adapter import EnergyPlusAdapter  # noqa: E402
 
 
+LEAST_DAYS = 12  # independent base days before an interval means anything
 TARGETS = [n for n, (kind, twin, *_) in synthetic.POINTS.items() if kind != "command" and not twin.startswith("weather.")]
 
 
@@ -34,7 +38,7 @@ def write_case(job: tuple) -> dict:
     """Make a day. The recording goes to one folder, its label to another."""
     folder, kind, seed, day, low, high = job
     head, rows, label = scenarios.make(EnergyPlusAdapter(), kind, seed, day, low, high)
-    name = hashlib.sha256(f"{kind}/{seed}/{day}".encode()).hexdigest()[:10]
+    name = secrets.token_hex(5)  # drawn, so that nobody can work out the case from the name
     synthetic.write(Path(folder) / "recordings" / f"{name}.jsonl", {**head, "title": name}, rows)
     (Path(folder) / "labels" / f"{name}.json").write_text(json.dumps(label), encoding="utf-8")
     return {"name": name, "day": day}
@@ -54,34 +58,68 @@ def look(job: tuple) -> tuple[str, dict]:
     return Path(path).stem, detect.day(kept, known, f.plan["bindings"])
 
 
-def wilson(hits: int, of: int) -> str:
-    """95 % interval of a share. With few cases it is wide, and that is the point of showing it."""
-    if not of:
-        return "—"
-    z, p = 1.96, hits / of
-    middle, half = (p + z * z / (2 * of)) / (1 + z * z / of), z * math.sqrt(p * (1 - p) / of + z * z / (4 * of * of)) / (1 + z * z / of)
-    return f"{hits} of {of} ({100 * max(0, middle - half):.0f} to {100 * min(1, middle + half):.0f} %)"
-
-
 def judge(label: dict, answer: dict, targets: list[str]) -> dict:
-    """Compare one answer with its label. An event before the fault, of a point that the fault can not move, or on a day without one, is a false alarm."""
-    ours = lambda e: not label.get("affects") or set(e["point"].split(", ")) <= set(label["affects"])
-    onset, visible = (dt.datetime.fromisoformat(label[k]) if label[k] else None for k in ("onset", "visible"))
-    times = [dt.datetime.fromisoformat(e["alarm_at"]) for e in answer["events"]]
-    early = [onset is None or dt.datetime.fromisoformat(targets[e["alarm"]]) < onset or not ours(e) for e in answer["events"]]  # by the minute it shows, not by the arrival
-    false, after = sum(early), [t for t, bad in zip(times, early) if not bad]
-    causes = [c["cause"] for c in answer["causes"]]
-    named = {c for c in causes if c}
-    if label["where"] is None:
-        verdict = "quiet" if not times else "false alarm"
-    elif not after:
-        verdict = "missed" if visible else "missed, and nothing measured had changed"
-    elif label["cause"] is None:
-        verdict = "abstained" if not named and any(label["possible"] in c["possible"] for c in answer["causes"]) else "wrong cause" if named else "no answer"
-    else:
-        verdict = "right cause" if named == {label["cause"]} else "abstained" if not named else "right cause and others" if label["cause"] in named else "wrong cause"
-    return {"false_alarms": false, "detected": bool(after), "delay_min": round((min(after) - (visible or onset)).total_seconds() / 60) if after else None, "verdict": verdict, "named": sorted(named),
-            "coverage": min(answer["judged"].values())}
+    """Compare one answer with its label, as the table in README.md says. label["faults"] lists several faults of one day."""
+    faults = label.get("faults") or ([label] if label["where"] else [])
+    events = sorted(answer["events"], key=lambda e: dt.datetime.fromisoformat(e["alarm_at"]))
+    time_of = dt.datetime.fromisoformat
+    fits = [[e for e in events if f["observable"] and set(e["point"].split(", ")) <= set(f["affects"]) and time_of(targets[e["alarm"]]) >= time_of(f["onset"])] for f in faults]  # by the minute it shows, not by the arrival
+    taken: dict[str, int] = {}  # event id: the fault it is matched to
+
+    def match(i: int, tried: set) -> bool:
+        for e in fits[i]:
+            if e["id"] not in tried:
+                tried.add(e["id"])
+                if e["id"] not in taken or match(taken[e["id"]], tried):
+                    taken[e["id"]] = i
+                    return True
+        return False
+    for i in sorted(range(len(faults)), key=lambda i: faults[i]["onset"]):
+        match(i, set())
+    matched = {i: next(e for e in events if e["id"] == key) for key, i in taken.items()}
+    linked = {i: [c for c in answer["causes"] if e["id"] in c["event_ids"] and set(e["point"].split(", ")) & set(c["points"])] for i, e in matched.items()}
+    named = [c for c in answer["causes"] if c["cause"]]
+    false_diagnoses = sum(not any(c is x for own in linked.values() for x in own) for c in named)
+    eligible = {e["id"] for own in fits for e in own}
+    results = []
+    for i, f in enumerate(faults):
+        e, own = matched.get(i), linked.get(i, [])
+        says = {c["cause"] for c in own if c["cause"]}
+        if not f["observable"]:
+            verdict = "unobservable"
+        elif e is None:
+            verdict = "missed"
+        elif f["cause"] is None:
+            verdict = "wrong cause" if says else "abstained" if any(f["possible"] in c["possible"] for c in own) else "no answer"
+        elif not says:
+            verdict = "abstained" if own else "no answer"
+        else:
+            verdict = ("right cause and others" if false_diagnoses or says != {f["cause"]} else "right cause") if f["cause"] in says else "wrong cause"
+        since = time_of(f["visible"] or f["onset"]) if e else None
+        decided = [time_of(c["decided_at"]) for c in own]
+        results.append({"verdict": verdict, "detected": e is not None, "event_id": e["id"] if e else None, "cause_known": f["cause"] is not None, "observable": bool(f["observable"]),
+                        "delay_min": round((time_of(e["alarm_at"]) - since).total_seconds() / 60) if e else None, "diagnosis_min": round((min(decided) - since).total_seconds() / 60) if decided else None})
+    top = results[0] if results else {"verdict": "false alarm" if events or named else "quiet", "detected": False, "delay_min": None, "diagnosis_min": None}
+    shares = answer["judged"].values()
+    return {**top, "faults": results, "false_alarms": sum(e["id"] not in eligible for e in events), "further_events": len(eligible - set(taken)), "false_diagnoses": false_diagnoses,
+            "named": sorted({c["cause"] for c in named}), "coverage": min(shares), "judged_minutes": sum(round(v * len(targets)) for v in shares), "eligible_minutes": len(shares) * len(targets)}
+
+
+def bootstrap(per_day: list[tuple[int, int]], draws: int = 2000) -> str:
+    """95 % interval of a share. Whole base days are drawn, because the variants of one day are not independent."""
+    rng, shares = random.Random(0), []
+    for _ in range(draws):
+        picked = rng.choices(per_day, k=len(per_day))
+        if of := sum(n for _, n in picked):
+            shares.append(sum(h for h, _ in picked) / of)
+    shares.sort()
+    return f"{100 * shares[int(0.025 * (len(shares) - 1))]:.0f} to {100 * shares[math.ceil(0.975 * (len(shares) - 1))]:.0f} %" if shares else "—"
+
+
+def spread(values: list[int]) -> str:
+    """Median, 90th percentile (nearest rank) and largest."""
+    v = sorted(values)
+    return f"{statistics.median(v):g}, {v[math.ceil(0.9 * len(v)) - 1]}, {v[-1]}" if v else "—"
 
 
 def main() -> None:
@@ -106,7 +144,7 @@ def main() -> None:
         answers = {}
         for c in rest:
             found = detect.detect(days[c["name"]], normal)
-            answers[c["name"]] = {**found, "causes": detect.diagnose(days[c["name"]], found)}
+            answers[c["name"]] = {**found, "causes": detect.retrospective_diagnosis(days[c["name"]], found)}
         (folder / "answers.json").write_text(json.dumps(answers, indent=1), encoding="utf-8")
         rows = []
         for c in rest:  # the labels are opened here for the first time
@@ -121,30 +159,56 @@ def main() -> None:
 
 def report(rows: list[tuple], normal: dict, title: str) -> str:
     hard = " hard " in title
-    out = ["# Finding faults on made days", "", "Written by `evaluate.py`. **Everything here is synthetic.** Building, sensors and faults are made, and " + ("the rules were finished before these days were made. They have small faults, another load, for which no rule was written, and a fault in the sensor that the controller itself uses. A review had asked about that last one before, so its true cause was added to the possible ones in advance. It is no unseen case." if hard else "the made faults are larger and cleaner than most real ones, and of the kinds the rules were written for. [Smaller and unknown faults](RESULTS_HARD.md) show the limits.") + " These numbers are no promise for a real building.", "", title + ".", ""]
-    quiet = [r for r in rows if r[0]["where"] is None]
-    full = [r for r in quiet if r[1]["coverage"] >= 0.9]
-    faults = [r for r in rows if r[0]["where"]]
-    clear = [r for r in faults if r[0]["cause"]]
-    vague = [r for r in faults if not r[0]["cause"]]
-    delays = sorted(r[1]["delay_min"] for r in faults if r[1]["detected"])
-    out += ["| Question | Answer, with 95 % interval |", "| --- | --- |", f"| Days without a fault that stayed quiet | {wilson(sum(r[1]['verdict'] == 'quiet' for r in quiet), len(quiet))} |",
-            f"| Of those, days of which at least 90 % of the minutes could be judged | {wilson(sum(r[1]['verdict'] == 'quiet' for r in full), len(full))}. On the other {len(quiet) - len(full)} the weather was outside what the reference days had, and {100 * min((r[1]['coverage'] for r in quiet), default=0):.0f} % at least was judged |",
-            f"| False alarms, also before a fault began | {sum(r[1]['false_alarms'] for r in rows)} events in {len(rows)} days |", f"| Faults noticed on the same day | {wilson(sum(r[1]['detected'] for r in faults), len(faults))} |",
-            f"| Delay after the fault was visible | {delays[len(delays) // 2] if delays else '—'} minutes in the middle, {delays[-1] if delays else '—'} at most |",
-            f"| Right cause and no other | {wilson(sum(r[1]['verdict'] == 'right cause' for r in clear), len(clear))} |", f"| Wrong cause named | {wilson(sum('wrong' in r[1]['verdict'] or 'others' in r[1]['verdict'] for r in faults), len(faults))} |",
-            f"| No cause named where none could be known | {wilson(sum(r[1]['verdict'] == 'abstained' for r in vague), len(vague))} |", "",
-            "| Day | Where | Size | Outdoor °C | Events | False alarms | Delay, min | Result | Named | Least coverage |", "| --- | --- | ---: | --- | ---: | ---: | ---: | --- | --- | ---: |"]
-    if not quiet:
-        out = [x for x in out if not x.startswith(("| Days without a fault", "| Of those"))]
+    base = sorted({(label["day"], label["seed"]) for label, _, _ in rows})
+    by_day = [[j for label, j, _ in rows if (label["day"], label["seed"]) == d] for d in base]
+    enough = len(base) >= LEAST_DAYS
+    out = ["# Finding faults on made days", "", "Written by `evaluate.py`. **Everything here is synthetic.** Building, sensors and faults are made, and " + ("the rules were finished before these days were made. They have small faults, another load, for which no rule was written, and a fault in the sensor that the controller itself uses. A review had asked about that last one before, so its true cause was added to the possible ones in advance. It is no unseen case." if hard else "the made faults are larger and cleaner than most real ones, and of the kinds the rules were written for. [Smaller and unknown faults](RESULTS_HARD.md) show the limits.") + " These numbers are no promise for a real building. [README.md](README.md) says how an answer is judged.", "", title + ".", "",
+           f"95 % intervals are a percentile bootstrap over the {len(base)} base days (2000 draws, fixed seed); the variants of one day stay together." if enough else f"No intervals are given: the variants of one date and seed share weather and noise, and there are only {len(base)} independent base days ({LEAST_DAYS} are needed).", "",
+           "| Question | Answer |" + (" 95 % interval |" if enough else ""), "| --- | --- |" + (" --- |" if enough else "")]
+
+    def line(question: str, answer: object, interval: str = "") -> None:
+        out.append(f"| {question} | {answer} |" + (f" {interval} |" if enough else ""))
+
+    def share(question: str, pick: Callable[[dict], list[bool]]) -> None:
+        per_day = [[hit for j in day for hit in pick(j)] for day in by_day]
+        hits, of = sum(map(sum, per_day)), sum(map(len, per_day))
+        line(question, f"{hits} of {of}" if of else "—", bootstrap([(sum(d), len(d)) for d in per_day]) if enough and of else "")
+    quiet = [j for label, j, _ in rows if label["where"] is None]
+    faults = [f for _, j, _ in rows for f in j["faults"]]
+    eligible, judged = sum(j["eligible_minutes"] for _, j, _ in rows), sum(j["judged_minutes"] for _, j, _ in rows)
+    line("Independent base days (date and seed)", len(base))
+    line("Seeds", len({seed for _, seed in base}))
+    line("Scenarios", len(rows))
+    line("Days without a fault", len(quiet))
+    line("Eligible minutes, of all points", eligible)
+    line("Judged share of them", f"{100 * judged / eligible:.1f} %" if eligible else "—")
+    share("Days without a fault that stayed quiet", lambda j: [] if j["faults"] else [j["verdict"] == "quiet"])
+    share("Of the days without a fault with at least 90 % judged, those that stayed quiet", lambda j: [] if j["faults"] or j["coverage"] < 0.9 else [j["verdict"] == "quiet"])
+    judgeable = [j for j in quiet if j["judged_minutes"]]
+    count = sum(j["false_alarms"] for j in judgeable)
+    line("False alarms per eligible day without a fault", f"{count / len(judgeable):.2f} ({count} events on {len(judgeable)} days)" if judgeable else "no such day, so no rate")
+    line("False alarms on all days, also before a fault began", f"{sum(j['false_alarms'] for _, j, _ in rows)} events on {len(rows)} days")
+    line("False diagnoses: a cause named that no matched event supports", f"{sum(j['false_diagnoses'] for _, j, _ in rows)} on {len(rows)} days")
+    line("Faults that no recorded value shows, not counted below", sum(not f["observable"] for f in faults))
+    seen = lambda j: [f for f in j["faults"] if f["observable"]]
+    share("Faults noticed on the same day", lambda j: [f["detected"] for f in seen(j)])
+    share("Faults noticed, when those that no recorded value shows count as missed", lambda j: [f["detected"] for f in j["faults"]])
+    share("Faults missed", lambda j: [not f["detected"] for f in seen(j)])
+    share("Right cause and no other", lambda j: [f["verdict"] == "right cause" for f in seen(j) if f["cause_known"]])
+    share("Faults with no cause named", lambda j: [f["verdict"] in ("abstained", "no answer") for f in seen(j) if f["cause_known"]])
+    share("Wrong cause named", lambda j: [f["verdict"] in ("wrong cause", "right cause and others") for f in seen(j)])
+    share("No cause named where none could be known", lambda j: [f["verdict"] == "abstained" for f in seen(j) if not f["cause_known"]])
+    line("Online detection delay, minutes: median, 90th percentile, largest", spread([f["delay_min"] for f in faults if f["detected"]]))
+    line("Diagnosis at the end of the day, minutes: median, 90th percentile, largest", spread([f["diagnosis_min"] for f in faults if f["diagnosis_min"] is not None]))
+    out += ["", "| Day | Where | Size | Outdoor °C | Events | False alarms | Delay, min | Diagnosis, min | Result | Named | Least coverage |", "| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | --- | --- | ---: |"]
     for label, j, answer in rows:
-        out.append(f"| {label['kind']} | {label['where'] or 'no fault'} | {label['size'] if label['size'] is not None else ''} | {label['outdoor'][0]} to {label['outdoor'][1]} | {len(answer['events'])} | {j['false_alarms']} | {j['delay_min'] if j['delay_min'] is not None else ''} | {j['verdict']} | {', '.join(j['named'])} | {j['coverage']} |")
+        out.append(f"| {label['kind']} | {label['where'] or 'no fault'} | {label['size'] if label['size'] is not None else ''} | {label['outdoor'][0]} to {label['outdoor'][1]} | {len(answer['events'])} | {j['false_alarms']} | {j['delay_min'] if j['delay_min'] is not None else ''} | {j['diagnosis_min'] if j['diagnosis_min'] is not None else ''} | {j['verdict']} | {', '.join(j['named'])} | {j['coverage']} |")
     steady = [m for m in next(iter(normal["points"].values()))["parts"] if not m.startswith("change")]
     out += ["", "## Limits learned from the reference days", "", "Modes of operation after the first half hour, and the outdoor temperature they were seen at:", "", *(f"{i}. {v[0]:.0f} to {v[1]:.0f} °C, `{m}`" for i, m in enumerate(steady, 1) for v in [next(iter(normal["points"].values()))["parts"][m]["outdoor"]]), "",
             "| Point | " + " | ".join(f"Mode {i}" for i in range(1, len(steady) + 1)) + " | Longest time without change |", "| --- |" + " ---: |" * (len(steady) + 1)]
     for n, v in normal["points"].items():
         out.append(f"| {n} | " + " | ".join(f"{v['parts'][k]['usual']:.3f} ± {v['parts'][k]['limit']:.3f}" if k in v["parts"] else "—" for k in steady) + f" | {v['longest_still']} min |")
-    return "\n".join(out) + "\n\nNo answer: something was noticed, but the true cause was neither named nor among the possible ones. A negative delay: the alarm came before the true values had moved by the amount that counts as visible.\n\nThe size is degrees for a bias, degrees per hour for a drift, minutes for a clock, m³/s for a flow, a factor for a load and the capacity factor that is left for a coil. A sensor fault changes only the recording: the controller of the made building reads another, sound sensor. A fault in the sensor that the controller uses looks different and is named by no rule; one such day is among [the harder ones](RESULTS_HARD.md). The delay counts to the arrival of the last reading that was needed. Limits are in the units of the model.\n"
+    return "\n".join(out) + "\n\nNo answer: something was noticed, but no diagnosis of the matched event gives the true cause, also not as a possible one. A negative delay: the alarm came before the true values had moved by the amount that counts as visible.\n\nThe size is degrees for a bias, degrees per hour for a drift, minutes for a clock, m³/s for a flow, a factor for a load and the capacity factor that is left for a coil. A sensor fault changes only the recording: the controller of the made building reads another, sound sensor. A fault in the sensor that the controller uses looks different and is named by no rule; one such day is among [the harder ones](RESULTS_HARD.md). The delay counts to the arrival of the last reading that was needed for the matched event. A diagnosis reads the whole day and is made when its last reading has arrived. Limits are in the units of the model.\n"
 
 
 if __name__ == "__main__":

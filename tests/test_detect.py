@@ -40,7 +40,7 @@ NORMAL = detect.learn([made(1), made(2), made(3)])
 
 def judge(d: detect.Day):
     found = detect.detect(d, NORMAL)
-    return found, {c["cause"] for c in detect.diagnose(d, found)}
+    return found, {c["cause"] for c in detect.retrospective_diagnosis(d, found)}
 
 
 class DetectTests(unittest.TestCase):
@@ -104,8 +104,8 @@ class DetectTests(unittest.TestCase):
         d = made(10, one, without=("DAT",))
         found, causes = judge(d)
         self.assertEqual(causes, {None})
-        self.assertIn("less cooling from the coil", detect.diagnose(d, found)[0]["possible"])
-        self.assertTrue(detect.diagnose(d, found)[0]["measure"])
+        self.assertIn("less cooling from the coil", detect.retrospective_diagnosis(d, found)[0]["possible"])
+        self.assertTrue(detect.retrospective_diagnosis(d, found)[0]["measure"])
 
     def test_a_zone_that_can_not_answer_gives_no_cause(self):
         d = made(10, lambda i, n, v: v + 0.6 if n == "T" and i >= 300 else v)
@@ -143,9 +143,148 @@ class ArrivalTests(unittest.TestCase):
     def test_a_fault_in_the_sensor_of_the_controller_is_offered_and_not_claimed(self):
         d = made(10, lambda i, n, v: v + 0.1 if n in ("FLOW", "FAN", "DAMPER") and i >= 300 else v)
         found = detect.detect(d, NORMAL)
-        causes = detect.diagnose(d, found)
+        causes = detect.retrospective_diagnosis(d, found)
         self.assertEqual({c["cause"] for c in causes}, {None})
         self.assertTrue(any("zone air sensor" in c["possible"] for c in causes), causes)
+
+
+def shifted(seed: int = 55, size: float = 2.0, until: int = 720, **more) -> detect.Day:
+    return made(seed, lambda i, n, v: v + size if n == "T" and i < until else v, **more)
+
+
+def judged_only(d: detect.Day, *spans) -> detect.Day:
+    """The same day, with a known mode only inside the spans (first and last minute)."""
+    return {**d, "modes": ["day" if any(a <= i <= b for a, b in spans) else "never seen" for i in range(len(d["targets"]))]}
+
+
+def on_t(d: detect.Day, normal=NORMAL):
+    return [e for e in detect.detect(d, normal)["events"] if e["point"] == "T" and e["kind"] == "deviation"]
+
+
+def cut(d: detect.Day, t: int) -> detect.Day:
+    """What had happened before minute t."""
+    out = {k: v[:t] for k, v in d.items() if k != "points"}
+    out["points"] = {n: {k: v if k == "twin" else v[:t] for k, v in p.items()} for n, p in d["points"].items()}
+    return out
+
+
+def spoiled(d: detect.Day, t: int) -> detect.Day:
+    """The same day up to minute t, and other things after it."""
+    n = len(d["targets"])
+    out = {**d, "modes": d["modes"][:t] + ["never seen"] * ((n - t) // 2) + ["day"] * (n - t - (n - t) // 2), "outdoor": d["outdoor"][:t] + [28.0] * (n - t)}
+    out["points"] = {name: {**p, "measured": p["measured"][:t] + [(None if i % 17 == 0 else (i % 5) - 2.0) for i in range(t, n)], "simulated": p["simulated"][:t] + [1.0] * (n - t)} for name, p in d["points"].items()}
+    return out
+
+
+class SegmentTests(unittest.TestCase):
+    """Evidence from apart may not be added up: a minute that is not judged ends the stretch."""
+
+    def test_separate_stretches_are_not_added_up(self):
+        for spans in (((9, 22), (130, 130)), ((0, 22), (130, 130)), ((0, 22), (130, 152))):
+            self.assertEqual(on_t(judged_only(shifted(until=140), *spans)), [], spans)
+
+    def test_fourteen_judged_minutes_are_too_few_and_fifteen_are_enough(self):
+        d = shifted()
+        self.assertEqual(on_t(judged_only(d, (100, 122))), [])  # 23 readings: a mean from the 10th, so 14 judged minutes
+        event, = on_t(judged_only(d, (100, 123)))
+        self.assertEqual((event["alarm"], event["from"]), (123, 100))
+
+    def test_the_mean_uses_only_readings_of_its_stretch(self):
+        d = shifted(size=4.0, until=100)  # a large error that ends as the unjudged minutes end
+        self.assertEqual(on_t(judged_only(d, (99, 160))), [])
+
+    def test_one_missing_reading_starts_again(self):
+        d = shifted()
+        d["points"]["T"]["measured"][18] = None
+        event = on_t(d)[0]
+        self.assertEqual((event["alarm"], event["from"]), (19 + 9 + 14, 19))
+
+    def test_a_gap_in_the_time_and_a_withheld_row_end_the_stretch(self):
+        d = shifted()
+        late = [dt.datetime.fromisoformat(t) + dt.timedelta(minutes=90 if i >= 18 else 0) for i, t in enumerate(d["targets"])]
+        event = on_t({**d, "targets": [t.isoformat() for t in late]})[0]
+        self.assertEqual((event["alarm"], event["from"]), (41, 18))
+        event = on_t({**d, "withheld": [i == 18 for i in range(720)]})[0]
+        self.assertEqual((event["alarm"], event["from"]), (42, 19))
+
+    def test_an_open_event_is_closed_where_judging_stops(self):
+        d = judged_only(shifted(), (0, 99), (300, 719))
+        first, second = on_t(d)[:2]
+        self.assertEqual((first["end"], first["closed"]), (99, f"not judged from {d['targets'][100]}"))
+        self.assertEqual((second["alarm"], second["from"]), (323, 300))
+        self.assertIsNone(second["closed"])
+
+    def test_a_change_between_two_known_modes_keeps_the_stretch(self):
+        normal = {**NORMAL, "points": {n: {**v, "parts": {**v["parts"], "evening": v["parts"]["day"]}} for n, v in NORMAL["points"].items()}}
+        d = {**shifted(), "modes": ["day"] * 16 + ["evening"] * 704}
+        event = on_t(d, normal)[0]
+        self.assertEqual((event["alarm"], event["from"]), (23, 0))
+
+    def test_a_reversal_of_the_sign_ends_one_event_and_needs_its_own_time(self):
+        first, second = on_t(made(10, lambda i, n, v: v + (0.6 if i < 300 else -0.6) if n == "T" else v))[:2]
+        self.assertEqual((first["sign"], second["sign"]), (1, -1))
+        self.assertEqual(first["closed"], "deviation of the other sign")
+        self.assertGreaterEqual(second["alarm"], 300 + detect.HOLD - 1)
+
+    def test_day_marks_rows_whose_forecast_was_withheld(self):
+        class Nothing:
+            def newest(self, *_):
+                return None
+        record = lambda i, status: {"status": status, "target": (T0 + dt.timedelta(minutes=i)).isoformat(), "commands": {}, "weather": {}, "predictions": {"T": {"simulated": 24.0}}}
+        d = detect.day([record(0, "lead-in"), record(1, "issued"), record(2, "withheld")], Nothing(), [{"point": "T", "status": "ok", "kind": "observation", "twin": "zone_b.temp_c"}])
+        self.assertEqual(d["withheld"], [False, True])
+
+
+class OnlineTests(unittest.TestCase):
+    """What is said at minute t does not change with what happens later."""
+
+    def check(self, d: detect.Day, times) -> None:
+        whole = detect.detect(d, NORMAL)["events"]
+        self.assertTrue(whole)
+        fixed = ("id", "kind", "point", "sign", "limit", "from", "alarm", "alarm_at")
+        for t in times:
+            short = detect.detect(cut(d, t), NORMAL)["events"]
+            other = [e for e in detect.detect(spoiled(d, t), NORMAL)["events"] if e["alarm"] < t]
+            wanted = [e for e in whole if e["alarm"] < t]
+            for found in (short, other):
+                self.assertEqual([[e[k] for k in fixed] for e in found], [[e[k] for k in fixed] for e in wanted], t)
+            for then, now in zip(wanted, short):
+                if then["closed_at"] is not None and then["closed_at"] < t:
+                    self.assertEqual(now, then, t)
+                else:
+                    self.assertIsNone(now["closed"], t)
+                    self.assertLess(now["end"], t)
+
+    def near(self, d: detect.Day, step: int) -> list[int]:
+        """Every step-th minute, and the minutes around each alarm."""
+        alarms = [e["alarm"] + more for e in detect.detect(d, NORMAL)["events"] for more in (0, 1, 2)]
+        return sorted({*range(5, 721, step), *(t for t in alarms if t <= 720)})
+
+    def test_deviations_at_every_minute(self):
+        d = made(10, lambda i, n, v: v + (0.6 if i < 120 else -0.6 if i < 170 else 0.0) if n == "T" and i >= 40 else v, minutes=240)
+        d["points"]["T"]["measured"][90] = None
+        d["points"]["T"]["arrived"] = [(T0 + dt.timedelta(minutes=i + 3)).isoformat() for i in range(240)]
+        self.check(d, range(1, 241))
+
+    def test_a_still_sensor_and_a_slow_clock(self):
+        d = made(10)
+        d["points"]["T"]["measured"][300:600] = [d["points"]["T"]["measured"][300]] * 300
+        self.check(d, self.near(d, 61))
+        d = made(10)
+        for n in ("T", "FLOW", "DAMPER", "DAT"):
+            d["points"][n]["measured"] = d["points"][n]["measured"][20:] + [None] * 20
+        self.check(d, self.near(d, 61))
+
+
+class ReviewTests(unittest.TestCase):
+    def test_a_diagnosis_names_its_events_and_when_it_was_decided(self):
+        d = made(10, lambda i, n, v: v + 0.6 if n == "T" and i >= 300 else v)
+        found = detect.detect(d, NORMAL)
+        cause, = detect.retrospective_diagnosis(d, found)
+        self.assertEqual(cause["event_ids"], [e["id"] for e in found["events"]])
+        self.assertEqual(cause["decided_at"], d["targets"][-1])
+        self.assertEqual(cause["evidence"]["T"], "deviates upwards")
+        self.assertEqual(cause["evidence"]["FLOW"], "as expected")
 
 
 if __name__ == "__main__":
