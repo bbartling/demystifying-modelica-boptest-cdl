@@ -1,10 +1,11 @@
 """Requests that arrive together, during a step, during shutdown or after a retry. Every order is forced with events, never with a sleep."""
 from __future__ import annotations
 
+import itertools
 import sys
 import threading
 import unittest
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from unittest import mock
 
@@ -245,11 +246,14 @@ class EndingTests(Case):
         with ThreadPoolExecutor(45) as many:
             answers = [many.submit(send) for _ in range(45)]
             self.assertTrue(self.adapter.inside["advance"].wait(WAIT))
-            self.assertEqual(self.client.get("/health").status_code, 200)  # answers although the step has not ended
-            self.adapter.go["advance"].set()
-            codes = sorted(f.result(WAIT).status_code for f in answers)
-        self.assertEqual(set(codes) - {200, 202}, set())
-        self.assertGreaterEqual(codes.count(202), 29)
+            try:
+                early = list(itertools.islice(as_completed(answers, WAIT), 29))  # answered although the step has not ended
+                self.assertEqual(self.client.get("/health").status_code, 200)
+                self.assertFalse(self.adapter.go["advance"].is_set())
+            finally:
+                self.adapter.go["advance"].set()
+            self.assertEqual({f.result().status_code for f in early}, {202})
+            self.assertEqual([f.result(WAIT).status_code for f in answers if f not in early], [200] * 16)
 
     def test_a_refused_command_is_not_recorded(self):
         run = self.client.post("/api/runs", json={"clock_mode": "external"}).json()["run_id"]

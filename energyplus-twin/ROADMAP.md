@@ -27,7 +27,6 @@ The following observations came from local EnergyPlus 26.1 probes and code revie
 - [x] **A6. Make runs reproducible.** Pin each run to immutable model, bindings, geometry, weather, controller and engine versions. Persist revisions alongside the database across container replacement. Replay an older run after an edit.
   - Evidence: `tests/test_energyplus_service.py` (ReproductionTests): an old run is repeated with difference 0.0 after the model changed. Geometry of the 3D view is not part of a manifest.
   - Done: model revisions persist on the data volume, and each run is tied to its model text ([evidence](#deployment-verification-and-persistence)).
-  - Open: pin bindings, geometry, weather, controller and engine build, and replay an older run.
 - [x] **A7. Check time boundaries.** A midnight start currently yields its first end-of-minute sample at 00:01. Specify initialization, interval start/end, spin-up, leap days, local standard time, DST, restarts and gaps. Verify a day against a timestamped input fixture.
   - Evidence: [Time](OPERATIONS.md#time) and `tests/test_minute_clock.py`. Gaps of field data are handled by `clock.align`; no field source uses it yet.
 

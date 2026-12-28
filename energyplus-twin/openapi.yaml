@@ -19,6 +19,7 @@ tags:
   - name: runs
   - name: physics
   - name: workers
+    description: For a server with several engines. twin_server does not have these paths
   - name: service
 paths:
   /api/demo:
@@ -164,7 +165,7 @@ paths:
     post:
       tags: [models]
       operationId: validateIdf
-      summary: Validate IDF text before apply
+      summary: Validate IDF text before apply. Needs the role to propose
       requestBody:
         required: true
         content:
@@ -669,6 +670,7 @@ paths:
       summary: Create a run and queue its start job
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/ControlOwner'
       requestBody:
         required: true
         content:
@@ -739,6 +741,7 @@ paths:
       summary: Queue one or more steps (external clock)
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/ControlOwner'
         - $ref: '#/components/parameters/IfMatchVersion'
       requestBody:
         content:
@@ -776,9 +779,10 @@ paths:
     post:
       tags: [runs]
       operationId: stopRun
-      summary: Queue a stop job
+      summary: Stop a run. Safe to repeat, so it takes no Idempotency-Key
       parameters:
-        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/ControlOwner'
+        - {name: wait, in: query, description: Answer when the engine has ended, schema: {type: boolean, default: true}}
       responses:
         '202':
           description: Stop job queued
@@ -906,6 +910,7 @@ paths:
         client last read it.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKeyRequired'
+        - $ref: '#/components/parameters/ControlOwner'
         - $ref: '#/components/parameters/IfMatchVersion'
       requestBody:
         required: true
@@ -1022,6 +1027,8 @@ components:
       in: path
       required: true
       schema: {type: integer}
+    ControlOwner:
+      {name: X-Control-Owner, in: header, required: false, description: 'Must match control_owner of the run, if it has one', schema: {type: string, maxLength: 120}}
     IdempotencyKey:
       name: Idempotency-Key
       in: header
