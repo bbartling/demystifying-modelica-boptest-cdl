@@ -128,7 +128,8 @@ class ReportTests(unittest.TestCase):
         text = evaluate.report(rows(3), NORMAL, "EnergyPlus x, 2 reference days, 6 held-out days")
         for wanted in ("| Independent base days (date and seed) | 3 |", "| Seeds | 3 |", "| Scenarios | 6 |", "| Days without a fault | 3 |", "| Eligible minutes, of all points | 17280 |", "| Judged share of them | 75.0 % |",
                        "| False alarms per eligible day without a fault | 0.33 (1 events on 3 days) |", "| Faults missed | 0 of 3 |", "| Faults with no cause named | 0 of 3 |", "| Wrong cause named | 0 of 3 |",
-                       "| Online detection delay, minutes: median, 90th percentile, largest | 20, 30, 30 |", "No intervals are given"):
+                       "| Online detection delay after the start of the fault, minutes: median, 90th percentile, largest | 20, 30, 30 |",
+                       "| Online detection delay after the true values had visibly moved, minutes: the same | 20, 30, 30 |", "No intervals are given"):
             self.assertIn(wanted, text)
         self.assertNotIn(" to 100 %", text)
 
