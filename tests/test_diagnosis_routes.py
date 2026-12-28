@@ -19,7 +19,7 @@ import synthetic  # noqa: E402
 from adapter_contract import FirstOrderLagAdapter  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from test_detect import TWINS, made  # noqa: E402
-from twin_server import auth, detect, forecast, telemetry  # noqa: E402
+from twin_server import auth, detect, forecast, model_workspace, telemetry  # noqa: E402
 from twin_server.api import create_app  # noqa: E402
 from twin_server.eplus_adapter import EnergyPlusAdapter  # noqa: E402
 from twin_server.store import SqliteRepository  # noqa: E402
@@ -341,6 +341,7 @@ class AccessTests(Base):
 @unittest.skipUnless(READY, "EnergyPlus 26.1 is not installed")
 class EngineTests(unittest.TestCase):
     def test_from_made_building_to_diagnosis_and_a_run(self):
+        self.addCleanup(model_workspace.reset_to_baseline)  # all tests of one process share a store
         adapter, lead, count = EnergyPlusAdapter(), 60, 120
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder, TestClient(create_app(adapter, SqliteRepository(str(Path(folder) / "runs.sqlite")))) as c:
             model = synthetic.MODEL.read_text(encoding="utf-8")
