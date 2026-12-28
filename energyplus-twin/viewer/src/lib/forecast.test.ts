@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { band, type Binding, clock, type Graph, layout, lines, offsetAt, pointsOf, ticks } from './forecast';
+import { comparable, band, type Binding, clock, type Graph, layout, lines, offsetAt, pointsOf, ticks } from './forecast';
 
 const at = (m: number) => new Date(Date.UTC(2026, 6, 15, 12, m)).toISOString();
 const id = (v: number) => v;
@@ -57,4 +57,10 @@ describe('the schematic', () => {
     expect(pointsOf(g, 'vav:0', drawn).map((b) => b.point)).toEqual(['Heat0']);
     expect(pointsOf(g, 'zone:0', drawn).map((b) => b.point)).toEqual(['T0']);
   });
+});
+
+it('compares only forecasts of the same minutes of the same recording', () => {
+  const a = { trace_id: 't', first_issue_at: '1', last_target: '9' } as never as Parameters<typeof comparable>[0];
+  expect(comparable(a, { ...a })).toBe(true);
+  for (const other of [{ ...a, trace_id: 'u' }, { ...a, first_issue_at: '2' }, { ...a, last_target: '8' }, null]) expect(comparable(a, other)).toBe(false);
 });

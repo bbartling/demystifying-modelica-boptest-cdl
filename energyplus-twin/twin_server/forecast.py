@@ -1,8 +1,8 @@
 """One-minute-ahead predictions: at time t say what a sensor will show at t + 60 s, store that, and only then look at the sensor.
 
 The order of one step is fixed: take the readings that had arrived by t, choose weather and commands from them, let EnergyPlus simulate
-one minute, store the prediction, go to t + 60 s. The reading of t + 60 s is not in the memory of this process before the prediction is
-stored. Stored steps are only added. Each carries the hash of the one before it, so a changed or missing step shows.
+one minute, store the prediction, go to t + 60 s. What a prediction may use is only what `Known` holds, and the reading of t + 60 s is
+added there after the prediction is stored. In a replay the source holds the whole recording and gives out each reading when it arrives. Stored steps are only added. Each carries the hash of the one before it, so a changed or missing step shows.
 
 EnergyPlus has no actuator for air pressure, sky temperature, ground or rain. For a forecast these come from a weather file that is
 made here and holds the same constants in every hour, because the real file of the model knows the future.
@@ -130,6 +130,7 @@ def plan(adapter: Any, text: str, epw: bytes, source: MemorySource, body: Mappin
     if cfg["weather"] != "weather_file" and "dry_bulb_c" not in seen:
         raise ValueError("this trace has no usable outdoor temperature (twin weather.dry_bulb_c); choose weather_file for a conditional simulation")
     wanted = cfg["targets"] or [b["point"] for b in usable.values() if b["kind"] == "observation" and not b["twin"].startswith("weather")]
+    wanted = list(dict.fromkeys(wanted))  # a name given twice would be learned from twice
     if unknown := [t for t in wanted if t not in usable or usable[t]["kind"] not in ("observation", "feedback")]:
         raise ValueError(f"not usable as a target: {', '.join(unknown[:5])}. " + "; ".join(f"{b['point']}: {b['why']}" for b in bound if b["point"] in unknown[:5]))
     if not wanted:
@@ -453,7 +454,7 @@ class Store:
 
     def room(self) -> None:
         """Nothing is deleted to make room, because stored predictions are evidence."""
-        used = sum(self.repo._all(f"SELECT COALESCE(SUM(LENGTH({c})), 0) FROM {t}")[0][0] for t, c in (("traces", "body"), ("forecast_files", "data"), ("forecast_steps", "doc")))
+        used = sum(self.repo._all(f"SELECT COALESCE(SUM(LENGTH({c})), 0) FROM {t}")[0][0] for t, c in (("traces", "body"), ("traces", "doc"), ("forecasts", "doc"), ("forecast_files", "data"), ("forecast_steps", "doc")))
         if used > MAX_STORED_MB * 1_000_000:
             raise Overfull(f"traces and forecasts already use {used // 1_000_000} MB of {MAX_STORED_MB} MB")
 

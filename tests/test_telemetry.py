@@ -165,5 +165,30 @@ class BindTests(unittest.TestCase):
         self.assertEqual({k: b["status"] for k, b in got.items()}, {"u": "unit", "x": "unavailable"})
 
 
+class BadInputTests(unittest.TestCase):
+    """Each of these once became an error of the server, or a failure after all the work was done."""
+
+    def test_a_bad_header_is_refused_with_its_reason(self):
+        point = {"point": "T", "kind": "observation"}
+        for head, word in ((header({**point, "interval": "mean_begin", "interval_s": 1e300}), "interval_s"), (header({**point, "twin": ["x"]}), "texts"), (header({**point, "unit": {}}), "texts"), (header(tz=5), "time zone"),
+                           (header(junk="x" * telemetry.MAX_HEADER), "characters"), (header(occupied={"from": "07:00", "to": "18:00"}), "time zone"), (header(tz="UTC", occupied={"from": "7", "to": "18:00"}), "from"),
+                           (header(tz="UTC", occupied={"from": "07:00", "to": "18:00", "days": ["Mo"]}), "days")):
+            with self.subTest(word), self.assertRaisesRegex(ValueError, word):
+                telemetry.Header(head)
+
+    def test_the_hours_of_use_take_the_zone_of_the_recording(self):
+        self.assertEqual(telemetry.Header(header(tz="America/Chicago", occupied={"from": "07:00", "to": "18:00"})).doc["occupied"]["tz"], "America/Chicago")
+
+    def test_a_bad_row_is_counted_and_the_rest_is_used(self):
+        head = header(tz="America/Chicago")
+        twice = {"point": "T", "event": "2026-11-01T01:30:00", "value": 68}
+        source = telemetry.MemorySource(head, [{**twice, "fold": 2}, {**row(0, 1), "unit": []}, {**row(0, 1), "quality": {}}, {**row(0, 1), "point": "y" * 9999}, {**row(0, 1), "point": []}, row(1, 10 ** 400), row(2, 68)])
+        self.assertEqual([x["number"] for x in source.refused], [1, 2, 3, 4, 5])
+        self.assertLessEqual(max(len(x["point"]) for x in source.refused), 200)
+        k = telemetry.Known(source.header, {"T": "degC"})
+        k.accept(source.poll(at(10)))
+        self.assertEqual((k.newest("T", at(10))["value"], k.excluded), (20.0, {"no finite number": 1}))
+
+
 if __name__ == "__main__":
     unittest.main()

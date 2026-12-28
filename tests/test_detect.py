@@ -125,5 +125,21 @@ class DetectTests(unittest.TestCase):
             detect.learn([made(1)])
 
 
+class ArrivalTests(unittest.TestCase):
+    def test_a_late_reading_makes_the_alarm_later(self):
+        d = made(10, lambda i, n, v: v + 0.6 if n == "T" and i >= 300 else v)
+        when = lambda late: detect.detect({**d, "points": {n: {**p, "arrived": [(T0 + dt.timedelta(minutes=i + (late if i >= 300 else 0))).isoformat() for i in range(720)]} for n, p in d["points"].items()}}, NORMAL)["events"][0]
+        soon, late = when(0), when(180)
+        self.assertEqual(soon["alarm"], late["alarm"])
+        self.assertEqual(dt.datetime.fromisoformat(late["alarm_at"]) - dt.datetime.fromisoformat(soon["alarm_at"]), dt.timedelta(minutes=180))
+
+    def test_a_fault_in_the_sensor_of_the_controller_is_offered_and_not_claimed(self):
+        d = made(10, lambda i, n, v: v + 0.1 if n in ("FLOW", "FAN", "DAMPER") and i >= 300 else v)
+        found = detect.detect(d, NORMAL)
+        causes = detect.diagnose(d, found)
+        self.assertEqual({c["cause"] for c in causes}, {None})
+        self.assertTrue(any("zone air sensor" in c["possible"] for c in causes), causes)
+
+
 if __name__ == "__main__":
     unittest.main()

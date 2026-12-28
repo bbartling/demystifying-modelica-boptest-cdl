@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { band, CLAIM, clock, type Change, type Forecast, type ForecastRow, type Graph, layout, lines, offsetAt, pointsOf, type Row, running, type Series, STATE, type Step, ticks } from '../../lib/forecast';
+import { ScoreBadge } from '../ScoreBadge';
+import { band, CLAIM, clock, comparable, type Change, type Forecast, type ForecastRow, type Graph, layout, lines, offsetAt, pointsOf, type Row, running, type Series, STATE, type Step, ticks } from '../../lib/forecast';
 import type { TwinServer } from '../../lib/twinServer';
 import { Problem, useDoc, useJob } from '../workbench/parts';
 import './forecast.css';
@@ -195,7 +196,7 @@ export default function ForecastTab({ server }: { server: TwinServer }) {
     <main className="wb fc" data-testid="forecast">
       <div className="wb-head"><div><h3>One minute ahead</h3></div>
         {!!list?.forecasts.length && <label className="wb-pick">Forecast<select value={chosen?.forecast_id} data-testid="fc-pick" onChange={(e) => setId(e.target.value)}>{[...list.forecasts].reverse().map((f) => <option key={f.forecast_id} value={f.forecast_id}>{f.title || f.forecast_id.slice(0, 8)}, {clock(f.first_issue_at, f.tz)}, {STATE[f.state]}</option>)}</select></label>}
-        {(list?.forecasts.length ?? 0) > 1 && <label className="wb-pick">Compare with<select value={other} onChange={(e) => setOther(e.target.value)}><option value="">—</option>{list!.forecasts.filter((f) => f.forecast_id !== chosen?.forecast_id && f.state === 'done').map((f) => <option key={f.forecast_id} value={f.forecast_id}>{f.title || f.forecast_id.slice(0, 8)}, {CLAIM[f.claim]}</option>)}</select></label>}
+        {(list?.forecasts.length ?? 0) > 1 && <label className="wb-pick">Compare with<select value={other} onChange={(e) => setOther(e.target.value)}><option value="">—</option>{list!.forecasts.filter((f) => f.forecast_id !== chosen?.forecast_id && f.state === 'done' && comparable(f, chosen)).map((f) => <option key={f.forecast_id} value={f.forecast_id}>{f.title || f.forecast_id.slice(0, 8)}, {CLAIM[f.claim]}</option>)}</select></label>}
       </div>
       {error && <p className="wb-warn" role="alert" data-testid="fc-lost">{list ? 'The server does not answer. What you see is the last answer. ' : ''}{error}</p>}
       {chosen && (
@@ -205,12 +206,13 @@ export default function ForecastTab({ server }: { server: TwinServer }) {
             {chosen.origin === 'synthetic' && <span className="fc-tag warn">Synthetic data, no real building</span>}
             <span className={`fc-tag ${chosen.state === 'done' ? 'ok' : chosen.state === 'failed' ? 'bad' : ''}`}>{STATE[chosen.state]}{live ? ` ${chosen.steps_stored} of ${chosen.steps}` : ''}</span>
             <span className="wb-muted">Model <code>{chosen.model.sha256.slice(0, 12)}</code> weather file <code>{chosen.model.weather_sha256?.slice(0, 12) ?? 'bundled'}</code></span>
+            <ScoreBadge score={chosen.reference_score} />
             {live && <button type="button" disabled={!!busy} onClick={() => void run('stop', async () => { await server.request(`/api/forecasts/${chosen.forecast_id}`, { method: 'DELETE' }); reload(); })}>Stop</button>}
             {['interrupted', 'cancelled', 'failed'].includes(chosen.state) && <button type="button" disabled={!!busy} onClick={() => void run('go on', async () => { await server.request(`/api/forecasts/${chosen.forecast_id}/resume`, { method: 'POST' }); reload(); })}>Go on</button>}
           </div>
           {chosen.error && <p className="wb-warn">{chosen.error}</p>}
           <Problem failure={failure} />
-          {!live && chosen.steps_stored > 0 && <Tz.Provider value={chosen.tz}><Detail key={chosen.forecast_id + chosen.state} server={server} row={chosen} other={other} /></Tz.Provider>}
+          {!live && chosen.steps_stored > 0 && <Tz.Provider value={chosen.tz}><Detail key={chosen.forecast_id + chosen.state} server={server} row={chosen} other={list!.forecasts.some((f) => f.forecast_id === other && comparable(f, chosen)) ? other : ''} /></Tz.Provider>}
         </>
       )}
       <Begin server={server} onStarted={(started) => { setId(started); reload(); }} />
@@ -263,6 +265,7 @@ function Detail({ server, row, other }: { server: TwinServer; row: ForecastRow; 
   const [asked, setAsked] = useState<number | null>(null);
   useEffect(() => { if (minute) { const t = setTimeout(() => setAsked(minute.k), 120); return () => clearTimeout(t); } }, [minute]);
   const { doc: step } = useDoc<Step>(server, asked == null ? null : `${base}/steps/${asked}`);
+  const known = step && series?.rows.find((r) => r.k === step.k);  // while the slider moves, the evidence stays with its own minute
   const loops = graph?.equipment.filter((e) => e.category === 'air loop') ?? [];
   const [loop, setLoop] = useState('');
   const shown = loop || loops[0]?.id || '';
@@ -288,7 +291,7 @@ function Detail({ server, row, other }: { server: TwinServer; row: ForecastRow; 
       <label className="wb-pick">Point<select value={point} data-testid="fc-point" onChange={(e) => setPoint(e.target.value)}>{row.targets.map((t) => <option key={t}>{t}</option>)}</select></label>
       {error && <p className="wb-warn">{error}</p>}
       {series && series.rows.length > 0 && <Plot series={series} index={at} onIndex={setIndex} />}
-      {series && minute && <Evidence step={step} series={series} row={minute} />}
+      {series && known && <Evidence step={step} series={series} row={known} />}
       <section className="wb-box">
         <h4>Commands up to this minute</h4>
         <div className="fc-scroll"><table data-testid="fc-commands"><thead><tr><th>Actuator of the model</th><th>Since</th><th>Asked for</th><th>Used</th><th>Held</th><th className="fc-left">Why</th></tr></thead>

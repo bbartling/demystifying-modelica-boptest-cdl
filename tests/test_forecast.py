@@ -22,7 +22,7 @@ sys.path[:0] = [str(APP), str(APP / "examples" / "forecast")]
 
 import synthetic  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from twin_server import forecast, telemetry  # noqa: E402
+from twin_server import experiments, forecast, telemetry  # noqa: E402
 from twin_server.api import create_app  # noqa: E402
 from twin_server.eplus_adapter import EnergyPlusAdapter  # noqa: E402
 from twin_server.store import SqliteRepository  # noqa: E402
@@ -180,6 +180,14 @@ class StorageTests(unittest.TestCase):
             store.room()
         self.assertEqual(len(store.traces()), 1)
         repo.close()
+
+    def test_a_long_header_counts_as_storage(self):
+        repo = SqliteRepository(":memory:")
+        self.addCleanup(repo.close)
+        store = forecast.Store(repo)
+        store.add_trace("x", {"header": "y" * 1_500_000})
+        with mock.patch.object(forecast, "MAX_STORED_MB", 1), self.assertRaises(forecast.Overfull):
+            store.room()
 
     def test_the_made_weather_holds_nothing_of_the_file(self):
         lines = ADAPTER.weather() if READY else ("\n".join(["LOCATION,A,B,C,TMY,1,41.9,-87.9,-6.0,201.0", *["H"] * 7, *["2025,1,1,1,60,x,77.7"] * 8760])).encode()
@@ -402,6 +410,33 @@ class ServiceTests(unittest.TestCase):
                     self.assertEqual(got.status_code, status, got.text)
                     self.assertIn(text, got.text)
             self.assertEqual(c.post("/api/traces", json={"text": "{}"}).status_code, 422)
+
+            head = {**self.head, "points": [{**p, "twin": ["x"]} for p in self.head["points"]]}
+            self.assertEqual(c.post("/api/traces", json={"text": json.dumps(head)}).status_code, 422)
+
+    def test_a_name_given_twice_changes_no_prediction(self):
+        with self.client() as c:
+            body = {**self.ready(c), "intervals": 40}
+            chains = []
+            for targets in (["ZB-T"], ["ZB-T", "ZB-T"]):
+                doc = self.wait(c, c.post("/api/forecasts", json={**body, "targets": targets}).json()["forecast_id"], "done", "failed")
+                self.assertEqual((doc["state"], doc["targets"]), ("done", ["ZB-T"]), doc["error"])
+                self.assertEqual(doc["reference_score"]["status"], c.get(f"/api/model/score?version={body['version']}").json()["score"]["status"])
+                self.assertIs(doc["reference_score"]["applies"], False)  # the two-zone model was never scored
+                chains.append([x["predicted"] for x in c.get(f"/api/forecasts/{doc['forecast_id']}/series?point=ZB-T").json()["rows"]])
+                self.assertEqual(c.get(f"/api/forecasts/{doc['forecast_id']}/steps/99999999999999999999").status_code, 404)
+            self.assertEqual(*chains)
+
+    def test_a_start_that_found_the_queue_full_begins_when_it_is_sent_again(self):
+        with self.client() as c:
+            body, key = {**self.ready(c), "intervals": 5}, {"Idempotency-Key": "again"}
+            with mock.patch("twin_server.experiments.Lab.submit", side_effect=experiments.Full("the queue is full")):
+                self.assertEqual(c.post("/api/forecasts", json=body, headers=key).status_code, 429)
+            first = c.post("/api/forecasts", json=body, headers=key)
+            self.assertEqual(first.status_code, 202, first.text)
+            self.assertEqual(self.wait(c, first.json()["forecast_id"], "done", "failed")["state"], "done")
+            self.assertEqual(len(c.get("/api/forecasts").json()["forecasts"]), len({f["forecast_id"] for f in c.get("/api/forecasts").json()["forecasts"]}))
+            self.assertEqual(c.post("/api/forecasts", json=body, headers=key).json()["forecast_id"], first.json()["forecast_id"])
 
 
 def forecast_band() -> int:

@@ -11,7 +11,7 @@ from typing import Any, Literal, Optional
 from fastapi import FastAPI, Header, Query
 from pydantic import Field
 
-from . import experiments, forecast, graph, idf, telemetry
+from . import experiments, forecast, graph, idf, model_workspace, telemetry
 from .api_models import VERSION, resolver
 from .body import RequestBody
 
@@ -173,7 +173,10 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, lab: experiments.Lab, fail
             raise fail(501, "not supported", "this engine can not forecast")
         text = body.model_dump_json()
         if old := repo.replay("forecasts", key, text):
-            return shown(forecast_of(old["forecast_id"]))
+            doc = forecast_of(old["forecast_id"])
+            if doc["state"] == "interrupted" and not store.count(doc["forecast_id"]):  # it was accepted but never got a place in the queue
+                return submit(store.update(doc["forecast_id"], state="queued", error=None))
+            return shown(doc)
         room()
         snap = pick(body.version)
         trace, content = trace_of(body.trace_id)
@@ -184,7 +187,7 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, lab: experiments.Lab, fail
             raise fail(422, "invalid", str(exc)) from exc
         cfg = planned["config"]
         mode = forecast.MODES[cfg["weather"]]
-        doc = store.add({"title": body.title or trace["name"], "trace_id": str(body.trace_id), "trace_sha256": trace["file_sha256"], "tz": trace.get("tz"), "origin": trace["origin"], "claim": mode["claim"], "claim_text": mode["text"], "config": cfg, "model": snap.identity(),
+        doc = store.add({"title": body.title or trace["name"], "trace_id": str(body.trace_id), "trace_sha256": trace["file_sha256"], "tz": trace.get("tz"), "origin": trace["origin"], "claim": mode["claim"], "claim_text": mode["text"], "config": cfg, "model": snap.identity(), "reference_score": model_workspace.score_of(snap, adapter),
                          "engine": adapter.build(), "begin": planned["begin"], "first_issue_at": planned["first"], "last_target": planned["last_target"], "utc_offset_h": planned["utc_offset_h"],
                          "steps": round((dt.datetime.fromisoformat(planned["first"]) - dt.datetime.fromisoformat(planned["begin"])).total_seconds() / 60) + cfg["intervals"],
                          "time_basis": "decision and target times are UTC; EnergyPlus runs in local standard time; a value is the state at the end of its minute", "fixed_weather": forecast.FIXED if cfg["weather"] != "weather_file" else {},
@@ -194,7 +197,7 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, lab: experiments.Lab, fail
 
     @app.get("/api/forecasts", tags=["forecast"])
     def list_forecasts():
-        keep = ("forecast_id", "created_at", "title", "state", "error", "claim", "origin", "trace_id", "tz", "first_issue_at", "last_target", "model", "targets", "steps")
+        keep = ("forecast_id", "created_at", "title", "state", "error", "claim", "origin", "trace_id", "tz", "first_issue_at", "last_target", "model", "reference_score", "targets", "steps")
         return {"forecasts": [{k: d.get(k) for k in keep} | {"steps_stored": store.count(d["forecast_id"])} for d in store.all()]}
 
     @app.get("/api/forecasts/{forecast_id}", tags=["forecast"])
@@ -233,7 +236,7 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, lab: experiments.Lab, fail
     def forecast_step(forecast_id: uuid.UUID, k: int):
         """The stored evidence of one minute: every input with its event and arrival time, and the hash that ties it to the minute before."""
         forecast_of(forecast_id)
-        rows = store.steps(str(forecast_id), k, 1) if k >= 0 else []
+        rows = store.steps(str(forecast_id), k, 1) if 0 <= k <= 10_000_000 else []
         if not rows or rows[0]["k"] != k:
             raise fail(404, "not found", "no such step")
         return rows[0]

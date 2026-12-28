@@ -24,6 +24,8 @@ A `twin_config.json` beside the page can hold the same names, so that the plain 
 
 The colours of the walls are inside temperatures and the roof is the outside of the roof. EnergyPlus solves a plain box with a flat roof and no window; the drawing is the Lesson 1 house.
 
+**Forecast** replays a recording: what was predicted for each minute, what the sensor showed afterwards, the usual error as a band, gaps, commands and the stored evidence of the chosen minute. The air system is drawn from the model that made the forecast. See [FORECAST.md](../FORECAST.md).
+
 # BOPTEST twin
 
 Minimal **offline-capable** 3D building twin for Lessons 9 and 10. The course Unity WebGL viewer lives under `demystifying-modelica-boptest-cdl/labs/tutorial05/UnityViewer/`; this app is the maintained web twin (Unity remains available at `/unity/` in Flask and `static/unity/` in the Normal Framework package).

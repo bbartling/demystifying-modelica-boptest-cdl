@@ -36,7 +36,11 @@ def day(records: Iterable[Mapping[str, Any]], known: Any, bindings: Iterable[Map
             kept.append(r)
             modes.append(("change to " if since <= SETTLE else "") + (now or "own controls"))
     bound = {b["point"]: b for b in bindings if b["status"] == "ok" and b["kind"] in ("observation", "feedback") and not str(b["twin"]).startswith("weather.")}
-    points = {n: {"twin": b["twin"], "simulated": [(r["predictions"].get(n) or {}).get("simulated") for r in kept], "measured": forecast.measured(kept, known, n)} for n, b in bound.items() if any(n in r["predictions"] for r in kept)}
+    points = {}
+    for n, b in bound.items():
+        if any(n in r["predictions"] for r in kept):
+            rows = [known.newest(n, t, t - forecast.STEP) for t in (dt.datetime.fromisoformat(r["target"]) for r in kept)]
+            points[n] = {"twin": b["twin"], "simulated": [(r["predictions"].get(n) or {}).get("simulated") for r in kept], "measured": [r["value"] if r else None for r in rows], "arrived": [forecast.iso(r["receipt"]) if r else None for r in rows]}
     return {"targets": [r["target"] for r in kept], "modes": modes, "outdoor": [(r["weather"].get("dry_bulb_c") or {}).get("value") for r in kept], "points": points}
 
 
@@ -108,7 +112,8 @@ def lag(p: Mapping[str, Sequence[float | None]], end: int) -> tuple[int, float, 
 
 
 def detect(d: Day, normal: Mapping[str, Any]) -> dict[str, Any]:
-    """Events, each with the minute at which it could be known. Nothing after that minute is used for it."""
+    """Events. alarm is the minute that shows the deviation, alarm_at the time at which every reading up to that minute had arrived. A late or corrected
+    reading therefore makes the alarm later, never earlier."""
     events, judged = [], {}
 
     def fits(limits: Mapping[str, Any], c: float | None) -> bool:
@@ -160,7 +165,8 @@ def detect(d: Day, normal: Mapping[str, Any]) -> dict[str, Any]:
                 events.append({"kind": "lag", "point": ", ".join(sorted(clear)), "alarm": i - 1, "sign": 1 if shifts[0] > 0 else -1, "largest": sorted(shifts)[len(shifts) // 2], "limit": LEAST_LAG, "end": len(d["targets"]) - 1})
                 break
     for e in events:
-        e["alarm_at"] = d["targets"][e["alarm"]]
+        came = [dt.datetime.fromisoformat(a) for n in e["point"].split(", ") for a in d["points"][n].get("arrived", ())[:e["alarm"] + 1] if a]
+        e["alarm_at"] = max([dt.datetime.fromisoformat(d["targets"][e["alarm"]]), *came]).isoformat()
         for key in ("largest", "limit"):
             e[key] = round(e[key], 4)
     return {"events": sorted(events, key=lambda e: e["alarm"]), "judged": judged, "limits": {n: max((q["limit"] for m, q in v["parts"].items() if m in d["modes"]), default=math.inf) for n, v in normal["points"].items()}}
@@ -239,7 +245,7 @@ def diagnose(d: Day, found: Mapping[str, Any]) -> list[dict[str, Any]]:
             if sign(flow) < 0 and (not damper or sign(damper) >= 0) and (fan or sign(temp) > 0):
                 say("air flow restriction", [names[flow], *fan, *([names[damper]] if damper and sign(damper) else []), *([names[temp]] if sign(temp) else [])], "Less air arrives although the damper is as open as it should be, and " + ("the flow of the fan is lower as well." if fan else "the zone gets warmer."))
             else:
-                say(None, [names[flow]], "The air flow deviates, and nothing else supports one cause.", ["air flow sensor", "another load in the zone", "damper"], "A flow hood at the terminal.")
+                say(None, [names[flow]], "The air flow deviates, and nothing else supports one cause.", ["air flow sensor", "another load in the zone", "damper", *([] if sign(temp) else ["zone air sensor"])], "A flow hood at the terminal, and a second thermometer beside the sensor.")
         if sign(temp) and names[temp] not in explained:
             i = [k for k in range(by[names[temp]]["alarm"], by[names[temp]]["end"] + 1)]
             opening = [d["points"][names[damper]]["simulated"][k] for k in i] if damper else []

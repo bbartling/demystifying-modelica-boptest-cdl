@@ -14,6 +14,7 @@ import hashlib
 import heapq
 import json
 import math
+import re
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -24,6 +25,8 @@ KINDS = {"observation": "an independent measurement", "command": "what a control
 INTERVALS = {"instant": "true at the event time", "mean_end": "mean of the interval that ends at the event time", "mean_begin": "mean of the interval that begins at the event time"}
 ORIGINS = ("synthetic", "recorded")
 MAX_READINGS = 500_000
+MAX_HEADER = 1_000_000  # characters
+LONGEST_INTERVAL_S = 86400 * 31
 SKEW_S = 2.0  # an arrival may lie this much before its event, because two clocks never agree exactly
 # (from, to): value * a + b
 UNITS = {("degF", "degC"): (5 / 9, -160 / 9), ("K", "degC"): (1, -273.15), ("kW", "W"): (1000, 0), ("%", "1"): (0.01, 0), ("1", "%"): (100, 0), ("mph", "m/s"): (0.44704, 0), ("kt", "m/s"): (0.514444, 0),
@@ -42,7 +45,26 @@ def convert(value: float, unit: str | None, wanted: str | None) -> float:
 
 
 def _finite(v: Any) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    try:
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    except OverflowError:  # a whole number with hundreds of digits
+        return False
+
+
+def _occupied(doc: Any, tz: str | None) -> dict[str, Any]:
+    """The hours of use, checked before anything is computed with them."""
+    if not isinstance(doc, Mapping):
+        raise ValueError("occupied must be an object with from and to")
+    out = {"tz": tz, "days": list(range(7)), **doc}
+    if not isinstance(out["tz"], str) or not out["tz"]:
+        raise ValueError("occupied needs a time zone: tz here or in the header")
+    clock.zone(out["tz"])
+    for key in ("from", "to"):
+        if not isinstance(out.get(key), str) or not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]|24:00", out[key]):
+            raise ValueError(f"occupied: {key} must be a time such as 07:00")
+    if not isinstance(out["days"], list) or any(isinstance(d, bool) or d not in range(7) for d in out["days"]):
+        raise ValueError("occupied: days are numbers from 0, Monday, to 6")
+    return out
 
 
 class Header:
@@ -53,7 +75,11 @@ class Header:
             raise ValueError(f"the first object must have format {FORMAT}")
         if doc.get("origin") not in ORIGINS:
             raise ValueError("origin must be synthetic or recorded, so that nobody takes one for the other")
+        if len(json.dumps(doc)) > MAX_HEADER:
+            raise ValueError(f"the header has more than {MAX_HEADER} characters")
         self.tz = doc.get("tz") or None
+        if self.tz is not None and not isinstance(self.tz, str):
+            raise ValueError("tz must be the name of a time zone")
         if self.tz:
             clock.zone(self.tz)
         self.points: dict[str, dict[str, Any]] = {}
@@ -61,16 +87,20 @@ class Header:
             name = p.get("point")
             if not isinstance(name, str) or not name or name in self.points:
                 raise ValueError(f"every point needs its own name; {name!r} has none or is there twice")
+            if any(p.get(k) is not None and not isinstance(p[k], str) for k in ("kind", "twin", "unit", "interval")):
+                raise ValueError(f"{name}: kind, twin, unit and interval are texts")
             if p.get("kind") not in KINDS:
                 raise ValueError(f"{name}: kind must be one of {', '.join(KINDS)}")
             if p.get("interval", "instant") not in INTERVALS:
                 raise ValueError(f"{name}: interval must be one of {', '.join(INTERVALS)}")
-            if p.get("interval", "instant") != "instant" and not (_finite(p.get("interval_s")) and p["interval_s"] > 0):
-                raise ValueError(f"{name}: a mean value needs interval_s")
+            if p.get("interval", "instant") != "instant" and not (_finite(p.get("interval_s")) and 0 < p["interval_s"] <= LONGEST_INTERVAL_S):
+                raise ValueError(f"{name}: a mean value needs interval_s, at most {LONGEST_INTERVAL_S}")
             self.points[name] = {"twin": None, "unit": None, "interval": "instant", **p}
         if not self.points:
             raise ValueError("the trace has no points")
         self.doc = {**doc, "points": list(self.points.values())}
+        if doc.get("occupied") is not None:
+            self.doc["occupied"] = _occupied(doc["occupied"], self.tz)
 
 
 def read_row(row: Mapping[str, Any], header: Header) -> dict[str, Any]:
@@ -79,6 +109,11 @@ def read_row(row: Mapping[str, Any], header: Header) -> dict[str, Any]:
     p = header.points.get(name)
     if p is None:
         raise ValueError("unknown point")
+
+    if row.get("fold") not in (None, 0, 1):
+        raise ValueError("fold is 0 for the first or 1 for the second time")
+    if any(row.get(k) is not None and not isinstance(row[k], str) for k in ("unit", "quality")):
+        raise ValueError("unit and quality are texts")
 
     def instant(key: str) -> dt.datetime:
         text = row.get(key)
@@ -126,7 +161,7 @@ class MemorySource:
             try:
                 reading = read_row(row, self.header)
             except (ValueError, TypeError) as exc:
-                self.refused.append({"number": self.count, "point": row.get("point"), "event": row.get("event"), "why": str(exc)[:200]})
+                self.refused.append({"number": self.count, "point": str(row.get("point"))[:200], "event": str(row.get("event"))[:60], "why": str(exc)[:200]})
                 continue
             heapq.heappush(self._waiting, (reading["receipt"], self.count, reading))
 
