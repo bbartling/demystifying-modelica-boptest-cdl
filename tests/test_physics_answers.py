@@ -162,6 +162,90 @@ class SensorTests(unittest.TestCase):
         self.assertEqual((got["variable"], got["comparable"]), (None, "unknown"))
 
 
+MIXED, BORDER = "Room Air Zone Is Mixed Status", "Room Air Zone Transition Height"
+LOW, HIGH = "Room Air Zone Occupied Subzone Temperature", "Room Air Zone Mixed Subzone Temperature"
+LAYERS = fixtures.COMPLETE["room_air"]
+
+
+class LayerChoiceTests(unittest.TestCase):
+    def ask(self, height, text: str = LAYERS, name: str = "Zone A") -> dict:
+        return advice.sensor(text, name, "wall", {**SensorTests.FULL, "height_m": height})
+
+    def step(self, border: float | None = 2.0, mixed: float | None = 0.0, **more) -> dict:
+        row = {BORDER: border, MIXED: mixed, LOW: 21.0, HIGH: 24.0, **more}
+        return {k: v for k, v in row.items() if v is not None}
+
+    def test_a_moving_border_changes_the_layer_from_step_to_step(self):
+        got = self.ask(1.7)
+        self.assertEqual((got["variable"], got["key"], got["comparable"], got["selection"]["kind"]), (None, None, "with corrections", "by_transition_height"))
+        picked = [advice.choose(got["selection"], self.step(h)) for h in (2.4, 1.8, 1.6, 0.5, 1.71)]
+        self.assertEqual([(p["variable"], p["value"]) for p in picked], [(LOW, 21.0), (LOW, 21.0), (HIGH, 24.0), (HIGH, 24.0), (LOW, 21.0)])
+
+    def test_at_the_border_and_without_a_signal_the_value_is_unknown(self):
+        selection = self.ask(1.7)["selection"]
+        for why, row in {"border": self.step(1.7), "no height of the border": self.step(None), "no mixed status": self.step(mixed=None), "status of part of a step": self.step(mixed=0.25),
+                         "not a height": self.step(-9.999), "not a number": self.step(float("nan"))}.items():
+            with self.subTest(why):
+                p = advice.choose(selection, row)
+                self.assertEqual((p["value"], p["variable"]), (None, None))
+                self.assertTrue(p["reason"])
+
+    def test_a_missing_layer_value_is_not_replaced_by_another_layer(self):
+        selection = self.ask(1.7)["selection"]
+        for border, gone in ((2.0, LOW), (1.0, HIGH)):
+            row = self.step(border)
+            del row[gone]
+            p = advice.choose(selection, row)
+            self.assertIsNone(p["value"])
+            self.assertIn(gone, p["reason"])
+
+    def test_a_well_mixed_step_has_one_temperature(self):
+        p = advice.choose(self.ask(1.7)["selection"], self.step(-9.999, 1.0))
+        self.assertEqual((p["variable"], p["value"]), (HIGH, 24.0))
+
+    def test_fixed_places(self):
+        for height, variable in ((1.1, "Room Air Zone Thermostat Temperature"), (0.1, "Room Air Zone Floor Subzone Temperature")):
+            got = self.ask(height)
+            self.assertEqual((got["variable"], got["key"], got["selection"]["kind"], got["selection"]["depends_on"]), (variable, "Zone A", "fixed", []))
+            self.assertEqual(advice.choose(got["selection"], {variable: 19.5, LOW: 1.0, HIGH: 2.0})["value"], 19.5)
+            self.assertIsNone(advice.choose(got["selection"], {LOW: 1.0, HIGH: 2.0})["value"])
+        mixed = self.ask(1.7, name="Zone B")
+        self.assertEqual((mixed["variable"], mixed["key"], mixed["selection"]["kind"]), ("Zone Mean Air Temperature", "Zone B", "fixed"))
+
+    def test_an_unknown_height_picks_nothing(self):
+        got = self.ask(None)
+        self.assertEqual((got["variable"], got["comparable"], got["selection"]["kind"]), (None, "unknown", "unknown"))
+        self.assertIsNone(advice.choose(got["selection"], self.step())["value"])
+
+    def test_the_regions_of_cross_ventilation_are_two_outputs_and_no_choice(self):
+        text = LAYERS.replace(fixtures.ROOM, "RoomAirModelType, Across, Zone A, CrossVentilation, Direct;\n").replace(fixtures.ROOM_SETTINGS, "RoomAirSettings:CrossVentilation, Zone A, Always On, Sitting;\n")
+        got = advice.sensor(text, "Zone A", "wall", {**SensorTests.FULL, "height_m": 1.0}, engine={"room_air": {"ZONE A": "CrossVentilation"}})
+        self.assertEqual((got["variable"], got["key"], got["comparable"], got["selection"]["kind"]), (None, None, "unknown", "unknown"))
+        self.assertEqual([c["variable"] for c in got["selection"]["candidates"]], ["Room Air Zone Jet Region Temperature", "Room Air Zone Recirculation Region Temperature"])
+
+    def test_every_name_is_one_output(self):
+        for key, text in {**fixtures.COMPLETE, **fixtures.INCOMPLETE}.items():
+            for z in advice.answers(text)["zones"]:
+                for s in [*z["sensors"], *(self.ask(h, text, z["zone"]) for h in (0.1, 1.1, 1.7, None))]:
+                    rows = s.get("selection", {})
+                    names = [s["variable"], *(row["variable"] for row in [*rows.get("candidates", []), *rows.get("depends_on", [])])]
+                    for name in filter(None, names):
+                        with self.subTest(key, name=name):
+                            self.assertNotRegex(name, r",| or |below|above")
+
+    def test_the_answer_alone_is_enough(self):
+        body = json.loads(json.dumps(self.ask(1.7)))["selection"]  # what a client gets over HTTP
+        needed = {d["variable"] for d in body["depends_on"]} | {c["variable"] for c in body["candidates"]}
+        row = {BORDER: 1.0, MIXED: 0.0, LOW: 21.0, HIGH: 24.0}
+        self.assertEqual(needed, set(row))
+        self.assertTrue(all(d["key"] == "Zone A" for d in [*body["depends_on"], *body["candidates"]]))
+        compare = {"<": lambda a, b: a < b, ">": lambda a, b: a > b, "==": lambda a, b: a == b}
+        holds = lambda w: compare[w["operator"]](row[w["signal"]], w["value"])
+        rule = body["when_mixed"]
+        chosen = [rule] if holds(rule) else [c for c in body["candidates"] if holds(c["use_when"])]
+        self.assertEqual([c["variable"] for c in chosen], [HIGH])
+
+
 class ExperimentTests(unittest.TestCase):
     def test_every_offered_comparison_is_accepted_by_the_experiments(self):
         for key, text in {**fixtures.COMPLETE, **{f"incomplete {k}": v for k, v in fixtures.INCOMPLETE.items()}}.items():
