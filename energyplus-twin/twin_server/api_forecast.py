@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import math
+import threading
 import uuid
 from functools import lru_cache
 from typing import Any, Literal, Optional
@@ -68,6 +69,7 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, lab: experiments.Lab, fail
     able = hasattr(adapter, "prepare")
     jobs: dict[str, str] = {}
     cancelled: set[str] = set()
+    starting = threading.Lock()
     key_header = Header(None, alias="Idempotency-Key", max_length=255)
 
     def trace_of(key: Any) -> tuple[dict, str]:
@@ -163,6 +165,19 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, lab: experiments.Lab, fail
             raise fail(429, "busy", str(exc)) from exc
         return shown(doc)
 
+    def go_on(key: str, repeated: bool = False) -> dict:
+        """Put a stopped forecast back into the queue, once, also when two requests ask for it at the same time."""
+        with starting:
+            doc = store.get(key)
+            if doc["state"] in ("done", "queued", "running"):
+                if repeated:
+                    return shown(doc)
+                raise fail(409, "conflict", f"this forecast is {doc['state']}")
+            if doc["engine"] != adapter.build():
+                raise fail(409, "conflict", "EnergyPlus is another build than the one that started this forecast")
+            cancelled.discard(key)
+            return submit(store.update(key, state="queued", error=None))
+
     def shown(doc: dict) -> dict:
         return {k: v for k, v in doc.items() if k != "graph"} | {"steps_stored": store.count(doc["forecast_id"])}
 
@@ -175,7 +190,7 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, lab: experiments.Lab, fail
         if old := repo.replay("forecasts", key, text):
             doc = forecast_of(old["forecast_id"])
             if doc["state"] == "interrupted" and not store.count(doc["forecast_id"]):  # it was accepted but never got a place in the queue
-                return submit(store.update(doc["forecast_id"], state="queued", error=None))
+                return go_on(doc["forecast_id"], repeated=True)
             return shown(doc)
         room()
         snap = pick(body.version)
@@ -244,13 +259,8 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, lab: experiments.Lab, fail
     @app.post("/api/forecasts/{forecast_id}/resume", tags=["forecast"], status_code=202, dependencies=[may_run])
     def resume_forecast(forecast_id: uuid.UUID):
         """Go on after an interruption. The stored steps are simulated again with their stored inputs and must give the same values."""
-        doc = forecast_of(forecast_id)
-        if doc["state"] in ("done", "queued", "running"):
-            raise fail(409, "conflict", f"this forecast is {doc['state']}")
-        if doc["engine"] != adapter.build():
-            raise fail(409, "conflict", "EnergyPlus is another build than the one that started this forecast")
-        cancelled.discard(str(forecast_id))
-        return submit(store.update(str(forecast_id), state="queued", error=None))
+        forecast_of(forecast_id)
+        return go_on(str(forecast_id))
 
     @app.delete("/api/forecasts/{forecast_id}", tags=["forecast"], dependencies=[may_run])
     def cancel_forecast(forecast_id: uuid.UUID):
@@ -263,4 +273,6 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, lab: experiments.Lab, fail
             if doc["state"] == "queued":
                 jobs.pop(key, None)
                 store.update(key, state="cancelled")
+        elif doc["state"] == "interrupted":  # nothing runs, and the same start sent again must not begin it
+            store.update(key, state="cancelled", error=None)
         return shown(store.get(key))

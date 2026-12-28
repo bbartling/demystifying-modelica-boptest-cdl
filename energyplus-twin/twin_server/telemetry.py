@@ -131,7 +131,10 @@ def read_row(row: Mapping[str, Any], header: Header) -> dict[str, Any]:
     event = instant("event")
     receipt = instant("receipt") if row.get("receipt") is not None else event
     if p["interval"] == "mean_begin":
-        event += dt.timedelta(seconds=p["interval_s"])
+        try:
+            event += dt.timedelta(seconds=p["interval_s"])
+        except OverflowError as exc:
+            raise ValueError("event time out of range") from exc
         if row.get("receipt") is None:
             receipt = event
     if p["kind"] != "forecast" and (event - receipt).total_seconds() > SKEW_S:

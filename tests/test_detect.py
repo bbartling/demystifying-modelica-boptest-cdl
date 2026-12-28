@@ -133,6 +133,12 @@ class ArrivalTests(unittest.TestCase):
         self.assertEqual(soon["alarm"], late["alarm"])
         self.assertEqual(dt.datetime.fromisoformat(late["alarm_at"]) - dt.datetime.fromisoformat(soon["alarm_at"]), dt.timedelta(minutes=180))
 
+    def test_a_late_reading_that_the_alarm_did_not_need_changes_nothing(self):
+        d = made(10, lambda i, n, v: v + 0.6 if n == "T" and i >= 300 else v)
+        arrived = lambda i: (T0 + dt.timedelta(minutes=700 if i == 5 else i)).isoformat()
+        event = detect.detect({**d, "points": {n: {**p, "arrived": [arrived(i) for i in range(720)]} for n, p in d["points"].items()}}, NORMAL)["events"][0]
+        self.assertEqual(dt.datetime.fromisoformat(event["alarm_at"]), T0 + dt.timedelta(minutes=event["alarm"]))
+
     def test_a_fault_in_the_sensor_of_the_controller_is_offered_and_not_claimed(self):
         d = made(10, lambda i, n, v: v + 0.1 if n in ("FLOW", "FAN", "DAMPER") and i >= 300 else v)
         found = detect.detect(d, NORMAL)

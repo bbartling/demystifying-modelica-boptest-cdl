@@ -176,6 +176,10 @@ class BadInputTests(unittest.TestCase):
             with self.subTest(word), self.assertRaisesRegex(ValueError, word):
                 telemetry.Header(head)
 
+    def test_an_interval_that_ends_after_the_last_year_is_a_refused_row(self):
+        head = header({"point": "T", "kind": "observation", "interval": "mean_begin", "interval_s": 60})
+        self.assertEqual(len(telemetry.MemorySource(head, [{"point": "T", "event": "9999-12-31T23:59:30+00:00", "value": 1}]).refused), 1)
+
     def test_the_hours_of_use_take_the_zone_of_the_recording(self):
         self.assertEqual(telemetry.Header(header(tz="America/Chicago", occupied={"from": "07:00", "to": "18:00"})).doc["occupied"]["tz"], "America/Chicago")
 

@@ -1,6 +1,7 @@
 """One-minute forecasts: nothing that arrives after the decision time can change them, and stored ones never change."""
 from __future__ import annotations
 
+import concurrent.futures
 import datetime as dt
 import json
 import os
@@ -437,6 +438,34 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(self.wait(c, first.json()["forecast_id"], "done", "failed")["state"], "done")
             self.assertEqual(len(c.get("/api/forecasts").json()["forecasts"]), len({f["forecast_id"] for f in c.get("/api/forecasts").json()["forecasts"]}))
             self.assertEqual(c.post("/api/forecasts", json=body, headers=key).json()["forecast_id"], first.json()["forecast_id"])
+
+    def full(self, c, body, key):
+        with mock.patch("twin_server.experiments.Lab.submit", side_effect=experiments.Full("the queue is full")):
+            self.assertEqual(c.post("/api/forecasts", json=body, headers=key).status_code, 429)
+        return c.get("/api/forecasts").json()["forecasts"][-1]["forecast_id"]
+
+    def test_the_same_start_sent_twice_at_once_runs_once(self):
+        with self.client() as c:
+            body, key = {**self.ready(c), "intervals": 5}, {"Idempotency-Key": "both"}
+            first, submitted, real = self.full(c, body, key), [], experiments.Lab.submit
+
+            def slow(lab, *args):
+                submitted.append(1)
+                time.sleep(0.2)
+                return real(lab, *args)
+            with mock.patch("twin_server.experiments.Lab.submit", slow), concurrent.futures.ThreadPoolExecutor(4) as pool:
+                got = list(pool.map(lambda _: c.post("/api/forecasts", json=body, headers=key), range(4)))
+            self.assertEqual(({g.status_code for g in got}, {g.json()["forecast_id"] for g in got}, len(submitted)), ({202}, {first}, 1))
+            self.assertEqual(self.wait(c, first, "done", "failed")["state"], "done")
+
+    def test_a_start_that_was_cancelled_is_not_begun_by_sending_it_again(self):
+        with self.client() as c:
+            body, key = {**self.ready(c), "intervals": 5}, {"Idempotency-Key": "stopped"}
+            first = self.full(c, body, key)
+            self.assertEqual(c.delete(f"/api/forecasts/{first}").json()["state"], "cancelled")
+            self.assertEqual(c.post("/api/forecasts", json=body, headers=key).json()["state"], "cancelled")
+            self.assertEqual(c.post(f"/api/forecasts/{first}/resume").status_code, 202)
+            self.assertEqual(self.wait(c, first, "done", "failed")["state"], "done")
 
 
 def forecast_band() -> int:

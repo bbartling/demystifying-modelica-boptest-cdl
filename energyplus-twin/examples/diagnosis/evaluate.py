@@ -68,8 +68,8 @@ def judge(label: dict, answer: dict, targets: list[str]) -> dict:
     ours = lambda e: not label.get("affects") or set(e["point"].split(", ")) <= set(label["affects"])
     onset, visible = (dt.datetime.fromisoformat(label[k]) if label[k] else None for k in ("onset", "visible"))
     times = [dt.datetime.fromisoformat(e["alarm_at"]) for e in answer["events"]]
-    false = sum(1 for t, e in zip(times, answer["events"]) if onset is None or t < onset or not ours(e))
-    after = [t for t, e in zip(times, answer["events"]) if onset is not None and t >= onset and ours(e)]
+    early = [onset is None or dt.datetime.fromisoformat(targets[e["alarm"]]) < onset or not ours(e) for e in answer["events"]]  # by the minute it shows, not by the arrival
+    false, after = sum(early), [t for t, bad in zip(times, early) if not bad]
     causes = [c["cause"] for c in answer["causes"]]
     named = {c for c in causes if c}
     if label["where"] is None:
@@ -121,7 +121,7 @@ def main() -> None:
 
 def report(rows: list[tuple], normal: dict, title: str) -> str:
     hard = " hard " in title
-    out = ["# Finding faults on made days", "", "Written by `evaluate.py`. **Everything here is synthetic.** Building, sensors and faults are made, and " + ("the rules were finished before these days were made. They have small faults, and two kinds that no rule was written for: another load, and a fault in the sensor that the controller itself uses." if hard else "the made faults are larger and cleaner than most real ones, and of the kinds the rules were written for. [Smaller and unknown faults](RESULTS_HARD.md) show the limits.") + " These numbers are no promise for a real building.", "", title + ".", ""]
+    out = ["# Finding faults on made days", "", "Written by `evaluate.py`. **Everything here is synthetic.** Building, sensors and faults are made, and " + ("the rules were finished before these days were made. They have small faults, another load, for which no rule was written, and a fault in the sensor that the controller itself uses. A review had asked about that last one before, so its true cause was added to the possible ones in advance. It is no unseen case." if hard else "the made faults are larger and cleaner than most real ones, and of the kinds the rules were written for. [Smaller and unknown faults](RESULTS_HARD.md) show the limits.") + " These numbers are no promise for a real building.", "", title + ".", ""]
     quiet = [r for r in rows if r[0]["where"] is None]
     full = [r for r in quiet if r[1]["coverage"] >= 0.9]
     faults = [r for r in rows if r[0]["where"]]
@@ -144,7 +144,7 @@ def report(rows: list[tuple], normal: dict, title: str) -> str:
             "| Point | " + " | ".join(f"Mode {i}" for i in range(1, len(steady) + 1)) + " | Longest time without change |", "| --- |" + " ---: |" * (len(steady) + 1)]
     for n, v in normal["points"].items():
         out.append(f"| {n} | " + " | ".join(f"{v['parts'][k]['usual']:.3f} ± {v['parts'][k]['limit']:.3f}" if k in v["parts"] else "—" for k in steady) + f" | {v['longest_still']} min |")
-    return "\n".join(out) + "\n\nNo answer: something was noticed, but the true cause was neither named nor among the possible ones. A negative delay: the alarm came before the true values had moved by the amount that counts as visible.\n\nThe size is degrees for a bias, degrees per hour for a drift, minutes for a clock, m³/s for a flow, a factor for a load and the capacity factor that is left for a coil. A sensor fault changes only the recording: the controller of the made building reads another, sound sensor. A fault in the sensor that the controller uses looks different and is named by no rule; one such day is among [the harder ones](RESULTS_HARD.md). The delay counts from the arrival of the last reading that was needed. Limits are in the units of the model.\n"
+    return "\n".join(out) + "\n\nNo answer: something was noticed, but the true cause was neither named nor among the possible ones. A negative delay: the alarm came before the true values had moved by the amount that counts as visible.\n\nThe size is degrees for a bias, degrees per hour for a drift, minutes for a clock, m³/s for a flow, a factor for a load and the capacity factor that is left for a coil. A sensor fault changes only the recording: the controller of the made building reads another, sound sensor. A fault in the sensor that the controller uses looks different and is named by no rule; one such day is among [the harder ones](RESULTS_HARD.md). The delay counts to the arrival of the last reading that was needed. Limits are in the units of the model.\n"
 
 
 if __name__ == "__main__":

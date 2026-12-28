@@ -65,7 +65,7 @@ Tests change later measurements, later weather and later commands, and every ear
 - The noise of the sensors alone is 0.05 K. In quiet hours most of the gain comes from averaging noise, and for zone B in summer a plain mean of five readings was slightly better than the forecast.
 - The physics helps after a change of setpoint.
 - In the minute in which a reheat coil starts, its outlet temperature was wrong by up to 78 K and its power by up to 2.7 kW.
-- EnergyPlus alone, without the correction, was wrong by up to 1.1 K at night. For supply air temperatures it was slightly better alone.
+- EnergyPlus alone, without the correction, had an error of up to 1.1 K at night, by the same measure as the table. In summer and mild weather it was slightly better alone for the supply air of the air handler and of zone B, and in winter much worse.
 
 The days ran much faster than the clock. How the server behaves over weeks is not known.
 
@@ -82,7 +82,7 @@ The days ran much faster than the clock. How the server behaves over weeks is no
 
 These limits matter:
 
-- The made faults of the first table are large. With [smaller ones](examples/diagnosis/RESULTS_HARD.md) most sensor errors were noticed, but no cause was named, and a coil that had lost 15 % of its capacity went unnoticed, because the measured values stayed as they were.
+- The made faults of the first table are large. With [smaller ones](examples/diagnosis/RESULTS_HARD.md) every sensor error was noticed, but its cause was named for only two of seven, and a coil that had lost 15 % of its capacity went unnoticed, because the measured values stayed as they were.
 - A sensor fault there changes only what is recorded. In a real terminal the controller often uses the same sensor. Then it cools or heats the zone wrongly while the reading looks right. No rule names that.
 - On hot and cool days outside the weather of the reference days, only a part of the minutes is judged. Quiet does not mean healthy there.
 

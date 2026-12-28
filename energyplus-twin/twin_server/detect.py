@@ -112,8 +112,8 @@ def lag(p: Mapping[str, Sequence[float | None]], end: int) -> tuple[int, float, 
 
 
 def detect(d: Day, normal: Mapping[str, Any]) -> dict[str, Any]:
-    """Events. alarm is the minute that shows the deviation, alarm_at the time at which every reading up to that minute had arrived. A late or corrected
-    reading therefore makes the alarm later, never earlier."""
+    """Events. alarm is the minute that shows the deviation, alarm_at the time at which every reading it was drawn from had arrived. A late or
+    corrected reading therefore makes the alarm later, never earlier."""
     events, judged = [], {}
 
     def fits(limits: Mapping[str, Any], c: float | None) -> bool:
@@ -122,7 +122,7 @@ def detect(d: Day, normal: Mapping[str, Any]) -> dict[str, Any]:
         ref = normal["points"].get(name)
         if not ref:
             continue
-        means, outside, open_, count = _means(p), 0, None, 0
+        means, outside, open_, count, since = _means(p), 0, None, 0, 0
         for i, m in enumerate(means):
             limits = ref["parts"].get(d["modes"][i])
             if m is None or limits is None or not fits(limits, d["outdoor"][i]):
@@ -131,11 +131,11 @@ def detect(d: Day, normal: Mapping[str, Any]) -> dict[str, Any]:
             off = m - limits["usual"]
             if abs(off) > limits["limit"]:
                 side = 1 if off > 0 else -1
-                outside = outside + side if outside * side > 0 else side
+                outside, since = (outside + side, since) if outside * side > 0 else (side, i)
                 if open_ and open_["sign"] != side:
                     open_ = None
                 if abs(outside) >= HOLD and open_ is None:
-                    open_ = {"kind": "deviation", "point": name, "alarm": i, "sign": 1 if off > 0 else -1, "largest": off, "limit": limits["limit"], "end": i}
+                    open_ = {"kind": "deviation", "point": name, "alarm": i, "sign": 1 if off > 0 else -1, "largest": off, "limit": limits["limit"], "end": i, "from": max(0, since - WINDOW + 1)}
                     events.append(open_)
                 elif open_:
                     open_["end"] = i
@@ -149,7 +149,7 @@ def detect(d: Day, normal: Mapping[str, Any]) -> dict[str, Any]:
         need = max(STILL, 3 * ref["longest_still"])
         hit = next((i for i, n in enumerate(_still(p["measured"])) if n >= need), None)
         if hit is not None:
-            events.append({"kind": "still", "point": name, "alarm": hit, "sign": 0, "largest": 0.0, "limit": need, "end": len(means) - 1})
+            events.append({"kind": "still", "point": name, "alarm": hit, "sign": 0, "largest": 0.0, "limit": need, "end": len(means) - 1, "from": max(0, hit - need)})
     for group in _devices(d).values():
         for i in range(120, len(d["targets"]) + 1, 30):
             found = {n: lag(d["points"][n], i) for n in group}
@@ -162,10 +162,10 @@ def detect(d: Day, normal: Mapping[str, Any]) -> dict[str, Any]:
                     clear[n] = v
             shifts = [v[0] for v in clear.values()]
             if len(shifts) >= 2 and max(shifts) - min(shifts) <= 3:
-                events.append({"kind": "lag", "point": ", ".join(sorted(clear)), "alarm": i - 1, "sign": 1 if shifts[0] > 0 else -1, "largest": sorted(shifts)[len(shifts) // 2], "limit": LEAST_LAG, "end": len(d["targets"]) - 1})
+                events.append({"kind": "lag", "point": ", ".join(sorted(clear)), "alarm": i - 1, "sign": 1 if shifts[0] > 0 else -1, "largest": sorted(shifts)[len(shifts) // 2], "limit": LEAST_LAG, "end": len(d["targets"]) - 1, "from": max(0, i - LAG_WINDOW)})
                 break
     for e in events:
-        came = [dt.datetime.fromisoformat(a) for n in e["point"].split(", ") for a in d["points"][n].get("arrived", ())[:e["alarm"] + 1] if a]
+        came = [dt.datetime.fromisoformat(a) for n in e["point"].split(", ") for a in d["points"][n].get("arrived", ())[e["from"]:e["alarm"] + 1] if a]
         e["alarm_at"] = max([dt.datetime.fromisoformat(d["targets"][e["alarm"]]), *came]).isoformat()
         for key in ("largest", "limit"):
             e[key] = round(e[key], 4)

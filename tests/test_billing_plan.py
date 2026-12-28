@@ -8,8 +8,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "energyplus-twin" / "examples" / "calibration"), str(ROOT / "energyplus-twin")]
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "energyplus-twin" / "examples" / "calibration"), str(ROOT / "energyplus-twin")]
 
+import isolated_twin  # noqa: E402,F401
 import billing_plan as plan  # noqa: E402
 from calibration_fit import validate_bills  # noqa: E402
 from twin_server import idf  # noqa: E402

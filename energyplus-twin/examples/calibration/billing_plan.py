@@ -199,14 +199,14 @@ def carry_out(plan: Plan) -> dict[str, Any]:
     with concurrent.futures.ThreadPoolExecutor(3) as pool:  # each fit waits for its own simulations
         fits = list(pool.map(lambda s: plan.fit(chosen, s), starts))
         best = min(fits, key=lambda f: f["misfit"])
-        # The pair that looks most alike, with everything else as fitted: hold one at several values and fit only the other.
+        # The pair that looks most alike, with everything else as fitted: hold one at several values and fit all the rest again.
         size, look = len(names), asked["similarity"]
         i, j = max(((i, j) for i in range(size) for j in range(i)), key=lambda p: abs(look[p[0]][p[1]]))
         held, free = names[i], names[j]
         others = {n: v for n, v in best["found"].items() if n not in (held, free)}
         steps = [OPEN[held]["value"] + k * OPEN[held]["sd"] for k in (-2, -1, 0, 1, 2)]
         middle = {n: OPEN[n]["value"] for n in (held, free)}
-        line = [pool.submit(plan.fit, [free], middle, 0.0, {**others, held: v}) for v in steps]
+        line = [pool.submit(plan.fit, [free, *others], {**middle, **others}, 0.0, {held: v}) for v in steps]
         both = [pool.submit(plan.fit, [held, free], middle, prior, others) for prior in (0.0, 1.0)]
         profile = [{"held": round(v, 4), "found": f.result()["found"][free], "misfit": f.result()["misfit"]} for v, f in zip(steps, line)]
         free_fit, prior_fit = (f.result() for f in both)
@@ -239,7 +239,7 @@ def report(r: dict[str, Any], bills: list[Bill]) -> str:
             a, b = r["before"][fuel][split], r["after"][fuel][split]
             out.append(row(fuel, year, b["p"], f"{a['nmbe_pct']} %", f"{a['cvrmse_pct']} %", f"{b['nmbe_pct']} %", f"{b['cvrmse_pct']} %", "yes" if b["within_limits"] else "**no**"))
     out += ["", f"n is 12 for each line. NMBE is the sum of measured minus simulated over (n − p) times the mean bill, CV(RMSE) the root of the squared sum over (n − p), over the mean bill. The limits are {r['limits']['source']}.", "",
-            f"## Two numbers that look alike in a bill: {r['alike']['held']} and {r['alike']['free']}", "", f"Their effects have a similarity of {r['alike']['similarity']}. Each line holds the first at one value and fits only the second.", "",
+            f"## Two numbers that look alike in a bill: {r['alike']['held']} and {r['alike']['free']}", "", f"Their effects have a similarity of {r['alike']['similarity']}. Each line holds the first at one value and fits the second and the other fitted numbers again.", "",
             row(f"{r['alike']['held']}, held", f"{r['alike']['free']}, fitted", "Misfit", "Do the bills allow it?"), row(*["---"] * 4)]
     out += [row(p["held"], p["found"], p["misfit"], "yes" if p["bills_allow_it"] else "no") for p in r["alike"]["profile"]]
     allowed = [p for p in r["alike"]["profile"] if p["bills_allow_it"]]
