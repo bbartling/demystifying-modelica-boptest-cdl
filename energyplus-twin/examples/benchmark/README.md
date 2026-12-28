@@ -19,7 +19,7 @@ The first two need EnergyPlus 26.1 (`ENERGYPLUS_DIR`). A folder holds one split 
 
 ## What is fixed before a graded day is looked at
 
-`run_detector.py` learns the limits from the reference days and writes `frozen.json` with them and with the hashes of `detect.py`, `forecast.py`, `telemetry.py`, `airside.py`, itself, the made-sensor program, the model, the EnergyPlus build, the git revision and the time. One set of limits serves all seasons; the detector separates them by mode of operation and outdoor temperature. With other hashes it runs nothing. Each forecast is stored, so an interrupted run goes on where it stopped.
+`run_detector.py` learns the limits from the reference days and writes `frozen.json` with them and with the hashes of `detect.py`, `forecast.py`, `telemetry.py`, `airside.py`, itself, the made-sensor program, the model, the EnergyPlus build, the git revision and the time. One set of limits serves all seasons; the detector separates them by what the model controls at that minute (a room or the supply air held at a setpoint, or floating), and does not judge a case that fewer than five of the healthy days had, or not in such weather. The supply air that the coil holds at its setpoint is judged in any weather that the mode of operation had. With other hashes it runs nothing. Each forecast is stored, so an interrupted run goes on where it stopped.
 
 `answers.json` holds for each day an event ledger (point, estimated onset, cutoff of the forecast, alarm minute, when every needed reading had arrived, and the other points that had an alarm by then) and, apart from it, the diagnosis made at the end of the day with its `decided_at`.
 

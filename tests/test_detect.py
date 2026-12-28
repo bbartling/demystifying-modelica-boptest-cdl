@@ -5,6 +5,7 @@ import datetime as dt
 import math
 import random
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -285,6 +286,199 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(cause["decided_at"], d["targets"][-1])
         self.assertEqual(cause["evidence"]["T"], "deviates upwards")
         self.assertEqual(cause["evidence"]["FLOW"], "as expected")
+
+
+def altered(d: detect.Day, **points) -> detect.Day:
+    """The same day with functions (minute, measured) -> measured for some points."""
+    return {**d, "points": {n: {**p, "measured": [points[n](i, v) for i, v in enumerate(p["measured"])]} if n in points else p for n, p in d["points"].items()}}
+
+
+class ReferenceTests(unittest.TestCase):
+    """The healthy days are read by the rule that judges a day."""
+
+    def limit(self, *days, part="day"):
+        return detect.learn([made(1), made(2), *days])["points"]["T"]["parts"][part]["limit"]
+
+    def test_withheld_minutes_teach_nothing(self):
+        wild = altered(made(3), T=lambda i, v: v + 50 if 300 <= i < 312 else v)
+        self.assertAlmostEqual(self.limit({**wild, "withheld": [300 <= i < 312 for i in range(720)]}), self.limit(made(3)), delta=0.02)
+
+    def test_no_mean_reaches_across_a_gap(self):
+        nine = altered(made(3), T=lambda i, v: None if i in (290, 300) else v + 3 if 290 < i < 300 else v)  # too few for a mean of their own
+        self.assertAlmostEqual(self.limit(nine), self.limit(made(3)), delta=0.02)
+        d = altered(made(3), T=lambda i, v: v + 3 if 300 <= i < 309 else v)
+        late = {**d, "targets": [(T0 + dt.timedelta(minutes=i + (60 if i >= 300 else 0) + (60 if i >= 309 else 0))).isoformat() for i in range(720)]}
+        self.assertAlmostEqual(self.limit(late), self.limit(made(3)), delta=0.02)
+
+    def test_a_value_repeated_after_a_jump_in_the_time_did_not_stand_still(self):
+        d = altered(made(3), T=lambda i, v: 23.0 if 290 <= i < 310 else v)
+        whole = detect.learn([made(1), d])["points"]["T"]["longest_still"]
+        late = {**d, "targets": [(T0 + dt.timedelta(minutes=i + (90 if i >= 300 else 0))).isoformat() for i in range(720)]}
+        self.assertEqual((whole, detect.learn([made(1), late])["points"]["T"]["longest_still"]), (19, 9))
+
+
+class JudgedOnlyTests(unittest.TestCase):
+    def test_a_sensor_that_stands_still_in_a_mode_never_seen_is_no_event(self):
+        d = altered(made(10), T=lambda i, v: 23.0 if i >= 300 else v)
+        self.assertEqual([e["kind"] for e in detect.detect(d, NORMAL)["events"] if e["kind"] == "still"], ["still"])
+        self.assertEqual(detect.detect(judged_only(d, (0, 299)), NORMAL)["events"], [])
+
+    def test_a_slow_clock_in_a_mode_never_seen_is_no_event(self):
+        d = made(10)
+        for n in ("T", "FLOW", "DAMPER", "DAT"):
+            d["points"][n]["measured"] = d["points"][n]["measured"][20:] + [None] * 20
+        self.assertIn("lag", [e["kind"] for e in detect.detect(d, NORMAL)["events"]])
+        self.assertEqual(detect.detect({**d, "modes": ["never seen"] * 720}, NORMAL)["events"], [])
+
+    def test_a_still_event_begins_where_the_value_began_to_stand(self):
+        d = altered(made(10), T=lambda i, v: None if i >= 300 and i % 2 else 23.0 if i >= 300 else v)
+        d["points"]["T"]["arrived"] = [(T0 + dt.timedelta(minutes=900 if i == 302 else i)).isoformat() for i in range(720)]
+        event = next(e for e in detect.detect(d, NORMAL)["events"] if e["kind"] == "still")
+        self.assertEqual((event["from"], event["since"], event["alarm"]), (300, 300, 300 + 2 * detect.STILL))
+        self.assertEqual(event["alarm_at"], (T0 + dt.timedelta(minutes=900)).isoformat())
+
+    def test_an_event_says_when_it_was_first_outside(self):
+        event = on_t(made(10, lambda i, n, v: v + 0.6 if n == "T" and i >= 300 else v))[0]
+        self.assertTrue(300 <= event["since"] <= 310, event)
+        self.assertEqual(event["alarm"], event["since"] + detect.HOLD - 1)
+        self.assertLess(event["from"], event["since"])
+
+    def test_leaving_out_the_worst_readings_is_no_explanation(self):
+        """The model is wrong for half an hour, and the next 45 minutes are not judged. No large shift has anything to compare the bad readings with."""
+        rng = random.Random(3)
+        sim = [1.0 if i < 30 else None if i < 75 else 0.02 * math.sin(i / 200) for i in range(360)]
+        real = [None if v is None else rng.gauss(0, 0.01) for v in sim]
+        shift, part, _, _ = detect.lag({"simulated": sim, "measured": real}, 360)
+        self.assertLess(part, 0.5, shift)
+
+    def test_too_few_judged_minutes_name_no_clock(self):
+        d = made(9)
+        for n in ("T", "FLOW", "DAMPER", "DAT"):
+            d["points"][n]["measured"] = d["points"][n]["measured"][20:] + [None] * 20
+        d["modes"] = ["day" if i % 360 >= 200 else "never seen" for i in range(720)]  # 160 judged minutes in each window of 360, half of it is 180
+        self.assertNotIn("lag", {e["kind"] for e in detect.detect(d, NORMAL)["events"]})
+
+    def test_an_assumed_arrival_stays_marked(self):
+        d = made(9, lambda i, n, v: v + 2 if n == "T" and i > 200 else v)
+        for assumed in (False, True):
+            d["points"]["T"]["assumed"] = [assumed] * 720
+            e = next(e for e in detect.detect(d, NORMAL)["events"] if e["point"] == "T")
+            self.assertEqual(e.get("receipt_assumed", False), assumed)
+
+
+def house(seed: int, off: float = 0.0, outdoor: float = 28.0, change=lambda i, n, v: v, minutes: int = 720) -> detect.Day:
+    """A day whose zone is held at its setpoint until minute 360 and then floats, where the model is wrong by `off` all the time."""
+    d = made(seed, lambda i, n, v: change(i, n, v + (off if n in ("T", "SAT", "DAT") and i >= 360 else 0.0)), minutes, outdoor)
+    zone = ["cooling"] * 360 + ["turning"] * detect.SETTLE + ["free"] * (minutes - 360 - detect.SETTLE)
+    d["states"] = {n: [f"{z} / cooling" if n == "DAT" and z != "turning" else "cooling" if n == "SAT" and i < 360 else "free" if n == "SAT" else z for i, z in enumerate(zone)] for n in d["points"]}
+    return d
+
+
+HOUSE = detect.learn([house(s, off) for s, off in enumerate((-2.0, -1.2, -0.4, 0.4, 1.2, 2.0), 20)])
+
+
+class CaseTests(unittest.TestCase):
+    def judge(self, d):
+        found = detect.detect(d, HOUSE)
+        return found["events"], {c["cause"] for c in detect.retrospective_diagnosis(d, found)}
+
+    def test_a_healthy_day_is_quiet(self):
+        for off in (-1.8, 0.0, 1.8):
+            self.assertEqual(self.judge(house(40, off)), ([], set()))
+
+    def test_each_case_has_its_own_limit(self):
+        level = HOUSE["points"]["T"]["tests"]["level"]
+        self.assertLess(level["cooling"]["limit"], 0.2)
+        self.assertGreater(level["free"]["limit"], 2.0)
+        slow = lambda first: lambda i, n, v: v + min(0.5, 0.004 * max(0, i - first)) if n == "T" else v  # too slow for a jump
+        self.assertEqual([(e["point"], e["test"]) for e in self.judge(house(40, 0.0, change=slow(100)))[0]][:1], [("T", "level")])
+        self.assertEqual(self.judge(house(40, 0.0, change=slow(420)))[0], [])
+
+    def test_a_case_of_too_few_days_or_in_other_weather_is_not_judged(self):
+        bad = lambda i, n, v: v + 0.5 if n == "T" and i >= 100 else v
+        few = [house(s, outdoor=28.0) for s in range(20, 24)] + [house(s, outdoor=10.0) for s in range(24, 28)]
+        self.assertEqual([e for e in detect.detect(house(40, outdoor=28.0, change=lambda i, n, v: v + 0.004 * i if n == "T" else v), detect.learn(few))["events"] if e["test"] == "level"], [])
+        many = detect.learn(few + [house(28, outdoor=28.0)])
+        self.assertEqual([e["point"] for e in detect.detect(house(40, outdoor=28.0, change=bad), many)["events"]][:1], ["T"])
+        self.assertEqual([e for e in detect.detect(house(40, outdoor=19.0, change=bad), many)["events"] if e["test"] == "level"], [])
+
+    def test_a_sudden_change_is_found_where_the_level_says_nothing(self):
+        for size in (0.6, -0.6):
+            events, causes = self.judge(house(40, 1.0, change=lambda i, n, v: v + size if n == "T" and i >= 500 else v))
+            self.assertEqual([(e["point"], e["test"], e["sign"]) for e in events], [("T", "jump", 1 if size > 0 else -1)])
+            self.assertTrue(500 <= events[0]["since"] <= events[0]["alarm"] <= 530, events)
+            self.assertEqual(causes, {"zone air sensor"})
+        self.assertEqual(self.judge(house(40, 1.0, change=lambda i, n, v: v + 0.6 * min(1, max(0, i - 480) / 40) if n == "T" else v))[0], [])
+
+    def test_a_jump_after_a_change_of_the_supply_names_no_sensor(self):
+        warm = lambda i, n, v: v + (0.6 if n == "T" else 6.0 if n == "DAT" else 0.0) if i >= 500 else v
+        self.assertNotIn("zone air sensor", self.judge(house(40, 1.0, change=warm))[1])
+
+    def test_the_supply_air_sensor_is_checked_against_a_terminal(self):
+        events, causes = self.judge(house(40, 1.0, change=lambda i, n, v: v + min(0.8, 0.05 * max(0, i - 500)) if n == "SAT" else v))
+        self.assertEqual({(e["point"], e["test"]) for e in events}, {("SAT", "against DAT")})
+        self.assertEqual(causes, {"supply air sensor"})
+        self.assertEqual({e["point"] for e in self.judge(house(40, 1.0, change=lambda i, n, v: v + min(0.8, 0.05 * max(0, i - 500)) if n == "DAT" else v))[0]} & {"SAT"}, set())
+
+    def test_less_air_for_the_opening_is_a_restriction_whatever_the_loads_are(self):
+        loads = [house(s, change=lambda i, n, v, k=k: v * k if n in ("FLOW", "FAN", "DAMPER") else v) for s, k in enumerate((0.7, 0.8, 0.9, 1.1, 1.2, 1.3), 20)]
+        normal = detect.learn(loads)
+        for n in ("FLOW", "FAN", "DAMPER"):  # the made fan serves this terminal and 0.1 kg/s more
+            self.assertGreater(normal["points"][n]["tests"]["level"]["cooling"]["limit"], 0.05)
+        less = house(40, change=lambda i, n, v: v - 0.03 if n in ("FLOW", "FAN") else v)
+        less["points"]["DAMPER"]["arrived"] = [(T0 + dt.timedelta(minutes=i + 200)).isoformat() for i in range(720)]
+        found = detect.detect(less, normal)
+        self.assertEqual({(e["point"], e["test"]) for e in found["events"]}, {("FLOW", detect.OPENING)})
+        less["points"]["DAMPER"]["assumed"] = [True] * 720
+        self.assertTrue(detect.detect(less, normal)["events"][0]["receipt_assumed"])
+        self.assertEqual(found["events"][0]["alarm_at"], (T0 + dt.timedelta(minutes=found["events"][0]["alarm"] + 200)).isoformat())  # the position of the damper was needed as well
+
+    def test_a_difference_that_was_always_the_same_has_no_limit(self):
+        flat = lambda s: {**house(s), "points": {"P": {"twin": "zone_b_reheat_coil.power_w", "simulated": [0.0] * 720, "measured": [0.0] * 720}}, "states": {}}
+        d = altered(flat(9), P=lambda i, v: 10.0 if i > 300 else v)
+        self.assertEqual(detect.detect(d, detect.learn([flat(s) for s in range(5)]))["events"], [])
+
+    def test_the_answer_at_a_minute_does_not_change_later(self):
+        d = house(40, 1.0, change=lambda i, n, v: v + 0.8 if n == "SAT" and i >= 420 or n == "T" and i >= 560 else v)
+        whole = detect.detect(d, HOUSE)["events"]
+        self.assertGreaterEqual(len(whole), 2)
+        fixed = ("id", "test", "sign", "limit", "from", "since", "alarm", "alarm_at")
+        for t in range(400, 720, 7):
+            short = {**cut({k: v for k, v in d.items() if k != "states"}, t), "states": {n: s[:t] for n, s in d["states"].items()}}
+            self.assertEqual([[e[k] for k in fixed] for e in detect.detect(short, HOUSE)["events"]], [[e[k] for k in fixed] for e in whole if e["alarm"] < t], t)
+
+
+class LimitTests(unittest.TestCase):
+    def test_an_unusual_healthy_day_widens_its_own_side_only(self):
+        usual = [(-0.1 - 0.01 * k, 0.1 + 0.01 * k, None) for k in range(6)]
+        ends = lambda days: (lambda q: (q["usual"] - q["limit"], q["usual"] + q["limit"]))(detect._limits(days, 5))
+        (low, high), (low2, high2) = ends(usual), ends([*usual, (-2.0, 0.1, None)])
+        self.assertAlmostEqual(high, high2, delta=0.05)
+        self.assertLess(low2, -2.0 - 1.5)  # the next such day may be as far beyond it as it is beyond the others
+        self.assertGreater(low, -0.4)
+
+    def test_the_states_follow_the_setpoints_of_the_model(self):
+        record = lambda t, sat: {"commands": {"zone_b.cooling_setpoint_c": {"used": 24.0}, "zone_b.heating_setpoint_c": {"used": 21.0}, "ahu.cooling_supply_setpoint_c": {"used": 13.0}}, "predictions": {"T": {"simulated": t}, "SAT": {"simulated": sat}}}
+        rows = [record(24.0, 13.0)] * 40 + [record(22.5, 13.0)] * 40 + [record(21.0, 9.0)] * 40 + [record(26.0, 9.0)] * 40
+        states = detect._states(rows, {"T": "zone_b.temp_c", "SAT": "ahu.supply_temp_c", "DAT": "zone_b_vav_reheat.outlet_temp_c"})
+        self.assertEqual([states["T"][i] for i in (39, 40, 69, 70, 119, 159)], ["cooling", "turning", "turning", "free", "heating", "too warm"])
+        self.assertEqual([states["SAT"][i] for i in (79, 80, 119)], ["cooling", "turning", "free"])
+        self.assertEqual([states["DAT"][i] for i in (79, 119)], ["free / cooling", "heating / free"])
+
+
+class SpeedTests(unittest.TestCase):
+    def test_a_day_of_fifteen_points_takes_less_than_three_seconds(self):
+        def big(seed):
+            d = house(seed, minutes=1440)
+            for k in range(9):
+                n = ("T", "FLOW", "DAT")[k % 3]
+                d["points"][f"{n}{k}"] = {**d["points"][n], "twin": f"zone_{'cde'[k // 3]}" + {"T": ".temp_c", "FLOW": "_vav.outlet_flow_kg_s", "DAT": "_vav.outlet_temp_c"}[n]}
+            return d
+        normal, d = detect.learn([big(s) for s in range(5)]), big(9)
+        self.assertEqual(len(d["points"]), 15)
+        began = time.process_time()
+        detect.retrospective_diagnosis(d, detect.detect(d, normal))
+        self.assertLess(time.process_time() - began, 3.0)
 
 
 if __name__ == "__main__":
