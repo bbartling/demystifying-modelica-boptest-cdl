@@ -28,6 +28,7 @@ import { useRealPoints, useZoneOf } from './lib/useRealPoints';
 
 const Guideline14 = lazy(() => import('./components/Guideline14'));
 const ModelsTab = lazy(() => import('./components/ModelsTab'));
+const ForecastTab = lazy(() => import('./components/forecast/Forecast'));
 const HeatTransfer = lazy(() => import('./components/HeatTransfer'));
 
 const onNf = document.querySelector('meta[name="twin-backend"]')?.getAttribute('content') === 'nf';
@@ -51,7 +52,7 @@ export default function TwinApp() {
 }
 
 function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConfig) => void }) {
-  const [tab, setTab] = useState<'live' | 'schematic' | 'models' | 'heat' | 'gl14'>('live');
+  const [tab, setTab] = useState<'live' | 'schematic' | 'models' | 'heat' | 'gl14' | 'forecast'>('live');
   const [unit, setUnit] = useState<UnitMode>('F');
   const [theme, setTheme] = useState<ThemeMode>(() => loadTheme());
   const [geo, setGeo] = useState<GeometryJson | null>(null);
@@ -334,9 +335,10 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
           <button type="button" role="tab" aria-selected={tab === 'models'} data-testid="tab-models" onClick={() => setTab('models')}>Models &amp; sources</button>
           <button type="button" role="tab" aria-selected={tab === 'heat'} data-testid="tab-heat" onClick={() => setTab('heat')}>Heat transfer</button>
           <button type="button" role="tab" aria-selected={tab === 'gl14'} data-testid="tab-gl14" onClick={() => setTab('gl14')}>365 days · Guideline 14</button>
+          <button type="button" role="tab" aria-selected={tab === 'forecast'} data-testid="tab-forecast" onClick={() => setTab('forecast')}>Forecast</button>
         </div>
         <a href="?lab=calibration" target="_blank" rel="noopener" style={{ color: 'var(--sim)', fontWeight: 600 }}>Calibration &amp; VAV lab ↗</a>
-        {tab !== 'gl14' && tab !== 'models' && tab !== 'heat' && (
+        {tab !== 'gl14' && tab !== 'models' && tab !== 'heat' && tab !== 'forecast' && (
           <>
             <div className="seg" role="group" aria-label="Clock">
               <button type="button" aria-pressed={clock === 'live'} disabled={active} data-testid="clock-live" title={`${sampleSeconds} simulated seconds per wall-clock ${sampleSeconds} s`} onClick={() => setClock('live')}>{liveClockLabel}</button>
@@ -387,6 +389,8 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
       {(tab === 'live' || tab === 'schematic') && <ModelLine identity={identity} failed={noIdentity}><ScoreBadge score={identity?.score} />{view === 'example' && <b>Example drawing, not the simulated building</b>}</ModelLine>}
       {tab === 'heat' ? (
         <Suspense fallback={null}><HeatTransfer server={server} /></Suspense>
+      ) : tab === 'forecast' ? (
+        <Suspense fallback={null}><ForecastTab server={server} /></Suspense>
       ) : tab === 'gl14' ? (
         <Suspense fallback={null}><Guideline14 server={server} /></Suspense>
       ) : tab === 'models' ? (

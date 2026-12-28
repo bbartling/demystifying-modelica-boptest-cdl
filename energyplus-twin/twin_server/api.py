@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Callable, Literal, Optional
 
-from . import catalog
+from . import airside, catalog, graph, idf
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field, model_validator
 
-from . import agent_catalog, api_models, api_physics, auth, calibration_metrics, checks, clock, heat_transfer, manifest, model, model_workspace, profiles, project_config, recovery, score, snapshot, sources
+from . import agent_catalog, api_forecast, api_models, api_physics, auth, calibration_metrics, checks, clock, heat_transfer, manifest, model, model_workspace, profiles, project_config, recovery, score, snapshot, sources
 from .eplus_adapter import EnergyPlusAdapter
 from .guard import RequestGuard
 from . import workdir
@@ -453,6 +453,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
 
     api_models.add_routes(app, adapter, revisions, fail, may_run, may_propose)
     lab = api_physics.add_routes(app, adapter, revisions, fail, may_propose)
+    api_forecast.add_routes(app, adapter, repo, lab, fail, may_run, may_propose)
 
     # --- runs ------------------------------------------------------------------------------------
     @app.get("/api/runs", tags=["runs"])
@@ -618,6 +619,15 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
                          "sensed_by": p.get("senses"), "available": name in engine, "owner": "external" if asked is not None or held is not None else "released" if name in touched else "native"})
         return {"run_id": run["run_id"], "step_index": run["step_index"], "points": rows,
                 "note": "native: the model decides. external: a client decides. released: a client decided earlier and gave it back. The reading belongs to the end of the last step."}
+
+    @app.get("/api/runs/{run_id}/airside", tags=["runs"])
+    def run_airside(run: dict = Depends(get_run)):
+        """Heat balance of every coil, fan and terminal in the newest minute, and what each terminal is doing. A balance without enough air is not judged."""
+        if not hasattr(adapter, "prepare"):
+            raise fail(501, "not supported", "this engine does not read EnergyPlus models")
+        latest = repo.values(run["run_id"], source="engine", limit=10000)
+        text = model_workspace.resolve(f"run:{run['run_id']}").text
+        return {"run_id": run["run_id"], "ts": max((v["ts"] for v in latest), default=None), **airside.describe(graph.build(idf.Model(text, idf.schema(adapter.root))), {v["point_name"]: v["value"] for v in latest})}
 
     @app.get("/api/runs/{run_id}", tags=["runs"])
     def run_status(run: dict = Depends(get_run)):
