@@ -215,6 +215,28 @@ class ExpiryTests(unittest.TestCase):
         kept, _, _ = self.run_sp(sp(0, 22.0), *[sp(i * 60, 80.0) for i in range(1, 100)], intervals=99)
         self.assertEqual([command(kept, k)["used"] for k in range(100)], [22.0] * 31 + [None] * 69)
 
+    def test_a_refused_command_hides_nothing_that_was_said_before_it(self):
+        first, bad = sp(180, 22.0), sp(360, 99.0)
+        for name, more, want in (("correction", [sp(180, 18.0, late=4, revision=1)], 18.0), ("correction to a release", [sp(180, None, late=4, revision=1)], None),
+                                 ("release in the same minute", [sp(330, None)], None), ("command in the same minute", [sp(330, 18.0)], 18.0),
+                                 ("late release", [sp(300, None, late=3)], None), ("late command", [sp(300, 18.0, late=3)], 18.0), ("late refused command", [sp(300, 5.0, late=3)], 22.0),
+                                 ("late command from before the one in force", [sp(120, 18.0, late=6)], 22.0)):
+            with self.subTest(name):
+                kept, _, _ = self.run_sp(first, bad, *more, intervals=14)
+                self.assertEqual([command(kept, k)["used"] for k in (4, 8, 12)], [22.0, want, want])
+                self.assertIn("refused", command(kept, 12)["rule"])
+
+    def test_of_a_pair_the_newest_is_refused_first(self):
+        rows = [sp(0, 20.0, point="AH"), sp(0, 26.0, point="AC"), sp(300, 23.0, point="AH"), sp(310, 22.0, point="AC")]
+        kept, _, _ = double(OUTDOOR + rows, intervals=8, lead_in=1, head=PAIR, inputs=TERMINALS)
+        self.assertEqual([command(kept, 6, t)["used"] for t in ("a.heat", "a.cool")], [23.0, 26.0])
+        self.assertEqual(command(kept, 6, "a.heat")["rule"], "used")
+        self.assertIn("refused", command(kept, 6, "a.cool")["rule"])
+        # Both in one minute, and right only together.
+        rows = [sp(0, 20.0, point="AH"), sp(0, 22.0, point="AC"), sp(300, 24.0, point="AH"), sp(310, 27.0, point="AC")]
+        kept, _, _ = double(OUTDOOR + rows, intervals=8, lead_in=1, head=PAIR, inputs=TERMINALS)
+        self.assertEqual([command(kept, 6, t)["used"] for t in ("a.heat", "a.cool")], [24.0, 27.0])
+
     def test_one_terminal_refused_does_not_disturb_the_other(self):
         rows = [sp(0, 20.0, point="AH"), sp(0, 26.0, point="AC"), sp(0, 19.0, point="BH"), sp(300, 27.0, point="AH"), sp(300, 21.0, point="BH")]
         kept, _, _ = double(OUTDOOR + rows, intervals=8, lead_in=1, head=PAIR, inputs=TERMINALS)

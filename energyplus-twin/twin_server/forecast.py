@@ -132,7 +132,9 @@ def plan(adapter: Any, text: str, epw: bytes, source: MemorySource, body: Mappin
         raise ValueError("first_issue_at must be a whole minute")
     begin = (first - cfg["lead_in_minutes"] * STEP).astimezone(local)
     if (begin.hour, begin.minute) == (0, 0):
-        begin += STEP  # EnergyPlus gives no value before the end of its first minute
+        if not cfg["lead_in_minutes"]:
+            raise ValueError("a forecast can not begin at midnight of local standard time without lead_in_minutes: EnergyPlus gives no value before the end of its first minute")
+        begin += STEP
     end = (first + (cfg["intervals"]) * STEP).astimezone(local)
     if begin.year != end.year:
         raise ValueError("a forecast must stay in one year of local standard time")
@@ -210,13 +212,41 @@ class Forecaster:
     def _origin(row: Mapping[str, Any]) -> dict[str, Any]:
         return {"point": row["point"], "event": iso(row["event"]), "receipt": iso(row["receipt"]), **({"receipt_assumed": True} if row.get("receipt_assumed") else {}), "revision": row["revision"], **({"age_s": row["age_s"], "passed": row["passed"]} if "age_s" in row else {"gap_s": row["gap_s"]})}
 
+    def _offers(self, twin: str, point: str, t: dt.datetime, expires: float | None) -> list[tuple[dt.datetime, dict[str, Any] | None]]:
+        """What may take the place of the command in force, newest first: (event, command), or None for a release, which ends the list.
+        Refused commands on the way are passed over. The event of the command in force is read again, because it may have been corrected."""
+        old, out = self.accepted.get(twin), []
+        begin = dt.datetime.fromisoformat(old["event"]) if old else None
+        for event in reversed(self.known.order.get(point, ())):
+            if event > t:
+                continue
+            if begin is not None and event < begin or expires is not None and (t - event).total_seconds() > expires:
+                break
+            row = self.known.at(point, event)
+            if not row["good"]:
+                continue
+            if row["value"] is None:
+                return [*out, (event, None)]
+            if event == begin and row["value"] == old["value"] and row["revision"] == old["revision"]:
+                break
+            try:
+                self.table.check({twin: row["value"]})
+            except (ValueError, KeyError):
+                continue
+            out.append((event, {"value": row["value"], **self._origin({**row, "age_s": 0, "passed": 0}), "expires_at": iso(event + dt.timedelta(seconds=expires)) if expires is not None else None}))
+            for key in ("age_s", "passed"):
+                del out[-1][1][key]
+        return out
+
     def requests(self, t: dt.datetime, sample: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
-        """What the controller had asked for by t, and which command of each point is in force.
+        """What the controller had asked for by t, and which command of each point is in force: the newest one, by event time, that was not refused.
 
         An accepted command ends by its own event time, whatever came after it: it is used while its age is at most expires_s.
-        A refused command changes nothing. A release always counts. Only values that depend on each other are refused together.
+        A refused command changes nothing, also not what an earlier release or correction said. Of values that depend on each other
+        the newest are refused first.
         """
-        out, fresh, held = {}, {}, self.accepted
+        out, offers, held = {}, {}, self.accepted
+        refusal = lambda exc: f"refused: {str(exc).strip(chr(34) + chr(39))}"
         for twin, point in self.commands.items():
             expires = self.source.header.points[point].get("expires_s")
             if old := held.get(twin):
@@ -227,37 +257,40 @@ class Forecaster:
             if row is None:
                 out[twin] = {"requested": None, "rule": "no command yet"}
                 continue
-            out[twin] = entry = {"requested": row["value"], **self._origin(row)}
+            out[twin] = entry = {"requested": row["value"], **self._origin(row), "rule": "used"}
             if expires is not None and row["age_s"] > expires:
-                held.pop(twin, None)
                 entry["rule"] = f"older than {expires:g} s: given back to the model"
             elif row["value"] is None:
-                held.pop(twin, None)
                 entry["rule"] = "released by the controller"
             else:
                 try:
                     self.table.check({twin: row["value"]})
                 except (ValueError, KeyError) as exc:
-                    entry["rule"] = f"refused: {str(exc).strip(chr(34) + chr(39))}"
-                    continue
-                command = {"value": row["value"], **{key: v for key, v in self._origin(row).items() if key not in ("age_s", "passed")}, "expires_at": iso(row["event"] + dt.timedelta(seconds=expires)) if expires is not None else None}
+                    entry["rule"] = refusal(exc)
+            if found := self._offers(twin, point, t, expires):
                 group = "house" if self.table.profile == profiles.HOUSE else self.table.inputs[twin].get("below", twin)
-                fresh.setdefault(group, {})[twin] = command
-        for group in fresh.values():
-            # The same value again only renews its own command.
-            changed = {k: c for k, c in group.items() if k not in held or held[k]["value"] != c["value"]}
-            held.update({k: c for k, c in group.items() if k not in changed})
-            rule = "used"
-            if changed:
-                together = {k: c["value"] for k, c in {**held, **changed}.items()}
+                offers.setdefault(group, {})[twin] = found
+        for group in offers.values():
+            while True:
+                picked = {twin: found[0] for twin, found in group.items() if found}
+                after = {k: c for k, c in held.items() if k not in picked} | {k: c for k, (_, c) in picked.items() if c}
+                changed = [k for k, (_, c) in picked.items() if c and (k not in held or held[k]["value"] != c["value"])]  # the same value only renews its own command
                 try:
-                    self.table.check(together)
-                    self.table.check_together(together, sample)
-                    held.update(changed)
+                    if changed:
+                        together = {k: c["value"] for k, c in after.items()}
+                        self.table.check(together)
+                        self.table.check_together(together, sample)
                 except (ValueError, KeyError) as exc:
-                    rule = f"refused: {str(exc).strip(chr(34) + chr(39))}"
-            for k in group:
-                out[k]["rule"] = rule if k in changed else "used"
+                    newest = max(picked[k][0] for k in changed)
+                    for k in changed:
+                        if picked[k][0] == newest:
+                            group[k].pop(0)
+                            if out[k]["rule"] == "used":
+                                out[k]["rule"] = refusal(exc)
+                    continue
+                held.clear()
+                held.update(after)
+                break
         for twin, entry in out.items():
             command = held.get(twin)
             entry["used"] = command["value"] if command else None
