@@ -9,9 +9,13 @@ The EnergyPlus settings are kept in static/twin_config.json on Normal Framework 
 Normal Framework serves an app's static/ folder at /api/v1/apps/static/<app-id>/ on the console origin.
 Credentials come from NF_TOKEN or NF_USER / NF_PASS; nothing is stored in the repository.
 
-A redeploy first stops the simulation of the running hooks, then uploads only the files that changed. Short
-Normal Framework errors are retried, every uploaded static file is checked by size, and files that an earlier
-version left behind are deleted.
+A redeploy first stops the simulation of the running hooks, then uploads the files that changed or that Normal
+Framework no longer serves as packaged. Short errors are retried, every static file is compared by its SHA-256
+(by size only when the content is not handed out, and that is said), and files that an earlier version left
+behind are deleted, also after a deploy that stopped halfway. Hooks can not be read back, so they are not compared.
+
+Keep the folder of every package that was installed: --from-package sends one again as it is, every file, which is
+how to go back. See EDGE_RUNBOOK.md.
 """
 from __future__ import annotations
 
@@ -43,6 +47,9 @@ PAGE_SCRIPTS = ("twin_ui.js", "twin_points.js", "unity_bridge.js", "twin_bar.js"
 HEAD_INJECT = '<script src="twin_points.js?v={v}"></script>\n<script src="unity_bridge.js?v={v}"></script>\n</head>'
 INJECT = '<script src="twin_ui.js?v={v}" defer></script>\n<script src="twin_bar.js?v={v}" defer></script>\n</body>'
 MANIFEST = "static/deployed_files.json"  # file -> sha256 of the version on Normal Framework, written last
+# Every name that this script put there and has not removed yet. Only there while a deploy runs, or after one that
+# did not finish or could not delete a file.
+OWNED = "static/owned_files.json"
 # Files of the first Lesson 10 releases, which kept no list.
 LEFTOVERS = (
     "static/Build/webgl.framework.js.gz",
@@ -179,7 +186,8 @@ def package(out: Path = OUT, engine: str = "energyplus", settings: dict | None =
         shutil.rmtree(out)
     shutil.copytree(APP_DIR / "hooks", out / "hooks")
     bundle_controller(out / "hooks" / "eplus_twin.js")
-    shutil.copytree(twin_dist, out / "static")
+    # embed/ is the viewer as a library for other host pages; this page never asks for it, so the device does not get it.
+    shutil.copytree(twin_dist, out / "static", ignore=shutil.ignore_patterns("embed"))
     twin_index = out / "static" / "index.html"
     html = twin_index.read_text(encoding="utf-8")
     html = html.replace('name="twin-backend" content="flask"', 'name="twin-backend" content="nf"')
@@ -311,16 +319,28 @@ def stop_session(call, app_id: str, hook: str = BOPTEST_HOOK, wait_s: float = 90
 
 
 def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", settings: dict | None = None,
-           bindings: dict | None = None) -> dict:
+           bindings: dict | None = None, from_dir: Path | None = None, replaces: Path | None = None) -> dict:
+    """With from_dir, send that retained package unchanged and in full, without trusting the server's file list.
+
+    replaces names the package whose install did not finish, so that the files only it has are removed too.
+    """
+    if from_dir and (settings or bindings):
+        raise SystemExit("FAIL: a retained package is sent as it is; it takes no new settings or bindings")
+    if from_dir and not (from_dir / "app.json").is_file():
+        raise SystemExit(f"FAIL: {from_dir} is not a package folder (no app.json)")
+    root = from_dir or OUT
     pack_engine = engine if engine != "all" else "energyplus"
     target_id = EPLUS_APP if pack_engine == "energyplus" else LEGACY_APP
-    apps = api(base, "GET", "/api/v1/apps", token=token, basic=basic).get("applications", [])
-    old = load_twin_settings(base, target_id, token, basic) if any(a.get("id") == target_id for a in apps) else {}
-    options: dict = {"engine": pack_engine}
-    if old or settings or bindings:
-        options["settings"] = point_settings(old, settings or {}, bindings) if settings or bindings else old
-    files = package(**options)
-    manifest = json.loads((OUT / "app.json").read_text(encoding="utf-8"))
+    if from_dir:
+        files = sorted(p for p in root.rglob("*") if p.is_file())
+    else:
+        apps = api(base, "GET", "/api/v1/apps", token=token, basic=basic).get("applications", [])
+        old = load_twin_settings(base, target_id, token, basic) if any(a.get("id") == target_id for a in apps) else {}
+        options: dict = {"engine": pack_engine}
+        if old or settings or bindings:
+            options["settings"] = point_settings(old, settings or {}, bindings) if settings or bindings else old
+        files = package(**options)
+    manifest = json.loads((root / "app.json").read_text(encoding="utf-8"))
     app_id = manifest["id"]
     eplus = app_id == EPLUS_APP and pack_engine == "energyplus"
     call = lambda m, p, b=None: api(base, m, p, b, token, basic)
@@ -329,18 +349,44 @@ def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", set
     def upload(rel: str, content: bytes) -> None:
         call("POST", f"/api/v1/apps/{app_id}/files/{rel}", base64.b64encode(content).decode("ascii"))
 
-    def served_size(rel: str) -> int:
-        """Size of a static file as Normal Framework serves it."""
-        length = request(base, "HEAD", static + rel, None, token, basic)[0].get("Content-Length")
-        return int(length) if length is not None else len(request(base, "GET", static + rel, None, token, basic)[1])
+    by_size: list[str] = []
+
+    def differs(rel: str) -> str:
+        """What is wrong with a static file as Normal Framework serves it; empty when nothing is."""
+        path, size = static + rel.removeprefix("static/"), local[rel].stat().st_size
+        try:
+            got = request(base, "GET", path, None, token, basic)[1]
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return "as missing"
+            if exc.code not in (403, 405, 501):
+                raise
+            length = request(base, "HEAD", path, None, token, basic)[0].get("Content-Length")
+            if length is None:
+                raise
+            if rel not in by_size:
+                by_size.append(rel)
+            return "" if int(length) == size else f"with {length} bytes, expected {size}"
+        if hashlib.sha256(got).hexdigest() == digest[rel]:
+            return ""
+        return f"with {len(got)} bytes, expected {size}" if len(got) != size else "with other content of the same size"
+
+    def listed(name: str, empty):
+        """One of the two file lists on Normal Framework. Any other answer than "not there" stops before a change."""
+        try:
+            return json.loads(request(base, "GET", static + name.removeprefix("static/"), None, token, basic)[1])
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (400, 404):
+                raise
+        except ValueError:
+            print(f"note: {name} on Normal Framework can not be read as a list")
+        return empty
 
     apps = call("GET", "/api/v1/apps").get("applications", [])
-    stopped, before = "new app", {}
+    stopped, before, owned = "new app", {}, []
     if any(a.get("id") == app_id for a in apps):
-        try:
-            before = json.loads(request(base, "GET", static + MANIFEST.removeprefix("static/"), None, token, basic)[1])
-        except (OSError, ValueError):
-            pass  # deployed by an earlier version of this script: upload everything
+        before = listed(MANIFEST, {})  # none after an earlier version of this script: everything is uploaded
+        owned = listed(OWNED, [])
         hooks = [(TWIN_HOOK, "eplus_twin.js")]
         if engine == "legacy-boptest":
             hooks.insert(0, (BOPTEST_HOOK, "boptest_twin.js"))
@@ -358,29 +404,40 @@ def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", set
                     break
                 time.sleep(2)
             stopped = "installed"
-    local = {p.relative_to(OUT).as_posix(): p for p in files if p.name != "app.json"}
+    local = {p.relative_to(root).as_posix(): p for p in files if p.name != "app.json"}
     digest = {rel: hashlib.sha256(p.read_bytes()).hexdigest() for rel, p in local.items()}
-    changed = [rel for rel in local if before.get(rel) != digest[rel]]
-    if changed:
+    extra = [p.relative_to(replaces).as_posix() for p in replaces.rglob("*") if p.is_file() and p.name != "app.json"] if replaces else []
+    served = [rel for rel in local if rel.startswith("static/")]
+    changed = [rel for rel in local if from_dir or before.get(rel) != digest[rel] or (rel in served and differs(rel))]
+    known = set(before) | set(owned) | set(extra)
+    stale = sorted(known - set(local))
+    if changed or stale:
+        upload(OWNED, json.dumps(sorted(known | set(local))).encode("utf-8"))  # before anything changes
         upload(MANIFEST, b"{}")  # an interrupted deploy must not leave a list that claims more than is there
     for rel in changed:
         upload(rel, local[rel].read_bytes())
-    for rel in local:
-        if rel.startswith("static/"):
-            size, want = served_size(rel.removeprefix("static/")), local[rel].stat().st_size
-            if size != want:
-                raise SystemExit(f"FAIL: Normal Framework serves {rel} with {size} bytes, expected {want}; run deploy_nf.py again")
-    removed = []
-    for rel in sorted(set(before) | set(LEFTOVERS)):
-        if rel not in local:
-            try:
-                call("DELETE", f"/api/v1/apps/{app_id}/files/{rel}")
-                removed.append(rel)
-            except urllib.error.HTTPError as exc:
-                if exc.code not in (400, 404):  # Normal Framework answers 400 for a file that is not there
-                    print(f"note: could not delete the old file {rel}: HTTP {exc.code}")
-    if changed:
+    for rel in served:
+        if rel in changed and differs(rel):
+            upload(rel, local[rel].read_bytes())  # once more, then give up
+            if problem := differs(rel):
+                raise SystemExit(f"FAIL: Normal Framework serves {rel} {problem}; run deploy_nf.py again")
+    if by_size:
+        print(f"note: Normal Framework did not hand out {len(by_size)} file(s); they were compared by size only")
+    removed, left = [], []
+    for rel in sorted(set(stale) | (set(LEFTOVERS) - set(local))):
+        try:
+            call("DELETE", f"/api/v1/apps/{app_id}/files/{rel}")
+            removed.append(rel)
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (400, 404):  # Normal Framework answers 400 for a file that is not there
+                print(f"note: could not delete the old file {rel}: HTTP {exc.code}")
+                left.append(rel)
+    if changed or stale:
         upload(MANIFEST, json.dumps(digest, indent=1).encode("utf-8"))
+        if left:
+            upload(OWNED, json.dumps(sorted(set(local) | set(left))).encode("utf-8"))  # for the next deploy
+        else:
+            call("DELETE", f"/api/v1/apps/{app_id}/files/{OWNED}")
     for hook in manifest["hooks"]:
         call("POST", f"/api/v1/apps/{app_id}/hooks", hook)
     if eplus:
@@ -392,7 +449,7 @@ def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", set
                     raise
     call("PATCH", f"/api/v1/apps/{app_id}/restart", {})
     return {"app_id": app_id, "session_stop": stopped, "files_uploaded": len(changed), "files_unchanged": len(local) - len(changed),
-            "old_files_removed": removed,
+            "old_files_removed": removed, "checked_by_size_only": by_size,
             "viewer": f"{base.rstrip('/')}/api/v1/apps/static/{app_id}/index.html"}
 
 
@@ -408,7 +465,13 @@ def main() -> int:
     ap.add_argument("--heat-relay", dest="heatRelay", help="binary output for the heating call: name, bo.<n> or UUID")
     ap.add_argument("--cool-relay", dest="coolRelay", help="binary output for the cooling call")
     ap.add_argument("--bindings", type=Path, help="bindings file with real_point filled in (energyplus-twin/bindings)")
+    ap.add_argument("--from-package", type=Path, help="send this retained package as it is (rollback)")
+    ap.add_argument("--replaces", type=Path, help="with --from-package: the package whose install failed; its extra files are removed")
     args = ap.parse_args()
+    if args.replaces and not (args.from_package and args.replaces.is_dir()):
+        raise SystemExit("FAIL: --replaces needs --from-package and an existing folder")
+    if args.from_package and args.package_only:
+        raise SystemExit("FAIL: --from-package sends a package; --package-only builds one")
     settings = {k: getattr(args, k) for k in ("twin", *POINT_FLAGS) if getattr(args, k) is not None}
     bindings = json.loads(args.bindings.read_text(encoding="utf-8")) if args.bindings else None
     if args.package_only:
@@ -418,7 +481,7 @@ def main() -> int:
         return 0
     user, pw = os.environ.get("NF_USER", ""), os.environ.get("NF_PASS", "")
     print(json.dumps(deploy(args.url, os.environ.get("NF_TOKEN", ""), f"{user}:{pw}" if user and pw else "",
-                            args.engine, settings, bindings), indent=2))
+                            args.engine, settings, bindings, args.from_package, args.replaces), indent=2))
     return 0
 
 

@@ -48,6 +48,8 @@ $env:NF_URL = "http://<edge-host>:8090"
 python labs\tutorial10\deploy_nf.py --twin http://<twin-server>:5010 --zone-temp ai.<n> --duct-temp av.<n> --heat-relay bo.<n> --cool-relay bo.<n>
 ~~~
 
+For a real device, follow the [edge runbook](EDGE_RUNBOOK.md): preflight, backup, checks, when to stop and rollback, with a local rehearsal that deploys nothing.
+
 The default deploy packages the EnergyPlus React viewer and the `eplus-twin` hook only (no BOPTEST hook or Unity page), which keeps memory use low on a small edge device. Use `--engine legacy-boptest` for the BOPTEST + Unity teaching bench. Saved settings stay in `twin_config.json` under **`/api/v1/apps/static/energyplus-twin/`**. Bindings follow [Lesson 14](../../../energyplus-twin/bindings/README.md); `--bindings <file>` reads a file instead of the flags. Query parameters still work: `?twin=`, `?zoneTemp=`, `?heatRelay=`, `?coolRelay=`.
 
 - **Live 1-min** moves the house with the real clock. The page shows the real and the simulated zone temperature and their difference.
