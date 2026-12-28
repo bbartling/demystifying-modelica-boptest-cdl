@@ -37,6 +37,24 @@ temperature are in °C. Zone supply inlet mass flows are in kg/s. Supply
 fan outlet temperature can be stale when the fan is off. It is upstream
 of terminal reheat, so it may differ from zone inlet temperature.
 
-The run completed with zero severe errors and one sizing warning for
-Zone B's zero calculated design heating load. The model is illustrative,
+The bundled day was made by `generate.py`. That run completed with zero
+severe errors and one sizing warning for Zone B's zero calculated design
+heating load. The cause was the gains: they also ran on the winter design
+day, and 3,500 W were more than the zone loses. `make_model.py`, which makes
+the live model `two_zone.idf`, sets the gains to zero on that day. Zone B is
+then sized for 2,962 W of heating and the warning is gone. The model is illustrative,
 uses simplified envelope assumptions and has no measured validation.
+
+## What the live model does, and why
+
+These come from the design, not from a fault. No parameter was changed because of them.
+
+- **Zone A is cooled more than it asks for.** Heating sizes its largest air flow (0.085 m³/s, against 0.006 m³/s
+  for cooling), and 30 % of that is its smallest flow. On a summer night this air alone cools the zone to about
+  20.5 °C, and the reheat coil then warms air that was cooled before.
+- **Zone A gets very warm supply air in winter**, up to 99 °C, because the field for the largest reheat temperature
+  is empty and the damper stays at its smallest flow while heating.
+- **Zone B reaches the end of its damper on hot afternoons.** Its temperature then rises above the setpoint.
+
+`GET /api/runs/{id}/airside` names these states for any run, with the energy balance of each coil.
+[FORECAST.md](../../FORECAST.md#air-side) explains the balance.

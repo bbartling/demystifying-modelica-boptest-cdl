@@ -47,21 +47,28 @@ Build a fixture with one AHU, outdoor and return air, a cooling coil, supply fan
 - [ ] **B3. Test controls.** Log requested command, effective actuator value and sensed feedback separately. Verify supported actuators for each equipment type. Compare native EnergyPlus, replayed BAS commands and external CDL/FMUs under identical weather. Check timers, saturation and simultaneous demands.
   - Done: requested, applied and sensed values with their owner at `GET /api/runs/{id}/control`, and both zones driven one actuator at a time (TwoZoneTests). Open: comparison with BAS replay and CDL/FMU on this model.
 - [ ] **B4. Validate coil physics.** Separate electrical input from delivered thermal rate. Compare entering/leaving temperature, humidity, dry-air mass flow, water flow and valve feedback. Check sensible and total heat balance, fan heat and zero-flow masking. Identify unavailable observations explicitly.
+  - Done for simulated runs: `GET /api/runs/{id}/airside`, `tests/test_airside.py`. Open: water coils and measured data.
 - [ ] **B5. Benchmark building size.** Run the house, two-zone fixture and a representative large model on the target edge device. Record warm-up, peak memory, step p50/p95/max, missed 60-second deadlines, storage/day and rendering latency. Include simultaneous plant and terminal demand. Decide capacity from these measurements.
   - Done: engine time and memory of the house and the two-zone model ([results](examples/sensitivity_results.md)). Open: a large model and the target edge device.
 
 ## C. Compare field observations without leaking future data
 
 - [ ] Ingest NF, replay files and eventually direct BACnet through a common backend interface. Save source time, arrival time, units and quality. Exercise offline buffering, duplicates, out-of-order data and independent sensor failures with the browser closed.
+  - Done: one format for recordings with source time, arrival time, unit and quality, from a file or from memory ([FORECAST.md](FORECAST.md), `tests/test_telemetry.py`). Open: a live source.
 - [ ] Separate TMY demonstration, historical weather, measured live weather and forecast runs. Include humidity, solar and wind where available. Flag substitutions and missing inputs. Preserve the weather actually available at prediction time.
+  - Done for recordings: four kinds of weather with their own names, and the weather known at each decision is stored with the step.
 - [ ] At minute t, freeze available inputs and record the prediction for t+1 before reading the target. Distinguish retrospective command replay from a forecast. Compare against persistence and report coverage, bias, MAE and drift by zone, mode and horizon. Check longer horizons as well.
+  - Done for one minute on made data, against two simple rivals ([results](examples/forecast/RESULTS.md)). Open: longer horizons, real data, weeks without interruption.
 - [ ] Fit electricity and gas on actual billing intervals with matching weather. Keep parameter bounds and uncertainty. Label the current Q4 subset as retrospective until excluded from fitting. Evaluate unseen periods separately. Monthly energy agreement alone cannot validate minute-level temperature or coil response.
+  - Done with made bills of both fuels, and a second year that was not used ([results](examples/calibration/RESULTS.md)). Open: real bills and weather.
 - [ ] Run blinded synthetic cases with sensor bias, low airflow, fouled coil, stuck damper, clock skew, missing data and no fault. Score false alarms, detection delay and diagnosis ranking. A residual warrants investigation. Require independent evidence before attributing a sensor or balancing fault.
+  - Done on made days with hidden labels ([results](examples/diagnosis/RESULTS.md)). Open: smaller faults, two faults at once, a stuck damper, real data, and a place in the service.
 
 ## D. Make the UI and agent workflow scale with the model
 
 - [ ] Generate geometry and schematics from the same revision. Triangulate concave polygons and openings. Test five-sided surfaces, shared walls, multiple floors and selection by stable ID.
 - [ ] Link a zone in 3D to its upstream equipment, schematic, commands and trends. Display actual, predicted, signed difference, timestamp and quality. Mark gaps, stale readings and accelerated runs. Include units and an accessible table.
+  - Done for the schematic in the Forecast tab. Open: the 3D view.
 - [ ] Replace serial browser point reads and discarded trace requests with batched or incremental updates. Test partial failures and large point counts. Add screenshot tests for dense schematics, overlapping labels, missing data and tablet layouts.
 - [x] Give agents a schema-driven inspect → propose → validate → preview → compare → publish workflow. Preserve diffs and rollback. Prove an agent can add a zone, bind points and render both views without changing shared components.
   - Evidence: `workflow` in `GET /api/agent`, [PHYSICS.md](PHYSICS.md), `tests/test_physics.py`. The 3D view still draws the house only.

@@ -64,17 +64,18 @@ def wilson(hits: int, of: int) -> str:
 
 
 def judge(label: dict, answer: dict, targets: list[str]) -> dict:
-    """Compare one answer with its label. An event before the fault, or on a day without one, is a false alarm."""
+    """Compare one answer with its label. An event before the fault, of a point that the fault can not move, or on a day without one, is a false alarm."""
+    ours = lambda e: not label.get("affects") or set(e["point"].split(", ")) <= set(label["affects"])
     onset, visible = (dt.datetime.fromisoformat(label[k]) if label[k] else None for k in ("onset", "visible"))
     times = [dt.datetime.fromisoformat(e["alarm_at"]) for e in answer["events"]]
-    false = sum(1 for t in times if onset is None or t < onset)
-    after = [t for t in times if onset is not None and t >= onset]
+    false = sum(1 for t, e in zip(times, answer["events"]) if onset is None or t < onset or not ours(e))
+    after = [t for t, e in zip(times, answer["events"]) if onset is not None and t >= onset and ours(e)]
     causes = [c["cause"] for c in answer["causes"]]
     named = {c for c in causes if c}
     if label["where"] is None:
         verdict = "quiet" if not times else "false alarm"
     elif not after:
-        verdict = "missed"
+        verdict = "missed" if visible else "missed, and nothing measured had changed"
     elif label["cause"] is None:
         verdict = "abstained" if not named and any(label["possible"] in c["possible"] for c in answer["causes"]) else "wrong cause" if named else "no answer"
     else:
@@ -88,6 +89,7 @@ def main() -> None:
     p.add_argument("--write", type=Path)
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--development", action="store_true", help="the days on which the rules were developed, one of each kind, instead of the held-out ones")
+    p.add_argument("--hard", action="store_true", help="small faults, and one kind that no rule was written for")
     p.add_argument("--keep", type=Path, help="keep recordings, answers and labels in this folder")
     a = p.parse_args()
     began = time.time()
@@ -96,7 +98,7 @@ def main() -> None:
         for sub in ("recordings", "labels"):
             (folder / sub).mkdir(parents=True, exist_ok=True)
         jobs = [(str(folder), "healthy", seed, day, low, high) for day, seed, low, high in scenarios.REFERENCE]
-        held = [(str(folder), kind, seed, day, None, None) for kind in scenarios.KINDS for seed, day in (scenarios.DEVELOPMENT if a.development else scenarios.HELD_OUT)]
+        held = [(str(folder), kind, seed, day, None, None) for kind in (scenarios.HARD if a.hard else scenarios.KINDS) for seed, day in (scenarios.HARD_DAYS if a.hard else scenarios.DEVELOPMENT if a.development else scenarios.HELD_OUT)]
         cases = list(pool.map(write_case, jobs + held))
         days = dict(pool.map(look, [(str(folder / "recordings" / f"{c['name']}.jsonl"), c["day"]) for c in cases]))
         reference, rest = cases[:len(jobs)], cases[len(jobs):]
@@ -111,25 +113,30 @@ def main() -> None:
             label = json.loads((folder / "labels" / f"{c['name']}.json").read_text(encoding="utf-8"))
             rows.append((label, judge(label, answers[c["name"]], days[c["name"]]["targets"]), answers[c["name"]]))
     build = EnergyPlusAdapter().build()
-    text = report(rows, normal, f"EnergyPlus {build['version']} ({build['build']}), {len(jobs)} reference days, {len(rest)} {'development' if a.development else 'held-out'} days")
+    text = report(rows, normal, f"EnergyPlus {build['version']} ({build['build']}), {len(jobs)} reference days, {len(rest)} {'hard' if a.hard else 'development' if a.development else 'held-out'} days")
     if a.write:
         a.write.write_text(text, encoding="utf-8", newline="\n")
     print(text, f"\n{time.time() - began:.0f} s")
 
 
 def report(rows: list[tuple], normal: dict, title: str) -> str:
-    out = ["# Finding faults on made days", "", "Written by `evaluate.py`. **Everything here is synthetic.** Building, sensors and faults are made, and the made faults are larger and cleaner than most real ones. These numbers are no promise for a real building.", "", title + ".", ""]
+    hard = " hard " in title
+    out = ["# Finding faults on made days", "", "Written by `evaluate.py`. **Everything here is synthetic.** Building, sensors and faults are made, and " + ("the rules were finished before these days were made. They have small faults, and two kinds that no rule was written for: another load, and a fault in the sensor that the controller itself uses." if hard else "the made faults are larger and cleaner than most real ones, and of the kinds the rules were written for. [Smaller and unknown faults](RESULTS_HARD.md) show the limits.") + " These numbers are no promise for a real building.", "", title + ".", ""]
     quiet = [r for r in rows if r[0]["where"] is None]
+    full = [r for r in quiet if r[1]["coverage"] >= 0.9]
     faults = [r for r in rows if r[0]["where"]]
     clear = [r for r in faults if r[0]["cause"]]
     vague = [r for r in faults if not r[0]["cause"]]
     delays = sorted(r[1]["delay_min"] for r in faults if r[1]["detected"])
     out += ["| Question | Answer, with 95 % interval |", "| --- | --- |", f"| Days without a fault that stayed quiet | {wilson(sum(r[1]['verdict'] == 'quiet' for r in quiet), len(quiet))} |",
+            f"| Of those, days of which at least 90 % of the minutes could be judged | {wilson(sum(r[1]['verdict'] == 'quiet' for r in full), len(full))}. On the other {len(quiet) - len(full)} the weather was outside what the reference days had, and {100 * min((r[1]['coverage'] for r in quiet), default=0):.0f} % at least was judged |",
             f"| False alarms, also before a fault began | {sum(r[1]['false_alarms'] for r in rows)} events in {len(rows)} days |", f"| Faults noticed on the same day | {wilson(sum(r[1]['detected'] for r in faults), len(faults))} |",
             f"| Delay after the fault was visible | {delays[len(delays) // 2] if delays else '—'} minutes in the middle, {delays[-1] if delays else '—'} at most |",
             f"| Right cause and no other | {wilson(sum(r[1]['verdict'] == 'right cause' for r in clear), len(clear))} |", f"| Wrong cause named | {wilson(sum('wrong' in r[1]['verdict'] or 'others' in r[1]['verdict'] for r in faults), len(faults))} |",
             f"| No cause named where none could be known | {wilson(sum(r[1]['verdict'] == 'abstained' for r in vague), len(vague))} |", "",
             "| Day | Where | Size | Outdoor °C | Events | False alarms | Delay, min | Result | Named | Least coverage |", "| --- | --- | ---: | --- | ---: | ---: | ---: | --- | --- | ---: |"]
+    if not quiet:
+        out = [x for x in out if not x.startswith(("| Days without a fault", "| Of those"))]
     for label, j, answer in rows:
         out.append(f"| {label['kind']} | {label['where'] or 'no fault'} | {label['size'] if label['size'] is not None else ''} | {label['outdoor'][0]} to {label['outdoor'][1]} | {len(answer['events'])} | {j['false_alarms']} | {j['delay_min'] if j['delay_min'] is not None else ''} | {j['verdict']} | {', '.join(j['named'])} | {j['coverage']} |")
     steady = [m for m in next(iter(normal["points"].values()))["parts"] if not m.startswith("change")]
@@ -137,7 +144,7 @@ def report(rows: list[tuple], normal: dict, title: str) -> str:
             "| Point | " + " | ".join(f"Mode {i}" for i in range(1, len(steady) + 1)) + " | Longest time without change |", "| --- |" + " ---: |" * (len(steady) + 1)]
     for n, v in normal["points"].items():
         out.append(f"| {n} | " + " | ".join(f"{v['parts'][k]['usual']:.3f} ± {v['parts'][k]['limit']:.3f}" if k in v["parts"] else "—" for k in steady) + f" | {v['longest_still']} min |")
-    return "\n".join(out) + "\n\nThe size is degrees for a bias, degrees per hour for a drift, minutes for a clock and the capacity factor that is left for a coil. Limits are in the units of the model.\n"
+    return "\n".join(out) + "\n\nNo answer: something was noticed, but the true cause was neither named nor among the possible ones. A negative delay: the alarm came before the true values had moved by the amount that counts as visible.\n\nThe size is degrees for a bias, degrees per hour for a drift, minutes for a clock, m³/s for a flow, a factor for a load and the capacity factor that is left for a coil. A sensor fault changes only the recording: the controller of the made building reads another, sound sensor. A fault in the sensor that the controller uses looks different and is named by no rule; one such day is among [the harder ones](RESULTS_HARD.md). The delay counts from the arrival of the last reading that was needed. Limits are in the units of the model.\n"
 
 
 if __name__ == "__main__":

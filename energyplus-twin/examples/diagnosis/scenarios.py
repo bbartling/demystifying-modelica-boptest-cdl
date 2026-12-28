@@ -27,38 +27,60 @@ KINDS: dict[str, dict[str, Any]] = {
     "airflow restriction": {"where": "plant", "onset": 0, "cause": "air flow restriction"}, "coil degradation": {"where": "plant", "onset": 660, "cause": "less cooling from the coil"},
     "coil or sensor": {"where": "plant", "onset": 660, "cause": None, "possible": "less cooling from the coil"},
 }
+# Written after the rules were finished and the days above were judged, because those faults turned out to be easy. "like" is the kind it varies.
+HARD: dict[str, dict[str, Any]] = {
+    **{f"sensor bias {v} K": {**KINDS["sensor bias"], "like": "sensor bias", "size": (v, v)} for v in (0.1, 0.2, 0.4)}, "sensor drift 0.03 K an hour": {**KINDS["sensor drift"], "like": "sensor drift", "size": (0.03, 0.03)},
+    **{f"supply sensor bias {v} K": {**KINDS["supply sensor bias"], "like": "supply sensor bias", "size": (v, v)} for v in (0.1, 0.3)}, "clock offset 6 min": {**KINDS["clock offset"], "like": "clock offset", "size": (6, 6)},
+    **{f"coil factor {v}": {**KINDS["coil degradation"], "like": "coil degradation", "size": (v, v)} for v in (0.7, 0.85)}, **{f"airflow {v} m³/s": {**KINDS["airflow restriction"], "like": "airflow restriction", "size": (v, v)} for v in (0.2, 0.26)},
+    **{f"more load in zone B, {round(100 * v - 100)} %": {"where": "plant", "onset": 0, "like": "more load", "size": (v, v), "cause": None, "possible": "another load in the zone"} for v in (1.2, 1.6)},
+    # The controller reads the faulty sensor, so it cools the zone too much and the reading itself looks right.
+    "sensor of the controller 1.5 K": {"where": "plant", "onset": 480, "like": "sensor of the controller", "size": (1.5, 1.5), "low": 16, "high": 25, "cause": None, "possible": "zone air sensor"},
+}
+HARD_DAYS = [(21, "07-22")]
+# Points that a fault can move. An alarm of any other point is a false one, also on the day of the fault.
+ZONE_B = ("ZB-T", "ZB-FLOW", "ZB-DAMPER", "ZB-DAT", "ZB-REHEAT")
+AFFECTS = {"sensor bias": ("ZB-T",), "sensor drift": ("ZB-T",), "stuck sensor": ("ZB-T",), "clock offset": ZONE_B, "supply sensor bias": ("AHU-SAT",), "airflow restriction": (*ZONE_B, "AHU-FLOW", "AHU-SAT"), "more load": (*ZONE_B, "AHU-FLOW", "AHU-SAT"), "sensor of the controller": (*ZONE_B, "AHU-FLOW", "AHU-SAT")}
 DEVELOPMENT = [(1, "07-21")]  # seed and day on which the rules of detect.py were developed
 HELD_OUT = [(11, "07-14"), (12, "07-15"), (13, "07-16")]  # used once the rules were finished
 
 
-def changed(text: str, kind: str, rng: random.Random) -> str:
+def changed(text: str, kind: str, size: float) -> str:
     """The text of the made building."""
     text = synthetic.other_building(text)
     m = idf.Model(text)
     if kind == "airflow restriction":  # a stuck fire damper or a crushed duct: the terminal can not pass its design flow
         item = m.one("AirTerminal:SingleDuct:VAV:Reheat", "Zone B VAV Reheat")
         at = next(i for i, f in enumerate(item.fields) if f.casefold() == "autosize")
-        text = m.set(item, at, repr(round(rng.uniform(0.12, 0.17), 3))).text
+        text = m.set(item, at, repr(round(size, 3))).text
+    if kind == "more load":  # a kind of trouble that no rule of detect.py was written for
+        item = m.one("ElectricEquipment", "Zone B Gains")
+        text = m.set(item, 4, repr(round(float(item.get(4)) * size, 1))).text
     return text
 
 
 def make(adapter: Any, kind: str, seed: int, day: str = "07-15", low: float | None = None, high: float | None = None) -> tuple[dict, list[dict], dict[str, Any]]:
     """Header, readings, and the label with the first minute at which the fault was visible in the true values."""
-    spec, rng = KINDS[kind], random.Random(1000 * seed + len(kind))
+    spec, rng = {**KINDS, **HARD}[kind], random.Random(1000 * seed + len(kind))
+    name, kind = kind, spec.get("like", kind)
     low, high = low if low is not None else spec.get("low", rng.uniform(18, 22)), high if high is not None else spec.get("high", rng.uniform(28, 33))
     begin, first = synthetic.window(day, LEAD_IN)
     onset = first + dt.timedelta(minutes=spec.get("onset", 0))
     text = synthetic.MODEL.read_text(encoding="utf-8")
-    left = rng.uniform(0.45, 0.6)
+    left = rng.uniform(*spec.get("size", (0.45, 0.6)))
+    amount = rng.uniform(*spec.get("size", (0.12, 0.17))) if kind in ("airflow restriction", "more load", "sensor of the controller") else 0.0
     broken = kind in ("coil degradation", "coil or sensor")
     plant = (lambda t, _asked: {"fault.coil_capacity": left, "fault.coil_capacity_low": left} if t >= onset else {}) if broken else (lambda *_: {})
+    if kind == "sensor of the controller":  # a controller that reads x too much keeps the zone x below what was asked for
+        plant = lambda t, asked: {n: asked[n] - amount for n in ("zone_b.cooling_setpoint_c", "zone_b.heating_setpoint_c")} if t >= onset else {}
     commands = synthetic.schedule
     if kind == "people stay late":  # and the system knows: the setpoints of the day stay until 21:00
         commands = lambda t: synthetic.schedule(t if not 18 <= (h := t.astimezone(synthetic.telemetry.clock.zone(synthetic.TZ)).hour) < 21 else t - dt.timedelta(hours=h - 16))
-    head, rows, states = synthetic.make(adapter, seed, day, LEAD_IN, MINUTES, True, changed(text, kind, rng), commands, plant, low, high)
+    head, rows, states = synthetic.make(adapter, seed, day, LEAD_IN, MINUTES, True, changed(text, kind, amount), commands, plant, low, high)
     size = None
     if spec["where"] == "telemetry":
-        rows, size = corrupt(rows, kind, onset, rng)
+        rows, size = corrupt(rows, kind, onset, rng, spec.get("size"))
+    if kind == "sensor of the controller":
+        rows = [{**r, "value": round(r["value"] + amount, 2)} if r["point"] == "ZB-T" and r["value"] is not None and dt.datetime.fromisoformat(r["event"]) >= onset else r for r in rows]
     if kind == "coil or sensor":  # the two sensors that could tell are out of order
         rows = [r for r in rows if r["point"] not in ("ZA-DAT", "ZB-DAT")]
     visible = onset
@@ -67,15 +89,17 @@ def make(adapter: Any, kind: str, seed: int, day: str = "07-15", low: float | No
         least = {"zone_b_vav_reheat.outlet_flow_kg_s": 0.01, "zone_b_vav_reheat.damper_fraction": 0.03, "zone_b.temp_c": 0.2, "ahu.supply_temp_c": 0.3}
         hit = next((i for i in range(LEAD_IN, len(states)) if any(abs(states[i][n] - sound[i][n]) > v for n, v in least.items())), None)
         visible = begin + dt.timedelta(minutes=hit) if hit is not None else None
-    label = {"kind": kind, "seed": seed, "where": spec["where"], "cause": spec.get("cause"), "possible": spec.get("possible"), "size": size if size is not None else round(left, 3) if broken else None,
+    label = {"kind": name, "affects": AFFECTS.get(kind),  # none given: everything behind the coil
+              "seed": seed, "where": spec["where"], "cause": spec.get("cause"), "possible": spec.get("possible"), "size": size if size is not None else round(left, 3) if broken else round(amount, 3) if spec["where"] == "plant" else None,
              "onset": onset.isoformat() if spec["where"] else None, "visible": visible.isoformat() if spec["where"] and visible else None, "outdoor": [round(low, 1), round(high, 1)]}
     return head, rows, label
 
 
-def corrupt(rows: list[dict], kind: str, onset: dt.datetime, rng: random.Random) -> tuple[list[dict], float]:
+def corrupt(rows: list[dict], kind: str, onset: dt.datetime, rng: random.Random, given: tuple[float, float] | None = None) -> tuple[list[dict], float]:
     """Change what is recorded. The building itself notices nothing."""
     out, stuck = [], None
     size = {"sensor bias": rng.uniform(1.0, 1.6), "sensor drift": rng.uniform(0.15, 0.25), "stuck sensor": 0.0, "clock offset": float(rng.randint(15, 30)), "supply sensor bias": rng.uniform(1.0, 2.0)}[kind]
+    size = given[0] if given else size
     for r in rows:
         r, t = dict(r), dt.datetime.fromisoformat(r["event"])
         if t >= onset and r["value"] is not None:

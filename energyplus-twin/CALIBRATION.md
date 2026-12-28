@@ -84,6 +84,10 @@ Run `python energyplus-twin/examples/house_sweep.py /path/to/energyplus` from a 
 
 In this fixture, convection choices moved hourly temperatures more than the zone air integration scheme. A five-minute CondFD request was automatically changed by EnergyPlus to 20 steps/hour, so the comparison above uses 20 throughout. The one-minute annual run completed with an out-of-range psychrometric input on March 21 at 10:27–10:28 and a wet-bulb convergence warning on November 24 at 15:15–15:16, model time. Inspect the surrounding coil, node flow, temperature and humidity traces before accepting residuals there. These are internal calculations, not measurements of a room. No root cause has been established.
 
+## A worked plan before any point data
+
+[The plan for bills of two fuels](examples/calibration/RESULTS.md) follows this guide for a made building: source, range and reason for every open number, slopes, similarity, a fit from three starts, a year that was not used, and two numbers that look alike in a bill. [FORECAST.md](FORECAST.md) covers what comes with point data.
+
 ## After connecting an IoT adapter
 
 1. Preserve the commissioned revision. Store source timestamp, arrival timestamp, quality, unit, asset ID, command, effective actuator and measured feedback separately. Match simulation and sensor locations. A thermostat reading can differ from a zone mean, and supply fan outlet temperature differs from air after reheat.

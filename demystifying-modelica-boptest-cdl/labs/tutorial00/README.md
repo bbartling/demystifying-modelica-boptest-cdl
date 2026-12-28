@@ -33,6 +33,8 @@ Set `LESSON00_VERBOSE_EP=1` to print the full EnergyPlus command and weather pat
 
 **Expected:** final line `PASS: Lesson 0 complete`.
 
+A real job starts with a plan: which numbers can twelve bills decide at all, and what stays fixed? The [plan for two fuels](../../../energyplus-twin/examples/calibration/RESULTS.md) shows that for a made building, with a second year that the fit did not see.
+
 ## Grid search vs SciPy (`calibrate_scipy.py`)
 
 Same synthetic bills, same monthly Guideline 14 limits. The grid tries six fixed ACH/lighting pairs; SciPy `Nelder-Mead` starts at the baseline and explores until its evaluation budget.

@@ -2,7 +2,7 @@
 
 **Start with the [calibration guide](CALIBRATION.md).** Open the viewer's **Calibration & VAV lab** for a synthetic 27-case bill fit, an exportable parameter plan, a solver comparison and a [two-zone VAV replay](examples/two_zone/README.md). These static experiments run independently of the active house and edge framework. The [SciPy example](examples/calibration/README.md) runs offline.
 
-[Course home](../demystifying-modelica-boptest-cdl/README.md) | [Lesson 14 walkthrough](../demystifying-modelica-boptest-cdl/labs/tutorial14/README.md) | [Agent guide](AGENTS.md) | [Bindings](bindings/README.md) | [Engineering roadmap](ROADMAP.md) | [Physics](PHYSICS.md) | [Operations](OPERATIONS.md)
+[Course home](../demystifying-modelica-boptest-cdl/README.md) | [Lesson 14 walkthrough](../demystifying-modelica-boptest-cdl/labs/tutorial14/README.md) | [Agent guide](AGENTS.md) | [Bindings](bindings/README.md) | [Engineering roadmap](ROADMAP.md) | [Physics](PHYSICS.md) | [Forecasts](FORECAST.md) | [Operations](OPERATIONS.md)
 
 This lesson has two parts:
 
