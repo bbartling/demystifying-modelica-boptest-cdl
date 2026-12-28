@@ -270,6 +270,18 @@ class SummaryTests(unittest.TestCase):
                 self.assertEqual([g.result[x] for x in ("lead_in", "issued", "withheld", "coverage")], [f.result[x] for x in ("lead_in", "issued", "withheld", "coverage")])
 
 
+class BandTests(unittest.TestCase):
+    def test_a_withheld_minute_raises_no_alarm_and_does_not_move_the_band(self):
+        from twin_server import api_forecast
+        rows = [r("OA", i, 30.0) for i in range(-1, 80)] + [r("T", i, 21.0 + 0.1 * (i % 2)) for i in range(0, 60)] + [r("T", i, 40.0) for i in range(60, 80)]
+        kept, _, f = double(rows, intervals=70, lead_in=5)
+        known = telemetry.Known(f.source.header, f.known.units)
+        known.accept(telemetry.MemorySource(HEAD, rows).poll(at(9999)))
+        jump = lambda recs: [x["outside"] for x in api_forecast.series(recs, known, "T")][60:]
+        self.assertIn(True, jump(kept))
+        self.assertEqual(set(jump([{**k, "status": "withheld"} if k["k"] >= 60 else k for k in kept])), {None})
+
+
 class ArrivalTests(unittest.TestCase):
     def test_recorded_arrivals_are_named_as_such(self):
         _, _, f = double(STEADY)

@@ -1,13 +1,15 @@
 /** One-minute forecasts: types of the server and the arithmetic of the drawing. No value is made up here; a gap stays a gap. */
 
+import { newKey, type TwinServer } from './twinServer';
+
 export type Binding = { point: string; kind: 'observation' | 'command' | 'feedback' | 'forecast'; twin: string | null; unit: string | null; twin_unit: string | null; status: string; why: string; candidates: string[]; object: string | null; node: string | null; zones: string[]; equipment: string[] };
 export type Errors = { n: number; mae: number; rmse: number; bias: number; worst: { target: string; error: number }[] };
 export type PointScore = { unit: string | null; intervals: number; scored: number; coverage: number | null; not_scored: Record<string, number>; better_than_nothing_changes?: boolean; periods: Record<string, { prediction: Errors | null; simulation_alone: Errors | null; nothing_changes: Errors | null }> };
-export type ForecastRow = {
+export type ForecastRow = { claim_condition?: string | null; availability?: string;
   forecast_id: string; created_at: string; title: string; state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted'; error: string | null; claim: 'causal' | 'retrospective' | 'conditional'; origin: 'synthetic' | 'recorded';
   trace_id: string; tz: string | null; first_issue_at: string; last_target: string; steps: number; steps_stored: number; targets: string[]; model: { sha256: string; revision: number | null; weather_sha256: string | null; selector: string }; reference_score?: import('./identity').Score | null;
 };
-export type Forecast = ForecastRow & { claim_text: string; engine: { version: string; build: string }; config: Record<string, unknown>; bindings: Binding[]; result: null | { score: Record<string, PointScore>; chain: string; wall_s: number; step_ms: Record<string, number>; excluded_readings: Record<string, number>; refused_readings: number } };
+export type Forecast = ForecastRow & { claim_text: string; engine: { version: string; build: string }; config: Record<string, unknown>; bindings: Binding[]; result: null | { score: Record<string, PointScore>; chain: string; wall_s: number; step_ms: Record<string, number>; excluded_readings: Record<string, number>; refused_readings: number; issued: number; withheld?: number; coverage?: number | null } };
 export type Row = { k: number; target: string; status: string; predicted: number | null; simulated: number | null; measured: number | null; last_known: number | null; band: number | null; gap: string | null; outside: boolean | null };
 export type Series = { forecast_id: string; point: string; unit: string | null; claim: Forecast['claim']; origin: Forecast['origin']; binding: Binding; rows: Row[] };
 export type Input = { value?: number; requested?: number | null; used?: number | null; rule: string; point?: string; event?: string; receipt?: string; revision?: number; age_s?: number };
@@ -15,6 +17,20 @@ export type Step = { k: number; issue_at: string; cutoff: string; target: string
 export type Change = { k: number; issue_at: string; twin: string; requested: number | null; used: number | null; actuator: number | null; rule: string };
 export type Equipment = { id: string; category: string; name: string; parent?: string | null; serves?: string[] };
 export type Graph = { zones: { id: string; name: string }[]; equipment: Equipment[]; connections: { from: string; to: string }[]; bindings: Binding[] };
+
+/** Starts without an answer yet, by server: what was asked and its key. Kept outside the page, which may be left and opened again. */
+const unanswered = new Map<string, { asked: string; key: string }>();
+
+/** Start a forecast. Until the server accepts it, the same request keeps its key, so trying again after a lost answer or a full queue makes no second forecast. */
+export async function startForecast(server: Pick<TwinServer, 'url' | 'request'>, body: Record<string, unknown>): Promise<Forecast> {
+  const asked = JSON.stringify(body);
+  const before = unanswered.get(server.url);
+  const mine = before?.asked === asked ? before : { asked, key: newKey() };
+  unanswered.set(server.url, mine);
+  const accepted = await server.request<Forecast>('/api/forecasts', { body, timeoutMs: 60000, key: mine.key });
+  if (unanswered.get(server.url) === mine) unanswered.delete(server.url);
+  return accepted;
+}
 
 export const CLAIM: Record<Forecast['claim'], string> = { causal: 'Forecast', retrospective: 'Hindsight, no forecast', conditional: 'Assumed weather, no forecast' };
 export const STATE: Record<Forecast['state'], string> = { queued: 'Waiting', running: 'Running', done: 'Finished', failed: 'Failed', cancelled: 'Stopped', interrupted: 'Interrupted' };

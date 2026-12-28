@@ -206,7 +206,11 @@ class SqliteRepository:
 
     @contextlib.contextmanager
     def _transaction(self):
+        """All or nothing. Inside another one of the same thread it is a part of that one."""
         with self.lock:
+            if self.db.in_transaction:
+                yield
+                return
             self.db.execute("BEGIN IMMEDIATE")
             try:
                 yield

@@ -67,6 +67,8 @@ EnergyPlus has no actuator for air pressure, sky temperature, ground temperature
 
 Tests change later measurements, later weather and later commands, and every earlier step stays identical, with the same hash. A changed command does change what follows. See `CausalTests` and `EngineTests` in [`test_forecast.py`](../tests/test_forecast.py).
 
+**Starting, stopping and continuing.** The forecast, its first attempt and the `Idempotency-Key` are stored together. The same key with the same request always leads to the same forecast, also after a lost answer, a full queue or a restart. The same key with another request is refused with 409. Only one attempt can work on a forecast. `resume` answers 409 while the one before is still stopping. Minutes of an earlier format are not continued.
+
 **Counts.** `lead_in`, `issued` and `withheld` add up to `steps`. `coverage` is issued / (issued + withheld). A withheld minute is not scored.
 
 **After a stop** the stored minutes are simulated again with their stored inputs. A repeated value may differ by 0.1 % or by 0.001 of its unit, whichever is more; this was decided before it was measured. It was exactly the same so far. If it is not, the forecast fails and says so. Stored steps are never changed. Steps stored by an earlier version do not say where each command came from, so such a forecast can not be continued and must be started again.

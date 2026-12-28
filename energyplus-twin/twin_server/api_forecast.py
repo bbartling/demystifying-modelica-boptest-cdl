@@ -9,12 +9,13 @@ import uuid
 from functools import lru_cache
 from typing import Any, Literal, Optional
 
-from fastapi import FastAPI, Header, Query
+from fastapi import FastAPI, Header, HTTPException, Query
 from pydantic import Field
 
 from . import experiments, forecast, graph, idf, model_workspace, telemetry
 from .api_models import VERSION, resolver
 from .body import RequestBody
+from .store import utc_now
 
 BAND_WINDOW, BAND_LEAST = 240, 30
 FAR = dt.datetime(9999, 1, 1, tzinfo=dt.timezone.utc)
@@ -38,6 +39,94 @@ class ForecastBody(RequestBody):
     targets: Optional[list[str]] = Field(None, max_length=60)
 
 
+class Stale(Exception):
+    """The attempt has ended or another one took its place. It may not write any more."""
+
+
+class Jobs(forecast.Store):
+    """Forecasts with their attempts. An attempt is one passage through the queue and the engine, with an id that is never used again.
+    A forecast has at most one open attempt, and only that one may change the state or add minutes. Every change is one transaction."""
+
+    def __init__(self, repo: Any):
+        with repo._transaction():
+            super().__init__(repo)  # what was queued or running is interrupted now
+            repo.db.execute("CREATE TABLE IF NOT EXISTS forecast_attempts (attempt_id TEXT PRIMARY KEY, forecast_id TEXT NOT NULL, began_at TEXT, ended_at TEXT, cancel INTEGER NOT NULL DEFAULT 0)")
+            repo.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_open_attempt ON forecast_attempts (forecast_id) WHERE ended_at IS NULL")
+            for key, attempt in repo._all("SELECT forecast_id, attempt_id FROM forecast_attempts WHERE ended_at IS NULL"):
+                if self.get(key)["state"] == "interrupted":
+                    self.halt(key, attempt)
+                else:
+                    self._close(attempt)
+
+    def _open(self, key: str, attempt: str) -> None:
+        self.repo.db.execute("INSERT INTO forecast_attempts (attempt_id, forecast_id, began_at) VALUES (?, ?, ?)", (attempt, key, utc_now()))
+
+    def _close(self, attempt: str) -> None:
+        self.repo.db.execute("UPDATE forecast_attempts SET ended_at = ? WHERE attempt_id = ?", (utc_now(), attempt))
+
+    def _own(self, key: str, attempt: str) -> bool:
+        """Whether a cancel was asked for, or Stale."""
+        if (now := self.attempt(key)) is None or now[0] != attempt:
+            raise Stale("this attempt was replaced or has ended")
+        return now[1]
+
+    def attempt(self, key: str) -> tuple[str, bool] | None:
+        """The open attempt, and whether it was asked to stop."""
+        rows = self.repo._all("SELECT attempt_id, cancel FROM forecast_attempts WHERE forecast_id = ? AND ended_at IS NULL", (key,))
+        return (rows[0][0], bool(rows[0][1])) if rows else None
+
+    def reserve(self, doc: dict[str, Any], files: dict[str, bytes], key: str | None, text: str, attempt: str) -> tuple[str, bool]:
+        """The forecast, its first attempt and the Idempotency-Key together. For a key that is taken: its forecast, and False."""
+        with self.repo._transaction():
+            if old := self.repo.replay("forecasts", key, text):
+                return old["forecast_id"], False
+            row = self.add(doc, files)
+            self._open(row["forecast_id"], attempt)
+            self.repo.remember("forecasts", key, text, {"forecast_id": row["forecast_id"]})
+            return row["forecast_id"], True
+
+    def admit(self, key: str, attempt: str) -> None:
+        """A stopped forecast back into the queue."""
+        with self.repo._transaction():
+            if self.attempt(key) or self.get(key)["state"] not in ("interrupted", "cancelled", "failed"):
+                raise Stale("this forecast is not stopped")
+            self._open(key, attempt)
+            self.update(key, state="queued", error=None)
+
+    def begin(self, key: str, attempt: str) -> dict[str, Any]:
+        with self.repo._transaction():
+            if self._own(key, attempt) or self.get(key)["state"] != "queued":
+                raise forecast.Interrupted
+            return self.update(key, state="running", error=None)
+
+    def keep_as(self, attempt: str, key: str, *step: Any) -> None:
+        with self.repo._transaction():
+            self._own(key, attempt)
+            self.keep(key, *step)
+
+    def ask_cancel(self, key: str, attempt: str) -> None:
+        """Written down before the engine is told, so that a crash in between does not lose it."""
+        with self.repo._transaction():
+            self._own(key, attempt)
+            self.repo.db.execute("UPDATE forecast_attempts SET cancel = 1 WHERE attempt_id = ?", (attempt,))
+            if self.get(key)["state"] == "queued":
+                self.update(key, state="cancelled", error=None)
+
+    def end(self, key: str, attempt: str, state: str, **changes: Any) -> None:
+        with self.repo._transaction():
+            self._own(key, attempt)
+            self.update(key, state=state, **changes)
+            self._close(attempt)
+
+    def halt(self, key: str, attempt: str, why: str = "it was stopped before its end") -> None:
+        """The end of an attempt that did not get to its last minute."""
+        with self.repo._transaction():
+            if self._own(key, attempt):
+                self.end(key, attempt, "cancelled", error=None)
+            else:
+                self.end(key, attempt, "interrupted", error=f"{why}; POST /api/forecasts/{{forecast_id}}/resume continues it")
+
+
 def series(records: list[dict[str, Any]], known: telemetry.Known, name: str) -> list[dict[str, Any]]:
     """One point over time. The band comes from the errors that were known at each decision time, so it does not look ahead either."""
     out, waiting, errors = [], [], []
@@ -56,7 +145,7 @@ def series(records: list[dict[str, Any]], known: telemetry.Known, name: str) -> 
             bad = [e for e in known.order.get(name, ()) if target - forecast.STEP < e <= target] if name in known.order else []
             why = known.at(name, bad[-1])["why"] if bad else "no reading in this minute"
         out.append({"k": r["k"], "target": r["target"], "status": r["status"], "predicted": value, "simulated": p.get("simulated"), "measured": y, "last_known": p.get("last"), "band": band, "gap": why,
-                    "outside": None if band is None or y is None or value is None else abs(value - y) > band})
+                    "outside": None if band is None or y is None or value is None or r["status"] != "issued" else abs(value - y) > band})
         if y is not None and value is not None and r["status"] == "issued":
             waiting.append((row["receipt"], value - y))
             waiting.sort(key=lambda w: w[0])
@@ -64,12 +153,11 @@ def series(records: list[dict[str, Any]], known: telemetry.Known, name: str) -> 
 
 
 def add_routes(app: FastAPI, adapter: Any, repo: Any, lab: experiments.Lab, fail: Any, may_run: Any, may_propose: Any) -> None:
-    store = forecast.Store(repo)
+    store = Jobs(repo)
     pick = resolver(fail)
     able = hasattr(adapter, "prepare")
-    jobs: dict[str, str] = {}
-    cancelled: set[str] = set()
-    starting = threading.Lock()
+    alive: set[str] = set()  # attempts that this process still has in the queue or in the engine. It holds one before the database does and longer
+    starting = threading.RLock()  # for requests that start, cancel or resume. The worker never takes it, so none of them waits for EnergyPlus
     key_header = Header(None, alias="Idempotency-Key", max_length=255)
 
     def trace_of(key: Any) -> tuple[dict, str]:
@@ -116,7 +204,7 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, lab: experiments.Lab, fail
         except (ValueError, TypeError, AttributeError) as exc:
             raise fail(422, "invalid", str(exc)) from exc
         span = source.span()
-        return store.add_trace(body.text, {"name": body.name or head.get("title") or "", "origin": head["origin"], "tz": source.header.tz, "readings": source.count, "refused": len(source.refused), "refused_first": source.refused[:20], "notes": notes,
+        return store.add_trace(body.text, {"name": body.name or head.get("title") or "", "origin": head["origin"], "tz": source.header.tz, "readings": source.count, "refused": len(source.refused), "refused_first": source.refused[:20], "notes": notes, "assumed_receipts": {p: c[1] for p, c in source.per_point.items() if c[1]},
                                            "first_event": forecast.iso(span[0]) if span else None, "last_event": forecast.iso(span[1]) if span else None, "content_sha256": source.sha256, "header": source.header.doc})
 
     @app.get("/api/traces", tags=["forecast"])
@@ -134,49 +222,96 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, lab: experiments.Lab, fail
         return {**doc, "model": snap.identity(), "bindings": telemetry.bind(telemetry.Header(doc["header"]), table["points"], graph.build(idf.Model(snap.text, idf.schema(adapter.root))))}
 
     # --- forecasts -----------------------------------------------------------------------------
-    def work(key: str) -> Any:
+    def work(key: str, attempt: str) -> Any:
         def job(_doc: dict, stop: Any, progress: Any) -> dict:
-            doc = store.update(key, state="running", error=None)
             try:
+                doc = store.begin(key, attempt)
                 text = store.file(doc["files"]["model.idf"]).decode()
                 epw = store.file(doc["files"]["weather.epw"])
                 source = source_of(store.trace(doc["trace_id"])[1])
                 run = forecast.Forecaster(adapter, text, epw, source, doc["config"])
-                result = run.run(lambda k, record, chain, ms: store.keep(key, k, record, chain, ms), stop, store.steps(key), lambda done, total: progress(done, total))
+                result = run.run(lambda k, record, chain, ms: store.keep_as(attempt, key, k, record, chain, ms), stop, store.steps(key), lambda done, total: progress(done, total))
                 records = store.steps(key)
                 result["score"] = forecast.score(records, known_for(doc), doc["targets"], run.known.units, source.header.doc.get("occupied"))
-                store.update(key, state="done", result=result)
+                store.end(key, attempt, "done", result=result)
                 return {"forecast_id": key}
             except forecast.Interrupted:
-                store.update(key, state="cancelled" if key in cancelled else "interrupted", error=None if key in cancelled else "the server stopped; POST /api/forecasts/{forecast_id}/resume continues it")
+                store.halt(key, attempt)
+                raise
+            except Stale:
                 raise
             except Exception as exc:
-                store.update(key, state="failed", error=str(exc)[:600])
+                store.end(key, attempt, "failed", error=str(exc)[:600])
                 raise
             finally:
-                jobs.pop(key, None)
+                alive.discard(attempt)
         return job
 
-    def submit(doc: dict) -> dict:
+    def dropped(key: str, attempt: str) -> None:
         try:
-            jobs[doc["forecast_id"]] = lab.submit({"kind": "forecast", "title": doc["title"], "forecast_id": doc["forecast_id"], "model_sha256": doc["model"]["sha256"], "total": doc["steps"]}, work(doc["forecast_id"]))["id"]
-        except experiments.Full as exc:
-            store.update(doc["forecast_id"], state="interrupted", error=f"{exc}; resume it later")
-            raise fail(429, "busy", str(exc)) from exc
-        return shown(doc)
+            store.halt(key, attempt)
+        finally:
+            alive.discard(attempt)
+
+    def settle(key: str) -> tuple[str, bool] | None:
+        """The open attempt. One that nothing works on any more, because its end could not be stored, is ended here."""
+        now = store.attempt(key)
+        if now and now[0] not in alive and now == store.attempt(key):
+            store.halt(key, now[0])
+        return store.attempt(key)
+
+    def submit(key: str, attempt: str) -> dict:
+        """Hand an open attempt to the laboratory. If that fails, the attempt ends and the same request can be sent again."""
+        doc = store.get(key)
+        try:
+            lab.submit({"id": attempt, "kind": "forecast", "title": doc["title"], "forecast_id": key, "model_sha256": doc["model"]["sha256"], "total": doc["steps"]}, work(key, attempt), lambda: dropped(key, attempt))
+        except BaseException as exc:
+            if attempt not in lab.stops:  # it did not take the job, so nobody else ends the attempt
+                try:
+                    store.halt(key, attempt, str(exc))
+                finally:
+                    alive.discard(attempt)
+            if isinstance(exc, experiments.Full):
+                raise fail(429, "busy", str(exc)) from exc
+            raise
+        return shown(store.get(key))
 
     def go_on(key: str, repeated: bool = False) -> dict:
-        """Put a stopped forecast back into the queue, once, also when two requests ask for it at the same time."""
+        """Put a stopped forecast back into the queue, once, also when two requests ask for it at the same time.
+        repeated: the request that started it was sent again. That begins only what was accepted and never got as far as its first minute."""
         with starting:
-            doc = store.get(key)
-            if doc["state"] in ("done", "queued", "running"):
-                if repeated:
-                    return shown(doc)
+            settle(key)
+            with repo.lock:  # both from the same moment, because the worker may be ending
+                now, doc = store.attempt(key), store.get(key)
+            if repeated and (doc["state"] != "interrupted" or store.count(key)):
+                return shown(doc)
+            if now and now[1]:
+                raise fail(409, "conflict", "this forecast is still stopping; try again in a moment")
+            if now or doc["state"] == "done":
                 raise fail(409, "conflict", f"this forecast is {doc['state']}")
             if doc["engine"] != adapter.build():
                 raise fail(409, "conflict", "EnergyPlus is another build than the one that started this forecast")
-            cancelled.discard(key)
-            return submit(store.update(key, state="queued", error=None))
+            first = store.steps(key, 0, 1)
+            if first and first[0].get("format") != forecast.FORMAT:
+                raise fail(409, "conflict", "the stored minutes are from an earlier version and can not be continued; start the forecast again")
+            return attempted(lambda attempt: store.admit(key, attempt) or (key, True))
+
+    def attempted(accept: Any) -> dict:
+        """Open a new attempt with `accept`, which gives the forecast and whether it is a new attempt, and start it."""
+        attempt = str(uuid.uuid4())
+        with starting:
+            alive.add(attempt)
+            try:
+                key, new = accept(attempt)
+            except BaseException as exc:
+                alive.discard(attempt)
+                if isinstance(exc, Stale):
+                    raise fail(409, "conflict", str(exc)) from exc
+                raise
+            if new:
+                return submit(key, attempt)
+            alive.discard(attempt)
+            return go_on(key, repeated=True)
 
     def shown(doc: dict) -> dict:
         return {k: v for k, v in doc.items() if k != "graph"} | {"steps_stored": store.count(doc["forecast_id"])}
@@ -188,10 +323,16 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, lab: experiments.Lab, fail
             raise fail(501, "not supported", "this engine can not forecast")
         text = body.model_dump_json()
         if old := repo.replay("forecasts", key, text):
-            doc = forecast_of(old["forecast_id"])
-            if doc["state"] == "interrupted" and not store.count(doc["forecast_id"]):  # it was accepted but never got a place in the queue
-                return go_on(doc["forecast_id"], repeated=True)
-            return shown(doc)
+            return go_on(old["forecast_id"], repeated=True)
+        try:
+            doc, files = prepared(body)
+        except HTTPException:
+            if old := repo.replay("forecasts", key, text):  # the same request was accepted while this one was prepared
+                return go_on(old["forecast_id"], repeated=True)
+            raise
+        return attempted(lambda attempt: store.reserve(doc, files, key, text, attempt))
+
+    def prepared(body: ForecastBody) -> tuple[dict, dict[str, bytes]]:
         room()
         snap = pick(body.version)
         trace, content = trace_of(body.trace_id)
@@ -202,17 +343,15 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, lab: experiments.Lab, fail
             raise fail(422, "invalid", str(exc)) from exc
         cfg = planned["config"]
         mode = forecast.MODES[cfg["weather"]]
-        doc = store.add({"title": body.title or trace["name"], "trace_id": str(body.trace_id), "trace_sha256": trace["file_sha256"], "tz": trace.get("tz"), "origin": trace["origin"], "claim": mode["claim"], "claim_text": mode["text"], "config": cfg, "model": snap.identity(), "reference_score": model_workspace.score_of(snap, adapter),
+        return ({"title": body.title or trace["name"], "trace_id": str(body.trace_id), "trace_sha256": trace["file_sha256"], "tz": trace.get("tz"), "origin": trace["origin"], "claim": mode["claim"], "claim_text": mode["text"] + (f" This is {planned['claim_condition']}." if planned.get("claim_condition") else ""), "claim_condition": planned.get("claim_condition"), "availability": planned["availability"], "assumed_receipts": planned["assumed_receipts"], "config": cfg, "model": snap.identity(), "reference_score": model_workspace.score_of(snap, adapter),
                          "engine": adapter.build(), "begin": planned["begin"], "first_issue_at": planned["first"], "last_target": planned["last_target"], "utc_offset_h": planned["utc_offset_h"],
                          "steps": round((dt.datetime.fromisoformat(planned["first"]) - dt.datetime.fromisoformat(planned["begin"])).total_seconds() / 60) + cfg["intervals"],
                          "time_basis": "decision and target times are UTC; EnergyPlus runs in local standard time; a value is the state at the end of its minute", "fixed_weather": forecast.FIXED if cfg["weather"] != "weather_file" else {},
                          "assumed": planned["assumed"], "targets": planned["targets"], "bindings": planned["bindings"], "graph": planned["graph"]}, {"model.idf": snap.text.encode(), "weather.epw": epw})
-        repo.remember("forecasts", key, text, {"forecast_id": doc["forecast_id"]})
-        return submit(doc)
 
     @app.get("/api/forecasts", tags=["forecast"])
     def list_forecasts():
-        keep = ("forecast_id", "created_at", "title", "state", "error", "claim", "origin", "trace_id", "tz", "first_issue_at", "last_target", "model", "reference_score", "targets", "steps")
+        keep = ("forecast_id", "created_at", "title", "state", "error", "claim", "claim_condition", "availability", "origin", "trace_id", "tz", "first_issue_at", "last_target", "model", "reference_score", "targets", "steps")
         return {"forecasts": [{k: d.get(k) for k in keep} | {"steps_stored": store.count(d["forecast_id"])} for d in store.all()]}
 
     @app.get("/api/forecasts/{forecast_id}", tags=["forecast"])
@@ -265,14 +404,15 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, lab: experiments.Lab, fail
     @app.delete("/api/forecasts/{forecast_id}", tags=["forecast"], dependencies=[may_run])
     def cancel_forecast(forecast_id: uuid.UUID):
         """Stop. The stored steps stay."""
-        doc = forecast_of(forecast_id)
+        forecast_of(forecast_id)
         key = str(forecast_id)
-        if job := jobs.get(key):
-            cancelled.add(key)
-            lab.cancel(job)
-            if doc["state"] == "queued":
-                jobs.pop(key, None)
-                store.update(key, state="cancelled")
-        elif doc["state"] == "interrupted":  # nothing runs, and the same start sent again must not begin it
-            store.update(key, state="cancelled", error=None)
+        with starting:
+            if now := settle(key):
+                try:
+                    store.ask_cancel(key, now[0])
+                    lab.cancel(now[0])
+                except (Stale, KeyError):  # it ended in this moment
+                    pass
+            if store.get(key)["state"] == "interrupted" and not store.attempt(key):  # nothing runs, and the same start sent again must not begin it
+                store.update(key, state="cancelled", error=None)
         return shown(store.get(key))

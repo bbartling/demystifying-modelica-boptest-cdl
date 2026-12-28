@@ -48,20 +48,24 @@ class Lab:
         self.waiting: queue.Queue = queue.Queue()
         self.lock = threading.Lock()
         self.thread: threading.Thread | None = None
+        self.closed = False
         self.workers = max(1, int(os.environ.get("TWIN_STUDY_WORKERS", 2)))
 
-    def submit(self, doc: dict[str, Any], work: Callable[[dict[str, Any], threading.Event, Callable[..., None]], dict[str, Any]]) -> dict[str, Any]:
+    def submit(self, doc: dict[str, Any], work: Callable[[dict[str, Any], threading.Event, Callable[..., None]], dict[str, Any]], dropped: Callable[[], None] = lambda: None) -> dict[str, Any]:
+        """`dropped` is called once, instead of the work, when the job is cancelled or the server closes before it begins."""
         with self.lock:
+            if self.closed:
+                raise Full("the server is closing")
             if self.waiting.qsize() >= MAX_WAITING:
                 raise Full(f"{MAX_WAITING} experiments wait already")
+            if self.thread is None or not self.thread.is_alive():
+                self.thread = threading.Thread(target=self._loop, daemon=True, name="experiments")
+                self.thread.start()
             row = {"id": str(uuid.uuid4()), "created_at": utc(), "state": "queued", "done": 0, "error": None, "result": None, **doc}
             self.docs[row["id"]], self.stops[row["id"]] = row, threading.Event()
             for old in [k for k, d in self.docs.items() if d["state"] in ("done", "failed", "cancelled")][:max(0, len(self.docs) - KEEP)]:
                 del self.docs[old], self.stops[old]
-            self.waiting.put((row["id"], work))
-            if self.thread is None or not self.thread.is_alive():
-                self.thread = threading.Thread(target=self._loop, daemon=True, name="experiments")
-                self.thread.start()
+            self.waiting.put((row["id"], work, dropped))
             return dict(row)
 
     def start(self, text: str, weather: bytes, body: Mapping[str, Any], source: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -97,10 +101,10 @@ class Lab:
             job = self.waiting.get()
             if job is None:
                 return
-            key, work = job
+            key, work, dropped = job
             doc, stop = self.docs[key], self.stops[key]
             if stop.is_set():
-                doc["state"] = "cancelled"
+                self._drop(doc, dropped)
                 continue
             doc["state"], began = "running", time.monotonic()
             try:
@@ -113,6 +117,14 @@ class Lab:
                 doc["error"] = None
             doc["runtime_s"] = round(time.monotonic() - began, 1)
 
+    @staticmethod
+    def _drop(doc: dict[str, Any], dropped: Callable[[], None]) -> None:
+        doc["state"] = "cancelled"
+        try:
+            dropped()
+        except Exception as exc:  # noqa: BLE001 - the jobs behind it still get their turn
+            doc["error"] = str(exc)[:600]
+
     def get(self, key: str) -> dict[str, Any]:
         return dict(self.docs[key])
 
@@ -120,10 +132,19 @@ class Lab:
         return [{k: v for k, v in d.items() if k != "result"} for d in list(self.docs.values())]
 
     def cancel(self, key: str) -> dict[str, Any]:
+        """A job that still waits leaves the queue at once and gives its place back."""
         self.stops[key].set()
+        with self.waiting.mutex:
+            job = next((j for j in self.waiting.queue if j is not None and j[0] == key), None)
+            if job is not None:
+                self.waiting.queue.remove(job)
+        if job is not None:
+            self._drop(self.docs[key], job[2])
         return self.get(key)
 
     def close(self) -> None:
+        with self.lock:
+            self.closed = True
         for stop in list(self.stops.values()):
             stop.set()
         self.waiting.put(None)

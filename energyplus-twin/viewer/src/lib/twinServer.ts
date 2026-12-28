@@ -92,6 +92,8 @@ export function saveToken(url: string, token: string) {
 
 const RUN = { timeoutMs: 30000 };
 
+export const newKey = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
 export class TwinServer {
   readonly url: string;
   readonly controlOwner: string;
@@ -100,28 +102,28 @@ export class TwinServer {
     this.controlOwner = controlOwner;
   }
 
-  private headers(mutating: boolean): Record<string, string> | undefined {
+  private headers(mutating: boolean, key?: string): Record<string, string> | undefined {
     const token = tokenOf(this.url);
     const known: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
     if (!mutating) return token ? known : undefined;
     return {
       ...known,
       'Content-Type': 'application/json',
-      'Idempotency-Key': `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      'Idempotency-Key': key ?? newKey(),
       ...(this.controlOwner ? { 'X-Control-Owner': this.controlOwner } : {}),
     };
   }
 
-  /** For the model and physics pages: any method, and time for a simulation. */
-  request = <T>(path: string, options: { method?: string; body?: unknown; timeoutMs?: number; version?: string } = {}) => this.call<T>(path, options.body, options);
+  /** For the model and physics pages: any method, and time for a simulation. key: the same one makes a request that is sent again harmless. */
+  request = <T>(path: string, options: { method?: string; body?: unknown; timeoutMs?: number; version?: string; key?: string } = {}) => this.call<T>(path, options.body, options);
 
-  private async call<T>(path: string, body?: unknown, options: { method?: string; timeoutMs?: number; version?: string } = {}): Promise<T> {
+  private async call<T>(path: string, body?: unknown, options: { method?: string; timeoutMs?: number; version?: string; key?: string } = {}): Promise<T> {
     let r: Response;
     try {
       r = await fetch(this.url + path, {
         method: options.method ?? (body === undefined ? 'GET' : 'POST'),
         cache: 'no-store',
-        headers: { ...this.headers(body !== undefined || options.method === 'DELETE'), ...(options.version ? { 'If-Match-Version': options.version } : {}) },
+        headers: { ...this.headers(body !== undefined || options.method === 'DELETE', options.key), ...(options.version ? { 'If-Match-Version': options.version } : {}) },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(options.timeoutMs ?? 10000),
       });

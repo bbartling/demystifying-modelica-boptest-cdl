@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { comparable, band, type Binding, clock, type Graph, layout, lines, offsetAt, pointsOf, ticks } from './forecast';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { comparable, band, type Binding, clock, type Graph, layout, lines, offsetAt, pointsOf, startForecast, ticks } from './forecast';
+import { TwinServer } from './twinServer';
 
 const at = (m: number) => new Date(Date.UTC(2026, 6, 15, 12, m)).toISOString();
 const id = (v: number) => v;
@@ -63,4 +64,34 @@ it('compares only forecasts of the same minutes of the same recording', () => {
   const a = { trace_id: 't', first_issue_at: '1', last_target: '9' } as never as Parameters<typeof comparable>[0];
   expect(comparable(a, { ...a })).toBe(true);
   for (const other of [{ ...a, trace_id: 'u' }, { ...a, first_issue_at: '2' }, { ...a, last_target: '8' }, null]) expect(comparable(a, other)).toBe(false);
+});
+
+describe('starting a forecast', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const answers = (...given: (number | 'lost')[]) => {
+    const keys: string[] = [];
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      keys.push((init.headers as Record<string, string>)['Idempotency-Key']);
+      const next = given.shift();
+      if (next === 'lost') throw new TypeError('Failed to fetch');
+      return new Response(JSON.stringify(next === 202 ? { forecast_id: 'f1' } : { error: 'busy' }), { status: next });
+    });
+    return keys;
+  };
+  const body = { trace_id: 't', intervals: 60 };
+
+  it('keeps the key until the server accepts it, also after a lost answer and a full queue', async () => {
+    const keys = answers('lost', 429, 202, 202);
+    await expect(startForecast(new TwinServer('http://a'), body)).rejects.toThrow();
+    await expect(startForecast(new TwinServer('http://a'), { ...body })).rejects.toThrow();
+    expect((await startForecast(new TwinServer('http://a'), body)).forecast_id).toBe('f1');
+    expect(new Set(keys).size).toBe(1);
+    await startForecast(new TwinServer('http://a'), body); // a new wish after the first one was met
+    expect(keys[3]).not.toBe(keys[0]);
+  });
+  it('takes a new key when something else is asked, or another server', async () => {
+    const keys = answers('lost', 'lost', 'lost');
+    for (const [url, minutes] of [['http://b', 60], ['http://b', 61], ['http://c', 61]] as const) await expect(startForecast(new TwinServer(url), { ...body, intervals: minutes })).rejects.toThrow();
+    expect(new Set(keys).size).toBe(3);
+  });
 });

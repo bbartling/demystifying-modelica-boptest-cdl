@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ScoreBadge } from '../ScoreBadge';
-import { band, CLAIM, clock, comparable, type Change, type Forecast, type ForecastRow, type Graph, layout, lines, offsetAt, pointsOf, type Row, running, type Series, STATE, type Step, ticks } from '../../lib/forecast';
+import { band, CLAIM, clock, comparable, type Change, type Forecast, type ForecastRow, type Graph, layout, lines, offsetAt, pointsOf, type Row, running, type Series, STATE, type Step, ticks, startForecast } from '../../lib/forecast';
 import type { TwinServer } from '../../lib/twinServer';
 import { Problem, useDoc, useJob } from '../workbench/parts';
 import './forecast.css';
@@ -169,7 +169,7 @@ function Begin({ server, onStarted }: { server: TwinServer; onStarted: (id: stri
   return (
     <details className="wb-box">
       <summary data-testid="fc-new">New forecast from a recording</summary>
-      <form className="wb-values wb-form" onSubmit={(e) => { e.preventDefault(); void run('start', async () => onStarted((await server.request<Forecast>('/api/forecasts', { body: { trace_id: chosen!.trace_id, first_issue_at: start || usual, intervals: minutes, lead_in_minutes: lead, weather }, timeoutMs: 60000 })).forecast_id)); }}>
+      <form className="wb-values wb-form" onSubmit={(e) => { e.preventDefault(); void run('start', async () => onStarted((await startForecast(server, { trace_id: chosen!.trace_id, first_issue_at: start || usual, intervals: minutes, lead_in_minutes: lead, weather })).forecast_id)); }}>
         <label>Recording (JSON lines)<input type="file" accept=".jsonl,.ndjson,.json,.txt" data-testid="fc-file" onChange={(e) => send(e.target.files?.[0])} /></label>
         {!!doc?.traces.length && <label>Stored<select value={chosen?.trace_id} onChange={(e) => setTrace(e.target.value)}>{doc.traces.map((t) => <option key={t.trace_id} value={t.trace_id}>{t.name || t.trace_id.slice(0, 8)} ({t.origin})</option>)}</select></label>}
         <label>First decision<input value={start || usual} placeholder="2026-07-15T00:00:00-06:00" onChange={(e) => setStart(e.target.value)} data-testid="fc-first" /></label>
@@ -203,6 +203,7 @@ export default function ForecastTab({ server }: { server: TwinServer }) {
         <>
           <div className="fc-tags" data-testid="fc-tags">
             <span className={`fc-tag ${chosen.claim === 'causal' ? 'ok' : 'warn'}`}>{CLAIM[chosen.claim]}</span>
+            {chosen.claim_condition && <span className="fc-tag warn" data-testid="fc-condition">Arrival times {chosen.availability}</span>}
             {chosen.origin === 'synthetic' && <span className="fc-tag warn">Synthetic data, no real building</span>}
             <span className={`fc-tag ${chosen.state === 'done' ? 'ok' : chosen.state === 'failed' ? 'bad' : ''}`}>{STATE[chosen.state]}{live ? ` ${chosen.steps_stored} of ${chosen.steps}` : ''}</span>
             <span className="wb-muted">Model <code>{chosen.model.sha256.slice(0, 12)}</code> weather file <code>{chosen.model.weather_sha256?.slice(0, 12) ?? 'bundled'}</code></span>
@@ -299,7 +300,7 @@ function Detail({ server, row, other }: { server: TwinServer; row: ForecastRow; 
       </section>
       {doc && <Scores first={doc} second={second} />}
       {!!unusable.length && <section className="wb-box"><h4>Points that were not used</h4><ul className="wb-findings">{unusable.map((b) => <li key={b.point} className="warning"><b>{b.point}</b> {b.why}</li>)}</ul></section>}
-      {doc?.result && <small className="wb-muted">Readings left out: {Object.entries(doc.result.excluded_readings).map(([k, n]) => `${n} ${k}`).join(', ') || 'none'}. EnergyPlus {doc.engine.version}, {doc.result.wall_s} s.</small>}
+      {doc?.result && <small className="wb-muted" data-testid="fc-counts">{doc.result.withheld === undefined ? '' : `${doc.result.issued} minutes predicted, ${doc.result.withheld} withheld because an input was too old. `}Readings left out: {Object.entries(doc.result.excluded_readings).map(([k, n]) => `${n} ${k}`).join(', ') || 'none'}. EnergyPlus {doc.engine.version}, {doc.result.wall_s} s.</small>}
     </>
   );
 }
