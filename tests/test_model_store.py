@@ -349,12 +349,12 @@ class RunPinTests(Case):
             ws.run_idf("sha256:" + "0" * 64)
 
     def test_a_model_the_engine_can_not_start_leaves_no_folder(self):
-        ws.ensure_baseline().publish(HOUSE.replace("Timestep,4;", "Timestep,6;"), "")
+        ws.ensure_baseline().publish(HOUSE + "\nHVACTemplate:Thermostat, Comfort, , 21, , 24;\n", "")
         epw = self.root / "station.epw"
         epw.write_text("LOCATION,a,b,c,d,e,41.98,-87.92,-6.0,201.0\n", encoding="utf-8")
-        config = mock.Mock(step_seconds=60, config={"start_at": "01-15"}, model_uri="active")
+        config = mock.Mock(step_seconds=60, config={"start_at": "01-15"}, model_uri="active", artifacts={})
         with mock.patch.object(model, "weather_file", return_value=epw), \
-                mock.patch("twin_server.workdir.tempfile.mkdtemp") as mkdtemp, self.assertRaises(RuntimeError):
+                mock.patch("twin_server.workdir.tempfile.mkdtemp") as mkdtemp, self.assertRaisesRegex(ValueError, "HVACTemplate"):
             EnergyPlusAdapter(self.root).start(config)
         mkdtemp.assert_not_called()
 

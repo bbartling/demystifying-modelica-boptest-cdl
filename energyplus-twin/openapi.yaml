@@ -259,7 +259,7 @@ paths:
     post:
       tags: [models]
       operationId: applyIdf
-      summary: Publish a new active model after validation
+      summary: Check a model, simulate it for a short time and make it active
       parameters:
         - $ref: '#/components/parameters/ActiveToken'
         - {name: reset_runs, in: query, description: Stop active runs that use another model once the edit is stored; an unchanged model stops none, schema: {type: boolean, default: true}}
@@ -292,6 +292,136 @@ paths:
         '412': {$ref: '#/components/responses/StaleVersion'}
         '422': {$ref: '#/components/responses/Invalid'}
         '503': {$ref: '#/components/responses/ModelStore'}
+  /api/model/graph:
+    get:
+      tags: [models]
+      operationId: modelGraph
+      summary: Zones, equipment, connections and points found in a model
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id or candidate:<id>', schema: {type: string, default: active}}
+      responses:
+        '200': {description: 'twin-graph/v1 with stable ids', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/check:
+    post:
+      tags: [models]
+      operationId: checkModel
+      summary: Check a text and simulate one winter and one summer hour; nothing is stored
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [idf], properties: {idf: {type: string}, simulate: {type: boolean, default: true}}}
+      responses:
+        '200': {description: 'twin-validation/v1 with readiness inspect_only, static_ok or simulated, and findings with line and recommendation', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/report:
+    get:
+      tags: [models]
+      operationId: modelReport
+      summary: Stored check of a version with its weather file and this EnergyPlus
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id or candidate:<id>', schema: {type: string, default: active}}
+      responses:
+        '200': {description: 'twin-validation/v1', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/model/export:
+    get:
+      tags: [models]
+      operationId: exportModel
+      summary: Model, weather file and report of one version in one document
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id or candidate:<id>', schema: {type: string, default: active}}
+      responses:
+        '200': {description: 'twin-model-export/v1', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/model/candidates/{candidate_id}/check:
+    post:
+      tags: [models]
+      operationId: checkCandidate
+      summary: Check and simulate a candidate, and store the report
+      parameters:
+        - {name: candidate_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'twin-validation/v1', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/model/imports:
+    get:
+      tags: [models]
+      operationId: listImports
+      summary: Models brought in from outside
+      responses:
+        '200': {description: 'Import list', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+    post:
+      tags: [models]
+      operationId: importModel
+      summary: Keep original files and describe them; the active model does not change
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [kind, model], properties: {kind: {type: string, enum: [calibrated, fresh]}, model: {type: object, required: [name], properties: {name: {type: string}, text: {type: string}, base64: {type: string}}}, weather: {type: object, required: [name], properties: {name: {type: string}, text: {type: string}, base64: {type: string}}}, evidence: {type: array, items: {type: object, required: [name], properties: {name: {type: string}, text: {type: string}, base64: {type: string}}}}, title: {type: string}, source: {type: string}, note: {type: string}, calibration: {type: object, additionalProperties: true}}}
+      responses:
+        '201': {description: 'Import with readiness, findings and calibration status none or declared', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/imports/{import_id}:
+    get:
+      tags: [models]
+      operationId: readImport
+      summary: One import with all findings
+      parameters:
+        - {name: import_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Import', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [models]
+      operationId: deleteImport
+      summary: Remove an import and its original files
+      parameters:
+        - {name: import_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Removed', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/model/imports/{import_id}/files/{name}:
+    get:
+      tags: [models]
+      operationId: importFile
+      summary: Original bytes of one file
+      parameters:
+        - {name: import_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: name, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: File, content: {application/octet-stream: {schema: {type: string, format: binary}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/model/imports/{import_id}/candidate:
+    post:
+      tags: [models]
+      operationId: stageImport
+      summary: Make a candidate of an import, with its weather file
+      parameters:
+        - {name: import_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '201': {description: 'Candidate', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/imports/{import_id}/verify-calibration:
+    post:
+      tags: [models]
+      operationId: verifyImport
+      summary: Simulate the year here and compare it with monthly bills
+      parameters:
+        - {name: import_id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [monthly_kwh], properties: {monthly_kwh: {type: array, minItems: 12, maxItems: 12, items: {type: number}}, fuel: {type: string, enum: [electricity, gas]}, parameters: {type: integer, minimum: 0, maximum: 11}}}
+      responses:
+        '200': {description: 'Import with calibration status verified or not_reproduced', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
   /health:
     get:
       tags: [service]
@@ -546,7 +676,7 @@ paths:
       summary: Latest values, or a time range when from and to are given
       parameters:
         - {name: point, in: query, schema: {type: array, items: {type: string}}, style: form, explode: true}
-        - {name: source, in: query, schema: {type: string, enum: [engine, measured, input, override]}}
+        - {name: source, in: query, schema: {type: string, enum: [engine, measured, input, override, applied]}}
         - {name: from, in: query, schema: {type: string, format: date-time}}
         - {name: to, in: query, schema: {type: string, format: date-time}}
         - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 10000, default: 1000}}
@@ -579,6 +709,54 @@ paths:
               schema:
                 type: array
                 items: {type: object, additionalProperties: true}
+  /api/runs/{run_id}/manifest:
+    get:
+      tags: [runs]
+      operationId: runManifest
+      summary: Everything the run depended on, by SHA-256; written before it started
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200': {description: 'twin-run-manifest/v1', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/runs/{run_id}/control:
+    get:
+      tags: [runs]
+      operationId: runControl
+      summary: Requested, applied and sensed value of every writable point
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200': {description: 'Points with owner native, external or released', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/runs/{run_id}/reproduce:
+    post:
+      tags: [runs]
+      operationId: reproduceRun
+      summary: Repeat a finished run from its stored inputs and commands
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {allow_other_engine: {type: boolean, default: false}}}
+      responses:
+        '202': {description: 'The new run, with replay_of', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/runs/{run_id}/compare/{other_id}:
+    get:
+      tags: [runs]
+      operationId: compareRuns
+      summary: Largest and mean difference of every point of two runs
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - {name: other_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Differences and the inputs that were not the same', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/runs/{run_id}/inputs:
     parameters:
       - $ref: '#/components/parameters/RunId'

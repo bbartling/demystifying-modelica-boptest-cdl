@@ -22,13 +22,13 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import agent_catalog, auth, calibration_metrics, clock, heat_transfer, model, model_workspace, project_config, recovery, sources
+from . import agent_catalog, api_models, auth, calibration_metrics, checks, clock, heat_transfer, manifest, model, model_workspace, profiles, project_config, recovery, sources
 from .eplus_adapter import EnergyPlusAdapter
 from .guard import RequestGuard
 from . import workdir
 from . import control_run
 from .runner import DAY_S, Busy, Runner, StaleRun
-from .model_store import StaleRevision, StoreError
+from .model_store import MANIFEST, StaleRevision, StoreError
 from .store import Conflict, Repository, SqliteRepository, utc_now
 
 STATIC = Path(__file__).parent / "static"
@@ -82,10 +82,15 @@ class RevertBody(BaseModel):
     version_id: str = Field(min_length=1)
 
 
+class ReproduceBody(BaseModel):
+    allow_other_engine: bool = Field(False, description="Run although EnergyPlus is another build than in the manifest. The values may then differ")
+
+
 def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float = 15.0, **limits) -> FastAPI:
     adapter = adapter or EnergyPlusAdapter()
     gate = auth.Gatekeeper()  # first, so that a wrong setting changes nothing
     workdir.sweep()
+    model_workspace.upgrade_store()  # before the lock below, because it needs the store alone
     # The app takes over the repository and closes it on shutdown.
     guards = [recovery.StoreLock(model_workspace.store_path())]  # no restore while this server runs
     try:
@@ -97,7 +102,8 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         if repo is not None:
             recovery.require_agreement(repo.run_links(), revisions.store_id(), revisions.available(), revisions.path)
         repo = repo or SqliteRepository(str(run_db or ":memory:"))
-        revisions.protect_runs(repo.run_links().with_model(revisions.available()))
+        links, available = repo.run_links(), revisions.available()
+        revisions.protect_runs(links.with_model(available), links.with_manifest(available))
         repo.bind_model_store(revisions.store_id())
     except BaseException:
         if repo is not None:
@@ -194,8 +200,16 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
             raise fail(404, "not found", "no such run")
         return enrich_run(run)
 
-    def check_inputs(inputs: dict) -> None:
-        checker = getattr(adapter, "check_inputs", None)
+    def table_of(run_id: str) -> profiles.Table | None:
+        """The points this run was started with, also after it has ended or the model has changed."""
+        thread = runner.threads.get(run_id)
+        if thread is not None:
+            return thread.table
+        sha = revisions.run_inputs(run_id).get("points.json")
+        return profiles.Table(json.loads(revisions.blob(sha))) if sha else None
+
+    def check_inputs(inputs: dict, table: profiles.Table | None = None) -> None:
+        checker = table.check if table else getattr(adapter, "check_inputs", None)
         try:
             if checker:
                 checker(inputs)
@@ -316,29 +330,44 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         return {"stopped_runs": [r for r, ok in done.items() if ok], "still_stopping": [r for r, ok in done.items() if not ok]}
 
     def _publish(change: Callable[[], dict], reset_runs: bool) -> dict:
-        """Publish, then stop the runs that were registered before and use another model. An unchanged model stops nothing."""
+        """Publish, then stop the runs that were registered before and use another model. An unchanged model stops nothing.
+        The repetition of an older run goes on, because it never followed the active model."""
         with model_gate:
             answer = change()
-            before = [r["run_id"] for r in repo.runs(active_only=True, limit=10000) if r.get("model_sha256") != answer["sha256"]] \
+            before = [r["run_id"] for r in repo.runs(active_only=True, limit=10000) if r.get("model_sha256") != answer["sha256"] and not r.get("replay_of")] \
                 if reset_runs and answer["applied"] else []
         return {**answer, **_stop_runs(before)}
 
+    def _verify(text: str, weather: str | None = None) -> None:
+        """Static checks and a short simulation, outside the gate, so that runs can start in the meantime."""
+        model_workspace.validate_idf(text)
+        active, own = revisions.active()
+        if text != own or weather != active.get("weather_sha256"):
+            checks.ensure(text, adapter, revisions, weather)
+
     @app.post("/api/model/apply", tags=["models"], dependencies=[may_publish])
     def model_apply(body: IdfBody, reset_runs: bool = Query(True), version: Optional[str] = token_header):
-        """Publish the text as the active model. Runs stop only after it is stored; a refused edit leaves them alone."""
+        """Check the text, simulate it for a short time and make it the active model. Runs stop only after it is stored; a refused
+        edit leaves them alone and answers with the report."""
         try:
+            revisions.require_token(version)
+            _verify(body.idf)
             return _publish(lambda: model_workspace.apply_idf(body.idf, body.note or "api", version), reset_runs)
         except ValueError as exc:
-            raise fail(422, "invalid", str(exc)) from exc
+            raise api_models.refusal(fail, exc) from exc
 
     @app.post("/api/model/revert", tags=["models"], dependencies=[may_publish])
     def model_revert(body: RevertBody, reset_runs: bool = Query(True), version: Optional[str] = token_header):
+        """Make an earlier version active again, with the weather file it had. Its stored check is used when there is one."""
         try:
+            revisions.require_token(version)
+            text = model_workspace.version_text(body.version_id)
+            _verify(text, revisions.last_weather(model.sha256(text)))
             return _publish(lambda: model_workspace.revert(body.version_id, version), reset_runs)
         except KeyError as exc:
             raise fail(404, "not found", str(exc).strip("'\"")) from exc
         except ValueError as exc:
-            raise fail(422, "invalid", str(exc)) from exc
+            raise api_models.refusal(fail, exc) from exc
 
     @app.get("/api/model/candidates", tags=["models"])
     def model_candidates():
@@ -361,11 +390,18 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
 
     @app.post("/api/model/candidates/{candidate_id}/publish", tags=["models"], dependencies=[may_publish])
     def model_publish(candidate_id: uuid.UUID, reset_runs: bool = Query(True)):
-        """Make a candidate active. 412 when another model was published since it was staged; the candidate stays."""
+        """Check a candidate and make it active. 412 when another model was published since it was staged; the candidate stays."""
         try:
+            staged = next((c for c in revisions.candidates() if c["id"] == str(candidate_id)), None)
+            if staged is None:
+                raise KeyError(candidate_id)
+            revisions.require_token(staged["base_token"])
+            _verify(revisions.candidate_text(str(candidate_id)), staged.get("weather_sha256"))
             return _publish(lambda: model_workspace.publish_candidate(str(candidate_id)), reset_runs)
         except KeyError as exc:
             raise fail(404, "not found", "no such candidate") from exc
+        except ValueError as exc:
+            raise api_models.refusal(fail, exc) from exc
 
     @app.delete("/api/model/candidates/{candidate_id}", tags=["models"], dependencies=[may_propose])
     def model_discard(candidate_id: uuid.UUID):
@@ -374,6 +410,8 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         except KeyError as exc:
             raise fail(404, "not found", "no such candidate") from exc
         return {"discarded": str(candidate_id)}
+
+    api_models.add_routes(app, adapter, revisions, fail, may_run, may_propose)
 
     # --- runs ------------------------------------------------------------------------------------
     @app.get("/api/runs", tags=["runs"])
@@ -419,7 +457,6 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
             raise fail(422, "invalid", "no such model")
         if body.step_seconds % 60:
             raise fail(422, "invalid", "step_seconds must be a multiple of 60")
-        check_inputs(body.inputs)
         try:
             speed = float(body.config.get("speed", 1))
             rate = float(body.config.get("steps_per_second") or 0)
@@ -434,18 +471,100 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         duration = body.duration_s or (None if body.clock_mode == "external" else DAY_S)
         owner = (body.control_owner or control_owner_h or "").strip() or None
         run_id = str(uuid.uuid4())
+        doc = {"run_id": run_id, "model_id": default["model_id"], "asset_id": str(body.asset_id) if body.asset_id else None, "clock_mode": body.clock_mode,
+               "step_seconds": body.step_seconds, "duration_s": duration, "speed": speed, "steps_per_second": rate, "controller_id": body.controller_id,
+               "fan_mode": body.fan_mode, "control_owner": owner, "inputs": {k: v for k, v in body.inputs.items() if v is not None}, "config": body.config}
         with model_gate:
             pinned = revisions.pin_active(run_id)  # a model published from here on does not reach this run
             try:
-                run = runner.create({"run_id": run_id, "model_id": default["model_id"], "model_version_id": pinned["version_id"], "model_sha256": pinned["sha256"],
-                                     "asset_id": str(body.asset_id) if body.asset_id else None, "clock_mode": body.clock_mode,
-                                     "step_seconds": body.step_seconds, "duration_s": duration, "speed": speed, "steps_per_second": rate,
-                                     "controller_id": body.controller_id, "fan_mode": body.fan_mode, "control_owner": owner,
-                                     "inputs": {k: v for k, v in body.inputs.items() if v is not None}, "config": body.config}, "sha256:" + pinned["sha256"], once)
-            except Busy:
+                doc |= {"model_version_id": pinned["version_id"], "model_sha256": pinned["sha256"]}
+                if not hasattr(adapter, "prepare"):
+                    check_inputs(body.inputs)
+                    return enrich_run(runner.create(doc, "sha256:" + pinned["sha256"], once))
+                weather = revisions.blob(pinned["weather_sha256"]) if pinned.get("weather_sha256") else None
+                ready = adapter.prepare(revisions.content(pinned["sha256"]), weather, body.config)
+                check_inputs(body.inputs, ready["table"])
+                return enrich_run(launch(doc, ready["artifacts"], ready["table"], ready["start_at"], ready["utc_offset_h"], once))
+            except ValueError as exc:
+                release_models([run_id])
+                raise fail(422, "invalid", str(exc)) from exc
+            except BaseException:
                 release_models([run_id])
                 raise
-        return enrich_run(run)
+
+    def launch(doc: dict, files: dict[str, bytes], table: profiles.Table, start_at: str, offset: float, once: Any = None, commands: Any = ()) -> dict:
+        """Store the inputs and the manifest of a run, then start it. The caller has pinned its model and releases it on an error."""
+        doc = {**doc, "model_start": start_at, "point_profile": table.profile}
+        shas = revisions.add_run_inputs(doc["run_id"], files)
+        record = manifest.canonical(manifest.build(doc, shas, start_at, offset, adapter.build(), VERSION, table.profile)).encode("utf-8")
+        doc["manifest_sha256"] = revisions.add_run_inputs(doc["run_id"], {MANIFEST: record})[MANIFEST]
+        return runner.create(doc, "sha256:" + doc["model_sha256"], once, commands, files, table)
+
+    def read_manifest(run: dict) -> dict:
+        if not run.get("manifest_sha256"):
+            raise fail(404, "not found", "this run has no manifest; it is from an older version or another engine")
+        doc = json.loads(revisions.blob(run["manifest_sha256"]))
+        manifest.check(doc, run)
+        return doc
+
+    @app.get("/api/runs/{run_id}/manifest", tags=["runs"])
+    def run_manifest(run: dict = Depends(get_run)):
+        """Everything the run depended on, by SHA-256. It was written before the engine started and does not change."""
+        return {**read_manifest(run), "manifest_sha256": run["manifest_sha256"]}
+
+    @app.post("/api/runs/{run_id}/reproduce", tags=["runs"], status_code=202, dependencies=[may_run])
+    def reproduce(body: Optional[ReproduceBody] = None, run: dict = Depends(get_run), key: Optional[str] = key_header):
+        """Run it again from its stored inputs and recorded commands, as fast as possible, whatever model is active now. Compare the two
+        with /api/runs/{run_id}/compare/{other}."""
+        body = body or ReproduceBody()
+        scope, request = "reproduce/" + run["run_id"], body.model_dump_json()
+        with runner.once(scope, key):
+            if old := repo.replay(scope, key, request):
+                return enrich_run(repo.run(old["run_id"]) or old)
+            if run["run_id"] in runner.threads:
+                raise fail(409, "conflict", "the run is still active; stop it first")
+            if not run["step_index"]:
+                raise fail(409, "conflict", "the run has no step to repeat")
+            was, now = read_manifest(run), adapter.build()
+            differs = [k for k in ("version", "build", "schema_sha256") if was["engine"].get(k) != now.get(k)]
+            if differs and not body.allow_other_engine:
+                raise fail(409, "conflict", f"EnergyPlus has another {', '.join(differs)} than in the manifest; send allow_other_engine to run it anyway")
+            files = {name: revisions.blob(sha) for name, sha in was["artifacts"].items()}
+            table, run_id = profiles.Table(json.loads(files["points.json"])), str(uuid.uuid4())
+            doc = {k: run.get(k) for k in ("model_id", "asset_id", "step_seconds", "controller_id", "fan_mode", "model_version_id", "model_sha256")}
+            doc |= {"run_id": run_id, "clock_mode": "batch", "duration_s": int(run["sim_time_s"]), "speed": 1.0, "steps_per_second": 0.0, "control_owner": None,
+                    "inputs": was["inputs"], "config": was["config"], "replay_of": run["run_id"]}
+            revisions.pin_run(run_id, run["model_sha256"])
+            try:
+                return enrich_run(launch(doc, files, table, was["time"]["start_at"], was["time"]["utc_offset_h"], (scope, key, request), repo.commands(run["run_id"])))
+            except BaseException:
+                release_models([run_id])
+                raise
+
+    @app.get("/api/runs/{run_id}/compare/{other_id}", tags=["runs"])
+    def compare_runs(other_id: uuid.UUID, run: dict = Depends(get_run)):
+        """Largest and mean difference of every point over the steps both runs have, and which inputs were not the same."""
+        other = get_run(other_id)
+        parts = [revisions.run_inputs(r["run_id"]) for r in (run, other)]
+        names = sorted((parts[0].keys() | parts[1].keys()) - {MANIFEST})
+        return {"first": run["run_id"], "second": other["run_id"], "different_inputs": [n for n in names if parts[0].get(n) != parts[1].get(n)],
+                **manifest.compare(repo.samples(run["run_id"]), repo.samples(other["run_id"]))}
+
+    @app.get("/api/runs/{run_id}/control", tags=["runs"])
+    def control_state(run: dict = Depends(get_run)):
+        """Every writable point with the value asked for, the value the EnergyPlus actuator held, and the matching reading."""
+        table = table_of(run["run_id"])
+        if table is None:
+            raise fail(404, "not found", "this run has no stored point table")
+        engine, applied = ({v["point_name"]: v["value"] for v in repo.values(run["run_id"], source=s, limit=10000)} for s in ("engine", "applied"))
+        touched = {name for c in repo.commands(run["run_id"]) for name in c["values"]}
+        rows = []
+        for name, p in table.inputs.items():
+            asked, held = engine.get(name), applied.get(name)
+            rows.append({"name": name, "unit": p["unit"], "low": p["low"], "high": p["high"], "requested": asked, "applied": held, "sensed": engine.get(p.get("senses") or ""),
+                         "sensed_by": p.get("senses"), "available": name in engine, "owner": "external" if asked is not None or held is not None else "released" if name in touched else "native"})
+        return {"run_id": run["run_id"], "step_index": run["step_index"], "points": rows,
+                "note": "native: the model decides. external: a client decides. released: a client decided earlier and gave it back. The reading belongs to the end of the last step."}
 
     @app.get("/api/runs/{run_id}", tags=["runs"])
     def run_status(run: dict = Depends(get_run)):
@@ -464,7 +583,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
                     if answer["state"] not in ("done", "failed"):
                         answer = {**answer, "state": "failed", "error_text": "the server restarted before the steps were done"}
             else:
-                check_inputs(body.inputs)
+                check_inputs(body.inputs, table_of(run["run_id"]))
                 job = runner.advance(run["run_id"], body.steps, body.inputs, control_owner, version,
                                      (lambda doc: repo.remember(scope, key, text, doc)) if key else None)
         if job is not None:
@@ -491,10 +610,16 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
 
     @app.get("/api/runs/{run_id}/points", tags=["runs"])
     def points(run: dict = Depends(get_run)):
-        return [vars(p) for p in adapter.points()]
+        """The points this run was started with. object is an id of /api/model/graph."""
+        table = table_of(run["run_id"])
+        if table is None:
+            return [vars(p) for p in adapter.points()]
+        keys = ("name", "direction", "unit", "value_type", "writable")
+        more = ("low", "high", "senses", "object", "label")
+        return [{**{k: p[k] for k in keys}, **{k: p[k] for k in more if table.profile != profiles.HOUSE and p.get(k) is not None}} for p in table.points.values()]
 
     @app.get("/api/runs/{run_id}/values", tags=["runs"])
-    def values(run: dict = Depends(get_run), point: list[str] = Query([]), source: Optional[Literal["engine", "measured", "input", "override"]] = None,
+    def values(run: dict = Depends(get_run), point: list[str] = Query([]), source: Optional[Literal["engine", "measured", "input", "override", "applied"]] = None,
                start: Optional[str] = Query(None, alias="from"), end: Optional[str] = Query(None, alias="to"), limit: int = Query(1000, ge=1, le=10000)):
         """Without from and to: the latest value of every point. Times are model times."""
         return repo.values(run["run_id"], point, source, start, end, limit)
@@ -509,7 +634,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
             old = repo.replay(scope, key, text)
             if old:
                 return old
-            check_inputs(body.inputs)
+            check_inputs(body.inputs, table_of(run["run_id"]))
             try:
                 answer = runner.write(run["run_id"], body.inputs, control_owner, version)
             except (KeyError, ValueError) as exc:

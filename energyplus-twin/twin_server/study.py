@@ -1,0 +1,225 @@
+"""Whole simulations outside the live runs: a year for a calibration check, or several variants for a comparison.
+
+Each case is one engine process with its own folder. Its result is stored under the hash of everything it depended on, so the same case
+is computed once. The active model and the live runs are never touched.
+"""
+from __future__ import annotations
+
+import concurrent.futures
+import hashlib
+import json
+import math
+import multiprocessing
+import os
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any, Iterable, Mapping
+
+from . import idf, model, validate
+from .engine_log import engine_log
+from .workdir import WorkDir
+
+METERS = {"electricity": "Electricity:Facility", "gas": "NaturalGas:Facility", "heating": "Heating:Electricity", "cooling": "Cooling:Electricity", "fans": "Fans:Electricity"}
+# EnergyPlus 26.1 answers "not found" for the first meter in its list, which can be the one of the facility. These add up to it.
+FACILITY = {"electricity": ("Electricity:Building", "Electricity:HVAC", "Electricity:Plant", "ExteriorLights:Electricity", "ExteriorEquipment:Electricity"),
+            "gas": ("NaturalGas:Building", "NaturalGas:HVAC", "NaturalGas:Plant", "ExteriorEquipment:NaturalGas")}
+J_PER_KWH = 3.6e6
+DAYS = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+TIMEOUT_S = 1800
+VERSION = 1  # part of the cache key; raise it when the meaning of a result changes
+
+
+def period_text(text: str, start: tuple[int, int] = (1, 1), days: int = 365, steps: int | None = None) -> str:
+    """The model for this period: its own time step unless steps is given. Only run control changes."""
+    m = idf.Model(text)
+    m = m.without("RunPeriod", *{i.kind for i in m.items if i.kind.casefold().startswith("output:")})
+    begin = sum(DAYS[:start[0] - 1]) + start[1] - 1
+    if begin + days > 365:
+        raise ValueError("the period must end in the year in which it begins")
+    end = begin + days - 1
+    month = next(i for i in range(12) if end < sum(DAYS[:i + 1]))
+    control = m.one("SimulationControl")
+    if control is None:
+        m = m.append("SimulationControl", ["No", "No", "No", "No", "Yes"])
+    else:
+        for index, value in ((3, "No"), (4, "Yes")):
+            m = m.set(m.one("SimulationControl"), index, value)
+    m = m.append("RunPeriod", ["Study", *start, model.MODEL_YEAR, month + 1, end - sum(DAYS[:month]) + 1, model.MODEL_YEAR, "", "Yes", "Yes", "No", "Yes", "Yes"])
+    if steps:
+        step = m.one("Timestep")
+        m = m.set(step, 0, steps) if step else m.append("Timestep", [steps])
+    return m.text
+
+
+def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, zones: list[str]) -> None:
+    for name in [n for n in os.environ if n.startswith("TWIN_")]:
+        del os.environ[name]
+    sys.path.insert(0, energyplus)
+    from pyenergyplus.api import EnergyPlusAPI
+
+    api = EnergyPlusAPI()
+    ex = api.exchange
+    state = api.state_manager.new_state()
+    api.runtime.set_console_output_status(state, False)
+    for zone in zones:
+        ex.request_variable(state, "Zone Mean Air Temperature", zone)
+    handles: dict[str, Any] = {}
+    hourly: dict[str, list[float]] = {}
+    monthly = {name: [0.0] * 12 for name in METERS}
+    peaks: dict[str, list[float]] = {}
+    part: dict[str, float] = {}
+    count = [0, 0]
+    problem = [""]
+
+    def end(s) -> None:
+        try:
+            if ex.warmup_flag(s) or ex.kind_of_sim(s) != 3 or not ex.api_data_fully_ready(s):
+                return
+            if not handles:
+                found = {n: [h] if (h := ex.get_meter_handle(s, m)) >= 0 else [] for n, m in METERS.items()}
+                for n, names in FACILITY.items():
+                    found[n] = found[n] or [h for m in names if (h := ex.get_meter_handle(s, m)) >= 0]
+                handles["meters"] = {n: h for n, h in found.items() if h}
+                handles["zones"] = {z: ex.get_variable_handle(s, "Zone Mean Air Temperature", z) for z in zones}
+            per_hour = ex.num_time_steps_in_hour(s)
+            month = ex.month(s) - 1
+            for n, h in handles["meters"].items():
+                joule = sum(ex.get_meter_value(s, one) for one in h)
+                monthly[n][month] += joule
+                part[n] = part.get(n, 0.0) + joule
+                peak = peaks.setdefault(n, [0.0, 0])
+                if joule * per_hour / 3600 > peak[0]:
+                    peak[0], peak[1] = joule * per_hour / 3600, count[0]
+            for z, h in handles["zones"].items():
+                part[z] = part.get(z, 0.0) + ex.get_variable_value(s, h) / per_hour
+            count[0] += 1
+            count[1] = per_hour
+            if count[0] % per_hour == 0:
+                for n, v in part.items():
+                    hourly.setdefault(n, []).append(round(v / J_PER_KWH, 6) if n in METERS else round(v, 5))
+                part.clear()
+        except Exception as exc:  # noqa: BLE001 - an exception must not cross into EnergyPlus
+            problem[0] = f"{type(exc).__name__}: {exc}"
+            api.runtime.stop_simulation(s)
+
+    api.runtime.callback_end_zone_timestep_after_zone_reporting(state, end)
+    code = api.runtime.run_energyplus(state, ["-w", epw, "-d", out, idf_path])
+    present = list(handles.get("meters", ()))
+    conn.send({"code": code, "error": problem[0], "hourly": hourly, "monthly_kwh": {n: [round(v / J_PER_KWH, 6) for v in monthly[n]] for n in present},
+               "peak_w": {n: {"w": round(p[0], 2), "step": p[1]} for n, p in peaks.items()}, "steps": count[0], "steps_per_hour": count[1]})
+    conn.close()
+
+
+def simulate(text: str, weather: bytes, root: Path, timeout: float = TIMEOUT_S, stop: threading.Event | None = None) -> dict[str, Any]:
+    """Run a prepared text to its end. The answer holds hourly series, monthly energy, peaks, messages and the time it took."""
+    validate.require_safe(text)
+    zones = [z.get(0) for z in idf.Model(text).all("Zone")]
+    began = time.perf_counter()
+    with WorkDir("study") as work:
+        (work / "model.idf").write_bytes(text.encode("utf-8"))
+        (work / "weather.epw").write_bytes(weather)
+        context = multiprocessing.get_context("spawn")
+        ours, theirs = context.Pipe(duplex=False)
+        process = context.Process(target=_engine, daemon=True, args=(theirs, str(root), str(work / "model.idf"), str(work / "weather.epw"), str(work / "out"), zones))
+        process.start()
+        theirs.close()
+        answer = None
+        try:
+            while time.perf_counter() - began < timeout and not (stop and stop.is_set()):
+                if ours.poll(0.25):
+                    answer = ours.recv()
+                    break
+        except EOFError:
+            pass
+        finally:
+            if answer is None:
+                process.kill()
+            process.join(10)
+            ours.close()
+        err = work / "out" / "eplusout.err"
+        log = engine_log(err.read_text(encoding="utf-8", errors="replace")) if err.is_file() else None
+    if answer is None:
+        raise RuntimeError("the simulation was cancelled" if stop and stop.is_set() else "the simulation ended without a result or took too long")
+    if answer["code"] or answer["error"]:
+        first = next((m["message"] for m in (log or {}).get("messages", ()) if m["severity"] != "warning"), "")
+        raise RuntimeError(answer["error"] or f"EnergyPlus failed: {first}")
+    return {**{k: v for k, v in answer.items() if k not in ("code", "error")}, "zones": zones, "runtime_s": round(time.perf_counter() - began, 2), "log": log}
+
+
+# --- cache and parallel cases ----------------------------------------------------------------------
+_memory: dict[str, dict[str, Any]] = {}
+_memory_lock = threading.Lock()
+MEMORY = 64
+
+
+def case_key(text: str, weather: bytes, engine: Mapping[str, Any]) -> str:
+    """Everything the result depends on. Comments and spaces of the text do not count."""
+    doc = [VERSION, idf.fingerprint(idf.parse(text)), hashlib.sha256(weather).hexdigest(), engine["version"], engine.get("build"), engine.get("schema_sha256")]
+    return hashlib.sha256(json.dumps(doc).encode()).hexdigest()
+
+
+def run_cases(cases: Iterable[tuple[str, str]], weather: bytes, adapter: Any, workers: int | None = None, stop: threading.Event | None = None,
+              progress: Any = None) -> dict[str, dict[str, Any]]:
+    """name -> result, or {"error": ...}. Equal cases are computed once."""
+    engine = adapter.build()
+    cases = list(cases)
+    keys = {name: case_key(text, weather, engine) for name, text in cases}
+    texts = {keys[name]: text for name, text in cases}
+    results: dict[str, dict[str, Any]] = {}
+    with _memory_lock:
+        for key in texts:
+            if key in _memory:
+                results[key] = {**_memory[key], "from_cache": True}
+
+    def one(key: str) -> tuple[str, dict[str, Any]]:
+        if stop and stop.is_set():
+            return key, {"error": "cancelled"}
+        try:
+            return key, {**simulate(texts[key], weather, adapter.root, stop=stop), "from_cache": False}
+        except (RuntimeError, ValueError, OSError) as exc:
+            return key, {"error": str(exc)[:600]}
+
+    todo = [k for k in texts if k not in results]
+    with concurrent.futures.ThreadPoolExecutor(workers or max(1, min(4, (os.cpu_count() or 2) // 2))) as pool:
+        for done in concurrent.futures.as_completed([pool.submit(one, k) for k in todo]):
+            key, result = done.result()
+            results[key] = result
+            if "error" not in result:
+                with _memory_lock:
+                    _memory[key] = result
+                    while len(_memory) > MEMORY:
+                        _memory.pop(next(iter(_memory)))
+            if progress:
+                progress(len(results), len(texts))
+    return {name: {**results[keys[name]], "case_sha256": keys[name]} for name, _ in cases}
+
+
+# --- numbers ---------------------------------------------------------------------------------------
+def score(measured: list[float], modeled: list[float], p: int = 1) -> dict[str, Any]:
+    """NMBE and CV(RMSE) in percent. Positive bias means that the model is too low. p is the number of adjusted parameters."""
+    n = len(measured)
+    if n != len(modeled) or n <= p:
+        raise ValueError("measured and modelled values need the same length, above the number of parameters")
+    mean = sum(measured) / n
+    if mean == 0 or not all(math.isfinite(v) for v in (*measured, *modeled)):
+        raise ValueError("measured values must be finite with a mean above zero")
+    error = [m - s for m, s in zip(measured, modeled)]
+    return {"nmbe_pct": round(100 * sum(error) / ((n - p) * mean), 4), "cvrmse_pct": round(100 * math.sqrt(sum(e * e for e in error) / (n - p)) / mean, 4), "n": n, "p": p}
+
+
+def differences(base: Mapping[str, Any], other: Mapping[str, Any]) -> dict[str, Any]:
+    """How far a variant is from the reference, in units an engineer can judge."""
+    out: dict[str, Any] = {"energy": {}, "peak": {}, "zone_temperature_k": {}}
+    for name in base["monthly_kwh"]:
+        a, b = sum(base["monthly_kwh"][name]), sum(other["monthly_kwh"].get(name, [0.0]))
+        out["energy"][name] = {"reference_kwh": round(a, 2), "kwh": round(b, 2), "difference_pct": round(100 * (b - a) / a, 3) if a else None}
+        pa, pb = base["peak_w"].get(name, {}).get("w"), other["peak_w"].get(name, {}).get("w")
+        if pa and pb is not None:
+            out["peak"][name] = {"reference_w": pa, "w": pb, "difference_pct": round(100 * (pb - pa) / pa, 3)}
+    for zone in base["zones"]:
+        gap = [y - x for x, y in zip(base["hourly"].get(zone, ()), other["hourly"].get(zone, ()))]
+        if gap:
+            out["zone_temperature_k"][zone] = {"max": round(max(map(abs, gap)), 4), "rms": round(math.sqrt(sum(g * g for g in gap) / len(gap)), 4), "bias": round(sum(gap) / len(gap), 4)}
+    return out

@@ -97,7 +97,8 @@ def conflicts(links: RunLinks, store_id: str, available: set[str]) -> list[str]:
     out = []
     if links.store_id and links.store_id != store_id:
         out.append(f"the run database belongs to model store {links.store_id}, not {store_id}")
-    out += [f"run {run_id} used model {str(sha)[:12]}, which this store does not have" for run_id, sha in links.missing(available)]
+    out += [f"run {run_id} used {'the inputs in manifest' if sha == links.manifests.get(run_id) else 'model'} {str(sha)[:12]}, which this store does not have"
+            for run_id, sha in links.missing(available)]
     return out
 
 
@@ -453,7 +454,8 @@ def _replace(source: ModelStore, runs_source: Path | None, store: Path, run_db: 
         store_id, available = prepared.store_id(), prepared.available()
         lost = [run_id for run_id, _ in links.missing(available)] if links else []
         # With a run database setting but no file there are no runs here, so pins of runs elsewhere go. Without the setting they stay.
-        prepared.begin_new_generation(links.with_model(available) if links is not None else {} if run_db is not None else None)
+        prepared.begin_new_generation(links.with_model(available) if links is not None else {} if run_db is not None else None,
+                                      links.with_manifest(available) if links is not None else None)
         ModelStore(new["models"]).verify()
         if "runs" in targets:
             copy_database(runs_source, new["runs"])

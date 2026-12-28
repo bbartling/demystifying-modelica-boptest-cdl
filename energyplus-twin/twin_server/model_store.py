@@ -6,6 +6,9 @@ What is kept apart:
   candidates    staged text that is not in use, with the token of the model it was based on
   publications  append-only log; the row with the highest revision is the active model
   pins          models that a stored run used; pruning keeps them
+  *_inputs      other files that belong to a run, a publication or a candidate, such as the weather file and the run manifest
+  reports       results of the checks of a model with a weather file on one EnergyPlus build
+  imports       models that came from outside: the original files, where they are from, and what was found
 
 A publication is one transaction, so a crash leaves the previous revision active. Any existing file that does not verify is
 an error: nothing here falls back to the bundled house. A token names one state of the active model: "<generation>.<revision>".
@@ -15,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import os
 import re
 import sqlite3
@@ -25,7 +29,8 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator
 
 APPLICATION_ID = 0x0B7D5EED
-FORMAT = 2
+FORMAT = 3
+READABLE = (2, 3)  # an older store is upgraded in one transaction, after a backup of it (model_workspace.upgrade_store)
 VERSION_ID = re.compile(r"[0-9a-f]{12}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 SCHEMA = """
@@ -43,6 +48,21 @@ CREATE TRIGGER versions_immutable BEFORE UPDATE ON versions BEGIN SELECT RAISE(A
 CREATE TRIGGER publications_no_update BEFORE UPDATE ON publications BEGIN SELECT RAISE(ABORT, 'the publication log is append-only'); END;
 CREATE TRIGGER publications_no_delete BEFORE DELETE ON publications BEGIN SELECT RAISE(ABORT, 'the publication log is append-only'); END;
 """
+# Added by format 3. One statement each, so that the upgrade can run in the transaction that also sets the format.
+SCHEMA_3 = (
+    "CREATE TABLE run_inputs (run_id TEXT NOT NULL, name TEXT NOT NULL, sha256 TEXT NOT NULL REFERENCES objects (sha256), PRIMARY KEY (run_id, name))",
+    "CREATE TABLE publication_inputs (revision INTEGER NOT NULL, name TEXT NOT NULL, sha256 TEXT NOT NULL REFERENCES objects (sha256), PRIMARY KEY (revision, name))",
+    "CREATE TABLE candidate_inputs (candidate_id TEXT NOT NULL, name TEXT NOT NULL, sha256 TEXT NOT NULL REFERENCES objects (sha256), PRIMARY KEY (candidate_id, name))",
+    "CREATE TABLE reports (sha256 TEXT NOT NULL, weather TEXT NOT NULL, engine TEXT NOT NULL, created_at TEXT NOT NULL, ok INTEGER NOT NULL, doc TEXT NOT NULL, "
+    "PRIMARY KEY (sha256, weather, engine))",
+    "CREATE TABLE imports (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, doc TEXT NOT NULL)",
+    "CREATE TABLE import_files (import_id TEXT NOT NULL, name TEXT NOT NULL, sha256 TEXT NOT NULL REFERENCES objects (sha256), PRIMARY KEY (import_id, name))",
+    "CREATE TRIGGER run_inputs_immutable BEFORE UPDATE ON run_inputs BEGIN SELECT RAISE(ABORT, 'run inputs are immutable'); END",
+    "CREATE TRIGGER publication_inputs_immutable BEFORE UPDATE ON publication_inputs BEGIN SELECT RAISE(ABORT, 'publication inputs are immutable'); END",
+)
+TABLES_3 = ("run_inputs", "publication_inputs", "candidate_inputs", "reports", "imports", "import_files")
+WEATHER = "weather.epw"
+MANIFEST = "manifest.json"
 
 
 class StoreError(RuntimeError):
@@ -134,8 +154,8 @@ class ModelStore:
         app, version = (db.execute(f"PRAGMA {name}").fetchone()[0] for name in ("application_id", "user_version"))
         if app != APPLICATION_ID:
             raise StoreError(f"{self.path} exists but is not a model store; restore a backup or move the file away")
-        if version != FORMAT:
-            raise StoreError(f"{self.path} has store format {version}; this server reads format {FORMAT}")
+        if version not in READABLE:
+            raise StoreError(f"{self.path} has store format {version}; this server reads format {' and '.join(map(str, READABLE))}")
         if not self.accept_backup and self._meta(db, "kind") != "live":
             raise StoreError(f"{self.path} is a backup copy; put it in place with 'model-restore'")
         if self.expected_id and self._meta(db, "store_id") != self.expected_id:
@@ -155,6 +175,8 @@ class ModelStore:
             with contextlib.closing(sqlite3.connect(temp, isolation_level=None)) as db:
                 db.executescript(f"PRAGMA application_id={APPLICATION_ID}; PRAGMA user_version={FORMAT}; PRAGMA synchronous=EXTRA;")
                 db.executescript("BEGIN;" + SCHEMA)
+                for statement in SCHEMA_3:
+                    db.execute(statement)
                 db.executemany("INSERT INTO meta VALUES (?, ?)", [
                     ("store_id", str(uuid.uuid4())), ("generation", uuid.uuid4().hex[:12]), ("kind", "live"), ("created_at", utc())])
                 cls._add_version(db, scored, "baseline", "calibration")
@@ -189,7 +211,7 @@ class ModelStore:
                 raise StoreError(f"model store {self.path} is damaged: " + "; ".join(problems[:5]))
             active = self._active(db)
             count = lambda table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
-            return {"path": str(self.path), "store_id": self._meta(db, "store_id"), "format": FORMAT, "active": active, "versions": count("versions"),
+            return {"path": str(self.path), "store_id": self._meta(db, "store_id"), "format": self._format(db), "active": active, "versions": count("versions"),
                     "candidates": count("candidates"), "publications": count("publications"), "pinned_runs": count("pins")}
 
     def backup(self, out: Path | str) -> dict[str, Any]:
@@ -216,7 +238,7 @@ class ModelStore:
             pass  # the source must be a model store
         copy_database(self.path, target)
 
-    def begin_new_generation(self, runs: dict[str, str] | None) -> None:
+    def begin_new_generation(self, runs: dict[str, str] | None, manifests: dict[str, str] | None = None) -> None:
         """In a prepared restore: end every token handed out before, and rebuild the pins from the stored runs."""
         with self._open(write=True) as db:
             db.execute("UPDATE meta SET value = ? WHERE key = 'generation'", (uuid.uuid4().hex[:12],))
@@ -224,6 +246,45 @@ class ModelStore:
             if runs is not None:
                 db.execute("DELETE FROM pins")
                 self._pin(db, runs)
+                if self._format(db) > 2:
+                    db.execute("DELETE FROM run_inputs")
+                    self._pin_inputs(db, manifests or {})
+
+    # --- format ----------------------------------------------------------------------------------
+    @staticmethod
+    def _format(db: sqlite3.Connection) -> int:
+        return db.execute("PRAGMA user_version").fetchone()[0]
+
+    def format(self) -> int:
+        with self._open() as db:
+            return self._format(db)
+
+    def upgrade(self) -> None:
+        """Format 2 to 3: only adds tables. All or nothing."""
+        with self._open(write=True) as db:
+            if self._format(db) == 2:
+                for statement in SCHEMA_3:
+                    db.execute(statement)
+                db.execute(f"PRAGMA user_version={FORMAT}")
+
+    def downgrade_copy(self, out: Path | str) -> dict[str, Any]:
+        """A backup of this store that a server of format 2 can restore. Says what that server can not know."""
+        self.backup(out)
+        copy = ModelStore(out, backup=True)
+        try:
+            with copy._open(write=True) as db:
+                count = lambda table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+                lost = {table: count(table) for table in TABLES_3}
+                if self._inputs(db, "publication_inputs", "revision", self._active(db)["revision"]):
+                    raise StoreError("the active model has its own weather file, which format 2 can not hold; publish a model without one first")
+                for table in TABLES_3:
+                    db.execute(f"DROP TABLE {table}")
+                db.execute("PRAGMA user_version=2")
+                self._drop_unused_objects(db)
+            return {**copy.verify(), "left_out": {k: v for k, v in lost.items() if v}}
+        except BaseException:
+            Path(out).unlink(missing_ok=True)
+            raise
 
     # --- read ----------------------------------------------------------------------------------
     @staticmethod
@@ -239,16 +300,28 @@ class ModelStore:
                          "LEFT JOIN versions v ON v.sha256 = p.sha256 AND v.id = p.version_id ORDER BY p.revision DESC LIMIT 1").fetchone()
         if row is None or row[4] is None:
             raise StoreError("the model store has no usable active revision")
-        return {**dict(zip(("revision", "version_id", "sha256", "published_at"), row)), "token": f"{cls._meta(db, 'generation')}.{row[0]}"}
+        weather = cls._inputs(db, "publication_inputs", "revision", row[0]).get(WEATHER)
+        return {**dict(zip(("revision", "version_id", "sha256", "published_at"), row)), "token": f"{cls._meta(db, 'generation')}.{row[0]}",
+                **({"weather_sha256": weather} if weather else {})}
+
+    @classmethod
+    def _content(cls, db: sqlite3.Connection, sha: str) -> str:
+        return cls._bytes(db, sha).decode("utf-8")
 
     @staticmethod
-    def _content(db: sqlite3.Connection, sha: str) -> str:
+    def _inputs(db: sqlite3.Connection, table: str, key: str, value: Any) -> dict[str, str]:
+        if ModelStore._format(db) < 3:
+            return {}
+        return dict(db.execute(f"SELECT name, sha256 FROM {table} WHERE {key} = ?", (value,)).fetchall())
+
+    @staticmethod
+    def _bytes(db: sqlite3.Connection, sha: str) -> bytes:
         row = db.execute("SELECT content FROM objects WHERE sha256 = ?", (sha,)).fetchone()
         if row is None:
             raise KeyError(f"no model content {sha[:12]}")
         if not isinstance(row[0], bytes) or hashlib.sha256(row[0]).hexdigest() != sha:
             raise StoreError(f"model content {sha[:12]} does not match its SHA-256")
-        return row[0].decode("utf-8")
+        return row[0]
 
     def store_id(self) -> str:
         with self._open() as db:
@@ -268,6 +341,16 @@ class ModelStore:
     def content(self, sha: str) -> str:
         with self._open() as db:
             return self._content(db, sha)
+
+    def blob(self, sha: str) -> bytes:
+        with self._open() as db:
+            return self._bytes(db, sha)
+
+    def last_weather(self, sha: str) -> str | None:
+        """The weather file with which this model was last published; None means the one of the house."""
+        with self._open() as db:
+            row = db.execute("SELECT max(revision) FROM publications WHERE sha256 = ?", (sha,)).fetchone()
+            return self._inputs(db, "publication_inputs", "revision", row[0]).get(WEATHER)
 
     def version(self, version_id: str) -> tuple[dict[str, Any], str]:
         with self._open() as db:
@@ -292,9 +375,10 @@ class ModelStore:
 
     # --- write ---------------------------------------------------------------------------------
     @staticmethod
-    def _put_object(db: sqlite3.Connection, text: str) -> str:
+    def _put_object(db: sqlite3.Connection, text: str | bytes) -> str:
         """Add the text, or reuse the stored copy after comparing it, so that a damaged copy never becomes active."""
-        sha, content = digest(text), text.encode("utf-8")
+        content = text.encode("utf-8") if isinstance(text, str) else text
+        sha = hashlib.sha256(content).hexdigest()
         old = db.execute("SELECT content FROM objects WHERE sha256 = ?", (sha,)).fetchone()
         if old is None:
             db.execute("INSERT INTO objects VALUES (?, ?)", (sha, content))
@@ -318,14 +402,16 @@ class ModelStore:
         db.execute("INSERT INTO publications (version_id, sha256, published_at, action, note) VALUES (?, ?, ?, ?, ?)",
                    (sha[:12], sha, utc(), action, note))
 
-    def _switch(self, db: sqlite3.Connection, text: str, action: str, note: str, source: str, expected: str | None) -> dict[str, Any]:
+    def _switch(self, db: sqlite3.Connection, text: str, action: str, note: str, source: str, expected: str | None, weather: str | None = None) -> dict[str, Any]:
         before = self._active(db)
         self._check_token(before, expected)
         sha = self._put_object(db, text)
-        if sha == before["sha256"]:
+        if sha == before["sha256"] and weather == before.get("weather_sha256"):
             return {"applied": False, "version_id": sha[:12], "sha256": sha, "revision": before["revision"], "token": before["token"], "message": "unchanged"}
         self._add_version(db, text, note, source)
         self._publish(db, text, action, note)
+        if weather:
+            db.execute("INSERT INTO publication_inputs SELECT max(revision), ?, ? FROM publications", (WEATHER, weather))
         after = self._active(db)
         return {"applied": True, "version_id": sha[:12], "sha256": sha, "revision": after["revision"], "token": after["token"],
                 "previous_sha256": before["sha256"]}
@@ -335,15 +421,17 @@ class ModelStore:
         if expected is not None and expected != active["token"]:
             raise StaleRevision(f"the active model is now {active['token']}, not {expected}; read it again (active_token in the history)")
 
-    def publish(self, text: str, note: str, source: str = "api", expected: str | None = None) -> dict[str, Any]:
-        """Add the text and make it active, or change nothing."""
+    def publish(self, text: str, note: str, source: str = "api", expected: str | None = None, weather: str | None = None) -> dict[str, Any]:
+        """Add the text and make it active, or change nothing. weather is the SHA-256 of a stored weather file; None means the one of the house."""
         with self._open(write=True) as db:
-            return self._switch(db, text, "apply", note, source, expected)
+            return self._switch(db, text, "apply", note, source, expected, weather)
 
     def revert(self, version_id: str, expected: str | None = None) -> dict[str, Any]:
         with self._open(write=True) as db:
-            text = self._content(db, self._version(db, version_id)["sha256"])
-            return self._switch(db, text, "revert", f"revert to {version_id}", "api", expected)
+            sha = self._version(db, version_id)["sha256"]
+            row = db.execute("SELECT max(revision) FROM publications WHERE sha256 = ?", (sha,)).fetchone()
+            weather = self._inputs(db, "publication_inputs", "revision", row[0]).get(WEATHER)
+            return self._switch(db, self._content(db, sha), "revert", f"revert to {version_id}", "api", expected, weather)
 
     def import_versions(self, versions: Iterable[dict[str, Any]], active: str) -> None:
         """Add older revisions to a store that holds only the scored original."""
@@ -359,18 +447,23 @@ class ModelStore:
         with self._open(write=True) as db:
             self._add_version(db, text, note, source)
 
-    def stage(self, text: str, note: str, expected: str | None = None) -> dict[str, Any]:
+    def stage(self, text: str, note: str, expected: str | None = None, weather: bytes | None = None) -> dict[str, Any]:
         with self._open(write=True) as db:
             active = self._active(db)
             self._check_token(active, expected)
             row = (str(uuid.uuid4()), self._put_object(db, text), active["token"], utc(), note)
             db.execute("INSERT INTO candidates VALUES (?, ?, ?, ?, ?)", row)
-            return dict(zip(("id", "sha256", "base_token", "created_at", "note"), row))
+            out = dict(zip(("id", "sha256", "base_token", "created_at", "note"), row))
+            if weather is not None:
+                out["weather_sha256"] = self._put_object(db, weather)
+                db.execute("INSERT INTO candidate_inputs VALUES (?, ?, ?)", (row[0], WEATHER, out["weather_sha256"]))
+            return out
 
     def candidates(self) -> list[dict[str, Any]]:
         with self._open() as db:
             rows = db.execute("SELECT id, sha256, base_token, created_at, note FROM candidates ORDER BY rowid").fetchall()
-            return [dict(zip(("id", "sha256", "base_token", "created_at", "note"), r)) for r in rows]
+            inputs = {r[0]: self._inputs(db, "candidate_inputs", "candidate_id", r[0]).get(WEATHER) for r in rows}
+            return [{**dict(zip(("id", "sha256", "base_token", "created_at", "note"), r)), **({"weather_sha256": inputs[r[0]]} if inputs[r[0]] else {})} for r in rows]
 
     @staticmethod
     def _candidate(db: sqlite3.Connection, candidate_id: str) -> tuple:
@@ -383,18 +476,82 @@ class ModelStore:
         with self._open() as db:
             return self._content(db, self._candidate(db, candidate_id)[0])
 
+    def candidate_weather(self, candidate_id: str) -> str | None:
+        with self._open() as db:
+            return self._inputs(db, "candidate_inputs", "candidate_id", candidate_id).get(WEATHER)
+
     def publish_candidate(self, candidate_id: str) -> dict[str, Any]:
         """Publish on the model the candidate was staged on. After another publication or a restore it is refused and kept."""
         with self._open(write=True) as db:
             sha, base, note = self._candidate(db, candidate_id)
-            answer = self._switch(db, self._content(db, sha), "publish", note, "candidate", base)
-            db.execute("DELETE FROM candidates WHERE id = ?", (candidate_id,))
+            weather = self._inputs(db, "candidate_inputs", "candidate_id", candidate_id).get(WEATHER)
+            answer = self._switch(db, self._content(db, sha), "publish", note, "candidate", base, weather)
+            self._delete_candidate(db, candidate_id)
             return {**answer, "candidate_id": candidate_id}
 
     def discard_candidate(self, candidate_id: str) -> None:
         with self._open(write=True) as db:
             self._candidate(db, candidate_id)
-            db.execute("DELETE FROM candidates WHERE id = ?", (candidate_id,))
+            self._delete_candidate(db, candidate_id)
+            self._drop_unused_objects(db)
+
+    def _delete_candidate(self, db: sqlite3.Connection, candidate_id: str) -> None:
+        db.execute("DELETE FROM candidates WHERE id = ?", (candidate_id,))
+        if self._format(db) > 2:
+            db.execute("DELETE FROM candidate_inputs WHERE candidate_id = ?", (candidate_id,))
+
+    # --- checks and imports ----------------------------------------------------------------------
+    def report(self, sha: str, weather: str, engine: str) -> dict[str, Any] | None:
+        with self._open() as db:
+            row = db.execute("SELECT doc FROM reports WHERE sha256 = ? AND weather = ? AND engine = ?", (sha, weather, engine)).fetchone()
+            return json.loads(row[0]) if row else None
+
+    def add_report(self, sha: str, weather: str, engine: str, ok: bool, doc: dict[str, Any]) -> None:
+        with self._open(write=True) as db:
+            db.execute("INSERT OR REPLACE INTO reports VALUES (?, ?, ?, ?, ?, ?)", (sha, weather, engine, utc(), int(ok), json.dumps(doc)))
+
+    def add_import(self, doc: dict[str, Any], files: dict[str, bytes]) -> dict[str, Any]:
+        """Keep the original bytes and what is known about them. Nothing becomes active."""
+        with self._open(write=True) as db:
+            row = {"id": str(uuid.uuid4()), "created_at": utc(), **doc, "files": {name: {"sha256": self._put_object(db, data), "bytes": len(data)} for name, data in files.items()}}
+            db.execute("INSERT INTO imports VALUES (?, ?, ?)", (row["id"], row["created_at"], json.dumps(row)))
+            db.executemany("INSERT INTO import_files VALUES (?, ?, ?)", [(row["id"], name, f["sha256"]) for name, f in row["files"].items()])
+            return row
+
+    def update_import(self, import_id: str, **changes: Any) -> dict[str, Any]:
+        with self._open(write=True) as db:
+            doc = {**self._import(db, import_id), **changes}
+            db.execute("UPDATE imports SET doc = ? WHERE id = ?", (json.dumps(doc), import_id))
+            return doc
+
+    @staticmethod
+    def _import(db: sqlite3.Connection, import_id: str) -> dict[str, Any]:
+        row = db.execute("SELECT doc FROM imports WHERE id = ?", (import_id,)).fetchone()
+        if row is None:
+            raise KeyError(f"no such import {import_id}")
+        return json.loads(row[0])
+
+    def imported(self, import_id: str) -> dict[str, Any]:
+        with self._open() as db:
+            return self._import(db, import_id)
+
+    def imports(self) -> list[dict[str, Any]]:
+        with self._open() as db:
+            return [json.loads(doc) for (doc,) in db.execute("SELECT doc FROM imports ORDER BY rowid")]
+
+    def import_file(self, import_id: str, name: str) -> bytes:
+        with self._open() as db:
+            row = db.execute("SELECT sha256 FROM import_files WHERE import_id = ? AND name = ?", (import_id, name)).fetchone()
+            if row is None:
+                raise KeyError(f"import {import_id} has no file {name}")
+            return self._bytes(db, row[0])
+
+    def delete_import(self, import_id: str) -> None:
+        """Remove the record and the original files that nothing else uses."""
+        with self._open(write=True) as db:
+            self._import(db, import_id)
+            db.execute("DELETE FROM import_files WHERE import_id = ?", (import_id,))
+            db.execute("DELETE FROM imports WHERE id = ?", (import_id,))
             self._drop_unused_objects(db)
 
     # --- runs and pruning ----------------------------------------------------------------------
@@ -405,27 +562,67 @@ class ModelStore:
             db.execute("INSERT INTO pins VALUES (?, ?)", (run_id, active["sha256"]))
             return active
 
+    def pin_run(self, run_id: str, sha: str) -> None:
+        """Tie a run to a stored model that need not be active, for the repetition of an older run."""
+        with self._open(write=True) as db:
+            self._content(db, sha)
+            db.execute("INSERT INTO pins VALUES (?, ?)", (run_id, sha))
+
+    def require_token(self, expected: str | None) -> None:
+        """Refuse a stale edit before the slow checks. The publication compares again."""
+        with self._open() as db:
+            self._check_token(self._active(db), expected)
+
+    def add_run_inputs(self, run_id: str, files: dict[str, bytes]) -> dict[str, str]:
+        """Freeze the inputs of a run that is pinned already. They can not be exchanged later."""
+        with self._open(write=True) as db:
+            rows = {name: self._put_object(db, data) for name, data in files.items()}
+            db.executemany("INSERT INTO run_inputs VALUES (?, ?, ?)", [(run_id, name, sha) for name, sha in rows.items()])
+            return rows
+
+    def run_inputs(self, run_id: str) -> dict[str, str]:
+        with self._open() as db:
+            return self._inputs(db, "run_inputs", "run_id", run_id)
+
+    def _pin_inputs(self, db: sqlite3.Connection, manifests: dict[str, str]) -> None:
+        """Tie the inputs to their runs again, from the manifests that name them."""
+        for run_id, sha in manifests.items():
+            artifacts = json.loads(self._content(db, sha)).get("artifacts", {})
+            for name, part in {MANIFEST: sha, **artifacts}.items():
+                if db.execute("SELECT 1 FROM objects WHERE sha256 = ?", (part,)).fetchone():
+                    db.execute("INSERT OR IGNORE INTO run_inputs VALUES (?, ?, ?)", (run_id, name, part))
+
     @staticmethod
     def _pin(db: sqlite3.Connection, runs: dict[str, str]) -> None:
         db.executemany("INSERT INTO pins VALUES (?, ?) ON CONFLICT (run_id) DO UPDATE SET sha256 = excluded.sha256", list(runs.items()))
 
-    def protect_runs(self, runs: dict[str, str]) -> None:
+    def protect_runs(self, runs: dict[str, str], manifests: dict[str, str] | None = None) -> None:
         """Make sure that every stored run has its pin. The caller has checked that the models are here."""
         with self._open(write=True) as db:
             self._pin(db, runs)
+            if manifests:
+                self._pin_inputs(db, manifests)
 
     def release_all_runs(self) -> None:
         with self._open(write=True) as db:
             db.execute("DELETE FROM pins")
+            if self._format(db) > 2:
+                db.execute("DELETE FROM run_inputs")
 
     def unpin(self, run_ids: Iterable[str]) -> None:
         with self._open(write=True) as db:
-            db.executemany("DELETE FROM pins WHERE run_id = ?", [(r,) for r in run_ids])
+            rows = [(r,) for r in run_ids]
+            db.executemany("DELETE FROM pins WHERE run_id = ?", rows)
+            if self._format(db) > 2:
+                db.executemany("DELETE FROM run_inputs WHERE run_id = ?", rows)
+                self._drop_unused_objects(db)
 
-    @staticmethod
-    def _drop_unused_objects(db: sqlite3.Connection) -> None:
-        db.execute("DELETE FROM objects WHERE sha256 NOT IN (SELECT sha256 FROM versions UNION SELECT sha256 FROM candidates "
-                   "UNION SELECT sha256 FROM pins)")
+    @classmethod
+    def _drop_unused_objects(cls, db: sqlite3.Connection) -> None:
+        more = ("run_inputs", "publication_inputs", "candidate_inputs", "import_files") if cls._format(db) > 2 else ()
+        db.execute("DELETE FROM objects WHERE sha256 NOT IN (" + " UNION ".join(f"SELECT sha256 FROM {t}" for t in ("versions", "candidates", "pins", *more)) + ")")
+        if more:
+            db.execute("DELETE FROM reports WHERE sha256 NOT IN (SELECT sha256 FROM objects)")
 
     def prune(self, keep: int, scored_sha: str, dry_run: bool = True, runs: dict[str, str] | None = None) -> dict[str, Any]:
         """Drop old versions. The active and scored models, candidates, models of stored runs and the newest `keep` publications stay."""

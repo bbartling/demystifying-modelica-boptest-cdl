@@ -41,6 +41,7 @@ class Repository(Protocol):
                end: str | None = None, limit: int = 1000) -> list[dict]: ...
     def add_command(self, run_id: str, step_index: int, kind: str, values: Mapping[str, Any]) -> None: ...
     def commands(self, run_id: str) -> list[dict]: ...
+    def samples(self, run_id: str, source: str = "engine") -> list[dict]: ...
     def replay(self, scope: str, key: str | None, body: str) -> dict | None: ...
     def remember(self, scope: str, key: str | None, body: str, answer: dict) -> None: ...
     def prune(self, keep_runs: int) -> list[str]: ...
@@ -56,16 +57,21 @@ class RunLinks:
     models: dict[str, Any] = field(default_factory=dict)  # run id -> SHA-256
     unrecorded: list[str] = field(default_factory=list)  # runs of a version that did not record their model
     accepted: set[str] = field(default_factory=set)  # runs whose model was given up on purpose
+    manifests: dict[str, str] = field(default_factory=dict)  # run id -> SHA-256 of its manifest, for runs that have one
 
     def recorded(self) -> dict[str, Any]:
         return {run_id: sha for run_id, sha in self.models.items() if run_id not in self.accepted}
 
     def missing(self, available: set[str]) -> list[tuple[str, Any]]:
-        return [(run_id, sha) for run_id, sha in self.recorded().items() if sha not in available]
+        return [(run_id, sha if sha not in available else self.manifests[run_id]) for run_id, sha in self.recorded().items()
+                if sha not in available or self.manifests.get(run_id, sha) not in available]
 
     def with_model(self, available: set[str]) -> dict[str, Any]:
         """Every run whose model is here, also one that was given up earlier. These models must stay."""
-        return {run_id: sha for run_id, sha in self.models.items() if sha in available}
+        return {run_id: sha for run_id, sha in self.models.items() if sha in available and self.manifests.get(run_id, sha) in available}
+
+    def with_manifest(self, available: set[str]) -> dict[str, str]:
+        return {run_id: sha for run_id, sha in self.manifests.items() if sha in available}
 
     def run_ids(self) -> set[str]:
         return {*self.models, *self.unrecorded}
@@ -85,6 +91,8 @@ def _run_links(db: sqlite3.Connection) -> RunLinks:
             links.unrecorded.append(run_id)
             continue
         links.models[run_id] = str(doc["model_sha256"])
+        if doc.get("manifest_sha256"):
+            links.manifests[run_id] = str(doc["manifest_sha256"])
         if doc.get("model_missing"):
             links.accepted.add(run_id)
     return links
@@ -255,7 +263,10 @@ class SqliteRepository:
                 sql, args = f"{sql} AND {clause}", [*args, value]
         out: list[dict] = []
         seen: set = set()
-        for step, ts, origin, doc in self._all(f"{sql} ORDER BY step_index DESC, rowid DESC LIMIT ?", (*args, 50 if latest else limit)):
+        rows = self._all(f"{sql} ORDER BY step_index DESC, rowid DESC LIMIT ?", (*args, 50 if latest else limit))
+        if latest and source is None:  # written only when it changes, so it can be older than the newest rows
+            rows += self._all("SELECT step_index, ts, source, doc FROM samples WHERE run_id = ? AND source = 'applied' ORDER BY step_index DESC, rowid DESC LIMIT 1", (run_id,))
+        for step, ts, origin, doc in rows:
             for name, value in json.loads(doc).items():
                 if (names and name not in names) or (latest and (name, origin) in seen):
                     continue
@@ -264,6 +275,11 @@ class SqliteRepository:
                 if len(out) >= limit:
                     return out if latest else out[::-1]
         return out if latest else out[::-1]
+
+    def samples(self, run_id: str, source: str = "engine") -> list[dict]:
+        """All samples of one source, a row for each step."""
+        rows = self._all("SELECT step_index, ts, doc FROM samples WHERE run_id = ? AND source = ? ORDER BY step_index, rowid", (run_id, source))
+        return [{"step_index": step, "ts": ts, "values": json.loads(doc)} for step, ts, doc in rows]
 
     def replay(self, scope: str, key: str | None, body: str) -> dict | None:
         if not key:

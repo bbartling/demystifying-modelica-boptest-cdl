@@ -18,6 +18,7 @@ from typing import Any, Callable, Iterable, Mapping
 import os
 
 from . import control_run, model
+from .engine_log import engine_log
 from .store import ACTIVE, Repository, utc_now
 
 sys.path.insert(0, str(model.LAB))
@@ -87,9 +88,11 @@ class Job:
 class RunThread(threading.Thread):
     """Locks, always taken in this order: lock (engine state), admit (jobs and the end of the run), doc_lock (run_doc)."""
 
-    def __init__(self, runner: "Runner", run: dict, artifact: str, commands: Iterable[dict] = ()):
+    def __init__(self, runner: "Runner", run: dict, artifact: str, commands: Iterable[dict] = (), files: Mapping[str, bytes] | None = None, table: Any = None):
         super().__init__(daemon=True, name="run-" + run["run_id"][:8])
         self.runner, self.run_doc, self.artifact = runner, run, artifact
+        self.files, self.table = files or {}, table  # frozen inputs and point table of this run
+        self.shown_applied: Any = None
         self.adapter, self.repo = runner.adapter, runner.repo
         self.run_id = run["run_id"]
         self.jobs: queue.Queue[Job] = queue.Queue()
@@ -163,7 +166,8 @@ class RunThread(threading.Thread):
             return
         if time.monotonic() - self.last_input <= self.input_stale_s():
             return
-        clear = {k: None for k in control_run.writable_keys(self.adapter)}
+        names = self.table.inputs if self.table else control_run.writable_keys(self.adapter)
+        clear = {k: None for k in names if k not in self.state.data.get("missing", ())}
         self.adapter.write_points(self.state, clear)
         self.last_input = None
         self.repo.add_command(self.run_id, self.state.step_index, "stale", clear)
@@ -182,6 +186,17 @@ class RunThread(threading.Thread):
             result = self.adapter.advance(self.state, next_step_s(self.run_doc, self.state.time_s), inputs)
             self.busy_s += time.perf_counter() - begin
         self.repo.add_values(self.run_id, result.step_index, self.model_time(), "engine", result.points)
+        self.log_applied()
+
+    def split(self, inputs: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        return control_run.split_inputs(self.run_doc.get("controller_id") or "", inputs, self.adapter, self.table and self.table.inputs)
+
+    def log_applied(self) -> None:
+        """Store what the actuators held, when it changed."""
+        applied = dict(self.adapter.applied(self.state)) if hasattr(self.adapter, "applied") else {}
+        if applied and applied != self.shown_applied:
+            self.repo.add_values(self.run_id, self.state.step_index, self.model_time(), "applied", applied)
+            self.shown_applied = applied
 
     def recorded(self, inputs: Mapping[str, Any]) -> Mapping[str, Any]:
         """The commands of the earlier run that were given before this step."""
@@ -196,15 +211,17 @@ class RunThread(threading.Thread):
 
     def run(self) -> None:
         run = self.run_doc
-        failure = None
+        failure, log = None, None
         try:
             self.repo.update_run(self.run_id, status="starting")
             self.state = self.adapter.start(RunConfig(self.run_id, self.artifact, self.adapter.engine, self.adapter.engine_version,
-                                                      run["step_seconds"], run["clock_mode"], run["config"]))
-            _, actuator = control_run.split_inputs(run.get("controller_id") or "", run.get("inputs") or {}, self.adapter)
+                                                      run["step_seconds"], run["clock_mode"], {**run["config"], **({"start_at": run["model_start"]} if run.get("model_start") else {})}, self.files))
+            self.files = {}
+            _, actuator = self.split(run.get("inputs") or {})
             if actuator:
                 self.adapter.write_points(self.state, actuator)
             self.repo.add_values(self.run_id, 0, self.model_time(), "engine", self.adapter.read_points(self.state))
+            self.log_applied()
             external = run["clock_mode"] == "external"
             self.began = time.monotonic()
             self.started.set()
@@ -218,8 +235,9 @@ class RunThread(threading.Thread):
             self.started.set()
             if self.state is not None:
                 self.adapter.stop(self.state)
+                log = engine_log(self.state.data.get("log") or "")
             last = self.progress(self.at_end()) if self.state is not None else {}
-            self.repo.update_run(self.run_id, **{**last, "status": "failed" if failure else "stopped", "error_text": failure or self.idle_text, "eta_s": None})
+            self.repo.update_run(self.run_id, **{**last, "status": "failed" if failure else "stopped", "error_text": failure or self.idle_text, "eta_s": None, "engine_log": log})
             self.close_jobs(failure)
 
     idle_text: str | None = None
@@ -313,7 +331,8 @@ class Runner:
         with self.lock:
             self.threads.pop(run_id, None)
 
-    def create(self, run: dict, artifact: str, key: tuple[str, str | None, str] | None = None, commands: Iterable[dict] = ()) -> dict:
+    def create(self, run: dict, artifact: str, key: tuple[str, str | None, str] | None = None, commands: Iterable[dict] = (),
+               files: Mapping[str, bytes] | None = None, table: Any = None) -> dict:
         """key: scope, Idempotency-Key and body, stored together with the run so that no crash separates them."""
         with self.lock:
             if self.closing:
@@ -323,7 +342,7 @@ class Runner:
             doc = self.repo.add_run({**run, "status": "created", "worker_id": "in-process", "sim_time_s": 0, "step_index": 0,
                                      "progress_pct": 0 if run["duration_s"] else None, "eta_s": None, "finished": False,
                                      "model_time": None, "step_ms": None, "error_text": None}, key)
-            thread = self.threads[doc["run_id"]] = RunThread(self, doc, artifact, commands)
+            thread = self.threads[doc["run_id"]] = RunThread(self, doc, artifact, commands, files, table)
             thread.start()
         pruned = self.repo.prune(self.keep_runs)
         if pruned and self.on_pruned:
@@ -355,7 +374,7 @@ class Runner:
             if thread.open_job:
                 raise Busy("another advance is still open")
             self.check_version(run_id, expected)
-            comfort, actuator = control_run.split_inputs(thread.run_doc.get("controller_id") or "", inputs, self.adapter)
+            comfort, actuator = thread.split(inputs)
             if comfort:
                 thread.merge_comfort(comfort)
             job = Job(next(self.ids), run_id, "advance", steps, actuator, remember=remember)
@@ -373,7 +392,7 @@ class Runner:
         if thread.state is None:
             raise Busy("the run is not ready yet")
         thread.require_open()  # at once, also while a long step holds the lock
-        comfort, actuator = control_run.split_inputs(thread.run_doc.get("controller_id") or "", inputs, self.adapter)
+        comfort, actuator = thread.split(inputs)
         with thread.lock:
             thread.require_open()
             self.check_version(run_id, expected)

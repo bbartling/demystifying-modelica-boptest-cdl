@@ -8,24 +8,42 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import agent_catalog, auth, model, model_workspace
+from . import agent_catalog, auth, checks, imports, model, model_workspace
 from . import recovery
 from .model_store import ModelStore, StaleRevision, StoreError
 
 
-LOCAL_STORE = ("apply-idf", "history", "revert", "compare", "reset-model", "model-status", "model-backup", "model-prune")
+LOCAL_STORE = ("import-model", "model-downgrade", "model-export", "apply-idf", "history", "revert", "compare", "reset-model", "model-status", "model-backup", "model-prune")
 
 
 def _url(base: str, path: str) -> str:
     return base.rstrip("/") + path
 
 
-def _http(base: str, method: str, path: str, body: dict | None = None, headers: dict | None = None) -> dict:
+def _adapter():
+    from .eplus_adapter import EnergyPlusAdapter
+    return EnergyPlusAdapter()
+
+
+def _checked(text: str, weather: str | None = None) -> None:
+    """The same rule as on the server: nothing becomes active unchecked."""
+    store = model_workspace.ensure_baseline()
+    active, own = store.active()
+    if text != own or weather != active.get("weather_sha256"):
+        checks.ensure(text, _adapter(), store, weather)
+
+
+def _show(doc: dict) -> int:
+    print(json.dumps(doc, indent=2))
+    return 0
+
+
+def _http(base: str, method: str, path: str, body: dict | None = None, headers: dict | None = None, timeout: float = 600) -> dict:
     data = None if body is None else json.dumps(body).encode("utf-8")
     req = urllib.request.Request(_url(base, path), data=data, method=method,
                                  headers={"Content-Type": "application/json", **(headers or {})})
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read()
     except urllib.error.HTTPError as exc:
         try:
@@ -58,8 +76,12 @@ def cmd_validate_idf(args: argparse.Namespace) -> int:
     return 0
 
 
+def _auth(args: argparse.Namespace) -> dict:
+    return {"Authorization": f"Bearer {args.api_key}"} if args.api_key else {}
+
+
 def _headers(args: argparse.Namespace) -> dict:
-    out = {"Authorization": f"Bearer {args.api_key}"} if args.api_key else {}
+    out = _auth(args)
     if args.if_version is not None:
         out["If-Match-Version"] = args.if_version
     return out
@@ -75,6 +97,9 @@ def cmd_apply_idf(args: argparse.Namespace) -> int:
     if args.url:
         print(json.dumps(_http(args.url, "POST", "/api/model/apply" + _runs(args), {"idf": text, "note": args.note or "cli"}, _headers(args)), indent=2))
     else:
+        model_workspace.validate_idf(text)
+        model_workspace.ensure_baseline().require_token(args.if_version)
+        _checked(text)
         print(json.dumps(model_workspace.apply_idf(text, args.note or "cli", args.if_version), indent=2))
     return 0
 
@@ -91,6 +116,9 @@ def cmd_revert(args: argparse.Namespace) -> int:
     if args.url:
         print(json.dumps(_http(args.url, "POST", "/api/model/revert" + _runs(args), {"version_id": args.version_id}, _headers(args)), indent=2))
     else:
+        store, text = model_workspace.ensure_baseline(), model_workspace.version_text(args.version_id)
+        store.require_token(args.if_version)
+        _checked(text, store.last_weather(model.sha256(text)))
         print(json.dumps(model_workspace.revert(args.version_id, args.if_version), indent=2))
     return 0
 
@@ -107,6 +135,70 @@ def cmd_compare(args: argparse.Namespace) -> int:
 def cmd_reset_model(args: argparse.Namespace) -> int:
     args.version_id = "baseline"
     return cmd_revert(args)
+
+
+def cmd_check_idf(args: argparse.Namespace) -> int:
+    text = args.idf.read_text(encoding="utf-8")
+    if args.url:
+        doc = _http(args.url, "POST", "/api/model/check", {"idf": text, "simulate": not args.no_simulation}, _auth(args))
+    else:
+        doc = checks.verify(text, _adapter(), args.weather.read_bytes() if args.weather else None, not args.no_simulation)
+    _show(doc)
+    return 0 if doc["ok"] else 1
+
+
+def cmd_import_model(args: argparse.Namespace) -> int:
+    import base64
+
+    def entry(path: Path) -> dict:
+        return {"name": path.name, "base64": base64.b64encode(path.read_bytes()).decode("ascii")}
+
+    body = {"kind": args.kind, "model": entry(args.model), "weather": entry(args.weather) if args.weather else None, "evidence": [entry(p) for p in args.evidence],
+            "title": args.title, "source": args.source, "note": args.note, "calibration": json.loads(args.claim.read_text(encoding="utf-8")) if args.claim else None}
+    if args.url:
+        doc = _http(args.url, "POST", "/api/model/imports", body, _auth(args))
+        if args.stage:
+            doc = {**doc, "candidate_id": _http(args.url, "POST", f"/api/model/imports/{doc['id']}/candidate", {}, _auth(args))["id"]}
+    else:
+        store = model_workspace.ensure_baseline()
+        doc = imports.add(store, _adapter(), body)
+        if args.stage:
+            doc = {**doc, "candidate_id": imports.stage(store, doc["id"])["id"]}
+    _show(doc)
+    return 0 if doc["readiness"] != "inspect_only" else 1
+
+
+def cmd_model_export(args: argparse.Namespace) -> int:
+    """The document of GET /api/model/export, or the files of it with --files."""
+    import base64
+
+    if args.url:
+        doc = _http(args.url, "GET", f"/api/model/export?version={args.version_id}", None, _auth(args))
+    else:
+        store, text = model_workspace.ensure_baseline(), model_workspace.version_text(args.version_id)
+        sha, weather = model.sha256(text), store.last_weather(model.sha256(text))
+        doc = {"format": "twin-model-export/v1", "version_id": sha[:12], "sha256": sha, "model": {"name": f"{sha[:12]}.idf", "text": text},
+               "weather": {"name": "weather.epw", "sha256": weather, "base64": base64.b64encode(store.blob(weather)).decode("ascii")} if weather else None}
+    args.out.mkdir(parents=True, exist_ok=False)
+    # Fixed names: a name in the answer of a server must not choose a path here.
+    (args.out / "model.idf").write_bytes(doc["model"]["text"].encode("utf-8"))
+    if doc.get("weather"):
+        (args.out / "weather.epw").write_bytes(base64.b64decode(doc["weather"]["base64"]))
+    if doc.get("report"):
+        (args.out / "report.json").write_text(json.dumps(doc["report"], indent=1), encoding="utf-8")
+    return _show({"ok": True, "folder": str(args.out), "sha256": doc["sha256"], "files": sorted(p.name for p in args.out.iterdir())})
+
+
+def _remote(path: str, method: str = "GET"):
+    def command(args: argparse.Namespace) -> int:
+        if not args.url:
+            raise ValueError("this command needs --url")
+        return _show(_http(args.url, method, path.format(**vars(args)), {} if method == "POST" else None, _auth(args)))
+    return command
+
+
+def cmd_model_downgrade(args: argparse.Namespace) -> int:
+    return _show({"ok": True, **ModelStore(model_workspace.store_path()).downgrade_copy(args.out)})
 
 
 def cmd_model_status(_args: argparse.Namespace) -> int:
@@ -215,6 +307,38 @@ def build_parser() -> argparse.ArgumentParser:
     z = sub.add_parser("reset-model", parents=[common], help="Revert working IDF to baseline calibration file")
     _publish_options(z)
     z.set_defaults(func=cmd_reset_model)
+
+    k = sub.add_parser("check-idf", parents=[common], help="Check a model and simulate one winter and one summer hour; changes nothing")
+    k.add_argument("idf", type=Path)
+    k.add_argument("--weather", type=Path, help="EPW file (local checks only; default: the one of the house)")
+    k.add_argument("--no-simulation", action="store_true")
+    k.set_defaults(func=cmd_check_idf)
+    im = sub.add_parser("import-model", parents=[common], help="Keep a model from outside with its weather file and evidence; it does not become active")
+    im.add_argument("model", type=Path, help="IDF or epJSON")
+    im.add_argument("--kind", choices=list(imports.KINDS), required=True)
+    im.add_argument("--weather", type=Path)
+    im.add_argument("--evidence", type=Path, nargs="*", default=[])
+    im.add_argument("--claim", type=Path, help="JSON file with the calibration result the supplier states")
+    im.add_argument("--stage", action="store_true", help="Also make a candidate of it")
+    for name in ("title", "source", "note"):
+        im.add_argument("--" + name, default="")
+    im.set_defaults(func=cmd_import_model)
+    x = sub.add_parser("model-export", parents=[common], help="Write a version with its weather file and report to a new folder")
+    x.add_argument("version_id")
+    x.add_argument("out", type=Path)
+    x.set_defaults(func=cmd_model_export)
+    for name, path, method, words, text in (("graph", "/api/model/graph", "GET", (), "Zones, equipment and points of the active model"),
+                                            ("run-manifest", "/api/runs/{run_id}/manifest", "GET", ("run_id",), "Everything a run depended on"),
+                                            ("run-control", "/api/runs/{run_id}/control", "GET", ("run_id",), "Requested, applied and sensed values"),
+                                            ("run-reproduce", "/api/runs/{run_id}/reproduce", "POST", ("run_id",), "Repeat a finished run from its stored inputs"),
+                                            ("run-compare", "/api/runs/{run_id}/compare/{other_id}", "GET", ("run_id", "other_id"), "Differences of two runs")):
+        w = sub.add_parser(name, parents=[common], help=text + " (needs --url)")
+        for word in words:
+            w.add_argument(word)
+        w.set_defaults(func=_remote(path, method))
+    g = sub.add_parser("model-downgrade", help="Write a copy of the store for the previous server version; the store itself stays")
+    g.add_argument("out", type=Path)
+    g.set_defaults(func=cmd_model_downgrade)
 
     sub.add_parser("model-status", help="Verify the local model store: every hash, reference and the active revision").set_defaults(func=cmd_model_status)
     b = sub.add_parser("model-backup", help="Write a verified copy of the local model store; safe while the server runs")
