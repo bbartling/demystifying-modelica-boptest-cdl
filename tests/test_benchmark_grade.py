@@ -23,7 +23,7 @@ BUILD = {"name": "test double", "version": "1", "build": "a"}
 
 
 def event(key: str, point: str, minute: int, end: int | None = None, sign: int = 1) -> dict:
-    return {"id": key, "kind": "deviation", "point": point, "sign": sign, "from": minute - 20, "alarm": minute, "end": end or minute + 30, "alarm_at": at(minute), "onset_estimate": at(minute - 20), "arrived_at": at(minute)}
+    return {"id": key, "kind": "deviation", "point": point, "sign": sign, "from": minute - 20, "since": minute - 14, "alarm": minute, "end": end or minute + 30, "alarm_at": at(minute), "onset_estimate": at(minute - 20), "arrived_at": at(minute)}
 
 
 def cause(name, events, points) -> dict:

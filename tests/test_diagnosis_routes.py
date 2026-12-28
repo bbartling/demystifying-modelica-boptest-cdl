@@ -146,6 +146,7 @@ class ReferenceTests(Base):
         again = self.post(self.healthy, status=201)
         self.assertEqual((again["reference_id"], len(self.get("/api/diagnosis/references")["references"])), (key, 1))
         self.assertEqual(self.http.delete(f"/api/diagnosis/references/{key}").status_code, 405)
+        self.assertIn(f"Only {len(self.healthy)} healthy days", doc["warning"])
 
     def test_days_that_can_not_be_references_are_refused_with_plain_words(self):
         good = self.made.add(1)
@@ -168,6 +169,8 @@ class EventTests(Base):
         self.assertEqual((e["point"], e["sign"], e["kind"]), ("T", 1, "deviation"))
         alarm = e["alarm_minute"]
         self.assertTrue(314 <= alarm <= 330)
+        self.assertIn(e["test"], ("level", "jump"))
+        self.assertTrue(e["from_minute"] <= e["since_minute"] <= alarm)
         self.assertEqual((e["links"]["forecast_id"], e["links"]["chain"], e["links"]["model"]["version_id"]), (judged, f"chain-{judged}-{alarm}", "v1"))
         self.assertEqual(e["links"]["evidence"], f"/api/forecasts/{judged}/steps/{alarm}")
         self.assertEqual(e["links"]["weather"]["observed"]["dry_bulb_c"]["point"], "OA")
@@ -189,6 +192,7 @@ class EventTests(Base):
         why = {(x["from_minute"], x["to_minute"], x["reason"]) for x in e["excluded"]}
         self.assertIn((280, 282, "withheld: weather is old"), why)
         self.assertIn((290, 294, "no good reading in this minute"), why)
+        self.assertTrue(any(a == 295 and "the stretch had just begun" in text for a, _, text in why), why)
 
     def test_pages_lose_and_repeat_nothing(self):
         ref = self.reference()

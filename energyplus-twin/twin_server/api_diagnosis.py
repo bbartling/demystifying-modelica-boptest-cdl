@@ -211,7 +211,9 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, fail: Any, may_propose: An
 
     # --- references ----------------------------------------------------------------------------
     def summary(doc: dict) -> dict:
-        return {k: v for k, v in doc.items() if k != "limits"}
+        days = len(doc["forecasts"])
+        return {k: v for k, v in doc.items() if k != "limits"} | {"warning": None if days >= detect.FEW else
+                f"Only {days} healthy days: a limit is the range of these days, so it may be too narrow or too wide. {detect.FEW} days or more, in several kinds of weather, are better."}
 
     @app.post("/api/diagnosis/references", tags=["diagnosis"], status_code=201, dependencies=[may_propose])
     def add_reference(body: ReferenceBody):
@@ -260,7 +262,8 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, fail: Any, may_propose: An
     @app.get("/api/diagnosis/references/{reference_id}", tags=["diagnosis"])
     def read_reference(reference_id: uuid.UUID):
         """With the learned limits: per point and mode of operation the usual difference, the limit and the outdoor range."""
-        return reference_of(reference_id)
+        doc = reference_of(reference_id)
+        return {**summary(doc), "limits": doc["limits"]}
 
     # --- judging -------------------------------------------------------------------------------
     @lru_cache(maxsize=8)
@@ -287,9 +290,10 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, fail: Any, may_propose: An
                 "complete": doc["state"] == "done", "judged": found["judged"], "cached": judged_cached.cache_info().hits > hits, "computed_ms": round(1000 * (time.perf_counter() - began), 2)}
         return head, doc, ref, records, day, found, causes
 
-    def excluded(records: dict, day: detect.Day, ref: dict, known: telemetry.Known, point: str, first: int, last: int) -> list[dict]:
+    def excluded(records: dict, day: detect.Day, ref: dict, known: telemetry.Known, point: str, first: int, last: int, signs: dict) -> list[dict]:
         """The minutes of this stretch that were not judged for a point, joined where the reason is the same."""
         out: list[dict] = []
+        few, told = min(detect.FEW, ref["limits"]["days"]), signs.get(point, {}).values()
         p, parts = day["points"][point], ref["limits"]["points"].get(point, {"parts": {}})["parts"]
         for i in range(first, last + 1):
             limits, c, target = parts.get(day["modes"][i]), day["outdoor"][i], day["targets"][i]
@@ -304,6 +308,8 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, fail: Any, may_propose: An
                 why = f"no reference day had the mode of operation '{day['modes'][i]}'"
             elif limits["outdoor"] is not None and (c is None or not limits["outdoor"][0] - detect.WEATHER_ROOM <= c <= limits["outdoor"][1] + detect.WEATHER_ROOM):
                 why = "outdoor temperature outside what the reference days had in this mode"
+            elif not any(line[i] != "." for line in told):
+                why = f"the stretch had just begun, or fewer than {few} healthy days had this case in such weather"
             else:
                 continue
             if out and out[-1]["reason"] == why and out[-1]["to_minute"] == record["k"] - 1:
@@ -312,7 +318,7 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, fail: Any, may_propose: An
                 out.append({"point": point, "from_minute": record["k"], "to_minute": record["k"], "from": target, "to": target, "reason": why})
         return out
 
-    def shown_event(e: dict, doc: dict, ref: dict, records: dict, day: detect.Day) -> dict:
+    def shown_event(e: dict, doc: dict, ref: dict, records: dict, day: detect.Day, signs: dict) -> dict:
         known, points = known_for(doc), e["point"].split(", ")
         at = lambda i: records[day["targets"][i]]
         bound = {b["point"]: b for b in doc["bindings"]}
@@ -324,9 +330,9 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, fail: Any, may_propose: An
                 if row := known.newest(n, target, target - forecast.STEP):
                     readings.append({"point": n, "minute": at(i)["k"], "target": day["targets"][i], "value": row["value"], "unit": bound[n]["twin_unit"], "simulated": day["points"][n]["simulated"][i],
                                      "event": forecast.iso(row["event"]), "receipt": forecast.iso(row["receipt"]), **({"receipt_assumed": True} if row.get("receipt_assumed") else {})})
-            gone += excluded(records, day, ref, known, n, max(0, e["from"] - AROUND), max(e["end"], e["alarm"]))
+            gone += excluded(records, day, ref, known, n, max(0, e["from"] - AROUND), max(e["end"], e["alarm"]), signs)
         union = lambda key: sorted({x for n in points for x in bound[n][key]})
-        return {"id": e["id"], "point": e["point"], "kind": e["kind"], "sign": e["sign"], "largest": e["largest"], "limit": e["limit"],
+        return {"id": e["id"], "point": e["point"], "kind": e["kind"], "test": e["test"], "since": day["targets"][e["since"]], "since_minute": at(e["since"])["k"], **({"receipt_assumed": True} if e.get("receipt_assumed") else {}), "sign": e["sign"], "largest": e["largest"], "limit": e["limit"],
                 "from": day["targets"][e["from"]], "from_minute": at(e["from"])["k"], "alarm": day["targets"][e["alarm"]], "alarm_minute": alarm["k"], "alarm_at": e["alarm_at"],
                 "end": day["targets"][e["end"]], "closed": e["closed"], "closed_at": None if e["closed_at"] is None else day["targets"][e["closed_at"]],
                 "links": {"forecast_id": doc["forecast_id"], "chain": alarm["chain"], "evidence": f"/api/forecasts/{doc['forecast_id']}/steps/{alarm['k']}", "model": {k: doc["model"].get(k) for k in ("sha256", "version_id", "revision")},
@@ -353,7 +359,7 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, fail: Any, may_propose: An
         page = events[:limit]
         after = base64.urlsafe_b64encode(json.dumps([*owner, day["targets"][page[-1]["alarm"]], page[-1]["id"]]).encode()).decode() if len(events) > limit else None
         by_target = {r["target"]: r for r in records}
-        return {**head, "events": [shown_event(e, doc, ref, by_target, day) for e in page], "next_cursor": after}
+        return {**head, "events": [shown_event(e, doc, ref, by_target, day, found["signs"]) for e in page], "next_cursor": after}
 
     @app.get("/api/forecasts/{forecast_id}/diagnosis", tags=["diagnosis"])
     def forecast_diagnosis(forecast_id: uuid.UUID, reference: uuid.UUID):

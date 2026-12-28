@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Binding, Change, Graph, Row } from './forecast';
-import { ageOf, expiredOf, firstPlace, HOME, linesOf, type Link, linkAfter, loopOf, missingOf, pageForCall, pageOf, type Place, placeOf, readAddress, readBills, type Reference, referencesFor, targetsOf, type Told, unusableOf, walked, withheldOf, writeAddress, zoneOf } from './operator';
+import { ageOf, deviationOf, expiredOf, firstPlace, HOME, linesOf, type Link, linkAfter, loopOf, missingOf, pageForCall, pageOf, type Place, placeOf, readAddress, readBills, type Reference, referencesFor, targetsOf, type Told, unusableOf, walked, withheldOf, writeAddress, zoneOf } from './operator';
 
 const bind = (point: string, object: string | null, zones: string[], more: Partial<Binding> = {}): Binding => ({ point, kind: 'observation', twin: `${point}.twin`, unit: null, twin_unit: null, status: 'ok', why: '', candidates: [], object, node: null, zones, equipment: [], ...more });
 const graph: Graph = {
@@ -118,5 +118,19 @@ describe('bills as text', () => {
     expect(() => readBills('E1,electricity,2025-01-06,2025-02-04,1 897,kWh')).toThrow('is no number');
     expect(() => readBills('E1,electricity,2025-01-06,2025-02-04,,kWh')).toThrow('is no number');
     expect(() => readBills('\n')).toThrow('no bill');
+  });
+});
+
+describe('a deviation in words', () => {
+  const of = (kind: string, test: string, sign: number, largest: number, limit: number, unit: string | null = 'degC') => Object.values(deviationOf({ kind, test, sign, largest, limit }, unit)).join(' | ');
+  it('names what was compared, each in its own unit', () => {
+    expect(of('deviation', 'level', 1, 1.12, 0.11)).toBe('Reads more than on healthy days | +1.1 K | 0.11 K');
+    expect(of('deviation', 'jump', -1, -0.8, 0.3)).toBe('Moved down all at once | -0.8 K | 0.3 K');
+    expect(of('deviation', 'against ZA-DAT', 1, 0.5, 0.2)).toBe('Reads more than ZA-DAT at a terminal says | +0.5 K | 0.2 K');
+    expect(of('deviation', 'for the opening', -1, Math.log(0.6), Math.log(1.25), 'kg/s')).toBe('Less air than the opening of the damper gives | -40 % | -20 % to +25 %');
+    expect(of('lag', 'lag', 1, 20, 5)).toBe('Readings are late | 20 min | 5 min');
+  });
+  it('does not call a sensor that stands still too low', () => {
+    expect(of('still', 'still', 0, 0, 60)).toBe('Reading does not move | for 60 min or more | less than 60 min without a change');
   });
 });

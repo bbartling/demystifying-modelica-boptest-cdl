@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import uuid
+from functools import lru_cache
 from typing import Annotated, Any, Literal, Optional, Union
 
 from fastapi import FastAPI, Query
@@ -123,6 +125,12 @@ def compare_series(body: ResidualBody) -> dict[str, Any]:
                                     max_age_s=body.max_age_s, **more)
 
 
+@lru_cache(maxsize=4)
+def described(text: str, engine_version: str, decision: str) -> str:
+    """physics.describe, kept because a large building takes seconds. Text, engine and score are all that it reads."""
+    return json.dumps(physics.describe(text, engine_version, decision=json.loads(decision)))
+
+
 def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_propose: Any) -> experiments.Lab:
     lab = experiments.Lab(adapter)
     able = hasattr(adapter, "prepare")
@@ -142,7 +150,7 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_propos
         """Every physics setting with its declared and effective value, what does not fit together, and answers to common questions."""
         try:
             snap = pick(version)
-            return physics.describe(snap.text, adapter.engine_version, decision=model_workspace.score_of(snap, adapter))
+            return json.loads(described(snap.text, adapter.engine_version, json.dumps(model_workspace.score_of(snap, adapter))))
         except ValueError as exc:
             raise fail(422, "invalid", str(exc)) from exc
 

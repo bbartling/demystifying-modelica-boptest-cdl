@@ -51,6 +51,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-28 | this change | Lesson 14: an operator page from alarm to evidence, building shape from the IDF, routes for diagnosis, storage and calibration with bills, a read-only source with a cursor, measurements of large buildings and long runs, a local rehearsal of the edge package, and fault rules that were tested twice on sealed days. See [FORECAST.md](energyplus-twin/FORECAST.md), [CALIBRATION.md](energyplus-twin/CALIBRATION.md) and [EDGE_RUNBOOK.md](demystifying-modelica-boptest-cdl/labs/tutorial10/EDGE_RUNBOOK.md). |
 | 2026-12-28 | this change | Lesson 14: a forecast, its attempt and its key are reserved together and only the open attempt writes; each command expires by its own reading; a gap ends a deviation; answers about made faults are linked to events, and the numbers were corrected. |
 | 2026-12-28 | this change | Lesson 14: forecast of the next minute from recordings, a Forecast tab, balances of coils and terminals, detection of made faults with hidden labels, and a calibration plan for bills of two fuels. All data is made. See [FORECAST.md](energyplus-twin/FORECAST.md). |
 | 2026-12-28 | this change | Lesson 14: a verified score belongs to the weather bytes that were simulated, kept in a receipt. Sensor answers name one output, or a rule per time step. The embedded viewer drops the values of a model when it changes, and its bundle loads in a plain page. |

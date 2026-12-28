@@ -138,7 +138,23 @@ export function pageOf(count: number, index: number, size: number): [number, num
   return [from, Math.min(count, from + size)];
 }
 
-export type Reference = { reference_id: string; title: string; checked_by_note: string; created_at: string; model: { sha256: string }; weather: string; forecasts: { forecast_id: string; first_issue_at: string; trace_sha256: string }[] };
+/** What was compared, in words, with the size of the deviation and what healthy days allow. */
+export type Deviation = { kind: string; test: string; sign: number; largest: number; limit: number };
+export function deviationOf(e: Deviation, unit: string | null): { words: string; size: string; allowed: string } {
+  const two = (v: number, sign = false) => `${sign && v > 0 ? '+' : ''}${Number(v.toPrecision(2))}`;
+  const gap = (v: number, sign = false) => `${two(v, sign)}${unit && unit !== '1' ? ` ${unit === 'degC' ? 'K' : unit}` : ''}`;
+  const up = e.sign > 0;
+  if (e.kind === 'lag') return { words: `Readings are ${up ? 'late' : 'early'}`, size: `${e.largest} min`, allowed: `${e.limit} min` };
+  if (e.kind === 'still') return { words: 'Reading does not move', size: `for ${e.limit} min or more`, allowed: `less than ${e.limit} min without a change` };
+  if (e.test === 'for the opening') { // the logarithm of a ratio
+    const part = (v: number) => `${two(100 * (Math.exp(v) - 1), true)} %`;
+    return { words: `${up ? 'More' : 'Less'} air than the opening of the damper gives`, size: part(e.largest), allowed: `${part(-e.limit)} to ${part(e.limit)}` };
+  }
+  const words = e.test === 'jump' ? `Moved ${up ? 'up' : 'down'} all at once` : e.test.startsWith('against ') ? `Reads ${up ? 'more' : 'less'} than ${e.test.slice(8)} at a terminal says` : `Reads ${up ? 'more' : 'less'} than on healthy days`;
+  return { words, size: gap(e.largest, true), allowed: gap(e.limit) };
+}
+
+export type Reference = { reference_id: string; warning?: string | null; title: string; checked_by_note: string; created_at: string; model: { sha256: string }; weather: string; forecasts: { forecast_id: string; first_issue_at: string; trace_sha256: string }[] };
 /** References that may judge a forecast, and the reason for each that may not. The server decides in the end. */
 export function referencesFor(all: Reference[], f: Pick<ForecastRow, 'forecast_id' | 'model'>): { usable: Reference[]; refused: { reference: Reference; why: string }[] } {
   const usable: Reference[] = [], refused: { reference: Reference; why: string }[] = [];

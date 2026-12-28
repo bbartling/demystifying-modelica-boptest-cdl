@@ -13,9 +13,9 @@ No intervals are given: the variants of one date and seed share weather and nois
 | Scenarios | 36 |
 | Days without a fault | 12 |
 | Eligible minutes, of all points | 622080 |
-| Judged share of them | 75.0 % |
+| Judged share of them | 54.7 % |
 | Days without a fault that stayed quiet | 12 of 12 |
-| Of the days without a fault with at least 90 % judged, those that stayed quiet | 4 of 4 |
+| Of the days without a fault with at least 90 % judged, those that stayed quiet | — |
 | False alarms per eligible day without a fault | 0.00 (0 events on 12 days) |
 | False alarms on all days, also before a fault began | 0 events on 36 days |
 | False diagnoses: a cause named that no matched event supports | 0 on 36 days |
@@ -23,52 +23,52 @@ No intervals are given: the variants of one date and seed share weather and nois
 | Faults noticed on the same day | 24 of 24 |
 | Faults noticed, when those that no recorded value shows count as missed | 24 of 24 |
 | Faults missed | 0 of 24 |
-| Right cause and no other | 19 of 21 |
-| Faults with no cause named | 2 of 21 |
+| Right cause and no other | 16 of 21 |
+| Faults with no cause named | 5 of 21 |
 | Wrong cause named | 0 of 24 |
 | No cause named where none could be known | 3 of 3 |
-| Online detection delay after the start of the fault, minutes: median, 90th percentile, largest | 25.5, 376, 376 |
-| Online detection delay after the true values had visibly moved, minutes: the same | 25.5, 376, 376 |
+| Online detection delay after the start of the fault, minutes: median, 90th percentile, largest | 30.5, 378, 378 |
+| Online detection delay after the true values had visibly moved, minutes: the same | 30.5, 378, 378 |
 | Diagnosis at the end of the day, minutes: median, 90th percentile, largest | 903.5, 1440, 1447 |
 
 | Day | Where | Size | Outdoor °C | Events | False alarms | Delay after visible, min | Diagnosis, min | Result | Named | Least coverage |
 | --- | --- | ---: | --- | ---: | ---: | ---: | ---: | --- | --- | ---: |
-| healthy | no fault |  | 19.3 to 32.8 | 0 | 0 |  |  | quiet |  | 0.9174 |
-| healthy | no fault |  | 19.5 to 29.4 | 0 | 0 |  |  | quiet |  | 0.9313 |
-| healthy | no fault |  | 18.8 to 28.1 | 0 | 0 |  |  | quiet |  | 0.8965 |
-| hot weather | no fault |  | 25 to 37 | 0 | 0 |  |  | quiet |  | 0.3153 |
-| hot weather | no fault |  | 25 to 37 | 0 | 0 |  |  | quiet |  | 0.3625 |
-| hot weather | no fault |  | 25 to 37 | 0 | 0 |  |  | quiet |  | 0.2639 |
-| cool weather | no fault |  | 14 to 23 | 0 | 0 |  |  | quiet |  | 0.2076 |
-| cool weather | no fault |  | 14 to 23 | 0 | 0 |  |  | quiet |  | 0.1868 |
-| cool weather | no fault |  | 14 to 23 | 0 | 0 |  |  | quiet |  | 0.2417 |
-| people stay late | no fault |  | 21.9 to 30.4 | 0 | 0 |  |  | quiet |  | 0.9174 |
-| people stay late | no fault |  | 21.8 to 28.8 | 0 | 0 |  |  | quiet |  | 0.9313 |
-| people stay late | no fault |  | 21.1 to 30.1 | 0 | 0 |  |  | quiet |  | 0.8965 |
-| sensor bias | telemetry | 1.375 | 16 to 25 | 6 | 0 | 14 | 967 | right cause | zone air sensor | 0.4507 |
-| sensor bias | telemetry | 1.484 | 16 to 25 | 4 | 0 | 38 | 960 | abstained |  | 0.4062 |
-| sensor bias | telemetry | 1.317 | 16 to 25 | 6 | 0 | 15 | 960 | right cause | zone air sensor | 0.4889 |
-| sensor drift | telemetry | 0.213 | 16 to 25 | 6 | 0 | 74 | 1027 | right cause | zone air sensor | 0.4507 |
-| sensor drift | telemetry | 0.182 | 16 to 25 | 4 | 0 | 98 | 1020 | abstained |  | 0.4062 |
-| sensor drift | telemetry | 0.207 | 16 to 25 | 6 | 0 | 55 | 1020 | right cause | zone air sensor | 0.4889 |
-| stuck sensor | telemetry | 0.0 | 21.5 to 31.7 | 3 | 0 | 59 | 847 | right cause | stuck sensor | 0.9174 |
-| stuck sensor | telemetry | 0.0 | 21.6 to 32.7 | 4 | 0 | 14 | 840 | right cause | stuck sensor | 0.9313 |
-| stuck sensor | telemetry | 0.0 | 20.8 to 32.0 | 6 | 0 | 55 | 840 | right cause | stuck sensor | 0.8965 |
-| clock offset | telemetry | 22.0 | 21.5 to 31.7 | 10 | 0 | 376 | 1447 | right cause | clock of the controller | 0.8938 |
-| clock offset | telemetry | 19.0 | 21.6 to 32.7 | 8 | 0 | 376 | 1440 | right cause | clock of the controller | 0.9181 |
-| clock offset | telemetry | 29.0 | 20.8 to 32.0 | 11 | 0 | 376 | 1440 | right cause | clock of the controller | 0.8764 |
-| supply sensor bias | telemetry | 1.796 | 21.7 to 32.8 | 6 | 0 | 14 | 847 | right cause | supply air sensor | 0.9174 |
-| supply sensor bias | telemetry | 1.151 | 20.5 to 32.2 | 6 | 0 | 37 | 840 | right cause | supply air sensor | 0.9313 |
-| supply sensor bias | telemetry | 1.501 | 19.8 to 28.4 | 5 | 0 | 27 | 840 | right cause | supply air sensor | 0.8965 |
-| airflow restriction | plant | 0.161 | 18.7 to 30.2 | 20 | 0 | 34 | 1447 | right cause | air flow restriction | 0.9174 |
-| airflow restriction | plant | 0.162 | 19.6 to 30.2 | 20 | 0 | 24 | 1440 | right cause | air flow restriction | 0.9313 |
-| airflow restriction | plant | 0.149 | 18.6 to 32.1 | 18 | 0 | 24 | 1440 | right cause | air flow restriction | 0.8965 |
-| coil degradation | plant | 0.528 | 21.9 to 30.4 | 11 | 0 | 14 | 786 | right cause | less cooling from the coil | 0.9174 |
-| coil degradation | plant | 0.519 | 21.8 to 28.8 | 15 | 0 | 15 | 779 | right cause | less cooling from the coil | 0.9313 |
-| coil degradation | plant | 0.477 | 21.1 to 30.1 | 12 | 0 | 14 | 779 | right cause | less cooling from the coil | 0.8965 |
-| coil or sensor | plant | 0.537 | 18.8 to 29.5 | 7 | 0 | 15 | 786 | abstained |  | 0.0 |
-| coil or sensor | plant | 0.538 | 21.9 to 29.9 | 10 | 0 | 15 | 779 | abstained |  | 0.0 |
-| coil or sensor | plant | 0.545 | 19.9 to 29.1 | 7 | 0 | 15 | 779 | abstained |  | 0.0 |
+| healthy | no fault |  | 19.3 to 32.8 | 0 | 0 |  |  | quiet |  | 0.0 |
+| healthy | no fault |  | 19.5 to 29.4 | 0 | 0 |  |  | quiet |  | 0.0 |
+| healthy | no fault |  | 18.8 to 28.1 | 0 | 0 |  |  | quiet |  | 0.0 |
+| hot weather | no fault |  | 25 to 37 | 0 | 0 |  |  | quiet |  | 0.0 |
+| hot weather | no fault |  | 25 to 37 | 0 | 0 |  |  | quiet |  | 0.0 |
+| hot weather | no fault |  | 25 to 37 | 0 | 0 |  |  | quiet |  | 0.0 |
+| cool weather | no fault |  | 14 to 23 | 0 | 0 |  |  | quiet |  | 0.0 |
+| cool weather | no fault |  | 14 to 23 | 0 | 0 |  |  | quiet |  | 0.0 |
+| cool weather | no fault |  | 14 to 23 | 0 | 0 |  |  | quiet |  | 0.0 |
+| people stay late | no fault |  | 21.9 to 30.4 | 0 | 0 |  |  | quiet |  | 0.0 |
+| people stay late | no fault |  | 21.8 to 28.8 | 0 | 0 |  |  | quiet |  | 0.0 |
+| people stay late | no fault |  | 21.1 to 30.1 | 0 | 0 |  |  | quiet |  | 0.0 |
+| sensor bias | telemetry | 1.375 | 16 to 25 | 3 | 0 | 253 | 967 | abstained |  | 0.0 |
+| sensor bias | telemetry | 1.484 | 16 to 25 | 2 | 0 | 265 | 960 | abstained |  | 0.0 |
+| sensor bias | telemetry | 1.317 | 16 to 25 | 4 | 0 | 15 | 960 | right cause | zone air sensor | 0.0 |
+| sensor drift | telemetry | 0.213 | 16 to 25 | 4 | 0 | 313 | 1027 | abstained |  | 0.0 |
+| sensor drift | telemetry | 0.182 | 16 to 25 | 2 | 0 | 325 | 1020 | abstained |  | 0.0 |
+| sensor drift | telemetry | 0.207 | 16 to 25 | 3 | 0 | 302 | 1020 | abstained |  | 0.0 |
+| stuck sensor | telemetry | 0.0 | 21.5 to 31.7 | 1 | 0 | 59 | 847 | right cause | stuck sensor | 0.0 |
+| stuck sensor | telemetry | 0.0 | 21.6 to 32.7 | 2 | 0 | 14 | 840 | right cause | stuck sensor | 0.0 |
+| stuck sensor | telemetry | 0.0 | 20.8 to 32.0 | 1 | 0 | 55 | 840 | right cause | stuck sensor | 0.0 |
+| clock offset | telemetry | 22.0 | 21.5 to 31.7 | 8 | 0 | 378 | 1447 | right cause | clock of the controller | 0.0 |
+| clock offset | telemetry | 19.0 | 21.6 to 32.7 | 6 | 0 | 378 | 1440 | right cause | clock of the controller | 0.0 |
+| clock offset | telemetry | 29.0 | 20.8 to 32.0 | 8 | 0 | 378 | 1440 | right cause | clock of the controller | 0.0 |
+| supply sensor bias | telemetry | 1.796 | 21.7 to 32.8 | 5 | 0 | 15 | 847 | right cause | supply air sensor | 0.0 |
+| supply sensor bias | telemetry | 1.151 | 20.5 to 32.2 | 6 | 0 | 37 | 840 | right cause | supply air sensor | 0.0 |
+| supply sensor bias | telemetry | 1.501 | 19.8 to 28.4 | 5 | 0 | 27 | 840 | right cause | supply air sensor | 0.0 |
+| airflow restriction | plant | 0.161 | 18.7 to 30.2 | 9 | 0 | 34 | 1447 | right cause | air flow restriction | 0.0 |
+| airflow restriction | plant | 0.162 | 19.6 to 30.2 | 16 | 0 | 24 | 1440 | right cause | air flow restriction | 0.0 |
+| airflow restriction | plant | 0.149 | 18.6 to 32.1 | 14 | 0 | 24 | 1440 | right cause | air flow restriction | 0.0 |
+| coil degradation | plant | 0.528 | 21.9 to 30.4 | 12 | 0 | 15 | 786 | right cause | less cooling from the coil | 0.0 |
+| coil degradation | plant | 0.519 | 21.8 to 28.8 | 15 | 0 | 15 | 779 | right cause | less cooling from the coil | 0.0 |
+| coil degradation | plant | 0.477 | 21.1 to 30.1 | 18 | 0 | 14 | 779 | right cause | less cooling from the coil | 0.0 |
+| coil or sensor | plant | 0.537 | 18.8 to 29.5 | 4 | 0 | 15 | 786 | abstained |  | 0.0 |
+| coil or sensor | plant | 0.538 | 21.9 to 29.9 | 5 | 0 | 15 | 779 | abstained |  | 0.0 |
+| coil or sensor | plant | 0.545 | 19.9 to 29.1 | 6 | 0 | 15 | 779 | abstained |  | 0.0 |
 
 ## Limits learned from the reference days
 
