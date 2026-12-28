@@ -9,16 +9,18 @@ export type Failure = Error & { report?: { findings?: Finding[] } };
 export function useDoc<T>(server: TwinServer, path: string | null) {
   const [doc, setDoc] = useState<T | null>(null);
   const [error, setError] = useState('');
+  const [status, setStatus] = useState(0);
   const [round, setRound] = useState(0);
+  useEffect(() => setDoc(null), [server, path]); // never the document of another run or server
   useEffect(() => {
     if (!path) return;
     let off = false;
     setError('');
-    server.request<T>(path, { timeoutMs: 30000 }).then((d) => { if (!off) setDoc(d); }).catch((e) => { if (!off) setError((e as Error).message); });
+    server.request<T>(path, { timeoutMs: 30000 }).then((d) => { if (!off) setDoc(d); }).catch((e) => { if (!off) { setError((e as Error).message); setStatus((e as { status?: number }).status ?? 0); } });
     return () => { off = true; };
   }, [server, path, round]);
   const reload = useCallback(() => setRound((n) => n + 1), []);
-  return { doc, error, reload };
+  return { doc, error, status, reload };
 }
 
 /** Runs one job at a time and keeps its failure. */
@@ -55,13 +57,13 @@ export function Findings({ items, empty }: { items: Finding[]; empty?: string })
   );
 }
 
-export function Problem({ failure, onRetry }: { failure: Failure | null; onRetry?: () => void }) {
+export function Problem({ failure, onRetry, retry = 'Retry' }: { failure: Failure | null; onRetry?: () => void; retry?: string }) {
   if (!failure) return null;
   return (
     <div className="wb-problem" role="alert">
       <p>{failure.message}</p>
       <Findings items={failure.report?.findings ?? []} />
-      {onRetry && <button type="button" onClick={onRetry}>Retry</button>}
+      {onRetry && <button type="button" onClick={onRetry}>{retry}</button>}
     </div>
   );
 }

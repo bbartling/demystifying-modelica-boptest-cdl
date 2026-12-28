@@ -168,6 +168,18 @@ class ReproductionTests(Case):
         self.assertTrue(diff["identical"], diff["largest"])
         self.assertEqual((diff["steps_compared"], diff["different_inputs"]), (17, []))
 
+    def test_a_refused_command_is_not_part_of_the_repetition(self):
+        run = self.start()["run_id"]
+        self.go(run, 2, {"heating_setpoint_c": 20.0, "cooling_setpoint_c": 24.0})
+        refused = self.c.post(f"/api/runs/{run}/advance", json={"inputs": {"heating_setpoint_c": 26.0, "fan_override": 1}, "wait": True})
+        self.assertEqual(refused.status_code, 409, refused.text)
+        self.go(run, 5, {"heating_setpoint_c": 21.0})
+        self.c.post(f"/api/runs/{run}/stop")
+        again = self.c.post(f"/api/runs/{run}/reproduce").json()["run_id"]
+        self.assertEqual(self.ended(again)["status"], "stopped")
+        diff = self.c.get(f"/api/runs/{run}/compare/{again}").json()
+        self.assertTrue(diff["identical"], diff["largest"])
+
     def test_another_engine_build_needs_consent(self):
         run = self.start()["run_id"]
         self.go(run, 2)

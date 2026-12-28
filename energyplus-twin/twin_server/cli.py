@@ -95,12 +95,13 @@ def _runs(args: argparse.Namespace) -> str:
 def cmd_apply_idf(args: argparse.Namespace) -> int:
     text = Path(args.idf).read_text(encoding="utf-8")
     if args.url:
-        print(json.dumps(_http(args.url, "POST", "/api/model/apply" + _runs(args), {"idf": text, "note": args.note or "cli"}, _headers(args)), indent=2))
+        print(json.dumps(_http(args.url, "POST", "/api/model/apply" + _runs(args), {"idf": text, "note": args.note or "cli", "weather": "bundled" if args.bundled_weather else "keep"}, _headers(args)), indent=2))
     else:
         model_workspace.validate_idf(text)
         model_workspace.ensure_baseline().require_token(args.if_version)
-        _checked(text)
-        print(json.dumps(model_workspace.apply_idf(text, args.note or "cli", args.if_version), indent=2))
+        weather = None if args.bundled_weather else model_workspace.active_weather()
+        _checked(text, weather)
+        print(json.dumps(model_workspace.apply_idf(text, args.note or "cli", args.if_version, weather), indent=2))
     return 0
 
 
@@ -290,6 +291,7 @@ def build_parser() -> argparse.ArgumentParser:
     a = sub.add_parser("apply-idf", parents=[common], help="Apply a validated IDF to the working copy")
     a.add_argument("idf", type=Path)
     a.add_argument("--note", default="")
+    a.add_argument("--bundled-weather", action="store_true", help="Use the weather file of the bundled house. Without this, the active one stays")
     _publish_options(a)
     a.set_defaults(func=cmd_apply_idf)
 
@@ -401,6 +403,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         # Commands on the local store share it with a server, and never overlap a restore. Restore, import and discard lock it themselves.
         if args.cmd in LOCAL_STORE and not getattr(args, "url", ""):
+            if args.cmd not in ("model-status", "model-backup"):  # these only read, also a store of an older format
+                model_workspace.upgrade_store()  # needs the store alone, so before the shared lock
             with recovery.StoreLock(model_workspace.store_path()):
                 recovery.require_finished(model_workspace.store_path(), model_workspace.run_db_path())
                 return int(args.func(args))

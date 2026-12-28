@@ -51,12 +51,17 @@ def to_idf(name: str, data: bytes, root: Path | None) -> tuple[str, str, list[st
             raise ValueError("an epJSON model needs Energy+.schema.epJSON of the installed EnergyPlus")
         try:
             doc = json.loads(text)
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise ValueError(f"{name} is not valid JSON: {exc}") from exc
-        found = next(iter((doc.get("Version") or {}).values()), {}).get("version_identifier") if isinstance(doc, dict) else None
+        if not isinstance(doc, dict) or not all(isinstance(group, dict) and all(isinstance(item, dict) for item in group.values()) for group in doc.values()):
+            raise ValueError(f"{name} is not an epJSON model: every object type needs named objects with fields")
+        found = next(iter((doc.get("Version") or {}).values()), {}).get("version_identifier")
         if found is not None and ".".join(str(found).split(".")[:2]) != sch.version:
             raise ValueError(f"the epJSON model is for EnergyPlus {found}; this service runs {sch.version}. Convert it first")
-        return idf.from_epjson(doc, sch), "epJSON", [*notes, "converted to IDF"]
+        try:
+            return idf.from_epjson(doc, sch), "epJSON", [*notes, "converted to IDF"]
+        except (TypeError, AttributeError, KeyError) as exc:
+            raise ValueError(f"{name} could not be converted: {exc}") from exc
     if "\r\n" in text:
         text = text.replace("\r\n", "\n")
         notes.append("line ends changed to \\n")
@@ -108,8 +113,9 @@ def add(store: ModelStore, adapter: Any, body: Mapping[str, Any]) -> dict[str, A
                            "note": "Declared values come from the supplier. This server has not repeated them."},
            "candidate_id": None}
     if text is not None and form != "IDF" or notes:
-        files["converted.idf"] = (text or "").encode("utf-8")
-        doc["converted_file"] = "converted.idf"
+        name = next(n for n in ("converted.idf", *(f"converted-{i}.idf" for i in range(2, MAX_FILES + 3))) if n.casefold() not in {k.casefold() for k in files})
+        files[name] = (text or "").encode("utf-8")  # never the name of an original
+        doc["converted_file"] = name
     return store.add_import(doc, files)
 
 
@@ -145,7 +151,7 @@ def stage(store: ModelStore, import_id: str, expected: str | None = None) -> dic
     return candidate
 
 
-def verify_calibration(store: ModelStore, adapter: Any, import_id: str, monthly_kwh: list[float], fuel: str = "electricity", parameters: int = 1) -> dict[str, Any]:
+def verify_calibration(store: ModelStore, adapter: Any, import_id: str, monthly_kwh: list[float], fuel: str = "electricity", parameters: int = 1, stop: Any = None) -> dict[str, Any]:
     """Run the year of this import and compare it with measured monthly energy. Only this result counts as verified."""
     doc = store.imported(import_id)
     if doc["readiness"] == "inspect_only":
@@ -153,7 +159,8 @@ def verify_calibration(store: ModelStore, adapter: Any, import_id: str, monthly_
     if len(monthly_kwh) != 12 or min(monthly_kwh) < 0:
         raise ValueError("give 12 monthly values in kWh, none below zero")
     data = store.import_file(import_id, doc["weather_file"]) if doc["weather_file"] else adapter.weather()
-    result = study.run_cases([("year", study.period_text(text_of(store, doc)))], data, adapter)["year"]
+    with checks.place(checks._year, "another calibration is being verified"):
+        result = study.run_cases([("year", study.period_text(text_of(store, doc)))], data, adapter, 1, stop)["year"]
     if "error" in result:
         raise ValueError(result["error"])
     if fuel not in result["monthly_kwh"]:

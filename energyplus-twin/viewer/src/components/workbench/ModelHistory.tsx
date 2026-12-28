@@ -22,7 +22,7 @@ export function ModelHistory({ server }: { server: TwinServer }) {
       <section className="models-card">
         <h2>Published models</h2>
         <p className="wb-muted">Reverting checks the earlier model again, publishes it as a new revision and stops live runs. Nothing is removed from this list.</p>
-        <Problem failure={failure} />
+        <Problem failure={failure} onRetry={failure ? () => { setSure(''); reload(); } : undefined} retry="Reload the list" />
         <div className="wb-scroll"><table><thead><tr><th>Revision</th><th>When</th><th>Action</th><th>Note</th><th>Text</th><th>Do</th></tr></thead>
           <tbody>{rows.map((p, i) => {
             const active = i === 0;

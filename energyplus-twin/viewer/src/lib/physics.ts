@@ -21,7 +21,7 @@ export type PhysicsDoc = {
   facts: { id: string; question: string; answer: unknown; evidence: string }[]; weather_inputs: WeatherInput[]; clocks: ClockRow[]; profiles: Profile[];
 };
 export type Change = { id: string; value: string | number; name?: string };
-export type Preview = { changed: boolean; changes: { id: string; name: string | null; object: string; field: string; from: Value; to: Value; default: Value }[]; diff: string[]; findings: Finding[]; blocked: boolean; ends_calibration: boolean };
+export type Preview = { changed: boolean; changes: { id: string; name: string | null; object: string; field: string; from: Value; to: Value; default: Value }[]; diff: string[]; before_sha256: string; findings: Finding[]; blocked: boolean; ends_calibration: boolean };
 export type Spread = { max: number; mae: number; rmse: number; bias: number };
 export type CaseRow = {
   name: string; state: 'done' | 'failed' | 'blocked'; error?: string; blocked: string[]; steps_per_hour?: number; energy_kwh?: Record<string, number>; hvac_starts?: number | null; runtime_s?: number;
@@ -29,7 +29,7 @@ export type CaseRow = {
   difference?: { energy: Record<string, { difference_pct: number | null }>; peak: Record<string, { difference_pct: number }>; zone_temperature_k: Record<string, Spread>; humidity_pct: Record<string, Spread>; supply_temperature_k: Record<string, Spread> };
 };
 export type Experiment = {
-  id: string; kind: string; title: string; state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'; done: number; total: number; error: string | null; created_at: string; runtime_s?: number;
+  id: string; kind: string; title: string; model_sha256: string; state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'; done: number; total: number; error: string | null; created_at: string; runtime_s?: number;
   period?: { start: number[]; days: number }; result: { reference: string; cases: CaseRow[]; note: string; autosized: string | null } | null;
 };
 

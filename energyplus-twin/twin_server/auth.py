@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -26,6 +27,18 @@ ROLES = {
     "admin": SCOPES,
 }
 LOOPBACK = re.compile(r"https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?")
+
+
+def public_name(host: str) -> bool:
+    """A name that anybody can register and point at this computer (DNS rebinding), so an equal Origin proves nothing without a token.
+    Addresses, names without a dot, as in Compose, and .local and .internal names are not of that kind."""
+    name = host[1:].partition("]")[0] if host.startswith("[") else host.rsplit(":", 1)[0] if host.rpartition(":")[2].isdigit() else host
+    name = name.lower().rstrip(".")
+    try:
+        ipaddress.ip_address(name)
+        return False
+    except ValueError:
+        return "." in name and not name.endswith((".local", ".internal", ".localhost"))
 
 
 class AuthError(Exception):
@@ -114,7 +127,9 @@ class Gatekeeper:
         """A page of another site must not steer a server on the reader's own computer or network."""
         if "*" in self.origins or origin.rstrip("/") in self.origins or LOOPBACK.fullmatch(origin):
             return True
-        return origin.partition("://")[2].lower() == host.lower() != ""
+        if origin.partition("://")[2].lower() != host.lower() or not host:
+            return False
+        return not self.is_open or not public_name(host)
 
     def public(self) -> dict:
         return {"mode": "open" if self.is_open else "token", "reads": "token" if self.protect_reads else "open", "roles": {k: list(v) for k, v in ROLES.items()}}

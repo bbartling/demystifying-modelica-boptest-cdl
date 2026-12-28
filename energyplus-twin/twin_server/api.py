@@ -20,13 +20,14 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, model_validator
+from pydantic import Field, model_validator
 
 from . import agent_catalog, api_models, api_physics, auth, calibration_metrics, checks, clock, heat_transfer, manifest, model, model_workspace, profiles, project_config, recovery, sources
 from .eplus_adapter import EnergyPlusAdapter
 from .guard import RequestGuard
 from . import workdir
 from . import control_run
+from .body import RequestBody
 from .runner import DAY_S, Busy, Runner, StaleRun
 from .model_store import MANIFEST, StaleRevision, StoreError
 from .store import Conflict, Repository, SqliteRepository, utc_now
@@ -36,7 +37,7 @@ VIEWER = Path(os.environ.get("TWIN_VIEWER_DIR", model.LAB / "viewer" / "dist"))
 VERSION = "0.2.0"
 
 
-class ModelCreate(BaseModel):
+class ModelCreate(RequestBody):
     name: str
     engine: str
     engine_version: str
@@ -47,7 +48,7 @@ class ModelCreate(BaseModel):
     points: list[dict[str, Any]] = []
 
 
-class RunCreate(BaseModel):
+class RunCreate(RequestBody):
     model_id: Optional[uuid.UUID] = Field(None, description="Left out: the built-in calibrated house")
     asset_id: Optional[uuid.UUID] = None
     step_seconds: int = Field(default_factory=catalog.default_step_seconds, ge=60, description="Wall-clock and simulation step size; must be a multiple of 60 s")
@@ -72,26 +73,27 @@ class RunCreate(BaseModel):
         return body
 
 
-class Advance(BaseModel):
+class Advance(RequestBody):
     steps: int = Field(1, ge=1, le=1440)
     inputs: dict[str, Any] = {}
     wait: bool = Field(False, description="Answer when the steps are done, with the new values in result")
 
 
-class Inputs(BaseModel):
+class Inputs(RequestBody):
     inputs: dict[str, Any] = Field(description="null gives the point back to the model")
 
 
-class IdfBody(BaseModel):
+class IdfBody(RequestBody):
     idf: str = Field(min_length=1)
     note: str = ""
+    weather: Literal["keep", "bundled"] = Field("keep", description="keep: the weather file of the active model. bundled: the one of the bundled house")
 
 
-class RevertBody(BaseModel):
+class RevertBody(RequestBody):
     version_id: str = Field(min_length=1)
 
 
-class ReproduceBody(BaseModel):
+class ReproduceBody(RequestBody):
     allow_other_engine: bool = Field(False, description="Run although EnergyPlus is another build than in the manifest. The values may then differ")
 
 
@@ -125,7 +127,8 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         for guard in guards:
             guard.release()
         raise
-    limits = {"max_runs": int(os.environ.get("TWIN_MAX_RUNS", 3)), "idle_stop_s": float(os.environ.get("TWIN_IDLE_STOP_S", 1800)), **limits}
+    limits = {"max_runs": int(os.environ.get("TWIN_MAX_RUNS", 3)), "idle_stop_s": float(os.environ.get("TWIN_IDLE_STOP_S", 1800)), "keep_runs": max(1, int(os.environ.get("TWIN_KEEP_RUNS", 20))), **limits}
+    waiting = threading.BoundedSemaphore(16)  # requests that wait for a step. Each holds one of about 40 threads, and /stop needs one
 
     def release_models(run_ids: list[str]) -> None:
         try:
@@ -142,6 +145,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         try:
             yield
         finally:
+            app.state.closing.set()
             lab.close()
             if runner.close():
                 if run_db is None and isinstance(repo, SqliteRepository) and repo.path == ":memory:":
@@ -160,7 +164,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
     app.add_middleware(RequestGuard, max_bytes=int(float(os.environ.get("TWIN_MAX_BODY_MB", 16)) * 1_000_000), origin_allowed=gate.origin_allowed)
     app.add_middleware(CORSMiddleware, allow_origins=gate.origins, allow_origin_regex=None if "*" in gate.origins else auth.LOOPBACK.pattern,
                        allow_methods=["GET", "POST", "DELETE"], allow_headers=["*"])
-    app.state.runner, app.state.repo = runner, repo
+    app.state.runner, app.state.repo, app.state.closing = runner, repo, threading.Event()
 
     built_in = model.calibration()["model"]
     default = repo.add_model({
@@ -200,6 +204,10 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
     @app.exception_handler(StoreError)
     async def store_failed(_request, exc: StoreError):
         return JSONResponse({"error": "model store", "detail": str(exc)}, 503)
+
+    @app.exception_handler(checks.Crowded)
+    async def crowded(_request, exc: checks.Crowded):
+        return JSONResponse({"error": "conflict", "detail": str(exc)}, 409, {"Retry-After": "10"})
 
     @app.exception_handler(Busy)
     async def busy(_request, exc: Busy):
@@ -272,7 +280,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         base = model.calibration()
         return {
             "model_id": default["model_id"],
-            "same_model_as_live_twin": on_disk == scored,
+            "same_model_as_live_twin": on_disk == scored and not revisions.active()[0].get("weather_sha256"),
             "active_idf_sha256": on_disk,
             "holdout": calibration_metrics.holdout_months(),
             **base,
@@ -313,7 +321,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         """Global heat-transfer settings from the active IDF and EnergyPlus 26.1 defaults."""
         return heat_transfer.describe(model_workspace.current_idf(), adapter.engine_version)
 
-    @app.post("/api/model/validate", tags=["models"])
+    @app.post("/api/model/validate", tags=["models"], dependencies=[may_propose])
     def model_validate(body: IdfBody):
         try:
             return model_workspace.validate_idf(body.idf)
@@ -349,7 +357,10 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         The repetition of an older run goes on, because it never followed the active model."""
         with model_gate:
             answer = change()
-            before = [r["run_id"] for r in repo.runs(active_only=True, limit=10000) if r.get("model_sha256") != answer["sha256"] and not r.get("replay_of")] \
+            now = revisions.active()[0]
+            answer["weather_sha256"] = now.get("weather_sha256")  # None: the file of the bundled house
+            other = lambda r: (r.get("model_sha256"), r.get("weather_sha256")) != (answer["sha256"], answer["weather_sha256"])
+            before = [r["run_id"] for r in repo.runs(active_only=True, limit=10000) if other(r) and not r.get("replay_of")] \
                 if reset_runs and answer["applied"] else []
         return {**answer, **_stop_runs(before)}
 
@@ -360,14 +371,19 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         if text != own or weather != active.get("weather_sha256"):
             checks.ensure(text, adapter, revisions, weather)
 
+    def kept_weather(body: IdfBody) -> str | None:
+        """An edit of the text is no decision about the weather."""
+        return model_workspace.active_weather() if body.weather == "keep" else None
+
     @app.post("/api/model/apply", tags=["models"], dependencies=[may_publish])
     def model_apply(body: IdfBody, reset_runs: bool = Query(True), version: Optional[str] = token_header):
         """Check the text, simulate it for a short time and make it the active model. Runs stop only after it is stored; a refused
         edit leaves them alone and answers with the report."""
         try:
             revisions.require_token(version)
-            _verify(body.idf)
-            return _publish(lambda: model_workspace.apply_idf(body.idf, body.note or "api", version), reset_runs)
+            weather = kept_weather(body)
+            _verify(body.idf, weather)
+            return _publish(lambda: model_workspace.apply_idf(body.idf, body.note or "api", version, weather), reset_runs)
         except ValueError as exc:
             raise api_models.refusal(fail, exc) from exc
 
@@ -392,7 +408,8 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
     def model_stage(body: IdfBody, version: Optional[str] = token_header):
         """Store a candidate next to the active model without using it."""
         try:
-            return model_workspace.stage(body.idf, body.note, version)
+            weather = kept_weather(body)
+            return model_workspace.stage(body.idf, body.note, version, revisions.blob(weather) if weather else None)
         except ValueError as exc:
             raise fail(422, "invalid", str(exc)) from exc
 
@@ -478,8 +495,11 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
             rate = float(body.config.get("steps_per_second") or 0)
             if not 1 <= speed <= 3600 or not 0 <= rate <= 10000:
                 raise ValueError("speed must be from 1 to 3600 and steps_per_second from 0 to 10000")
+            stale = body.config.get("input_stale_s")
+            if stale is not None and not 0 < float(stale) < float("inf"):
+                raise ValueError("input_stale_s must be a number of seconds above 0")
             model.parse_start(body.config.get("start_at"), 0)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise fail(422, "invalid", str(exc)) from exc
         if (body.duration_s or 0) % 60:
             low = body.duration_s // 60 * 60
@@ -493,7 +513,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         with model_gate:
             pinned = revisions.pin_active(run_id)  # a model published from here on does not reach this run
             try:
-                doc |= {"model_version_id": pinned["version_id"], "model_sha256": pinned["sha256"]}
+                doc |= {"model_version_id": pinned["version_id"], "model_sha256": pinned["sha256"], "weather_sha256": pinned.get("weather_sha256")}
                 if not hasattr(adapter, "prepare"):
                     check_inputs(body.inputs)
                     return enrich_run(runner.create(doc, "sha256:" + pinned["sha256"], once))
@@ -519,7 +539,10 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
     def read_manifest(run: dict) -> dict:
         if not run.get("manifest_sha256"):
             raise fail(404, "not found", "this run has no manifest; it is from an older version or another engine")
-        doc = json.loads(revisions.blob(run["manifest_sha256"]))
+        try:
+            doc = json.loads(revisions.blob(run["manifest_sha256"]))
+        except KeyError as exc:
+            raise fail(404, "not found", "the manifest of this run is not in the model store; it was left out by a downgrade or a restore") from exc
         manifest.check(doc, run)
         return doc
 
@@ -547,7 +570,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
                 raise fail(409, "conflict", f"EnergyPlus has another {', '.join(differs)} than in the manifest; send allow_other_engine to run it anyway")
             files = {name: revisions.blob(sha) for name, sha in was["artifacts"].items()}
             table, run_id = profiles.Table(json.loads(files["points.json"])), str(uuid.uuid4())
-            doc = {k: run.get(k) for k in ("model_id", "asset_id", "step_seconds", "controller_id", "fan_mode", "model_version_id", "model_sha256")}
+            doc = {k: run.get(k) for k in ("model_id", "asset_id", "step_seconds", "controller_id", "fan_mode", "model_version_id", "model_sha256", "weather_sha256")}
             doc |= {"run_id": run_id, "clock_mode": "batch", "duration_s": int(run["sim_time_s"]), "speed": 1.0, "steps_per_second": 0.0, "control_owner": None,
                     "inputs": was["inputs"], "config": was["config"], "replay_of": run["run_id"]}
             revisions.pin_run(run_id, run["model_sha256"])
@@ -603,8 +626,11 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
                 job = runner.advance(run["run_id"], body.steps, body.inputs, control_owner, version,
                                      (lambda doc: repo.remember(scope, key, text, doc)) if key else None)
         if job is not None:
-            if body.wait:
-                job.done.wait(120)
+            if body.wait and waiting.acquire(blocking=False):  # when too many wait already, the answer is 202 at once
+                try:
+                    job.done.wait(120)
+                finally:
+                    waiting.release()
             answer = job.public()
         if body.wait and answer["state"] == "failed":
             raise fail(409, "conflict", answer.get("error_text") or "the step failed")

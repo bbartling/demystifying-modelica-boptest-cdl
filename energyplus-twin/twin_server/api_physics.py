@@ -5,31 +5,33 @@ import uuid
 from typing import Any, Literal, Optional, Union
 
 from fastapi import FastAPI, Query
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from . import experiments, identifiability, idf, model, model_workspace, physics, uncertainty
+from .body import RequestBody
 
 
-class Change(BaseModel):
+class Change(RequestBody):
     id: str = Field(max_length=60, description="Setting of GET /api/model/physics")
     value: Union[int, float, str]
     name: Optional[str] = Field(None, max_length=200, description="Name of the object, for settings that belong to one zone, material or similar")
 
 
-class PhysicsBody(BaseModel):
+class PhysicsBody(RequestBody):
     changes: list[Change] = Field([], max_length=60)
     profile: Optional[str] = Field(None, max_length=60, description="Start from this profile; changes come after it")
     version: str = Field("active", max_length=80)
     note: str = Field("", max_length=500)
+    expected_sha256: Optional[str] = Field(None, pattern="^[0-9a-f]{64}$", description="before_sha256 of the preview. Staging answers 412 when the model is another one by now")
 
 
-class Case(BaseModel):
+class Case(RequestBody):
     name: str = Field(min_length=1, max_length=80)
     changes: list[Change] = Field([], max_length=60)
     profile: Optional[str] = Field(None, max_length=60)
 
 
-class ExperimentBody(BaseModel):
+class ExperimentBody(RequestBody):
     title: str = Field("", max_length=200)
     version: str = Field("active", max_length=80)
     cases: list[Case] = Field([], max_length=experiments.MAX_CASES, description="The first case is the reference. Empty: a ladder of timesteps from 1 to 15 minutes")
@@ -37,7 +39,7 @@ class ExperimentBody(BaseModel):
     days: int = Field(365, ge=1, le=365)
 
 
-class Parameter(BaseModel):
+class Parameter(RequestBody):
     id: str = Field(min_length=1, max_length=60)
     object: str = Field(max_length=100)
     name: str = Field(max_length=200)
@@ -47,7 +49,7 @@ class Parameter(BaseModel):
     prior_sd: Optional[float] = Field(None, gt=0, description="Left out: even distribution between low and high")
 
 
-class IdentifyBody(BaseModel):
+class IdentifyBody(RequestBody):
     version: str = Field("active", max_length=80)
     parameters: list[Parameter] = Field(min_length=1, max_length=identifiability.MAX_PARAMETERS)
     tier: Literal[0, 1, 2] = Field(0, description="0: monthly energy. 1: hourly electricity. 2: also zone temperatures")
@@ -55,7 +57,7 @@ class IdentifyBody(BaseModel):
     temperature_uncertainty_k: float = Field(0.5, gt=0, le=10)
 
 
-class ResidualBody(BaseModel):
+class ResidualBody(RequestBody):
     measured: list[float] = Field(min_length=3, max_length=100_000)
     simulated: list[float] = Field(min_length=3, max_length=100_000)
     step_seconds: float = Field(60, gt=0)
@@ -110,6 +112,8 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_propos
     def physics_stage(body: PhysicsBody):
         """Store the change as a candidate. The active model stays; check and publish the candidate as usual."""
         seen = changed(body)
+        if body.expected_sha256 and body.expected_sha256 != seen["before_sha256"]:
+            raise fail(412, "stale version", "the model is another one than in the preview; preview the change again")
         if not seen["changed"]:
             raise fail(422, "invalid", "nothing would change")
         if seen["blocked"]:

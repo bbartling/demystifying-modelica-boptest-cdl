@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import base64
+import contextlib
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -174,6 +176,15 @@ class ImportTests(unittest.TestCase):
                 self.assertEqual(c.get(f"/api/model/imports/{doc['id']}/files/{name}").content.decode(), text)
                 self.assertEqual(c.post(f"/api/model/imports/{doc['id']}/candidate").status_code, 422)
 
+    def test_a_converted_file_never_takes_the_name_of_an_original(self):
+        c = client(self)
+        crlf = HOUSE.replace("\n", "\r\n")
+        for model_name, other in (("converted.idf", "bills.csv"), ("house.idf", "Converted.idf")):
+            doc = c.post("/api/model/imports", json={"kind": "fresh", "model": {"name": model_name, "text": crlf}, "evidence": [{"name": other, "text": "mine"}]}).json()
+            get = lambda name: c.get(f"/api/model/imports/{doc['id']}/files/{name}").content
+            self.assertEqual((get(model_name), get(other)), (crlf.encode(), b"mine"))
+            self.assertEqual(get(doc["converted_file"]), HOUSE.encode())
+
     def test_names_that_are_paths_and_bad_content_are_refused(self):
         c = client(self)
         for entry in ({"name": "../x.idf", "text": "a"}, {"name": "C:\\x.idf", "text": "a"}, {"name": "x.idf"}, {"name": "x.idf", "text": "a", "base64": "YQ=="}, {"name": "x.idf", "base64": "%%%"}, {"name": "x.idf", "text": ""}):
@@ -190,6 +201,31 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(c.get(f"/api/model/imports/{doc['id']}").status_code, 404)
         self.assertEqual(c.get(f"/api/model/candidates/{candidate.json()['id']}/idf").text, TWO_ZONE)
         c.delete(f"/api/model/candidates/{candidate.json()['id']}")
+
+
+EPW = "LOCATION,Town,State,Country,made for a test,1,41.98,-87.92,-6,201\n" + "HOLIDAYS/DAYLIGHT SAVINGS,No,0,0,0\n" * 6 + "DATA PERIODS,1,1,Data,Sunday,1/1,12/31\n" + ("2001,1,1,1,0" + ",0" * 30 + "\n") * 24
+
+
+class OwnWeatherTests(unittest.TestCase):
+    """An import brought its weather file. No later edit of the text may lose it without being told to."""
+
+    def setUp(self):
+        self.c = client(self)
+        doc = self.c.post("/api/model/imports", json={"kind": "fresh", "model": {"name": "m.idf", "text": TWO_ZONE}, "weather": {"name": "w.epw", "text": EPW}}).json()
+        candidate = self.c.post(f"/api/model/imports/{doc['id']}/candidate").json()
+        self.weather = candidate["weather_sha256"]
+        self.c.post(f"/api/model/candidates/{candidate['id']}/publish").raise_for_status()
+
+    def test_edits_keep_it(self):
+        edit = self.c.post("/api/model/apply", json={"idf": TWO_ZONE + "\n! x\n"}).json()
+        self.assertEqual((edit["applied"], edit["weather_sha256"]), (True, self.weather))
+        self.assertEqual(self.c.post("/api/model/candidates", json={"idf": TWO_ZONE + "\n! y\n"}).json()["weather_sha256"], self.weather)
+
+    def test_another_weather_file_alone_stops_the_runs_that_used_the_old_one(self):
+        run = self.c.post("/api/runs", json={"clock_mode": "external"}).json()["run_id"]
+        self.assertEqual(self.c.post("/api/model/apply", json={"idf": TWO_ZONE}).json()["stopped_runs"], [])
+        answer = self.c.post("/api/model/apply", json={"idf": TWO_ZONE, "weather": "bundled"}).json()
+        self.assertEqual((answer["applied"], answer["weather_sha256"], answer["stopped_runs"]), (True, None, [run]))
 
 
 class StoreFormatTests(unittest.TestCase):
@@ -209,6 +245,30 @@ class StoreFormatTests(unittest.TestCase):
         self.assertEqual(old.format(), 3)
         self.assertEqual(old.active()[1], TWO_ZONE)
         self.assertEqual(old.verify()["pinned_runs"], 1)
+
+    def test_a_run_whose_manifest_was_left_out_does_not_block_the_server(self):
+        from twin_server.store import RunLinks
+        links = RunLinks("s", {"r": "a" * 64}, manifests={"r": "b" * 64})
+        self.assertEqual((links.missing({"a" * 64}), links.with_model({"a" * 64}), links.with_manifest({"a" * 64})), ([], {"r": "a" * 64}, {}))
+        self.assertEqual(links.missing(set()), [("r", "a" * 64)])
+
+    def test_a_failing_upgrade_makes_one_backup(self):
+        from unittest import mock
+        from twin_server import model_workspace
+        from twin_server.model_store import ModelStore
+        model_workspace.ensure_baseline()
+        model_workspace.reset_to_baseline()  # another test may have published a model with its own weather
+        path = model_workspace.store_path()
+        old = path.with_name("old.db")
+        ModelStore(path).downgrade_copy(old)
+        with contextlib.closing(sqlite3.connect(old)) as db, db:  # as model-restore of the older version would do
+            db.execute("UPDATE meta SET value = 'live' WHERE key = 'kind'")
+        with mock.patch.dict("os.environ", TWIN_MODEL_DB=str(old)):
+            with mock.patch.object(ModelStore, "upgrade", side_effect=OSError("disk full")):
+                for _ in range(3):
+                    self.assertRaises(OSError, model_workspace.upgrade_store)
+            self.assertEqual(len(list(old.parent.glob("old.db.format2-*"))), 1)
+            self.assertEqual(model_workspace.upgrade_store()["to"], 3)
 
     def test_a_model_with_its_own_weather_is_not_downgraded(self):
         staged = self.store.stage(TWO_ZONE, "w", None, b"weather bytes")

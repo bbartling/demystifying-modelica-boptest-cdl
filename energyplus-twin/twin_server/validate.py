@@ -180,7 +180,7 @@ def _value(text: str, spec: dict) -> str | None:
         kind = form.get("type")
         if kind in ("number", "integer"):
             n = idf.number(text)
-            if n is None:
+            if n is None or not math.isfinite(n):
                 reason = reason or "a number is needed"
             elif kind == "integer" and n != int(n):
                 reason = "a whole number is needed"
@@ -325,6 +325,8 @@ def read_epw(epw: Path) -> dict[str, Any]:
     missing = {name: sum(1 for r in data if len(r) > col and idf.number(r[col].strip()) in (flag, None)) for name, col, flag in
                (("dry_bulb", 6, 99.9), ("dew_point", 7, 99.9), ("humidity", 8, 999.0), ("pressure", 9, 999999.0), ("direct_normal", 14, 9999.0), ("diffuse_horizontal", 15, 9999.0), ("wind_speed", 21, 999.0))}
     years = sorted({r[0] for r in data})
+    if not all(math.isfinite(float(v)) for v in head[6:10]):
+        raise ValueError(f"{epw.name} has a LOCATION that is not a place")
     return {"city": head[1], "latitude": float(head[6]), "longitude": float(head[7]), "utc_offset_h": float(head[8]), "elevation_m": float(head[9]), "source": head[4],
             "hours": len(data), "records_per_hour": lines[7].split(",")[2].strip() if len(lines) > 7 else None, "leap_year": leap, "daylight_saving": [d.strip() for d in dst],
             "years": years, "typical_year": len(years) > 1, "missing": {k: v for k, v in missing.items() if v}, "problems": problems}

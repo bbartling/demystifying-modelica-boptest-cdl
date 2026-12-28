@@ -7,9 +7,13 @@ info:
     Postgres. engine and engine_version are opaque labels that route jobs to a
     worker running a matching adapter. twin_server/ implements every path here
     except the worker queue, for one built-in EnergyPlus model and with SQLite
-    in place of Postgres.
+    in place of Postgres. A server with tokens answers 401 without a valid one
+    and 403 when its role may not do this. See OPERATIONS.md.
 servers:
   - url: /
+security:
+  - {}
+  - bearerToken: []
 tags:
   - name: models
   - name: runs
@@ -210,7 +214,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [idf], properties: {idf: {type: string}, note: {type: string}}}
+            schema: {type: object, required: [idf], properties: {idf: {type: string}, note: {type: string}, weather: {type: string, enum: [keep, bundled], default: keep, description: 'keep: weather file of the active model'}}}
       responses:
         '201': {description: 'Candidate with id, sha256 and base_token. It can be published only while that token is current'}
         '412': {$ref: '#/components/responses/StaleVersion'}
@@ -268,9 +272,9 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [idf], properties: {idf: {type: string}, note: {type: string}}}
+            schema: {type: object, required: [idf], properties: {idf: {type: string}, note: {type: string}, weather: {type: string, enum: [keep, bundled], default: keep, description: 'keep: weather file of the active model'}}}
       responses:
-        '200': {description: 'Applied, with version_id, sha256, revision, token, stopped_runs and still_stopping'}
+        '200': {description: 'Applied, with version_id, sha256, weather_sha256, revision, token, stopped_runs and still_stopping'}
         '412': {$ref: '#/components/responses/StaleVersion'}
         '422': {$ref: '#/components/responses/Invalid'}
         '503': {$ref: '#/components/responses/ModelStore'}
@@ -546,10 +550,11 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, properties: {changes: {type: array, maxItems: 60, items: {type: object, required: [id, value], properties: {id: {type: string}, value: {type: [number, string]}, name: {type: [string, 'null']}}}}, profile: {type: [string, 'null']}, version: {type: string, default: active}, note: {type: string}}}
+            schema: {type: object, properties: {changes: {type: array, maxItems: 60, items: {type: object, required: [id, value], properties: {id: {type: string}, value: {type: [number, string]}, name: {type: [string, 'null']}}}}, profile: {type: [string, 'null']}, version: {type: string, default: active}, note: {type: string}, expected_sha256: {type: string, description: before_sha256 of the preview}}}
       responses:
         '201': {description: 'Candidate', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '404': {$ref: '#/components/responses/NotFound'}
+        '412': {$ref: '#/components/responses/StaleVersion'}
         '422': {$ref: '#/components/responses/Invalid'}
   /api/physics/catalog:
     get:
@@ -869,7 +874,7 @@ paths:
         - $ref: '#/components/parameters/RunId'
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema: {type: object, properties: {allow_other_engine: {type: boolean, default: false}}}
@@ -1004,6 +1009,8 @@ paths:
         '409':
           description: Lease lost; result rejected
 components:
+  securitySchemes:
+    bearerToken: {type: http, scheme: bearer, description: Needed only when the server has TWIN_API_KEY or TWIN_TOKENS_FILE}
   parameters:
     RunId:
       name: run_id
@@ -1095,20 +1102,23 @@ components:
             created_at: {type: string, format: date-time}
     RunCreate:
       type: object
-      required: [model_id, step_seconds]
       description: >-
-        A server with one built-in model may default model_id and step_seconds.
+        This server fills in every field that is left out. A server with several
+        models needs model_id and step_seconds.
       properties:
         model_id: {type: string, format: uuid}
         asset_id: {type: string, format: uuid}
         step_seconds: {type: integer, minimum: 1}
-        clock_mode: {type: string, enum: [external, realtime, batch], default: external}
-        duration_s: {type: integer, minimum: 1, description: Model time after which the run ends}
+        clock_mode: {type: string, enum: [external, realtime, batch], default: realtime}
+        controller_id: {type: string, description: Label of the client that controls}
+        fan_mode: {type: string, enum: [auto, 'on'], default: auto}
+        control_owner: {type: [string, 'null'], description: Client id that later requests repeat in X-Control-Owner}
+        duration_s: {type: integer, minimum: 60, description: Model time after which the run ends}
         inputs: {type: object, additionalProperties: true, description: Overrides from the first step on}
         config:
           type: object
           additionalProperties: true
-          description: Adapter settings, for example start_at (now, MM-DD or MM-DDTHH:MM) and speed
+          description: Adapter settings, for example start_at (now, MM-DD or MM-DDTHH:MM), speed, steps_per_second and input_stale_s. They are refused outside config
     Run:
       type: object
       properties:

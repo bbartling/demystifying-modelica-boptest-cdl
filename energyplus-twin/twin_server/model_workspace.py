@@ -114,11 +114,25 @@ def upgrade_store() -> dict[str, Any] | None:
         store = ModelStore(path)
         info = store.verify()
         recovery.require_agreement(run_links(store), info["store_id"], store.available(), path)
-        kept = path.with_name(f"{path.name}.format{info['format']}-{recovery.aside_name().removeprefix('set-aside-')}")
-        store.backup(kept)
-        recovery.give_to_owner(kept, path.parent)
+        kept = _kept_backup(path, info) or path.with_name(f"{path.name}.format{info['format']}-{recovery.aside_name().removeprefix('set-aside-')}")
+        if not kept.exists():
+            store.backup(kept)
+            recovery.give_to_owner(kept, path.parent)
         store.upgrade()
         return {"from": info["format"], "to": FORMAT, "backup": str(kept)}
+
+
+def _kept_backup(path: Path, info: dict[str, Any]) -> Path | None:
+    """A backup that an earlier, failed upgrade of this same state left. A server that restarts for ever must not fill the disk with copies."""
+    for kept in sorted(path.parent.glob(f"{path.name}.format{info['format']}-*")):
+        try:
+            copy = ModelStore(kept, backup=True).verify()
+            if {k: v for k, v in copy.items() if k not in ("path", "kind")} == {k: v for k, v in info.items() if k not in ("path", "kind")} \
+                    and ModelStore(kept, backup=True).candidates() == ModelStore(path).candidates():
+                return kept
+        except (StoreError, OSError):
+            continue
+    return None
 
 
 def require_no_earlier_store(path: Path, links: RunLinks) -> None:
@@ -356,6 +370,11 @@ def revert(version_id: str, expected: str | None = None) -> dict[str, Any]:
 
 def reset_to_baseline() -> dict[str, Any]:
     return revert("baseline")
+
+
+def active_weather() -> str | None:
+    """SHA-256 of the weather file of the active model; None: the one of the bundled house."""
+    return active_revision().get("weather_sha256")
 
 
 def stage(text: str, note: str = "", expected: str | None = None, weather: bytes | None = None) -> dict[str, Any]:

@@ -15,21 +15,23 @@ const num = (v: number | null) => (v === null ? '–' : String(Number(v.toFixed(
 export function RunHistory({ server }: { server: TwinServer }) {
   const { doc: runs, error, reload } = useDoc<Row[]>(server, '/api/runs');
   const [open, setOpen] = useState('');
-  const { doc: manifest, error: noManifest } = useDoc<Manifest>(server, open ? `/api/runs/${open}/manifest` : null);
+  const { doc: manifest, error: noManifest, status: manifestStatus, reload: readManifest } = useDoc<Manifest>(server, open ? `/api/runs/${open}/manifest` : null);
   const { doc: control } = useDoc<Control>(server, open ? `/api/runs/${open}/control` : null);
   const [replay, setReplay] = useState<{ of: string; id: string } | null>(null);
   const [result, setResult] = useState<Compared | null>(null);
+  const [lost, setLost] = useState('');
   const { busy, failure, run } = useJob();
   useEffect(() => {
-    if (!replay || result) return;
+    if (!replay || result || lost) return;
     const id = setInterval(() => void (async () => {
       const r = await server.run(replay.id).catch(() => null);
       if (!r || !ENDED.includes(r.status)) return;
-      setResult(await server.request<Compared>(`/api/runs/${replay.of}/compare/${replay.id}`));
+      if (r.status !== 'stopped') setLost(`The repetition ended as ${r.status}: ${r.error_text ?? 'no reason given'}`);
+      else setResult(await server.request<Compared>(`/api/runs/${replay.of}/compare/${replay.id}`));
       reload();
-    })().catch(() => undefined), 700);
+    })().catch((e: Error) => setLost(`The two runs could not be compared: ${e.message}`)), 700);
     return () => clearInterval(id);
-  }, [replay, result, server, reload]);
+  }, [replay, result, lost, server, reload]);
   const moving = (runs ?? []).some((r) => !ENDED.includes(r.status));
   useEffect(() => {
     if (!moving) return;
@@ -46,13 +48,13 @@ export function RunHistory({ server }: { server: TwinServer }) {
         <h2>Runs</h2>
         {!runs.length ? <p className="wb-muted">No run yet. Start one under Digital twin.</p> : (
           <div className="wb-scroll"><table><thead><tr><th>Run</th><th>Started</th><th>State</th><th>Steps</th><th>Clock</th><th>Model</th><th>Repeats</th></tr></thead>
-            <tbody>{runs.slice(0, 50).map((r) => <tr key={r.run_id} className={r.run_id === open ? 'on' : ''}><th><button type="button" className="wb-link" onClick={() => { setOpen(r.run_id); setReplay(null); setResult(null); }}>{r.run_id.slice(0, 8)}</button></th><td>{when(r.created_at)}</td><td>{r.status}</td><td>{r.step_index}</td><td>{r.clock_mode}</td><td><code>{short(r.model_version_id)}</code></td><td>{r.replay_of ? r.replay_of.slice(0, 8) : '–'}</td></tr>)}</tbody></table></div>
+            <tbody>{runs.slice(0, 50).map((r) => <tr key={r.run_id} className={r.run_id === open ? 'on' : ''}><th><button type="button" className="wb-link" onClick={() => { setOpen(r.run_id); setReplay(null); setResult(null); setLost(''); }}>{r.run_id.slice(0, 8)}</button></th><td>{when(r.created_at)}</td><td>{r.status}</td><td>{r.step_index}</td><td>{r.clock_mode}</td><td><code>{short(r.model_version_id)}</code></td><td>{r.replay_of ? r.replay_of.slice(0, 8) : '–'}</td></tr>)}</tbody></table></div>
         )}
       </section>
       {open && (
         <section className="models-card" data-testid="run-detail">
           <h2>Run {open.slice(0, 8)}</h2>
-          {noManifest ? <p className="wb-warn">This run has no manifest. It is older than this server version, so it can not be repeated exactly.</p> : manifest && (
+          {noManifest && manifestStatus === 404 ? <p className="wb-warn">This run can be read and not repeated exactly: {noManifest}.</p> : noManifest ? <Problem failure={new Error(noManifest)} onRetry={readManifest} /> : manifest && (
             <>
               <dl className="wb-pairs">
                 <div><dt>EnergyPlus</dt><dd>{manifest.engine.version} build {manifest.engine.build}</dd></div>
@@ -70,11 +72,12 @@ export function RunHistory({ server }: { server: TwinServer }) {
                     <tbody>{control.points.map((p) => <tr key={p.name}><th><code>{p.name}</code></th><td>{num(p.low)} to {num(p.high)} {p.unit}</td><td>{num(p.requested)}</td><td>{num(p.applied)}</td><td>{num(p.sensed)}</td><td>{p.available ? p.owner : 'not in this model'}</td></tr>)}</tbody></table></div>
                 </details>
               )}
-              <button type="button" data-testid="reproduce" disabled={!!busy || !!blocked || (!!replay && !result)} onClick={() => void run('replay', async () => { setResult(null); setReplay({ of: open, id: (await server.request<Run>(`/api/runs/${open}/reproduce`, { body: {}, timeoutMs: 60000 })).run_id }); })}>{replay && !result ? 'Repeating…' : 'Repeat this run and compare'}</button>
+              <button type="button" data-testid="reproduce" disabled={!!busy || !!blocked || (!!replay && !result && !lost)} onClick={() => void run('replay', async () => { setResult(null); setLost(''); setReplay({ of: open, id: (await server.request<Run>(`/api/runs/${open}/reproduce`, { body: {}, timeoutMs: 60000 })).run_id }); })}>{replay && !result && !lost ? 'Repeating…' : 'Repeat this run and compare'}</button>
               {blocked && <p className="wb-muted">{blocked}</p>}
             </>
           )}
           <Problem failure={failure} />
+          {lost && <p className="wb-bad" role="alert">{lost}</p>}
           {result && <p className={result.identical ? 'wb-ok' : 'wb-warn'} data-testid="reproduce-result">{result.identical ? `✓ Identical in all ${result.steps_compared} samples.` : `${result.steps_compared} samples compared. Largest difference: ${show(result.largest?.max_difference)} at ${result.largest?.point}.`}</p>}
         </section>
       )}

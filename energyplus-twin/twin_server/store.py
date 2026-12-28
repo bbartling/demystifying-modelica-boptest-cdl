@@ -63,12 +63,12 @@ class RunLinks:
         return {run_id: sha for run_id, sha in self.models.items() if run_id not in self.accepted}
 
     def missing(self, available: set[str]) -> list[tuple[str, Any]]:
-        return [(run_id, sha if sha not in available else self.manifests[run_id]) for run_id, sha in self.recorded().items()
-                if sha not in available or self.manifests.get(run_id, sha) not in available]
+        """A lost manifest is no conflict: a store of format 2 has none. That run can be read, and not repeated."""
+        return [(run_id, sha) for run_id, sha in self.recorded().items() if sha not in available]
 
     def with_model(self, available: set[str]) -> dict[str, Any]:
         """Every run whose model is here, also one that was given up earlier. These models must stay."""
-        return {run_id: sha for run_id, sha in self.models.items() if sha in available and self.manifests.get(run_id, sha) in available}
+        return {run_id: sha for run_id, sha in self.models.items() if sha in available}
 
     def with_manifest(self, available: set[str]) -> dict[str, str]:
         return {run_id: sha for run_id, sha in self.manifests.items() if sha in available}
@@ -296,8 +296,10 @@ class SqliteRepository:
             self._all("INSERT OR REPLACE INTO answers VALUES (?, ?, ?, ?)", (scope, key, body, json.dumps(answer)))
 
     def prune(self, keep_runs: int) -> list[str]:
-        """Delete the oldest finished runs and return their ids."""
-        old = [r["run_id"] for r in self.runs(limit=100000)[keep_runs:] if r["status"] not in ACTIVE]
+        """Delete the oldest finished runs and return their ids. The original of a kept repetition stays, so the two can be compared."""
+        runs = self.runs(limit=100000)
+        originals = {r.get("replay_of") for r in runs[:keep_runs]}
+        old = [r["run_id"] for r in runs[keep_runs:] if r["status"] not in ACTIVE and r["run_id"] not in originals]
         for run_id in old:
             with self._transaction():
                 for sql in ("DELETE FROM samples WHERE run_id = ?", "DELETE FROM commands WHERE run_id = ?", "DELETE FROM runs WHERE run_id = ?",

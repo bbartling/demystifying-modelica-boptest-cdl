@@ -145,6 +145,10 @@ class RunThread(threading.Thread):
         with self.doc_lock:
             self.run_doc = self.repo.update_run(self.run_id, inputs=control_run.merge_comfort(self.run_doc.get("inputs") or {}, comfort))
 
+    def require_engine(self) -> None:
+        if self.state is None:
+            raise Busy("the engine did not start; see error_text of the run" if self.started.is_set() else "the engine is still starting; send the request again with the same key")
+
     def require_open(self) -> None:
         if self.stop_now.is_set():
             raise Busy("the run is stopping")
@@ -179,12 +183,13 @@ class RunThread(threading.Thread):
     def step(self, inputs: Mapping[str, Any]) -> None:
         with self.lock:
             self.relinquish_if_stale()
-            if inputs:
-                self.repo.add_command(self.run_id, self.state.step_index, "command", inputs)
+            at, given = self.state.step_index, inputs
             inputs = self.recorded(inputs)
             begin = time.perf_counter()
             result = self.adapter.advance(self.state, next_step_s(self.run_doc, self.state.time_s), inputs)
             self.busy_s += time.perf_counter() - begin
+            if given:  # only now: a refused command changed nothing, and a repetition must not apply it
+                self.repo.add_command(self.run_id, at, "command", given)
         self.repo.add_values(self.run_id, result.step_index, self.model_time(), "engine", result.points)
         self.log_applied()
 
@@ -233,12 +238,17 @@ class RunThread(threading.Thread):
             with self.lock, self.admit:  # a write that is under way finishes first; every later one is refused
                 self.closed = True
             self.started.set()
-            if self.state is not None:
-                self.adapter.stop(self.state)
-                log = engine_log(self.state.data.get("log") or "")
-            last = self.progress(self.at_end()) if self.state is not None else {}
-            self.repo.update_run(self.run_id, **{**last, "status": "failed" if failure else "stopped", "error_text": failure or self.idle_text, "eta_s": None, "engine_log": log})
-            self.close_jobs(failure)
+            try:
+                if self.state is not None:
+                    try:
+                        self.adapter.stop(self.state)
+                    except Exception as exc:  # noqa: BLE001 - the run still has to end for its clients
+                        failure = failure or f"the engine did not end cleanly: {exc}"
+                    log = engine_log(self.state.data.get("log") or "")
+                last = self.progress(self.at_end()) if self.state is not None else {}
+                self.repo.update_run(self.run_id, **{**last, "status": "failed" if failure else "stopped", "error_text": failure or self.idle_text, "eta_s": None, "engine_log": log})
+            finally:  # also when the disk is full: the slot is free again and nobody waits for ever
+                self.close_jobs(failure)
 
     idle_text: str | None = None
 
@@ -367,8 +377,7 @@ class Runner:
         if thread.run_doc["clock_mode"] != "external":
             raise Busy("this run keeps its own clock; only clock_mode external can be advanced")
         thread.started.wait(START_WAIT_S)
-        if thread.state is None:
-            raise Busy("the run is not ready yet")
+        thread.require_engine()
         with thread.admit:
             thread.require_open()
             if thread.open_job:
@@ -389,8 +398,7 @@ class Runner:
         thread = self.thread(run_id)
         control_run.assert_control_owner(thread.run_doc, control_owner)
         thread.started.wait(START_WAIT_S)  # a setpoint may arrive while the engine is still starting
-        if thread.state is None:
-            raise Busy("the run is not ready yet")
+        thread.require_engine()
         thread.require_open()  # at once, also while a long step holds the lock
         comfort, actuator = thread.split(inputs)
         with thread.lock:

@@ -24,7 +24,7 @@ async function fileBody(file: File) {
 /** Bring in a model of your own. It is kept and examined, and becomes active only in a later step. */
 export function ModelImport({ server }: { server: TwinServer }) {
   const { doc: list, error, reload } = useDoc<{ imports: Doc[] }>(server, '/api/model/imports');
-  const { doc: waiting, reload: reloadCandidates } = useDoc<{ candidates: Candidate[] }>(server, '/api/model/candidates');
+  const { doc: waiting, error: waitingError, reload: reloadCandidates } = useDoc<{ candidates: Candidate[] }>(server, '/api/model/candidates');
   const [kind, setKind] = useState<'fresh' | 'calibrated'>('fresh');
   const [files, setFiles] = useState<{ model?: File; weather?: File; evidence: File[] }>({ evidence: [] });
   const [title, setTitle] = useState('');
@@ -83,7 +83,7 @@ export function ModelImport({ server }: { server: TwinServer }) {
             <div><dt>calibration</dt><dd>{doc.calibration.status}</dd></div>
           </dl>
           {doc.changes.length > 0 && <p className="wb-warn">Converted on arrival: {doc.changes.join('; ')}. The original file is kept.</p>}
-          {!doc.candidate_id && doc.errors === 0 && <button type="button" data-testid="import-stage" disabled={!!busy} onClick={() => void run('stage', async () => {
+          {doc.errors === 0 && waiting && !waiting.candidates.some((c) => c.id === doc.candidate_id) && <button type="button" data-testid="import-stage" disabled={!!busy} onClick={() => void run('stage', async () => {
             await server.request<Candidate>(`/api/model/imports/${doc.id}/candidate`, { body: {}, timeoutMs: 60000 });
             setDoc(await server.request<Doc>(`/api/model/imports/${doc.id}`));
             again();
@@ -94,7 +94,8 @@ export function ModelImport({ server }: { server: TwinServer }) {
       <section className="models-card">
         <h2>Candidates</h2>
         {notice && <p className="wb-ok" role="status">{notice}</p>}
-        {!waiting?.candidates.length && <p className="wb-muted">None. A candidate waits here until you check and publish it.</p>}
+        {waitingError && <Problem failure={new Error(waitingError)} onRetry={again} />}
+        {waiting && !waiting.candidates.length && <p className="wb-muted">None. A candidate waits here until you check and publish it.</p>}
         {waiting?.candidates.map((c) => <PublishSteps key={c.id} server={server} candidate={c} onDone={(what) => { setNotice(what === 'published' ? 'Published. It is the active model now.' : 'Discarded.'); again(); }} />)}
       </section>
 

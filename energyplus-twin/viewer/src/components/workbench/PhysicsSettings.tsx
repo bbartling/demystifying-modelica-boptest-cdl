@@ -17,7 +17,7 @@ export function PhysicsSettings({ server }: { server: TwinServer }) {
   const [notice, setNotice] = useState('');
   const { busy, failure, run } = useJob();
   const key = JSON.stringify([changes, profile]);
-  useEffect(() => setPreview(null), [key]);
+  useEffect(() => setPreview(null), [key, doc?.model_sha256]);
   const names = useMemo(() => Object.fromEntries((doc?.sections ?? []).flatMap((s) => s.settings.map((x) => [x.id, x.name]))), [doc]);
 
   if (error) return <Problem failure={new Error(`Could not load model settings (${error}).`)} onRetry={reload} />;
@@ -97,7 +97,7 @@ export function PhysicsSettings({ server }: { server: TwinServer }) {
           <div className="wb-actions">
             <button type="button" data-testid="preview" disabled={!!busy} onClick={() => void run('preview', async () => setPreview(await server.request<Preview>('/api/model/physics/preview', { body })))}>Show the difference</button>
             <button type="button" data-testid="stage" disabled={!!busy || !preview?.changed || preview.blocked} title={preview ? '' : 'Look at the difference first'} onClick={() => void run('stage', async () => {
-              setCandidate(await server.request<Candidate>('/api/model/physics/stage', { body }));
+              setCandidate(await server.request<Candidate>('/api/model/physics/stage', { body: { ...body, expected_sha256: preview?.before_sha256 } }));
               setNotice('');
               clear();
             })}>Make a candidate</button>

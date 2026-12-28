@@ -8,6 +8,7 @@ The report belongs to one model, one weather file and one EnergyPlus build. Read
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import hashlib
 import math
 import threading
@@ -23,6 +24,22 @@ CASES = (("winter", "01-21T06:00"), ("summer", "07-21T14:00"))
 MINUTES = 60
 PLAUSIBLE_C = (-60.0, 90.0)
 _one = threading.Semaphore(1)  # a check uses two engine processes; a second check waits
+_line = threading.BoundedSemaphore(4)  # the one at work and three that wait. A waiting request holds a thread of the server
+_year = threading.BoundedSemaphore(1)
+
+
+class Crowded(RuntimeError):
+    """Too much is being simulated already. Nothing was started."""
+
+
+@contextlib.contextmanager
+def place(places: threading.BoundedSemaphore, what: str) -> Any:
+    if not places.acquire(blocking=False):
+        raise Crowded(f"{what}; try again later")
+    try:
+        yield
+    finally:
+        places.release()
 
 
 def verify(text: str, adapter: Any, weather: bytes | None = None, simulate: bool = True) -> dict[str, Any]:
@@ -77,7 +94,7 @@ def _simulate(text: str, adapter: Any, weather: bytes | None) -> tuple[list[dict
     health = adapter.health()
     if not health.ok:
         return [], [finding("error", "no-engine", f"the simulation was not possible: {health.detail}", "Install EnergyPlus and set ENERGYPLUS_DIR.")]
-    with _one, concurrent.futures.ThreadPoolExecutor(len(CASES)) as pool:
+    with place(_line, "too many models are being checked"), _one, concurrent.futures.ThreadPoolExecutor(len(CASES)) as pool:
         cases = list(pool.map(lambda c: _case(text, adapter, weather, *c), CASES))
     findings, seen = [], set()
 

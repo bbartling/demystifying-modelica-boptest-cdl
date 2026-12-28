@@ -71,6 +71,12 @@ class Reading:
         item = self.m.one(s["object"])
         return (item.get(s["index"]) if item else "") or ("" if s["default"] is None else str(s["default"]))
 
+    def steps(self) -> int:
+        n = idf.number(self.value("timestep"))
+        if n is None or not 1 <= n <= 60:
+            raise ValueError(f"Timestep is {self.value('timestep')}, and EnergyPlus needs 1 to 60 per hour")
+        return int(n)
+
     def named(self, *kinds: str) -> set[str]:
         return {i.get(0).casefold() for i in self.m.all(*kinds)}
 
@@ -156,7 +162,7 @@ def compatibility(r: Reading) -> list[dict[str, str]]:
     """What does not fit together. error: do not simulate this. warning: an engineer has to decide."""
     out: list[dict[str, str]] = []
     add = lambda *args: out.append(finding(*args))
-    methods, steps = r.methods(), int(float(r.value("timestep")))
+    methods, steps = r.methods(), r.steps()
     changing, ignored = r.named(*CHANGING) & r.used, r.ignored_changes()
     if ignored:
         add("warning", "phase-change-ignored", "conduction", f"{len(ignored)} materials change with temperature in surfaces that do not use finite differences, so that is ignored there: {', '.join(r.materials.get(x, x) for x in ignored[:4])}",
@@ -301,7 +307,7 @@ def facts(r: Reading, findings: list[dict[str, str]], scored: bool) -> list[dict
     """Answers to questions an agent asks first. Each has its evidence, and none needs a language model."""
     codes = {f["code"] for f in findings}
     mixing = [x["zone"] for x in _room_air(r) if x["model"] == "Mixing"]
-    steps = int(float(r.value("timestep")))
+    steps = r.steps()
     raised = FINE if CONDFD in r.methods() and steps < FINE else steps
     changing = r.named(*CHANGING) & r.used
     ask = lambda key, question, answer, evidence: {"id": key, "question": question, "answer": answer, "evidence": evidence}

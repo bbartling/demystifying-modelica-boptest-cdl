@@ -7,18 +7,19 @@ from typing import Any, Literal, Optional
 
 from fastapi import FastAPI, Query
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from . import checks, graph, idf, imports, model, model_workspace, profiles
+from .body import RequestBody
 
 
-class FileBody(BaseModel):
+class FileBody(RequestBody):
     name: str = Field(min_length=1, max_length=120, description="Plain file name")
     text: Optional[str] = None
     base64: Optional[str] = Field(None, description="For a file that is not UTF-8 text")
 
 
-class ImportBody(BaseModel):
+class ImportBody(RequestBody):
     kind: Literal["calibrated", "fresh"] = Field(description="calibrated: it was fitted to measured data elsewhere. fresh: nobody has compared it with a building")
     model: FileBody = Field(description="IDF or epJSON")
     weather: Optional[FileBody] = Field(None, description="EPW of the building or of the calibration period")
@@ -29,12 +30,12 @@ class ImportBody(BaseModel):
     calibration: Optional[dict[str, Any]] = Field(None, description="What the supplier claims, for example nmbe_pct, cvrmse_pct, period and method. Stored as a claim only")
 
 
-class CheckBody(BaseModel):
+class CheckBody(RequestBody):
     idf: str = Field(min_length=1)
     simulate: bool = Field(True, description="Also run one winter and one summer hour. This takes some seconds")
 
 
-class BillsBody(BaseModel):
+class BillsBody(RequestBody):
     monthly_kwh: list[float] = Field(min_length=12, max_length=12, description="Measured energy, January to December")
     fuel: Literal["electricity", "gas"] = "electricity"
     parameters: int = Field(1, ge=0, le=11, description="p in the Guideline 14 formulas")
@@ -149,7 +150,7 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_run: A
         if not able:
             raise fail(501, "not supported", "this engine does not read EnergyPlus models")
         try:
-            return imports.verify_calibration(revisions, adapter, str(import_id), body.monthly_kwh, body.fuel, body.parameters)
+            return imports.verify_calibration(revisions, adapter, str(import_id), body.monthly_kwh, body.fuel, body.parameters, app.state.closing)
         except ValueError as exc:
             raise fail(422, "invalid", str(exc)) from exc
 

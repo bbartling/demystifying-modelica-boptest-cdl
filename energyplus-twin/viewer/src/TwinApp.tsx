@@ -355,7 +355,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
             onConfig({ ...config, twin });
           }}>
             <label>Twin server
-              <input data-testid="twin-url" value={address} disabled={active} placeholder={onNf ? 'http://192.168.1.50:5010' : 'this server'} onChange={(e) => setAddress(e.target.value)} />
+              <input data-testid="twin-url" value={address} disabled={active} placeholder={onNf ? 'http://192.168.1.50:5010' : 'this server'} onChange={(e) => { setAddress(e.target.value); setToken(tokenOf(e.target.value.trim().replace(/\/+$/, ''))); }} />
             </label>
             <label>Access token, only if the server asks for one
               <input data-testid="twin-token" type="password" autoComplete="off" value={token} disabled={active} placeholder="kept in this tab only" onChange={(e) => setToken(e.target.value)} />

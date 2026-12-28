@@ -106,8 +106,10 @@ export class TwinServer {
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(options.timeoutMs ?? 10000),
       });
-    } catch {
-      throw new Error(`No answer from ${this.url || 'the twin server'}`);
+    } catch (e) {
+      const where = this.url || 'the twin server';
+      const late = (e as Error).name === 'TimeoutError' && body !== undefined;
+      throw new Error(late ? `No answer from ${where} in time. It may still finish the work, so reload this page before you try again.` : `No answer from ${where}`);
     }
     const answer = await r.json().catch(() => ({}));
     if (!r.ok) {

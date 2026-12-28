@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { bars, type CaseRow, type Change, type Experiment, type PhysicsDoc, percent, show, worst } from '../../lib/physics';
+import { bars, type CaseRow, type Change, type Experiment, type PhysicsDoc, percent, short, show, worst } from '../../lib/physics';
 import type { TwinServer } from '../../lib/twinServer';
 import { Problem, useJob } from './parts';
 
@@ -59,18 +59,19 @@ export function Experiments({ server, doc, body, pending }: { server: TwinServer
       {list.length > 1 && <label className="wb-pick">Result<select value={open?.id ?? ''} onChange={(e) => void look(e.target.value)}>{list.map((e) => <option key={e.id} value={e.id}>{e.title || e.id.slice(0, 8)} ({e.state})</option>)}</select></label>}
       {open && LIVE.includes(open.state) && <p role="status">{open.state === 'queued' ? 'Waiting for another experiment…' : `Simulating: ${open.done} of ${open.total} cases are done.`}</p>}
       {open?.error && <p className="wb-bad" role="alert">{open.error}</p>}
-      {open?.result && <Result title={open.title} result={open.result} model={doc.model_sha256} />}
+      {open?.result && <Result title={open.title} result={open.result} other={open.model_sha256 !== doc.model_sha256 ? open.model_sha256 : null} />}
     </div>
   );
 }
 
-function Result({ title, result }: { title: string; result: NonNullable<Experiment['result']>; model: string }) {
+function Result({ title, result, other }: { title: string; result: NonNullable<Experiment['result']>; other: string | null }) {
   const rows = bars(result.cases);
   const most = Math.max(...rows.map((r) => r.difference), 1e-9);
   const slow = Math.max(...rows.map((r) => r.seconds), 1e-9);
   return (
     <figure className="wb-result" data-testid="experiment-result">
       <figcaption><b>{title}</b><span>Differences are from “{result.reference}”.</span></figcaption>
+      {other && <p className="wb-warn">This result belongs to model {short(other)}, not to the active one.</p>}
       <div className="wb-bars" role="table" aria-label="Difference and computing time of each case">
         <div role="row" className="head"><span role="columnheader">Case</span><span role="columnheader">Zone temperature, RMS difference (K)</span><span role="columnheader">Computing time (s)</span></div>
         {rows.map((r) => (

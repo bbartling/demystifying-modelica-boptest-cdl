@@ -71,7 +71,7 @@ Build a fixture with one AHU, outdoor and return air, a cooling coil, supply fan
 
 - [ ] Start read-only. Keep simulated commands out of the physical write path. Any future writes need independent local interlocks, limits, leases, watchdogs, feedback and audited authorization. Test loss of network, browser and controller on the bench.
 - [ ] Wire authentication through deployment and clients, restrict allowed origins, scope model edits and run resets, isolate simulation workers, bound resources and lock dependencies. Verify denied requests leave existing runs intact.
-  - Done: roles, origins, limits on requests, runs and experiments (`tests/test_security.py`). Open: locked dependencies and isolation of simulation workers beyond a process.
+  - Done: roles, origins, limits on requests, runs and experiments (`tests/test_security.py`). Open: locked dependencies, a token in the Lesson 10 hook, a limit on stored imports, and isolation of simulation workers beyond a process.
 - [ ] Verify retry safety and atomic run updates, especially for duplicate advances, concurrent edits, stale versions and interrupted restarts. Document recovery and storage retention on the edge.
   - Done for model edits: concurrent, stale and interrupted publications, paired backup, restore and import. Open for storage limits on the edge, and for runs:
   - [x] **High.** Two requests at the same time with one `Idempotency-Key` create two runs. Reserve the key before anything happens. See `create_run` in `twin_server/api.py`.

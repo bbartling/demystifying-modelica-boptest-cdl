@@ -20,7 +20,7 @@ export default function HeatTransfer({ server }: { server: TwinServer }) {
     </section>
     <section className="heat-section">
       <h2>Active model settings</h2>
-      <PhysicsSettings server={server} />
+      <PhysicsSettings key={server.url} server={server} />
     </section>
     <section className="heat-section heat-note">
       <h2>Time steps and interpretation</h2>

@@ -86,10 +86,10 @@ class RoleTests(Case):
         paths = self.client.get("/openapi.json").json()["paths"]
         for path, methods in paths.items():
             for method in methods:
-                if method == "get" or path == "/api/model/validate":  # validate stores and starts nothing
+                if method == "get":
                     continue
                 url = path
-                for name in ("run_id", "candidate_id"):
+                for name in ("run_id", "candidate_id", "import_id", "experiment_id"):
                     url = url.replace("{" + name + "}", "0b9e6d1c-5f0a-4c57-8f8e-6a1d2c3b4a59")
                 with self.subTest(path=path, method=method):
                     self.assertEqual(self.client.request(method.upper(), url).status_code, 401)
@@ -157,6 +157,39 @@ class OriginTests(Case):
         self.assertEqual([self.post(c, o).status_code for o in ("http://gateway:8080", "https://twin.example", "http://gateway:9090")], [200, 200, 403])
         self.assertEqual(c.get("/health", headers={"Origin": "http://gateway:8080"}).headers["access-control-allow-origin"], "http://gateway:8080")
         self.assertEqual(self.post(self.server(TWIN_CORS="*"), "http://anywhere").status_code, 200)
+
+
+class RebindingTests(Case):
+    def test_a_public_name_that_points_here_is_not_trusted_without_a_token(self):
+        def same(c, host, **headers):
+            return c.post("/api/runs/reset", headers={"Origin": f"http://{host}", "Host": host, **headers}).status_code
+
+        c = self.server()
+        for host in ("evil.example:5010", "evil.example", "127.0.0.1.evil.example:5010"):
+            self.assertEqual(same(c, host), 403, host)
+        for host in ("192.168.1.20:5010", "[fd00::1]:5010", "twin:5010", "edge-box.local:5010"):
+            self.assertEqual(same(c, host), 200, host)
+        self.assertEqual(same(self.server(TWIN_CORS="http://twin.example"), "twin.example"), 200)
+        self.assertEqual(same(self.server(TWIN_API_KEY="k"), "twin.example", Authorization="Bearer k"), 200)
+
+
+class NumberTests(Case):
+    def test_numbers_that_json_does_not_know_are_refused_and_lists_stay_readable(self):
+        c = self.server()
+        head = {"Content-Type": "application/json"}
+        for path, text in (("/api/runs", '{"clock_mode": "external", "config": {"note": NaN}}'), ("/api/runs", '{"clock_mode": "external", "config": {"speed": Infinity}}'),
+                           ("/api/model/imports", '{"kind": "fresh", "model": {"name": "a.idf", "text": "x"}, "calibration": {"nmbe_pct": NaN}}'),
+                           ("/api/runs", '{"clock_mode": "external", "config": {"speed": 1' + "0" * 400 + "}}"), ("/api/runs", '{"clock_mode": "external", "config": {"input_stale_s": "abc"}}')):
+            with self.subTest(text[:80]):
+                self.assertEqual(c.post(path, content=text, headers=head).status_code, 422)
+        self.assertEqual(c.app.state.runner.threads, {})
+        self.assertEqual((c.get("/api/runs").status_code, c.get("/api/model/imports").status_code), (200, 200))
+
+    def test_an_epjson_of_another_shape_is_kept_and_named(self):
+        from twin_server import imports
+        for text in ('{"Version": {"a": "b"}}', '{"Version": []}', '{"a": ' * 2000 + "1" + "}" * 2000):
+            with self.subTest(text[:30]), mock.patch.object(imports.idf, "schema"), self.assertRaises(ValueError):
+                imports.to_idf("m.epJSON", text.encode(), Path("."))
 
 
 class SizeTests(Case):

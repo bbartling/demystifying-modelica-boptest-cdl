@@ -226,5 +226,48 @@ class ShutdownTests(Case):
         self.assertEqual((runner.threads, self.repo.runs(active_only=True)), ({}, []))
 
 
+class EndingTests(Case):
+    def test_a_failing_shutdown_still_frees_the_slot(self):
+        run = self.client.post("/api/runs", json={"clock_mode": "external"}).json()["run_id"]
+        thread = self.client.app.state.runner.threads[run]
+        thread.started.wait(WAIT)
+        with mock.patch.object(self.adapter, "stop", side_effect=OSError("disk full")):
+            self.assertEqual(self.client.post(f"/api/runs/{run}/stop").json()["state"], "done")
+        doc = self.client.get(f"/api/runs/{run}").json()
+        self.assertEqual(doc["status"], "failed")
+        self.assertIn("disk full", doc["error_text"])
+        self.assertNotIn(run, self.client.app.state.runner.threads)
+
+    def test_waiting_requests_leave_threads_for_the_others(self):
+        run = self.client.post("/api/runs", json={"clock_mode": "external"}).json()["run_id"]
+        self.adapter.hold["advance"] = True
+        send = lambda: self.client.post(f"/api/runs/{run}/advance", json={"wait": True}, headers={"Idempotency-Key": "one"})
+        with ThreadPoolExecutor(45) as many:
+            answers = [many.submit(send) for _ in range(45)]
+            self.assertTrue(self.adapter.inside["advance"].wait(WAIT))
+            self.assertEqual(self.client.get("/health").status_code, 200)  # answers although the step has not ended
+            self.adapter.go["advance"].set()
+            codes = sorted(f.result(WAIT).status_code for f in answers)
+        self.assertEqual(set(codes) - {200, 202}, set())
+        self.assertGreaterEqual(codes.count(202), 29)
+
+    def test_a_refused_command_is_not_recorded(self):
+        run = self.client.post("/api/runs", json={"clock_mode": "external"}).json()["run_id"]
+        self.client.app.state.runner.threads[run].started.wait(WAIT)
+        with mock.patch.object(FirstOrderLagAdapter, "advance", side_effect=ValueError("no")):
+            self.assertEqual(self.client.post(f"/api/runs/{run}/advance", json={"inputs": {"u": 0.7}, "wait": True}).status_code, 409)
+        self.assertEqual(self.repo.commands(run), [])
+        self.assertEqual(self.client.post(f"/api/runs/{run}/advance", json={"inputs": {"u": 0.2}, "wait": True}).status_code, 200)
+        self.assertEqual([(c["step_index"], c["values"]) for c in self.repo.commands(run)], [(0, {"u": 0.2})])
+
+    def test_the_original_of_a_repetition_is_not_pruned(self):
+        add = lambda i, **more: self.repo.add_run({"run_id": f"r{i}", "status": "stopped", "created_at": f"2026-01-01T00:00:{i:02d}Z", "duration_s": None, "clock_mode": "batch", "step_seconds": 60, **more})
+        for i in range(4):
+            add(i)
+        add(4, replay_of="r0")
+        self.assertEqual(self.repo.prune(2), ["r2", "r1"])
+        self.assertIsNotNone(self.repo.run("r0"))
+
+
 if __name__ == "__main__":
     unittest.main()
