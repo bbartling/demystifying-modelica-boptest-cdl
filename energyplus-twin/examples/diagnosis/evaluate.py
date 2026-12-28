@@ -1,4 +1,4 @@
-"""Test detection on held-out made days and write what came out.
+"""Test detection on made days that were not used to write the rules, but were judged before the rules were last corrected, and write what came out.
 
   python energyplus-twin/examples/diagnosis/evaluate.py --write energyplus-twin/examples/diagnosis/RESULTS.md
 
@@ -63,7 +63,8 @@ def judge(label: dict, answer: dict, targets: list[str]) -> dict:
     faults = label.get("faults") or ([label] if label["where"] else [])
     events = sorted(answer["events"], key=lambda e: dt.datetime.fromisoformat(e["alarm_at"]))
     time_of = dt.datetime.fromisoformat
-    fits = [[e for e in events if f["observable"] and set(e["point"].split(", ")) <= set(f["affects"]) and time_of(targets[e["alarm"]]) >= time_of(f["onset"])] for f in faults]  # by the minute it shows, not by the arrival
+    fits = [[e for e in events if f["observable"] and set(e["point"].split(", ")) <= set(f["affects"]) and time_of(targets[e["alarm"]]) >= time_of(f["onset"])
+             and (e["kind"] != "deviation" or time_of(targets[e["since"]]) >= time_of(f["onset"]))] for f in faults]  # by the minutes it shows, not by the arrival. One that was outside before is no sign of this fault
     taken: dict[str, int] = {}  # event id: the fault it is matched to
 
     def match(i: int, tried: set) -> bool:
@@ -127,7 +128,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--write", type=Path)
     p.add_argument("--workers", type=int, default=4)
-    p.add_argument("--development", action="store_true", help="the days on which the rules were developed, one of each kind, instead of the held-out ones")
+    p.add_argument("--development", action="store_true", help="the days on which the rules were developed, one of each kind, instead of the later ones")
     p.add_argument("--hard", action="store_true", help="small faults, and one kind that no rule was written for")
     p.add_argument("--keep", type=Path, help="keep recordings, answers and labels in this folder")
     a = p.parse_args()
@@ -152,7 +153,7 @@ def main() -> None:
             label = json.loads((folder / "labels" / f"{c['name']}.json").read_text(encoding="utf-8"))
             rows.append((label, judge(label, answers[c["name"]], days[c["name"]]["targets"]), answers[c["name"]]))
     build = EnergyPlusAdapter().build()
-    text = report(rows, normal, f"EnergyPlus {build['version']} ({build['build']}), {len(jobs)} reference days, {len(rest)} {'hard' if a.hard else 'development' if a.development else 'held-out'} days")
+    text = report(rows, normal, f"EnergyPlus {build['version']} ({build['build']}), {len(jobs)} reference days, {len(rest)} {'hard' if a.hard else 'development' if a.development else 'earlier-judged'} days")
     if a.write:
         a.write.write_text(text, encoding="utf-8", newline="\n")
     print(text, f"\n{time.time() - began:.0f} s")
@@ -163,8 +164,8 @@ def report(rows: list[tuple], normal: dict, title: str) -> str:
     base = sorted({(label["day"], label["seed"]) for label, _, _ in rows})
     by_day = [[j for label, j, _ in rows if (label["day"], label["seed"]) == d] for d in base]
     enough = len(base) >= LEAST_DAYS
-    out = ["# Finding faults on made days", "", "Written by `evaluate.py`. **Everything here is synthetic.** Building, sensors and faults are made, and " + ("the rules were finished before these days were made. They have small faults, another load, for which no rule was written, and a fault in the sensor that the controller itself uses. A review had asked about that last one before, so its true cause was added to the possible ones in advance. It is no unseen case." if hard else "the made faults are larger and cleaner than most real ones, and of the kinds the rules were written for. [Smaller and unknown faults](RESULTS_HARD.md) show the limits.") + " These numbers are no promise for a real building. [README.md](README.md) says how an answer is judged.", "", title + ".", "",
-           f"95 % intervals are a percentile bootstrap over the {len(base)} base days (2000 draws, fixed seed); the variants of one day stay together." if enough else f"No intervals are given: the variants of one date and seed share weather and noise, and there are only {len(base)} independent base days ({LEAST_DAYS} are needed).", "",
+    out = ["# Finding faults on made days", "", "Written by `evaluate.py`. **Everything here is synthetic.** Building, sensors and faults are made, and " + ("the rules were first finished before these days were made, but they have been corrected since these days were judged, so this is no longer an unseen test. The days have small faults, another load, for which no rule was written, and a fault in the sensor that the controller itself uses. A review had asked about that last one before, so its true cause was added to the possible ones in advance. It is no unseen case." if hard else "the made faults are larger and cleaner than most real ones, and of the kinds the rules were written for. The rules have been corrected since these days were first judged, so this is no longer an unseen test. [Smaller and unknown faults](RESULTS_HARD.md) show the limits.") + " These numbers are no promise for a real building. [README.md](README.md) says how an answer is judged.", "", title + ".", "",
+           f"95 % intervals are a percentile bootstrap over the {len(base)} base days (2000 draws, fixed seed); the variants of one day stay together." if enough else f"No intervals are given: the variants of one date and seed share weather and noise, and there {'is' if len(base) == 1 else 'are'} only {len(base)} independent base day{'' if len(base) == 1 else 's'} ({LEAST_DAYS} are needed).", "",
            "| Question | Answer |" + (" 95 % interval |" if enough else ""), "| --- | --- |" + (" --- |" if enough else "")]
 
     def line(question: str, answer: object, interval: str = "") -> None:

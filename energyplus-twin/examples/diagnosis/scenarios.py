@@ -27,7 +27,7 @@ KINDS: dict[str, dict[str, Any]] = {
     "airflow restriction": {"where": "plant", "onset": 0, "cause": "air flow restriction"}, "coil degradation": {"where": "plant", "onset": 660, "cause": "less cooling from the coil"},
     "coil or sensor": {"where": "plant", "onset": 660, "cause": None, "possible": "less cooling from the coil"},
 }
-# Written after the rules were finished and the days above were judged, because those faults turned out to be easy. "like" is the kind it varies.
+# Written after the rules were first finished and the days above were judged, because those faults turned out to be easy. "like" is the kind it varies.
 HARD: dict[str, dict[str, Any]] = {
     "healthy": KINDS["healthy"],
     **{f"sensor bias {v} K": {**KINDS["sensor bias"], "like": "sensor bias", "size": (v, v)} for v in (0.1, 0.2, 0.4)}, "sensor drift 0.03 K an hour": {**KINDS["sensor drift"], "like": "sensor drift", "size": (0.03, 0.03)},
@@ -44,7 +44,7 @@ AFFECTS = {"sensor bias": ("ZB-T",), "sensor drift": ("ZB-T",), "stuck sensor": 
 BEHIND_COIL = (*ZONE_B, "ZA-T", "ZA-FLOW", "ZA-DAMPER", "ZA-DAT", "ZA-REHEAT", "AHU-FLOW", "AHU-SAT")
 AFFECTS.update({"coil degradation": BEHIND_COIL, "coil or sensor": BEHIND_COIL})
 DEVELOPMENT = [(1, "07-21")]  # seed and day on which the rules of detect.py were developed
-HELD_OUT = [(11, "07-14"), (12, "07-15"), (13, "07-16")]  # used once the rules were finished
+HELD_OUT = [(11, "07-14"), (12, "07-15"), (13, "07-16")]  # first used once the rules were finished; the rules were corrected afterwards
 
 
 def changed(text: str, kind: str, size: float) -> str:

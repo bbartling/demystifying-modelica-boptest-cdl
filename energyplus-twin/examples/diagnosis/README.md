@@ -13,12 +13,14 @@ Both need EnergyPlus 26.1 (`ENERGYPLUS_DIR`).
 
 - **Events are online.** An event at a minute uses nothing later. `alarm_at` is when the last reading it needed had arrived. `end`, `largest` and `closed` follow an event until it is closed.
 - **A stretch ends** at a minute without a reading or a simulated value, with a mode or weather that the reference days did not have, or with a withheld forecast, and at a jump in the time. The mean of 15 minutes, the count of minutes outside, the onset and an open event never reach across it. An open event is closed with `not judged from ...`. A mean needs 10 readings of its stretch and an alarm 15 minutes of such means outside the limit, so it takes at least 24 minutes without a break.
-- The check for a sensor that stands still ignores missing readings and starts again after a jump in the time. The check for a slow clock tolerates missing readings, leaves out withheld forecasts and does not reach across a jump in the time.
+- **A correction counts as a new reading.** Events never change because of later minutes, but if a reading of an earlier minute is corrected and the day is judged again, an event can appear, move or go away.
+- The check for a sensor that stands still ignores missing readings and starts again after a jump in the time. The check for a slow clock tolerates missing readings, leaves out withheld forecasts and does not reach across a jump in the time. Both leave out minutes with a mode or weather that the reference days did not have.
+- `receipt_assumed` on an event means that the recording did not say when a reading arrived, so `alarm_at` is no recorded time.
 - **The diagnosis is retrospective.** `retrospective_diagnosis` reads the whole day. Each entry names `event_ids`, `points`, `evidence` and `decided_at`.
 
 ## How an answer is judged
 
-A label names the affected points, the onset and what is observable. An event *fits* a fault if all its points are affected and the minute it shows is not before the onset. Events and faults are matched one to one.
+A label names the affected points, the onset and what is observable. An event *fits* a fault if all its points are affected the minute it shows is not before the onset, and a deviation was not outside its limit before the onset. Events and faults are matched one to one.
 
 | Case | Counted as |
 | --- | --- |

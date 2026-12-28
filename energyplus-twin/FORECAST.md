@@ -42,7 +42,7 @@ It is taken to have arrived at its event time. That is an assumption: a reading 
 ### Commands
 
 - An accepted command keeps its own point, times, revision and value. It is used while its age, counted from its own event time, is at most `expires_s`. At exactly `expires_s` it still holds.
-- A refused command changes nothing, and it does not make the accepted one last longer.
+- A refused command changes nothing, and it does not make the accepted one last longer. A release, a correction or a valid command from before it still counts, also when it arrives later: in force is the newest command by its own time that was not refused.
 - A later revision replaces the accepted command and keeps its event time. A revision marked bad withdraws it.
 - A release (a command with no value) always counts.
 - Only values that depend on each other are refused together: the heating and cooling setpoint of one terminal, or all commands of the bundled house.
@@ -113,7 +113,7 @@ The days ran much faster than the clock. How the server behaves over weeks is no
 
 Three base days are too few for a rate. The table shows that the rules work on such days, and no more.
 
-**A blind test gave much lower numbers.** Somebody who had not seen the rules made 112 days from 14 independent base days in winter, summer and the time between, with small and large faults. The rules and their limits were fixed before the labels were opened. They noticed 40 of 69 faults that the recorded values show (58 %, 95 % interval 47 to 70 %), named the right cause for 7 of 69 and a wrong one for 1. On 14 healthy days there were 23 false alarms, all on three of them. Take these numbers and not those of the first tables as what to expect, and even they come from a made building. The test itself follows in a later change.
+**A blind test gave much lower numbers.** A generator written apart from the rules, by an AI assistant that had not been given them, made 112 days from 14 independent base days in winter, summer and the time between, with small and large faults. The rules and their limits were fixed before the labels were opened. They noticed 40 of 69 faults that the recorded values show (58 %, 95 % interval 47 to 70 %), named the right cause for 7 of 69 and a wrong one for 1. On 14 healthy days there were 23 false alarms, all on three of them. Take these numbers and not those of the first tables as what to expect, and even they come from a made building. The rules were corrected in a few places after this test (how limits are learned across gaps, and the check for a slow clock); it was not repeated with them. The test itself follows in a later change.
 
 These limits matter:
 
