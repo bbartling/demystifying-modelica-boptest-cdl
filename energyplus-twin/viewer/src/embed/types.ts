@@ -17,13 +17,23 @@ export type HouseViewerOptions = {
   model?: ModelOfSignals | null;
 };
 
+/** Which publication of which model. The fields are those of /api/model/identity. */
+export type ModelName = { version_id: string; revision?: number | null };
+
 /** The part of /api/model/identity that decides whether the drawing shows this model. */
-export type ModelOfSignals = { version_id: string; drawing: { kind: 'bundled_house' | null; reason?: string } };
+export type ModelOfSignals = ModelName & { drawing: { kind: 'bundled_house' | null; reason?: string } };
 
 export type HouseViewer = {
-  /** Live EnergyPlus sample values for wall heat colouring. Pass idle signals when stopped. */
-  setSignals(signals: TwinSignals): void;
-  /** Call it when the model changes. With another building the drawing is marked as an example and shows no values. */
+  /**
+   * Live EnergyPlus sample values for wall heat colouring. Pass idle signals when stopped.
+   * `of` names the model they belong to: they are shown only while that model is set, or held until it is set.
+   * Without `of` they belong to the model that is set now.
+   */
+  setSignals(signals: TwinSignals, of?: ModelName | null): void;
+  /**
+   * Call it at the start and when the model changes; another model drops the readings.
+   * With the default drawing, values show only for the bundled house: not while the model is unknown (null) or another building.
+   */
   setModel(model: ModelOfSignals | null): void;
   setTheme(theme: ThemeMode): void;
   setUnit(unit: UnitMode): void;

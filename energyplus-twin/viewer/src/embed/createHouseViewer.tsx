@@ -2,10 +2,11 @@ import '../theme.css';
 import { createRoot, type Root } from 'react-dom/client';
 import { StrictMode, useState } from 'react';
 import type { GeometryJson } from '../lib/geometry';
-import { emptySignals, type TwinSignals } from '../lib/liveTypes';
+import type { TwinSignals } from '../lib/liveTypes';
 import { applyTheme, loadTheme, saveTheme } from '../lib/theme';
 import type { UnitMode } from '../lib/units';
 import { HouseViewerRoot } from './HouseViewerRoot';
+import { noReadings, withModel, withSignals } from './shown';
 import type { HouseViewer, HouseViewerOptions } from './types';
 
 /**
@@ -22,10 +23,9 @@ export async function createHouseViewer(options: HouseViewerOptions): Promise<Ho
   const root: Root = createRoot(host);
   let bump = () => {};
   const bag = {
-    signals: emptySignals('idle') as TwinSignals,
+    readings: withModel(noReadings<TwinSignals>(), options.model ?? null),
     theme: options.theme ?? loadTheme(),
     unit: (options.unit ?? 'C') as UnitMode,
-    model: options.model ?? null,
     geometry: null as GeometryJson | null,
   };
   applyTheme(bag.theme, host);
@@ -36,8 +36,7 @@ export async function createHouseViewer(options: HouseViewerOptions): Promise<Ho
     return (
       <HouseViewerRoot
         geometryUrl={options.geometryUrl}
-        model={bag.model}
-        signals={bag.signals}
+        readings={bag.readings}
         unit={bag.unit}
         theme={bag.theme}
         onGeometry={(g) => {
@@ -58,12 +57,15 @@ export async function createHouseViewer(options: HouseViewerOptions): Promise<Ho
     get geometry() {
       return bag.geometry;
     },
-    setSignals(next) {
-      bag.signals = next;
+    setSignals(next, of) {
+      bag.readings = withSignals(bag.readings, next, of);
       bump();
     },
     setModel(next) {
-      bag.model = next;
+      const before = bag.readings.picture;
+      bag.readings = withModel(bag.readings, next);
+      // The page may be painted before React replaces the drawing.
+      if (bag.readings.picture !== before) host.querySelectorAll('canvas').forEach((c) => { c.style.visibility = 'hidden'; });
       bump();
     },
     setTheme(mode) {
@@ -84,5 +86,5 @@ export async function createHouseViewer(options: HouseViewerOptions): Promise<Ho
   };
 }
 
-export type { HouseViewer, HouseViewerOptions, ModelOfSignals } from './types';
+export type { HouseViewer, HouseViewerOptions, ModelName, ModelOfSignals } from './types';
 export { emptySignals } from '../lib/liveTypes';

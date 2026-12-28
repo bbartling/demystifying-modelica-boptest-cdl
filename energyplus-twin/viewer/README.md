@@ -46,12 +46,14 @@ The Lesson 14 Docker image serves the same build at `http://<host>:5010/viewer/`
 import { createHouseViewer, emptySignals } from './dist/embed/house-viewer.js';
 
 const viewer = await createHouseViewer({ container: document.getElementById('house')! });
-viewer.setSignals({ ...emptySignals('running'), zoneC: 21.5, outdoorC: -2 });
+const model = await (await fetch('/api/model/identity')).json();
+viewer.setModel(model);
+viewer.setSignals({ ...emptySignals('running'), zoneC: 21.5, outdoorC: -2 }, model);
 viewer.setTheme('light');
 viewer.destroy();
 ```
 
-The drawing shows the bundled house only. Tell it which model runs: `viewer.setModel(await (await fetch('/api/model/identity')).json())`. For another building the drawing and its readings are hidden. A server older than this viewer has no such route, and the page then shows the house as an example.
+The default drawing shows the bundled house only, and values appear on it only after the page has said which model runs: `setModel` with the answer of `/api/model/identity`, or `model` in the options. Until then, and for another building, the drawing carries no values. Another model (another `version_id` or `revision`, or null) drops the readings. Pass the model as the second argument of `setSignals` when the two can arrive out of order: such readings are shown only while that model is set, and are held if it has not been set yet. With your own `geometryUrl` the page answers for what the drawing shows; readings are still dropped when the model changes. `node scripts/check-embed.mjs` checks this in the installed Edge, frame by frame.
 
 After `npm run build`, see `examples/embed-basic.html`. Geometry defaults to `streaming/geometry.json` beside the page.
 
