@@ -87,6 +87,8 @@ export function saveToken(url: string, token: string) {
   }
 }
 
+const RUN = { timeoutMs: 30000 };
+
 export class TwinServer {
   readonly url: string;
   readonly controlOwner: string;
@@ -156,9 +158,10 @@ export class TwinServer {
     return r.text();
   };
   run = (id: string) => this.call<Run>(`/api/runs/${id}`);
-  create = (body: unknown) => this.call<Run>('/api/runs', body);
-  write = (id: string, inputs: Sample) => this.call(`/api/runs/${id}/inputs`, { inputs });
-  stop = (id: string) => this.call(`/api/runs/${id}/stop`, {});
+  // The server waits up to 15 s for an engine that starts and up to 10 s for one that ends, so these wait longer.
+  create = (body: unknown) => this.call<Run>('/api/runs', body, RUN);
+  write = (id: string, inputs: Sample) => this.call(`/api/runs/${id}/inputs`, { inputs }, RUN);
+  stop = (id: string) => this.call(`/api/runs/${id}/stop`, {}, RUN);
   artifact = (modelId: string) => `${this.url}/api/models/${modelId}/artifact`;
 
   async sample(id: string): Promise<Sample> {

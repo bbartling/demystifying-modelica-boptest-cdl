@@ -7,7 +7,9 @@ import { chromium } from '@playwright/test';
 const [base, shots, idf, only] = process.argv.slice(2);
 if (!base || !shots) throw new Error('usage: check-pages.mjs <test server> <folder for pictures> [model.idf] [desktop|phone]');
 mkdirSync(shots, { recursive: true });
-const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+// Software rendering works without a graphics card, but it takes the processor from EnergyPlus. BROWSER_GPU=1 uses the card.
+const args = process.env.BROWSER_GPU ? [] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || undefined, args });
 const problems = [];
 
 async function inspect(page, label) {

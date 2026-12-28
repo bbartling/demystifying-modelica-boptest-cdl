@@ -366,7 +366,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
           </form>
         </details>
       </header>
-      {error && <div className="error" role="alert" data-testid="error">{error}</div>}
+      {error && <div className="error" role="alert" data-testid="error">{error} <button type="button" aria-label="Close this message" onClick={() => setError('')}>×</button></div>}
       {onNf && !config.twin && <div className="error" role="alert">Set the address of the twin server under ⚙.</div>}
 
       {tab === 'heat' ? (

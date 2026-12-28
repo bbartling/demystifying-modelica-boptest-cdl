@@ -80,6 +80,15 @@ describe('twin without a platform', () => {
     expect(calls[0].key).not.toBe(calls[1].key);
   });
 
+  it('waits longer for a start, a write and a stop than the server does', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    vi.stubGlobal('fetch', async () => new Response('{}'));
+    const server = new TwinServer('http://a');
+    for (const send of [() => server.create({}), () => server.write('r', {}), () => server.stop('r')]) {
+      await send();
+      expect(timeout.mock.lastCall![0]).toBeGreaterThan(15000);
+    }
+  });
   it('works where the browser blocks storage, and keeps the token of each server apart', async () => {
     vi.stubGlobal('sessionStorage', undefined);
     const sent: (string | undefined)[] = [];
