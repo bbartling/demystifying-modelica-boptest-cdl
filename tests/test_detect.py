@@ -9,8 +9,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "energyplus-twin"))
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "energyplus-twin")]
 
+import isolated_twin  # noqa: E402,F401
 from twin_server import detect  # noqa: E402
 
 T0 = dt.datetime(2026, 7, 15, 6, tzinfo=dt.timezone.utc)

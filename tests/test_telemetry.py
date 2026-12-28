@@ -13,6 +13,7 @@ from repo_paths import APP  # noqa: E402
 
 sys.path.insert(0, str(APP))
 
+import isolated_twin  # noqa: E402,F401
 from twin_server import telemetry  # noqa: E402
 
 UTC = dt.timezone.utc
