@@ -84,10 +84,16 @@ def schedule(t: dt.datetime) -> dict[str, float]:
             "ahu.cooling_supply_setpoint_c": 13.0 if minute < 14 * 60 else 14.5, "zone_b_vav_reheat.min_flow_fraction": 0.35 if used else 0.3}
 
 
+# What can break in the made building at any minute, as actuators of EnergyPlus. The model that forecasts does not have them.
+# A terminal has no such actuator: the largest flow of its inlet node can be set, but EnergyPlus 26.1 writes over it.
+FAULTS = {"fault.coil_capacity": ["Curve", "Curve Result", "AHU DX COIL CAP-FT"], "fault.coil_capacity_low": ["Curve", "Curve Result", "AHU DX COIL LOW CAP-FT"]}
+
+
 def simulate(adapter: Any, text: str, epw: bytes, begin: dt.datetime, minutes: int, weather: list[Mapping[str, float]], commands: Callable[[dt.datetime], Mapping[str, float | None]],
              plant: Callable[[dt.datetime, dict[str, Any]], Mapping[str, float | None]] = lambda *_: {}) -> list[dict[str, Any]]:
     """The state at the end of every minute. plant changes what the equipment does, unknown to the building system."""
     table = forecast.point_table(text, adapter.root)
+    table["points"] = table["points"] + [{"name": n, "direction": "input", "unit": "1", "value_type": "number", "writable": True, "low": 0, "high": 10, "required": True, "actuator": a} for n, a in FAULTS.items()]
     local = begin.astimezone(STANDARD)
     files = {"model.idf": text.encode(), "effective.idf": model.live_idf(text, local.date()).encode(), "weather.epw": forecast.made_weather(epw, weather[0]), "points.json": json.dumps(table).encode()}
     state = adapter.start(RunConfig("made-building", "synthetic", adapter.engine, adapter.engine_version, 60, config={"start_at": local.strftime("%m-%dT%H:%M")}, artifacts=files))
@@ -161,10 +167,11 @@ def window(day: str, lead_in: int) -> tuple[dt.datetime, dt.datetime]:
     return begin + dt.timedelta(minutes=1) if (begin.hour, begin.minute) == (0, 0) else begin, first
 
 
-def make(adapter: Any, seed: int = 7, day: str = "07-15", lead_in: int = 720, minutes: int = 1440, trouble: bool = True, text: str | None = None, commands: Callable = schedule, plant: Callable = lambda *_: {}) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
+def make(adapter: Any, seed: int = 7, day: str = "07-15", lead_in: int = 720, minutes: int = 1440, trouble: bool = True, text: str | None = None, commands: Callable = schedule, plant: Callable = lambda *_: {},
+         low: float = 21.0, high: float = 33.0) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
     begin, first = window(day, lead_in)
     count = round((first - begin).total_seconds() / 60) + minutes
-    weather = make_weather(seed, begin, count)
+    weather = make_weather(seed, begin, count, low, high)
     states = simulate(adapter, text or other_building(MODEL.read_text(encoding="utf-8")), adapter.weather(), begin, count, weather, commands, plant)
     return header(), readings(seed, begin, states, weather, commands, trouble), states
 
