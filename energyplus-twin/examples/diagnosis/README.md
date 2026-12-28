@@ -31,7 +31,7 @@ A label names the affected points, the onset and what is observable. An event *f
 | Right cause | A diagnosis that names the event matched to the fault, and its point, gives that cause, and no other cause is named that day |
 | Cause named without such a link | A false diagnosis, whatever the cause is called |
 
-Two times are reported. The online detection delay runs from the minute the fault was visible to `alarm_at` of the matched event. The diagnosis time runs to `decided_at`, the end of the day.
+Two kinds of delay are reported. The online detection delay runs to `alarm_at` of the matched event. It is given twice: from the start of the fault, which is what an operator waits, and from the minute in which the true values had visibly moved. The diagnosis time runs to `decided_at`, the end of the day.
 
 ## What the detector is given
 

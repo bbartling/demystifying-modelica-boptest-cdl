@@ -97,14 +97,25 @@ The days ran much faster than the clock. How the server behaves over weeks is no
 
 - **Finding** compares a sensor with EnergyPlus alone, because the corrected forecast follows a faulty sensor. The limits come from at least two days that somebody checked and found healthy. A mode of operation or an outdoor temperature that those days did not have is not judged.
 - **Naming** needs a second witness. Warm supply air is a matter of the coil only if the sensors at the terminals see it as well. Without one, the answer lists what is possible and what to measure.
-- `alarm_at` is the time at which all readings up to the alarm had arrived, so a late reading makes an alarm later. Naming reads the whole day. It is a review and no alarm.
+- **An alarm needs 24 minutes without a gap**: ten for the first mean, then 15 in a row outside the limit. A minute without a reading, with a withheld forecast, in an unknown mode or after a jump in time ends the stretch, and counting starts again. A fault in data with many gaps is therefore found late or not at all.
+- `alarm_at` is the time at which all readings up to the alarm had arrived, so a late reading makes an alarm later. An event that was reported does not change when later minutes arrive; only its end does.
+- Naming (`retrospective_diagnosis`) reads the whole day. It is a review and no alarm. Its delay is counted to the end of the day.
 - `usable()` marks the minutes that may be used to fit a model: none from three hours before a deviation until the end of that day.
 
-[The test](examples/diagnosis/RESULTS.md) uses days with made faults. Faults of the plant change the simulated building, faults of a sensor change only the recording. The labels are in a separate file that is opened after the answers are written. The rules were developed on other days, and their limits did not change after the test days were first judged. The days were judged again after a review found that late readings had not made the alarms later.
+[The test](examples/diagnosis/RESULTS.md) uses days with made faults. Faults of the plant change the simulated building, faults of a sensor change only the recording. The labels are in a separate file that is opened after the answers are written. The rules were developed on other days, and their limits did not change after the test days were first judged. The days were judged again after two reviews. The first found that late readings had not made the alarms later. The second found that a mean could reach across a gap and that an alarm could be counted for a fault it had nothing to do with. What changed with the second:
+
+| Number | Before | Now |
+| --- | --- | --- |
+| Right cause and no other, large faults | 21 of 21 | 19 of 21, no cause for the other two |
+| Causes named for the smaller sensor faults | 2 of 7 | 5 of 7 |
+| Base days that are independent | not said | 3, and 1 for the smaller faults |
+| Intervals of confidence | given | withdrawn, because days of one seed share weather and noise |
+
+Three base days are too few for a rate. The table shows that the rules work on such days, and no more.
 
 These limits matter:
 
-- The made faults of the first table are large. With [smaller ones](examples/diagnosis/RESULTS_HARD.md) every sensor error was noticed, but its cause was named for only two of seven, and a coil that had lost 15 % of its capacity went unnoticed, because the measured values stayed as they were.
+- The made faults of the first table are large. With [smaller ones](examples/diagnosis/RESULTS_HARD.md) every sensor error was noticed, but the cause of the two smallest (0.1 K) was not named, and a coil that had lost 15 % of its capacity went unnoticed, because the measured values stayed as they were.
 - A sensor fault there changes only what is recorded. In a real terminal the controller often uses the same sensor. Then it cools or heats the zone wrongly while the reading looks right. No rule names that.
 - On hot and cool days outside the weather of the reference days, only a part of the minutes is judged. Quiet does not mean healthy there.
 

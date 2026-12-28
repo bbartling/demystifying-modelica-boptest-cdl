@@ -1,58 +1,74 @@
 # Finding faults on made days
 
-Written by `evaluate.py`. **Everything here is synthetic.** Building, sensors and faults are made, and the made faults are larger and cleaner than most real ones, and of the kinds the rules were written for. [Smaller and unknown faults](RESULTS_HARD.md) show the limits. These numbers are no promise for a real building.
+Written by `evaluate.py`. **Everything here is synthetic.** Building, sensors and faults are made, and the made faults are larger and cleaner than most real ones, and of the kinds the rules were written for. [Smaller and unknown faults](RESULTS_HARD.md) show the limits. These numbers are no promise for a real building. [README.md](README.md) says how an answer is judged.
 
 EnergyPlus 26.1.0 (6f2e40d102), 5 reference days, 36 held-out days.
 
-| Question | Answer, with 95 % interval |
-| --- | --- |
-| Days without a fault that stayed quiet | 12 of 12 (76 to 100 %) |
-| Of those, days of which at least 90 % of the minutes could be judged | 6 of 6 (61 to 100 %). On the other 6 the weather was outside what the reference days had, and 23 % at least was judged |
-| False alarms, also before a fault began | 0 events in 36 days |
-| Faults noticed on the same day | 24 of 24 (86 to 100 %) |
-| Delay after the fault was visible | 24 minutes in the middle, 376 at most |
-| Right cause and no other | 21 of 21 (85 to 100 %) |
-| Wrong cause named | 0 of 24 (0 to 14 %) |
-| No cause named where none could be known | 3 of 3 (44 to 100 %) |
+No intervals are given: the variants of one date and seed share weather and noise, and there are only 3 independent base days (12 are needed).
 
-| Day | Where | Size | Outdoor °C | Events | False alarms | Delay, min | Result | Named | Least coverage |
-| --- | --- | ---: | --- | ---: | ---: | ---: | --- | --- | ---: |
-| healthy | no fault |  | 19.3 to 32.8 | 0 | 0 |  | quiet |  | 0.9771 |
-| healthy | no fault |  | 19.5 to 29.4 | 0 | 0 |  | quiet |  | 0.9771 |
-| healthy | no fault |  | 18.8 to 28.1 | 0 | 0 |  | quiet |  | 0.9771 |
-| hot weather | no fault |  | 25 to 37 | 0 | 0 |  | quiet |  | 0.4347 |
-| hot weather | no fault |  | 25 to 37 | 0 | 0 |  | quiet |  | 0.4521 |
-| hot weather | no fault |  | 25 to 37 | 0 | 0 |  | quiet |  | 0.384 |
-| cool weather | no fault |  | 14 to 23 | 0 | 0 |  | quiet |  | 0.2535 |
-| cool weather | no fault |  | 14 to 23 | 0 | 0 |  | quiet |  | 0.2347 |
-| cool weather | no fault |  | 14 to 23 | 0 | 0 |  | quiet |  | 0.2785 |
-| people stay late | no fault |  | 21.9 to 30.4 | 0 | 0 |  | quiet |  | 0.9771 |
-| people stay late | no fault |  | 21.8 to 28.8 | 0 | 0 |  | quiet |  | 0.9771 |
-| people stay late | no fault |  | 21.1 to 30.1 | 0 | 0 |  | quiet |  | 0.9771 |
-| sensor bias | telemetry | 1.375 | 16 to 25 | 1 | 0 | 15 | right cause | zone air sensor | 0.5687 |
-| sensor bias | telemetry | 1.484 | 16 to 25 | 1 | 0 | 22 | right cause | zone air sensor | 0.5007 |
-| sensor bias | telemetry | 1.317 | 16 to 25 | 1 | 0 | 15 | right cause | zone air sensor | 0.5861 |
-| sensor drift | telemetry | 0.213 | 16 to 25 | 1 | 0 | 64 | right cause | zone air sensor | 0.5687 |
-| sensor drift | telemetry | 0.182 | 16 to 25 | 1 | 0 | 82 | right cause | zone air sensor | 0.5007 |
-| sensor drift | telemetry | 0.207 | 16 to 25 | 1 | 0 | 55 | right cause | zone air sensor | 0.5861 |
-| stuck sensor | telemetry | 0.0 | 21.5 to 31.7 | 2 | 0 | 59 | right cause | stuck sensor | 0.9771 |
-| stuck sensor | telemetry | 0.0 | 21.6 to 32.7 | 2 | 0 | 14 | right cause | stuck sensor | 0.9771 |
-| stuck sensor | telemetry | 0.0 | 20.8 to 32.0 | 2 | 0 | 55 | right cause | stuck sensor | 0.9771 |
-| clock offset | telemetry | 22.0 | 21.5 to 31.7 | 11 | 0 | 376 | right cause | clock of the controller | 0.9653 |
-| clock offset | telemetry | 19.0 | 21.6 to 32.7 | 11 | 0 | 376 | right cause | clock of the controller | 0.9674 |
-| clock offset | telemetry | 29.0 | 20.8 to 32.0 | 11 | 0 | 376 | right cause | clock of the controller | 0.9604 |
-| supply sensor bias | telemetry | 1.796 | 21.7 to 32.8 | 1 | 0 | 14 | right cause | supply air sensor | 0.9771 |
-| supply sensor bias | telemetry | 1.151 | 20.5 to 32.2 | 1 | 0 | 16 | right cause | supply air sensor | 0.9771 |
-| supply sensor bias | telemetry | 1.501 | 19.8 to 28.4 | 1 | 0 | 27 | right cause | supply air sensor | 0.9771 |
-| airflow restriction | plant | 0.161 | 18.7 to 30.2 | 9 | 0 | 34 | right cause | air flow restriction | 0.9771 |
-| airflow restriction | plant | 0.162 | 19.6 to 30.2 | 9 | 0 | 24 | right cause | air flow restriction | 0.9771 |
-| airflow restriction | plant | 0.149 | 18.6 to 32.1 | 7 | 0 | 24 | right cause | air flow restriction | 0.9771 |
-| coil degradation | plant | 0.528 | 21.9 to 30.4 | 5 | 0 | 14 | right cause | less cooling from the coil | 0.9771 |
-| coil degradation | plant | 0.519 | 21.8 to 28.8 | 5 | 0 | 15 | right cause | less cooling from the coil | 0.9771 |
-| coil degradation | plant | 0.477 | 21.1 to 30.1 | 6 | 0 | 14 | right cause | less cooling from the coil | 0.9771 |
-| coil or sensor | plant | 0.537 | 18.8 to 29.5 | 3 | 0 | 15 | abstained |  | 0.0 |
-| coil or sensor | plant | 0.538 | 21.9 to 29.9 | 3 | 0 | 15 | abstained |  | 0.0 |
-| coil or sensor | plant | 0.545 | 19.9 to 29.1 | 3 | 0 | 15 | abstained |  | 0.0 |
+| Question | Answer |
+| --- | --- |
+| Independent base days (date and seed) | 3 |
+| Seeds | 3 |
+| Scenarios | 36 |
+| Days without a fault | 12 |
+| Eligible minutes, of all points | 622080 |
+| Judged share of them | 75.2 % |
+| Days without a fault that stayed quiet | 12 of 12 |
+| Of the days without a fault with at least 90 % judged, those that stayed quiet | 4 of 4 |
+| False alarms per eligible day without a fault | 0.00 (0 events on 12 days) |
+| False alarms on all days, also before a fault began | 0 events on 36 days |
+| False diagnoses: a cause named that no matched event supports | 0 on 36 days |
+| Faults that no recorded value shows, not counted below | 0 |
+| Faults noticed on the same day | 24 of 24 |
+| Faults noticed, when those that no recorded value shows count as missed | 24 of 24 |
+| Faults missed | 0 of 24 |
+| Right cause and no other | 19 of 21 |
+| Faults with no cause named | 2 of 21 |
+| Wrong cause named | 0 of 24 |
+| No cause named where none could be known | 3 of 3 |
+| Online detection delay after the start of the fault, minutes: median, 90th percentile, largest | 25.5, 376, 376 |
+| Online detection delay after the true values had visibly moved, minutes: the same | 25.5, 376, 376 |
+| Diagnosis at the end of the day, minutes: median, 90th percentile, largest | 903.5, 1440, 1447 |
+
+| Day | Where | Size | Outdoor °C | Events | False alarms | Delay after visible, min | Diagnosis, min | Result | Named | Least coverage |
+| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | --- | --- | ---: |
+| healthy | no fault |  | 19.3 to 32.8 | 0 | 0 |  |  | quiet |  | 0.9243 |
+| healthy | no fault |  | 19.5 to 29.4 | 0 | 0 |  |  | quiet |  | 0.9313 |
+| healthy | no fault |  | 18.8 to 28.1 | 0 | 0 |  |  | quiet |  | 0.8965 |
+| hot weather | no fault |  | 25 to 37 | 0 | 0 |  |  | quiet |  | 0.3597 |
+| hot weather | no fault |  | 25 to 37 | 0 | 0 |  |  | quiet |  | 0.3958 |
+| hot weather | no fault |  | 25 to 37 | 0 | 0 |  |  | quiet |  | 0.3194 |
+| cool weather | no fault |  | 14 to 23 | 0 | 0 |  |  | quiet |  | 0.2076 |
+| cool weather | no fault |  | 14 to 23 | 0 | 0 |  |  | quiet |  | 0.1868 |
+| cool weather | no fault |  | 14 to 23 | 0 | 0 |  |  | quiet |  | 0.2417 |
+| people stay late | no fault |  | 21.9 to 30.4 | 0 | 0 |  |  | quiet |  | 0.9243 |
+| people stay late | no fault |  | 21.8 to 28.8 | 0 | 0 |  |  | quiet |  | 0.9313 |
+| people stay late | no fault |  | 21.1 to 30.1 | 0 | 0 |  |  | quiet |  | 0.8965 |
+| sensor bias | telemetry | 1.375 | 16 to 25 | 6 | 0 | 14 | 967 | right cause | zone air sensor | 0.4778 |
+| sensor bias | telemetry | 1.484 | 16 to 25 | 4 | 0 | 38 | 960 | abstained |  | 0.4167 |
+| sensor bias | telemetry | 1.317 | 16 to 25 | 6 | 0 | 15 | 960 | right cause | zone air sensor | 0.4889 |
+| sensor drift | telemetry | 0.213 | 16 to 25 | 6 | 0 | 74 | 1027 | right cause | zone air sensor | 0.4778 |
+| sensor drift | telemetry | 0.182 | 16 to 25 | 4 | 0 | 98 | 1020 | abstained |  | 0.4167 |
+| sensor drift | telemetry | 0.207 | 16 to 25 | 6 | 0 | 55 | 1020 | right cause | zone air sensor | 0.4889 |
+| stuck sensor | telemetry | 0.0 | 21.5 to 31.7 | 4 | 0 | 59 | 847 | right cause | stuck sensor | 0.9243 |
+| stuck sensor | telemetry | 0.0 | 21.6 to 32.7 | 4 | 0 | 14 | 840 | right cause | stuck sensor | 0.9313 |
+| stuck sensor | telemetry | 0.0 | 20.8 to 32.0 | 6 | 0 | 55 | 840 | right cause | stuck sensor | 0.8965 |
+| clock offset | telemetry | 22.0 | 21.5 to 31.7 | 11 | 0 | 376 | 1447 | right cause | clock of the controller | 0.9097 |
+| clock offset | telemetry | 19.0 | 21.6 to 32.7 | 8 | 0 | 376 | 1440 | right cause | clock of the controller | 0.9181 |
+| clock offset | telemetry | 29.0 | 20.8 to 32.0 | 11 | 0 | 376 | 1440 | right cause | clock of the controller | 0.8764 |
+| supply sensor bias | telemetry | 1.796 | 21.7 to 32.8 | 6 | 0 | 14 | 847 | right cause | supply air sensor | 0.9243 |
+| supply sensor bias | telemetry | 1.151 | 20.5 to 32.2 | 6 | 0 | 37 | 840 | right cause | supply air sensor | 0.9313 |
+| supply sensor bias | telemetry | 1.501 | 19.8 to 28.4 | 5 | 0 | 27 | 840 | right cause | supply air sensor | 0.8965 |
+| airflow restriction | plant | 0.161 | 18.7 to 30.2 | 21 | 0 | 34 | 1447 | right cause | air flow restriction | 0.9243 |
+| airflow restriction | plant | 0.162 | 19.6 to 30.2 | 20 | 0 | 24 | 1440 | right cause | air flow restriction | 0.9313 |
+| airflow restriction | plant | 0.149 | 18.6 to 32.1 | 18 | 0 | 24 | 1440 | right cause | air flow restriction | 0.8965 |
+| coil degradation | plant | 0.528 | 21.9 to 30.4 | 12 | 0 | 14 | 786 | right cause | less cooling from the coil | 0.9243 |
+| coil degradation | plant | 0.519 | 21.8 to 28.8 | 15 | 0 | 15 | 779 | right cause | less cooling from the coil | 0.9313 |
+| coil degradation | plant | 0.477 | 21.1 to 30.1 | 12 | 0 | 14 | 779 | right cause | less cooling from the coil | 0.8965 |
+| coil or sensor | plant | 0.537 | 18.8 to 29.5 | 8 | 0 | 15 | 786 | abstained |  | 0.0 |
+| coil or sensor | plant | 0.538 | 21.9 to 29.9 | 10 | 0 | 15 | 779 | abstained |  | 0.0 |
+| coil or sensor | plant | 0.545 | 19.9 to 29.1 | 7 | 0 | 15 | 779 | abstained |  | 0.0 |
 
 ## Limits learned from the reference days
 
@@ -78,6 +94,6 @@ Modes of operation after the first half hour, and the outdoor temperature they w
 | ZA-REHEAT | 0.000 ± 0.000 | -52.345 ± 140.540 | 0.000 ± 0.000 | 0.000 ± 0.000 | 1016 min |
 | ZB-REHEAT | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 | 1434 min |
 
-No answer: something was noticed, but the true cause was neither named nor among the possible ones. A negative delay: the alarm came before the true values had moved by the amount that counts as visible.
+No answer: something was noticed, but no diagnosis of the matched event gives the true cause, also not as a possible one. A negative delay: the alarm came before the true values had moved by the amount that counts as visible.
 
-The size is degrees for a bias, degrees per hour for a drift, minutes for a clock, m³/s for a flow, a factor for a load and the capacity factor that is left for a coil. A sensor fault changes only the recording: the controller of the made building reads another, sound sensor. A fault in the sensor that the controller uses looks different and is named by no rule; one such day is among [the harder ones](RESULTS_HARD.md). The delay counts to the arrival of the last reading that was needed. Limits are in the units of the model.
+The size is degrees for a bias, degrees per hour for a drift, minutes for a clock, m³/s for a flow, a factor for a load and the capacity factor that is left for a coil. A sensor fault changes only the recording: the controller of the made building reads another, sound sensor. A fault in the sensor that the controller uses looks different and is named by no rule; one such day is among [the harder ones](RESULTS_HARD.md). The delay counts to the arrival of the last reading that was needed for the matched event. A diagnosis reads the whole day and is made when its last reading has arrived. Limits are in the units of the model.

@@ -98,7 +98,8 @@ def judge(label: dict, answer: dict, targets: list[str]) -> dict:
         since = time_of(f["visible"] or f["onset"]) if e else None
         decided = [time_of(c["decided_at"]) for c in own]
         results.append({"verdict": verdict, "detected": e is not None, "event_id": e["id"] if e else None, "cause_known": f["cause"] is not None, "observable": bool(f["observable"]),
-                        "delay_min": round((time_of(e["alarm_at"]) - since).total_seconds() / 60) if e else None, "diagnosis_min": round((min(decided) - since).total_seconds() / 60) if decided else None})
+                        "delay_min": round((time_of(e["alarm_at"]) - since).total_seconds() / 60) if e else None,
+                        "from_start_min": round((time_of(e["alarm_at"]) - time_of(f["onset"])).total_seconds() / 60) if e else None, "diagnosis_min": round((min(decided) - since).total_seconds() / 60) if decided else None})
     top = results[0] if results else {"verdict": "false alarm" if events or named else "quiet", "detected": False, "delay_min": None, "diagnosis_min": None}
     shares = answer["judged"].values()
     return {**top, "faults": results, "false_alarms": sum(e["id"] not in eligible for e in events), "further_events": len(eligible - set(taken)), "false_diagnoses": false_diagnoses,
@@ -198,9 +199,10 @@ def report(rows: list[tuple], normal: dict, title: str) -> str:
     share("Faults with no cause named", lambda j: [f["verdict"] in ("abstained", "no answer") for f in seen(j) if f["cause_known"]])
     share("Wrong cause named", lambda j: [f["verdict"] in ("wrong cause", "right cause and others") for f in seen(j)])
     share("No cause named where none could be known", lambda j: [f["verdict"] == "abstained" for f in seen(j) if not f["cause_known"]])
-    line("Online detection delay, minutes: median, 90th percentile, largest", spread([f["delay_min"] for f in faults if f["detected"]]))
+    line("Online detection delay after the start of the fault, minutes: median, 90th percentile, largest", spread([f["from_start_min"] for f in faults if f["detected"]]))
+    line("Online detection delay after the true values had visibly moved, minutes: the same", spread([f["delay_min"] for f in faults if f["detected"]]))
     line("Diagnosis at the end of the day, minutes: median, 90th percentile, largest", spread([f["diagnosis_min"] for f in faults if f["diagnosis_min"] is not None]))
-    out += ["", "| Day | Where | Size | Outdoor °C | Events | False alarms | Delay, min | Diagnosis, min | Result | Named | Least coverage |", "| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | --- | --- | ---: |"]
+    out += ["", "| Day | Where | Size | Outdoor °C | Events | False alarms | Delay after visible, min | Diagnosis, min | Result | Named | Least coverage |", "| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | --- | --- | ---: |"]
     for label, j, answer in rows:
         out.append(f"| {label['kind']} | {label['where'] or 'no fault'} | {label['size'] if label['size'] is not None else ''} | {label['outdoor'][0]} to {label['outdoor'][1]} | {len(answer['events'])} | {j['false_alarms']} | {j['delay_min'] if j['delay_min'] is not None else ''} | {j['diagnosis_min'] if j['diagnosis_min'] is not None else ''} | {j['verdict']} | {', '.join(j['named'])} | {j['coverage']} |")
     steady = [m for m in next(iter(normal["points"].values()))["parts"] if not m.startswith("change")]

@@ -51,6 +51,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-28 | this change | Lesson 14: a forecast, its attempt and its key are reserved together and only the open attempt writes; each command expires by its own reading; a gap ends a deviation; answers about made faults are linked to events, and the numbers were corrected. |
 | 2026-12-28 | this change | Lesson 14: forecast of the next minute from recordings, a Forecast tab, balances of coils and terminals, detection of made faults with hidden labels, and a calibration plan for bills of two fuels. All data is made. See [FORECAST.md](energyplus-twin/FORECAST.md). |
 | 2026-12-28 | this change | Lesson 14: one snapshot of text, weather and token for every answer; one score rule for all pages; residuals judged by time; the house drawing only for the house; physics answers per zone, layer and sensor (`advice.py`), and permissions in `/api/agent` read from the routes. |
 | 2026-12-28 | this change | Lesson 14: any EnergyPlus 26.1 model can be imported, checked, simulated and published; points come from its text. Runs have manifests and can be repeated exactly. Roles, an origin rule (set `TWIN_CORS` for a viewer on another host), physics settings, experiments, uncertainty and identifiability. See [PHYSICS.md](energyplus-twin/PHYSICS.md) and [OPERATIONS.md](energyplus-twin/OPERATIONS.md). |
