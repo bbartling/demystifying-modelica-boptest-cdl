@@ -446,9 +446,29 @@ class AttemptTests(Base):
         with mock.patch.object(api_forecast.Jobs, "end", side_effect=sqlite3.OperationalError("disk full")):
             key = s.start(s.body()).json()["forecast_id"]
             s.idle()
-        self.assertEqual(s.get(key)["state"], "running")
+            self.assertEqual([s.get(key)["state"], s.all()[0]["state"]], ["interrupted"] * 2)  # nobody waits for it for ever
+        self.assertEqual(s.get(key)["state"], "interrupted")
         self.assertEqual(s.resume(key).status_code, 202)
         self.whole(s, key)
+
+    def test_a_read_that_fails_while_starting_strands_nothing(self):
+        for again in ("start", "resume"):
+            with self.subTest(again):
+                s = self.server(self.folder / f"{again}.sqlite")
+                body, real, failed = s.body(), forecast.Store.get, []
+
+                def get(store, key):
+                    if not failed:
+                        failed.append(1)
+                        raise sqlite3.OperationalError("disk I/O error")
+                    return real(store, key)
+                with mock.patch.object(forecast.Store, "get", get):
+                    self.assertEqual(s.start(body, "one").status_code, 500)
+                self.assertEqual([f["state"] for f in s.all()], ["interrupted"])
+                key = s.all()[0]["forecast_id"]
+                self.assertEqual((s.start(body, "one") if again == "start" else s.resume(key)).status_code, 202)
+                self.assertEqual(len(s.all()), 1)
+                self.whole(s, key)
 
     def test_a_database_of_the_version_before(self):
         repo = SqliteRepository(str(self.path))

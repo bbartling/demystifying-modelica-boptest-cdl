@@ -12,23 +12,22 @@ export type ForecastRow = { claim_condition?: string | null; availability?: stri
 export type Forecast = ForecastRow & { claim_text: string; engine: { version: string; build: string }; config: Record<string, unknown>; bindings: Binding[]; result: null | { score: Record<string, PointScore>; chain: string; wall_s: number; step_ms: Record<string, number>; excluded_readings: Record<string, number>; refused_readings: number; issued: number; withheld?: number; coverage?: number | null } };
 export type Row = { k: number; target: string; status: string; predicted: number | null; simulated: number | null; measured: number | null; last_known: number | null; band: number | null; gap: string | null; outside: boolean | null };
 export type Series = { forecast_id: string; point: string; unit: string | null; claim: Forecast['claim']; origin: Forecast['origin']; binding: Binding; rows: Row[] };
-export type Input = { value?: number; requested?: number | null; used?: number | null; rule: string; point?: string; event?: string; receipt?: string; revision?: number; age_s?: number };
+export type Input = { value?: number; requested?: number | null; used?: number | null; rule: string; point?: string; event?: string; receipt?: string; receipt_assumed?: boolean; revision?: number; age_s?: number };
 export type Step = { k: number; issue_at: string; cutoff: string; target: string; status: string; why: string[]; chain: string; weather: Record<string, Input>; weather_used: Record<string, number | null>; commands: Record<string, Input>; applied: Record<string, number | null>; predictions: Record<string, { simulated: number | null; correction: number | null; value: number | null; last: number | null; last_event: string | null; last_age_s: number | null }> };
 export type Change = { k: number; issue_at: string; twin: string; requested: number | null; used: number | null; actuator: number | null; rule: string };
 export type Equipment = { id: string; category: string; name: string; parent?: string | null; serves?: string[] };
 export type Graph = { zones: { id: string; name: string }[]; equipment: Equipment[]; connections: { from: string; to: string }[]; bindings: Binding[] };
 
-/** Starts without an answer yet, by server: what was asked and its key. Kept outside the page, which may be left and opened again. */
-const unanswered = new Map<string, { asked: string; key: string }>();
+/** Keys of starts without an answer yet, by server and request. Kept outside the page, which may be left and opened again. */
+const unanswered = new Map<string, string>();
 
 /** Start a forecast. Until the server accepts it, the same request keeps its key, so trying again after a lost answer or a full queue makes no second forecast. */
 export async function startForecast(server: Pick<TwinServer, 'url' | 'request'>, body: Record<string, unknown>): Promise<Forecast> {
-  const asked = JSON.stringify(body);
-  const before = unanswered.get(server.url);
-  const mine = before?.asked === asked ? before : { asked, key: newKey() };
-  unanswered.set(server.url, mine);
-  const accepted = await server.request<Forecast>('/api/forecasts', { body, timeoutMs: 60000, key: mine.key });
-  if (unanswered.get(server.url) === mine) unanswered.delete(server.url);
+  const asked = `${server.url} ${JSON.stringify(body)}`;
+  const key = unanswered.get(asked) ?? newKey();
+  unanswered.set(asked, key);
+  const accepted = await server.request<Forecast>('/api/forecasts', { body, timeoutMs: 60000, key });
+  if (unanswered.get(asked) === key) unanswered.delete(asked);
   return accepted;
 }
 

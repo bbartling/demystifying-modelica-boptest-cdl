@@ -89,6 +89,15 @@ describe('starting a forecast', () => {
     await startForecast(new TwinServer('http://a'), body); // a new wish after the first one was met
     expect(keys[3]).not.toBe(keys[0]);
   });
+  it('keeps the key of a lost start while another one is accepted', async () => {
+    const keys = answers('lost', 202, 202);
+    const at = (minutes: number) => startForecast(new TwinServer('http://d'), { ...body, intervals: minutes });
+    await expect(at(60)).rejects.toThrow();
+    await at(61);
+    await at(60);
+    expect(keys[2]).toBe(keys[0]);
+    expect(keys[1]).not.toBe(keys[0]);
+  });
   it('takes a new key when something else is asked, or another server', async () => {
     const keys = answers('lost', 'lost', 'lost');
     for (const [url, minutes] of [['http://b', 60], ['http://b', 61], ['http://c', 61]] as const) await expect(startForecast(new TwinServer(url), { ...body, intervals: minutes })).rejects.toThrow();
