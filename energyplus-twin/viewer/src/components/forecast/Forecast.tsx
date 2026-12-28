@@ -6,10 +6,10 @@ import { Problem, useDoc, useJob } from '../workbench/parts';
 import './forecast.css';
 
 /** Time zone of the building. */
-const Tz = createContext<string | null>(null);
-type TraceDoc = { trace_id: string; name: string; origin: string; tz: string | null; readings: number; refused: number; first_event: string | null; last_event: string | null };
-const num = (v: number | null | undefined, unit?: string | null, digits = 2) => (v == null ? '—' : `${v.toFixed(Math.abs(v) >= 100 ? 0 : digits)}${unit && unit !== '1' ? ` ${unit === 'degC' ? '°C' : unit}` : ''}`);
-const delta = (v: number | null | undefined, unit?: string | null) => (v == null ? '—' : `${v > 0 ? '+' : ''}${num(v, unit === 'degC' ? 'K' : unit)}`);
+export const Tz = createContext<string | null>(null);
+export type TraceDoc = { trace_id: string; name: string; origin: string; tz: string | null; readings: number; refused: number; first_event: string | null; last_event: string | null };
+export const num = (v: number | null | undefined, unit?: string | null, digits = 2) => (v == null ? '—' : `${v.toFixed(Math.abs(v) >= 100 ? 0 : digits)}${unit && unit !== '1' ? ` ${unit === 'degC' ? '°C' : unit}` : ''}`);
+export const delta = (v: number | null | undefined, unit?: string | null) => (v == null ? '—' : `${v > 0 ? '+' : ''}${num(v, unit === 'degC' ? 'K' : unit)}`);
 
 function Plot({ series, index, onIndex }: { series: Series; index: number; onIndex: (i: number) => void }) {
   const tz = useContext(Tz);
@@ -74,7 +74,7 @@ function Plot({ series, index, onIndex }: { series: Series; index: number; onInd
   );
 }
 
-function Schematic({ graph, loop, step, chosen, onChoose }: { graph: Graph; loop: string; step: Step | null; chosen: string; onChoose: (id: string) => void }) {
+export function Schematic({ graph, loop, step, chosen, onChoose }: { graph: Graph; loop: string; step: Step | null; chosen: string; onChoose: (id: string) => void }) {
   const l = useMemo(() => layout(graph, loop), [graph, loop]);
   const drawn = useMemo(() => new Set(l.places.map((p) => p.id)), [l]);
   const rows = Math.max(1, l.places.filter((p) => p.kind === 'zone').length);
@@ -101,7 +101,7 @@ function Schematic({ graph, loop, step, chosen, onChoose }: { graph: Graph; loop
   );
 }
 
-function Evidence({ step, series, row }: { step: Step | null; series: Series; row: Row }) {
+export function Evidence({ step, series, row }: { step: Step | null; series: Series; row: Row }) {
   const tz = useContext(Tz);
   if (!step) return null;
   const p = step.predictions[series.point];
@@ -111,7 +111,7 @@ function Evidence({ step, series, row }: { step: Step | null; series: Series; ro
       <h4>{clock(step.target, tz)}</h4>
       <div className="fc-facts">
         <span><b>{num(row.measured, series.unit)}</b>{series.origin === 'synthetic' ? 'synthetic sensor' : 'measured'}</span>
-        <span><b>{num(p?.value, series.unit)}</b>predicted</span>
+        <span><b>{num(p?.value, series.unit)}</b>{step.status === 'issued' ? 'predicted' : `computed, but ${step.status}`}</span>
         <span><b>{delta(row.measured != null && p?.value != null ? p.value - row.measured : null, series.unit)}</b>difference</span>
         <span><b>{num(p?.simulated, series.unit)}</b>EnergyPlus alone</span>
         <span><b>{delta(p?.correction, series.unit)}</b>correction</span>

@@ -16,12 +16,13 @@ const PANES: Record<Pane, string> = {
 
 type Props = {
   server: TwinServer;
+  first?: Pane;
   activeControllerId: string;
   activeControllerLabel: string;
 };
 
-export default function ModelsTab({ server, activeControllerId, activeControllerLabel }: Props) {
-  const [pane, setPane] = useState<Pane>('topology');
+export default function ModelsTab({ server, first = 'topology', activeControllerId, activeControllerLabel }: Props) {
+  const [pane, setPane] = useState<Pane>(first);
   const [bundle, setBundle] = useState<TwinProjectBundle | null>(null);
   const [idf, setIdf] = useState('');
   const [mo, setMo] = useState('');

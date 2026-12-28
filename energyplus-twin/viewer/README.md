@@ -26,6 +26,8 @@ The colours of the walls are inside temperatures and the roof is the outside of 
 
 **Forecast** replays a recording: what was predicted for each minute, what the sensor showed afterwards, the usual error as a band, gaps, commands and the stored evidence of the chosen minute. The air system is drawn from the model that made the forecast. See [FORECAST.md](../FORECAST.md).
 
+**Operator** follows one forecast through the air system to a zone, minute by minute, with its alarms, their evidence and the shape of the model. **First steps** and **Calibrate** (bills, holdout, fit, candidate) are parts of the same page. The address after `#operator` names forecast, minute and object, so it can be shared. Alarms need at least two days that a person has named healthy. After a lost connection the old values stay with their age until **Load the values of now** is pressed.
+
 # BOPTEST twin
 
 Minimal **offline-capable** 3D building twin for Lessons 9 and 10. The course Unity WebGL viewer lives under `demystifying-modelica-boptest-cdl/labs/tutorial05/UnityViewer/`; this app is the maintained web twin (Unity remains available at `/unity/` in Flask and `static/unity/` in the Normal Framework package).
@@ -117,6 +119,8 @@ Normal Framework writes at its own BACnet priority (`BACNET_PRIORITY`, 12 by def
 ```bash
 npm test                                            # setpoints, units, session states, relay logic
 ARTIFACTS=/tmp/shots node scripts/headless-screenshots.mjs   # ten checked screenshots against a mock; CHROME_PATH=... to use an installed Chrome
+python scripts/make-operator-days.py days          # three healthy days and one with a made fault, needs EnergyPlus
+node scripts/check-operator.mjs 5091 shots days -- <command that serves an empty store on 5091>   # walks the Operator page on both sizes and restarts that server; FIT=1 fits the bills too
 ```
 
 Attribution: [ATTRIBUTION.md](./ATTRIBUTION.md).

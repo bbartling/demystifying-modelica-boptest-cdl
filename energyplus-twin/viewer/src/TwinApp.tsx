@@ -9,6 +9,7 @@ import { BuildingView, ModelLine } from './components/BuildingView';
 import { ScoreBadge } from './components/ScoreBadge';
 import { sameModel, viewOf } from './lib/identity';
 import { useIdentity } from './lib/useIdentity';
+import { readAddress } from './lib/operator';
 import { ProgressBar } from './components/ProgressBar';
 import { SchematicTab } from './components/schematic/SchematicTab';
 import { SetpointStepper } from './components/SetpointStepper';
@@ -29,6 +30,7 @@ import { useRealPoints, useZoneOf } from './lib/useRealPoints';
 const Guideline14 = lazy(() => import('./components/Guideline14'));
 const ModelsTab = lazy(() => import('./components/ModelsTab'));
 const ForecastTab = lazy(() => import('./components/forecast/Forecast'));
+const OperatorTab = lazy(() => import('./components/operator/Operator'));
 const HeatTransfer = lazy(() => import('./components/HeatTransfer'));
 
 const onNf = document.querySelector('meta[name="twin-backend"]')?.getAttribute('content') === 'nf';
@@ -47,12 +49,28 @@ const ownerId = () => {
 
 export default function TwinApp() {
   const [config, setConfig] = useState<TwinConfig | null>(null);
+  const [session, setSession] = useState(0);
+  const [tab, setTab] = useState<Tab>(() => (readAddress(location.hash) ? 'operator' : 'live'));
   useEffect(() => void loadConfig().then(setConfig), []);
-  return config ? <Twin config={config} onConfig={setConfig} /> : null;
+  // Another server or another token is another session: everything that was read before is dropped at once.
+  return config ? <Twin key={session} config={config} onConfig={(c) => { setConfig(c); setSession((n) => n + 1); }} tab={tab} setTab={setTab} /> : null;
 }
 
-function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConfig) => void }) {
-  const [tab, setTab] = useState<'live' | 'schematic' | 'models' | 'heat' | 'gl14' | 'forecast'>('live');
+type Tab = 'live' | 'schematic' | 'models' | 'heat' | 'gl14' | 'forecast' | 'operator';
+
+function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; onConfig: (c: TwinConfig) => void; tab: Tab; setTab: (t: Tab) => void }) {
+  const [pane, setPane] = useState<'topology' | 'import' | 'history'>('topology');
+  const setTab = (next: Tab) => {
+    setPane('topology');
+    if (next !== 'operator' && location.hash.startsWith('#operator')) history.pushState(null, '', location.pathname + location.search);
+    openTab(next);
+  };
+  useEffect(() => {
+    const read = () => { if (readAddress(location.hash)) openTab('operator'); };
+    window.addEventListener('popstate', read);
+    window.addEventListener('hashchange', read);
+    return () => { window.removeEventListener('popstate', read); window.removeEventListener('hashchange', read); };
+  }, [openTab]);
   const [unit, setUnit] = useState<UnitMode>('F');
   const [theme, setTheme] = useState<ThemeMode>(() => loadTheme());
   const [geo, setGeo] = useState<GeometryJson | null>(null);
@@ -331,6 +349,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
       <header className="bar" ref={barRef}>
         <div className="tabs" role="tablist">
           <button type="button" role="tab" aria-selected={tab === 'live'} data-testid="tab-live" onClick={() => setTab('live')}>Digital twin</button>
+          <button type="button" role="tab" aria-selected={tab === 'operator'} data-testid="tab-operator" onClick={() => setTab('operator')}>Operator</button>
           <button type="button" role="tab" aria-selected={tab === 'schematic'} data-testid="tab-schematic" onClick={() => setTab('schematic')}>HVAC schematic</button>
           <button type="button" role="tab" aria-selected={tab === 'models'} data-testid="tab-models" onClick={() => setTab('models')}>Models &amp; sources</button>
           <button type="button" role="tab" aria-selected={tab === 'heat'} data-testid="tab-heat" onClick={() => setTab('heat')}>Heat transfer</button>
@@ -338,7 +357,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
           <button type="button" role="tab" aria-selected={tab === 'forecast'} data-testid="tab-forecast" onClick={() => setTab('forecast')}>Forecast</button>
         </div>
         <a href="?lab=calibration" target="_blank" rel="noopener" style={{ color: 'var(--sim)', fontWeight: 600 }}>Calibration &amp; VAV lab ↗</a>
-        {tab !== 'gl14' && tab !== 'models' && tab !== 'heat' && tab !== 'forecast' && (
+        {tab !== 'gl14' && tab !== 'models' && tab !== 'heat' && tab !== 'forecast' && tab !== 'operator' && (
           <>
             <div className="seg" role="group" aria-label="Clock">
               <button type="button" aria-pressed={clock === 'live'} disabled={active} data-testid="clock-live" title={`${sampleSeconds} simulated seconds per wall-clock ${sampleSeconds} s`} onClick={() => setClock('live')}>{liveClockLabel}</button>
@@ -361,7 +380,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
         <button type="button" data-testid="theme-toggle" title="Light or dark scene" onClick={() => setTheme((t) => { const next = t === 'dark' ? 'light' : 'dark'; saveTheme(next); return next; })}>
           {theme === 'dark' ? 'Light' : 'Dark'}
         </button>
-        <button type="button" data-testid="unit-toggle" onClick={() => setUnit((u) => (u === 'C' ? 'F' : 'C'))}>°{unit}</button>
+        {tab !== 'operator' && <button type="button" data-testid="unit-toggle" onClick={() => setUnit((u) => (u === 'C' ? 'F' : 'C'))}>°{unit}</button>}
         <details className="more">
           <summary aria-label="Settings">⚙</summary>
           <form onSubmit={(e) => {
@@ -391,11 +410,15 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
         <Suspense fallback={null}><HeatTransfer server={server} /></Suspense>
       ) : tab === 'forecast' ? (
         <Suspense fallback={null}><ForecastTab server={server} /></Suspense>
+      ) : tab === 'operator' ? (
+        <Suspense fallback={null}><OperatorTab server={server} onOpen={(page) => { if (page === 'forecast') return setTab('forecast'); setTab('models'); setPane(page); }} /></Suspense>
       ) : tab === 'gl14' ? (
         <Suspense fallback={null}><Guideline14 server={server} /></Suspense>
       ) : tab === 'models' ? (
         <Suspense fallback={null}>
           <ModelsTab
+            key={pane}
+            first={pane}
             server={server}
             activeControllerId={controller.controllerId}
             activeControllerLabel={active && run?.controller ? run.controller.label : controller.label}
