@@ -26,9 +26,27 @@ The first line describes the recording, every other line is one reading (`twin-t
 | `kind` | `observation`, `command` (what was asked for), `feedback` (what a device reports about itself) or `forecast` (weather) |
 | `twin` | The point of the model it stands for. It is never guessed from the name. A missing, doubtful or unavailable match is reported and not used |
 | `event`, `receipt` | When it was true, and when it arrived. Only `receipt` decides whether a forecast may know it |
+| `expires_s` | On a command point, in the first line: how long a command holds |
 | `quality`, `revision` | A bad reading is not used. A higher revision replaces an earlier one from the moment it arrives |
 
 Units are converted. `occupied` in the first line (`from`, `to`, `days`) only splits the scores into periods. Repeated, late and unordered rows are allowed, and the answer counts what was left out and why. A file and rows in memory give the same result. A connection to a building system belongs outside the server and writes this format.
+
+### A reading without `receipt`
+
+It is taken to have arrived at its event time. That is an assumption: a reading that was filled in hours later looks the same.
+
+- Every input that uses such a reading says `receipt_assumed`.
+- The plan and the result give `availability`: `recorded`, or `assumed for N of M readings`, with a count for each point in `assumed_receipts`.
+- If `N` is not zero, "causal" holds only if those readings really had arrived by then. `claim_condition` says so.
+
+### Commands
+
+- An accepted command keeps its own point, times, revision and value. It is used while its age, counted from its own event time, is at most `expires_s`. At exactly `expires_s` it still holds.
+- A refused command changes nothing, and it does not make the accepted one last longer.
+- A later revision replaces the accepted command and keeps its event time. A revision marked bad withdraws it.
+- A release (a command with no value) always counts.
+- Only values that depend on each other are refused together: the heating and cooling setpoint of one terminal, or all commands of the bundled house.
+- Each stored step keeps `requested`, `accepted`, `used` and `applied` apart.
 
 ## One step
 
@@ -49,7 +67,9 @@ EnergyPlus has no actuator for air pressure, sky temperature, ground temperature
 
 Tests change later measurements, later weather and later commands, and every earlier step stays identical, with the same hash. A changed command does change what follows. See `CausalTests` and `EngineTests` in [`test_forecast.py`](../tests/test_forecast.py).
 
-**After a stop** the stored minutes are simulated again with their stored inputs. A repeated value may differ by 0.1 % or by 0.001 of its unit, whichever is more; this was decided before it was measured. It was exactly the same so far. If it is not, the forecast fails and says so. Stored steps are never changed.
+**Counts.** `lead_in`, `issued` and `withheld` add up to `steps`. `coverage` is issued / (issued + withheld). A withheld minute is not scored.
+
+**After a stop** the stored minutes are simulated again with their stored inputs. A repeated value may differ by 0.1 % or by 0.001 of its unit, whichever is more; this was decided before it was measured. It was exactly the same so far. If it is not, the forecast fails and says so. Stored steps are never changed. Steps stored by an earlier version do not say where each command came from, so such a forecast can not be continued and must be started again.
 
 **Storage.** One day of the two-zone model takes a few megabytes. New recordings and forecasts are refused once they fill 2 GB.
 

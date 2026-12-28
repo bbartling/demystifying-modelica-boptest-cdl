@@ -69,19 +69,30 @@ def r(point, minute, value, late=0.0, **more):
     return {"point": point, "event": at(minute).isoformat(), "receipt": at(minute + late).isoformat(), "value": value, **more}
 
 
-def double(rows, intervals=10, lead_in=5, weather="persistence", **more):
+def double(rows, intervals=10, lead_in=5, weather="persistence", head=HEAD, inputs=None, profile="generic", stop_at=None, stored=(), **more):
     """Records of a forecast with the test double, and the double itself."""
-    source, adapter = telemetry.MemorySource(HEAD, rows), Box()
+    source, adapter = telemetry.MemorySource(head, rows), Box()
     cfg = {**forecast.DEFAULTS, "weather": weather, "intervals": intervals, "lead_in_minutes": lead_in, "first_issue_at": at(lead_in).isoformat(), **more}
     table = {"points": [{"name": "zone.temp_c", "direction": "output", "unit": "degC", "value_type": "number", "writable": False, "variable": "x", "key": "y"},
                         {"name": "zone.setpoint_c", "direction": "input", "unit": "degC", "value_type": "number", "writable": True, "low": 10, "high": 30, "senses": "zone.temp_c", "actuator": ["a", "b", "c"]},
-                        {"name": "weather.dry_bulb_c", "direction": "input", "unit": "degC", "value_type": "number", "writable": True, "low": -60, "high": 60, "actuator": ["w", "b", "c"]}], "profile": "generic"}
+                        {"name": "weather.dry_bulb_c", "direction": "input", "unit": "degC", "value_type": "number", "writable": True, "low": -60, "high": 60, "actuator": ["w", "b", "c"]}], "profile": profile}
+    if inputs is not None:
+        table["points"] = [p for p in table["points"] if p["name"] != "zone.setpoint_c"] + [{"direction": "input", "unit": "degC", "value_type": "number", "writable": True, "low": 10, "high": 30, "actuator": ["a", "b", p["name"]], **p} for p in inputs]
     planned = {"config": cfg, "begin": at(0).isoformat(), "first": at(lead_in).isoformat(), "utc_offset_h": 0, "table": table, "bindings": telemetry.bind(source.header, table["points"]), "targets": ["T"],
                "weather_points": {"observation": {"dry_bulb_c": "OA"}, "forecast": {"dry_bulb_c": "OA-F"}}}
     kept = []
     with mock.patch.object(forecast, "made_weather", lambda epw, v: b"w"), mock.patch.object(forecast.model, "live_idf", lambda text, day: text):
         f = forecast.Forecaster(adapter, "text", b"epw", source, {}, planned)
-        f.run(lambda k, rec, chain, ms: kept.append({**rec, "chain": chain}))
+        stop = threading.Event()
+
+        def keep(k, rec, chain, ms):
+            kept.append({**rec, "chain": chain})
+            if k == stop_at:
+                stop.set()
+        try:
+            f.result = f.run(keep, stop, stored)
+        except forecast.Interrupted:
+            f.result = None
     return kept, adapter, f
 
 
@@ -143,6 +154,147 @@ class CommandTests(unittest.TestCase):
 
     def test_no_command_yet_is_not_zero(self):
         self.assertEqual(double(STEADY)[0][0]["commands"]["zone.setpoint_c"], {"requested": None, "used": None, "rule": "no command yet"})
+
+
+def sp(second, value, late=0, point="SP", **more):
+    """A command whose event is this many seconds after the start."""
+    return r(point, second / 60, value, late=late, **more)
+
+
+OUTDOOR = [r("OA", i, 30.0) for i in range(-1, 120)]
+PAIR = {**HEAD, "points": HEAD["points"][:3] + [{"point": p, "kind": "command", "twin": t, "unit": "degC", "expires_s": x} for p, t, x in (("AH", "a.heat", 1800), ("AC", "a.cool", 600), ("BH", "b.heat", 1800))]}
+TERMINALS = [{"name": "a.heat", "below": "a.cool", "senses": "a.h"}, {"name": "a.cool", "senses": "a.c"}, {"name": "b.heat", "senses": "b.h"}]
+
+
+def command(kept, k, twin="zone.setpoint_c"):
+    return next(x for x in kept if x["k"] == k)["commands"][twin]
+
+
+class ExpiryTests(unittest.TestCase):
+    def run_sp(self, *rows, **more):
+        return double(OUTDOOR + list(rows), **{"intervals": 33, "lead_in": 1, **more})
+
+    def test_a_refused_command_does_not_keep_the_old_one_alive(self):
+        kept, box, _ = self.run_sp(sp(0, 22.0), sp(29 * 60, 80.0))
+        self.assertEqual([command(kept, k)["used"] for k in (29, 30, 31, 32)], [22.0, 22.0, None, None])
+        self.assertIsNone(kept[31]["applied"]["zone.setpoint_c"])
+        self.assertEqual(command(kept, 31)["requested"], 80.0)
+
+    def test_the_accepted_command_expires_by_its_own_event_time(self):
+        for event, age, used in ((61, 1799, 22.0), (60, 1800, 22.0), (59, 1801, None)):
+            with self.subTest(age=age):
+                kept, _, _ = self.run_sp(sp(event, 22.0), sp(29 * 60, 80.0))
+                self.assertEqual(command(kept, 31)["used"], used)
+                if used:
+                    self.assertEqual(command(kept, 31)["accepted"]["age_s"], age)
+
+    def test_requested_accepted_used_and_applied_are_kept_apart(self):
+        kept, _, _ = self.run_sp(sp(0, 22.0, late=1), sp(29 * 60, 80.0))
+        got = command(kept, 30)
+        self.assertEqual((got["requested"], got["used"], kept[30]["applied"]["zone.setpoint_c"]), (80.0, 22.0, 22.0))
+        self.assertEqual(got["accepted"], {"value": 22.0, "point": "SP", "event": at(0).isoformat(), "receipt": at(1).isoformat(), "revision": 0, "expires_at": at(30).isoformat(), "age_s": 1800.0})
+
+    def test_a_correction_replaces_the_accepted_command_and_keeps_its_event(self):
+        kept, _, _ = self.run_sp(sp(0, 22.0), sp(0, 23.0, late=10, revision=1))
+        self.assertEqual([command(kept, k)["used"] for k in (9, 10, 30, 31)], [22.0, 23.0, 23.0, None])
+        self.assertEqual(command(kept, 10)["accepted"]["revision"], 1)
+        kept, _, _ = self.run_sp(sp(0, 22.0), sp(0, 80.0, late=10, revision=1))
+        self.assertEqual([command(kept, k)["used"] for k in (10, 30, 31)], [22.0, 22.0, None])
+
+    def test_an_accepted_reading_marked_bad_later_is_not_used_any_more(self):
+        kept, _, _ = self.run_sp(sp(0, 22.0), sp(0, 22.0, late=10, revision=1, quality="bad"))
+        self.assertEqual([command(kept, k)["used"] for k in (9, 10)], [22.0, None])
+
+    def test_a_release_gives_the_point_back_also_after_a_refusal(self):
+        kept, _, _ = self.run_sp(sp(0, 22.0), sp(5 * 60, 80.0), sp(8 * 60, None), sp(10 * 60, 80.0))
+        self.assertEqual([command(kept, k)["used"] for k in (7, 8, 10)], [22.0, None, None])
+        self.assertEqual(command(kept, 8)["rule"], "released by the controller")
+        self.assertNotIn("accepted", command(kept, 10))
+
+    def test_a_refusal_every_minute_does_not_hold_the_model(self):
+        kept, _, _ = self.run_sp(sp(0, 22.0), *[sp(i * 60, 80.0) for i in range(1, 100)], intervals=99)
+        self.assertEqual([command(kept, k)["used"] for k in range(100)], [22.0] * 31 + [None] * 69)
+
+    def test_one_terminal_refused_does_not_disturb_the_other(self):
+        rows = [sp(0, 20.0, point="AH"), sp(0, 26.0, point="AC"), sp(0, 19.0, point="BH"), sp(300, 27.0, point="AH"), sp(300, 21.0, point="BH")]
+        kept, _, _ = double(OUTDOOR + rows, intervals=8, lead_in=1, head=PAIR, inputs=TERMINALS)
+        self.assertEqual([command(kept, 5, t)["used"] for t in ("a.heat", "a.cool", "b.heat")], [20.0, 26.0, 21.0])
+        self.assertIn("refused", command(kept, 5, "a.heat")["rule"])
+
+    def test_a_refused_pair_does_not_keep_the_one_that_expires(self):
+        rows = [sp(0, 20.0, point="AH"), sp(0, 26.0, point="AC"), sp(300, 27.0, point="AH")]
+        kept, _, _ = double(OUTDOOR + rows, intervals=33, lead_in=1, head=PAIR, inputs=TERMINALS)
+        self.assertEqual((command(kept, 10, "a.heat")["used"], command(kept, 10, "a.cool")["used"]), (20.0, 26.0))
+        # The cooling command is 600 s old at minute 10. After it, the newer heating command is judged without it.
+        got = command(kept, 11, "a.heat")
+        self.assertEqual((command(kept, 11, "a.cool")["used"], got["used"], got["accepted"]["event"]), (None, 27.0, at(5).isoformat()))
+
+    def test_both_equipment_calls_are_not_accepted_together(self):
+        head = {**HEAD, "points": HEAD["points"][:3] + [{"point": p, "kind": "command", "twin": t, "unit": "1"} for p, t in (("H", "heat_call"), ("C", "cool_call"))]}
+        calls = [{"name": n, "unit": "1", "value_type": "integer", "low": 0, "high": 1} for n in ("heat_call", "cool_call")]
+        kept, _, _ = double(OUTDOOR + [sp(0, 1, point="H"), sp(300, 1, point="C")], intervals=6, lead_in=1, head=head, inputs=calls, profile=forecast.profiles.HOUSE)
+        self.assertEqual((command(kept, 5, "heat_call")["used"], command(kept, 5, "cool_call")["used"]), (1, None))
+
+    def test_a_resumed_forecast_keeps_the_origin_of_what_it_had_accepted(self):
+        rows = OUTDOOR + [sp(0, 22.0), sp(29 * 60, 80.0)]
+        whole, _, f = double(rows, intervals=33, lead_in=1)
+        for k in range(27, 34):
+            with self.subTest(stopped_after=k):
+                half, _, _ = double(rows, intervals=33, lead_in=1, stop_at=k)
+                rest, _, g = double(rows, intervals=33, lead_in=1, stored=json.loads(json.dumps(half)))
+                self.assertEqual(half + rest, whole)
+                self.assertEqual(g.result["chain"], f.result["chain"])
+
+    def test_steps_of_an_earlier_version_are_not_guessed_at(self):
+        half, _, _ = double(OUTDOOR + [sp(0, 22.0)], intervals=10, lead_in=1, stop_at=5)
+        old = [{k: v for k, v in x.items() if k != "format"} for x in half]
+        with self.assertRaisesRegex(RuntimeError, "earlier version"):
+            double(OUTDOOR + [sp(0, 22.0)], intervals=10, lead_in=1, stored=old)
+
+
+class SummaryTests(unittest.TestCase):
+    ROWS = [x for x in STEADY if x["point"] != "OA" or x["event"] <= at(3).isoformat()]
+    KW = {"intervals": 10, "lead_in": 2, "weather_max_age_s": 300}
+
+    def test_withheld_minutes_are_not_counted_as_issued(self):
+        kept, _, f = double(self.ROWS, **self.KW)
+        got = {k: f.result[k] for k in ("steps", "lead_in", "issued", "withheld", "coverage")}
+        self.assertEqual(got, {"steps": 12, "lead_in": 2, "issued": 7, "withheld": 3, "coverage": 0.7})
+
+    def test_the_counts_cover_the_steps_stored_before_an_interruption(self):
+        _, _, f = double(self.ROWS, **self.KW)
+        for k in (1, 8, 10):
+            with self.subTest(stopped_after=k):
+                half, _, _ = double(self.ROWS, stop_at=k, **self.KW)
+                _, _, g = double(self.ROWS, stored=half, **self.KW)
+                self.assertEqual([g.result[x] for x in ("lead_in", "issued", "withheld", "coverage")], [f.result[x] for x in ("lead_in", "issued", "withheld", "coverage")])
+
+
+class ArrivalTests(unittest.TestCase):
+    def test_recorded_arrivals_are_named_as_such(self):
+        _, _, f = double(STEADY)
+        self.assertEqual((f.result["availability"], f.result["assumed_receipts"]), ("recorded", {}))
+        self.assertNotIn("claim_condition", f.result)
+
+    def test_a_reading_filled_in_without_its_arrival_is_reported_as_assumed(self):
+        # The reading of minute 3 came hours later, and the file does not say so.
+        rows = [{k: v for k, v in x.items() if k != "receipt"} if (x["point"], x["event"]) == ("OA", at(3).isoformat()) else x for x in STEADY]
+        kept, _, f = double(rows)
+        self.assertIs(kept[3]["weather"]["dry_bulb_c"]["receipt_assumed"], True)
+        self.assertNotIn("receipt_assumed", kept[2]["weather"]["dry_bulb_c"])
+        self.assertEqual(f.result["assumed_receipts"], {"OA": 1})
+        self.assertRegex(f.result["availability"], r"^assumed for 1 of \d+ readings$")
+        self.assertIn("had arrived by its event time", f.result["claim_condition"])
+
+    def test_commands_and_sensors_without_arrival_count_too_also_after_a_resume(self):
+        rows = [{k: v for k, v in x.items() if k != "receipt"} if x["point"] in ("T", "SP") else x for x in STEADY + [sp(0, 22.0)]]
+        kept, _, f = double(rows)
+        self.assertIs(command(kept, 0)["accepted"]["receipt_assumed"], True)
+        self.assertIs(kept[2]["predictions"]["T"]["last_receipt_assumed"], True)
+        self.assertEqual(sorted(f.result["assumed_receipts"]), ["SP", "T"])
+        half, _, _ = double(rows, stop_at=7)
+        _, _, g = double(rows, stored=half)
+        self.assertEqual((g.result["availability"], g.result["assumed_receipts"]), (f.result["availability"], f.result["assumed_receipts"]))
 
 
 class ScoreTests(unittest.TestCase):
@@ -287,6 +439,14 @@ class EngineTests(unittest.TestCase):
         bad[10]["predictions"]["ZA-T"]["simulated"] += 0.1
         with self.assertRaisesRegex(RuntimeError, "can not be repeated"):
             real(self.rows, self.head, stored=bad)
+
+    def test_the_plan_says_which_readings_have_no_arrival_time(self):
+        plan = lambda rows: forecast.plan(ADAPTER, MODEL, ADAPTER.weather(), telemetry.MemorySource(self.head, rows), {"first_issue_at": self.first.isoformat(), "lead_in_minutes": LEAD, "intervals": COUNT})
+        self.assertEqual((plan(self.rows)["availability"], plan(self.rows)["assumed_receipts"]), ("recorded", {}))
+        point = "ZA-T"
+        got = plan([{k: v for k, v in x.items() if k != "receipt"} if x["point"] == point else x for x in self.rows])
+        self.assertEqual(got["assumed_receipts"], {point: sum(x["point"] == point for x in self.rows)})
+        self.assertRegex(got["availability"], r"^assumed for \d+ of \d+ readings$")
 
     def test_what_is_not_supported_is_refused_before_it_starts(self):
         source = telemetry.MemorySource(self.head, self.rows)

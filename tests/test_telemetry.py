@@ -166,6 +166,19 @@ class BindTests(unittest.TestCase):
         self.assertEqual({k: b["status"] for k, b in got.items()}, {"u": "unit", "x": "unavailable"})
 
 
+class ArrivalTests(unittest.TestCase):
+    def test_a_missing_arrival_is_marked_and_counted_for_each_point(self):
+        head = header({"point": "T", "kind": "observation", "unit": "degC"}, {"point": "M", "kind": "observation", "unit": "degC", "interval": "mean_begin", "interval_s": 60})
+        source = telemetry.MemorySource(head, [{"point": "T", "event": at(0).isoformat(), "value": 1}, row(1, 2), {"point": "M", "event": at(0).isoformat(), "value": 3}])
+        self.assertEqual(source.per_point, {"T": [2, 1], "M": [1, 1]})
+        self.assertEqual({(r["point"], r["value"]): r.get("receipt_assumed", False) for r in source.poll(at(9))}, {("T", 1): True, ("T", 2): False, ("M", 3): True})
+
+    def test_an_expiry_that_is_no_length_of_time_is_refused(self):
+        for bad in ("600", -1, 1e300, True):
+            with self.subTest(bad), self.assertRaisesRegex(ValueError, "expires_s"):
+                telemetry.Header(header({"point": "C", "kind": "command", "unit": "degC", "expires_s": bad}))
+
+
 class BadInputTests(unittest.TestCase):
     """Each of these once became an error of the server, or a failure after all the work was done."""
 

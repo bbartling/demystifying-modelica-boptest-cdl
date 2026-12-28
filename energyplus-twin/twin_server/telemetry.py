@@ -6,6 +6,7 @@ to one makes readings of this form and nothing else.
 
 Two times are kept for each reading. `event` is when the value was true. `receipt` is when it arrived. A question asked at time t sees
 only what had arrived by t. A mean value is true at the END of its interval, also when its sender stamps the beginning.
+A reading without `receipt` is taken to have arrived at its event time and is marked `receipt_assumed`, because nobody recorded it.
 """
 from __future__ import annotations
 
@@ -95,6 +96,8 @@ class Header:
                 raise ValueError(f"{name}: interval must be one of {', '.join(INTERVALS)}")
             if p.get("interval", "instant") != "instant" and not (_finite(p.get("interval_s")) and 0 < p["interval_s"] <= LONGEST_INTERVAL_S):
                 raise ValueError(f"{name}: a mean value needs interval_s, at most {LONGEST_INTERVAL_S}")
+            if p.get("expires_s") is not None and not (_finite(p["expires_s"]) and 0 <= p["expires_s"] <= LONGEST_INTERVAL_S):
+                raise ValueError(f"{name}: expires_s is a number of seconds, at most {LONGEST_INTERVAL_S}")
             self.points[name] = {"twin": None, "unit": None, "interval": "instant", **p}
         if not self.points:
             raise ValueError("the trace has no points")
@@ -142,7 +145,7 @@ def read_row(row: Mapping[str, Any], header: Header) -> dict[str, Any]:
     revision = row.get("revision", 0)
     if not isinstance(revision, int) or isinstance(revision, bool) or revision < 0:
         raise ValueError("revision must be a whole number")
-    return {"point": name, "event": event, "receipt": receipt, "value": row.get("value"), "unit": row.get("unit") or p["unit"], "quality": row.get("quality") or "good", "source": row.get("source"), "revision": revision}
+    return {**({"receipt_assumed": True} if row.get("receipt") is None else {}), "point": name, "event": event, "receipt": receipt, "value": row.get("value"), "unit": row.get("unit") or p["unit"], "quality": row.get("quality") or "good", "source": row.get("source"), "revision": revision}
 
 
 class MemorySource:
@@ -152,6 +155,7 @@ class MemorySource:
         self.header = Header(header)
         self._waiting: list[tuple[dt.datetime, int, dict[str, Any]]] = []
         self.refused: list[dict[str, Any]] = []
+        self.per_point: dict[str, list[int]] = {}  # point -> readings, and those without a receipt time
         self.count, self._hash = 0, hashlib.sha256(json.dumps(self.header.doc, sort_keys=True).encode())
         self.add(rows)
 
@@ -166,6 +170,9 @@ class MemorySource:
             except (ValueError, TypeError) as exc:
                 self.refused.append({"number": self.count, "point": str(row.get("point"))[:200], "event": str(row.get("event"))[:60], "why": str(exc)[:200]})
                 continue
+            counts = self.per_point.setdefault(reading["point"], [0, 0])
+            counts[0] += 1
+            counts[1] += reading.get("receipt_assumed", False)
             heapq.heappush(self._waiting, (reading["receipt"], self.count, reading))
 
     def poll(self, until: dt.datetime) -> list[dict[str, Any]]:

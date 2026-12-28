@@ -23,7 +23,7 @@ from adapter_contract import RunConfig
 from . import graph, idf, model, profiles, telemetry
 from .telemetry import Known, MemorySource
 
-FORMAT = "twin-forecast/v1"
+FORMAT = "twin-forecast/v2"
 UTC, STEP = dt.timezone.utc, dt.timedelta(seconds=60)
 MAX_INTERVALS, MAX_LEAD_IN = 2880, 2880
 # A repeated minute may differ from the stored one by this share of the value, or by this much in its own unit if that is more.
@@ -46,6 +46,26 @@ MODES = {
     "weather_file": {"claim": "conditional", "text": "The weather file of the model. It holds later hours, so this is a simulation under assumed weather and no forecast."},
 }
 DEFAULTS = {"weather": "persistence", "lead_in_minutes": 720, "intervals": 60, "weather_max_age_s": 3600, "correction_minutes": 5.0, "targets": None}
+
+
+def availability(counts: Mapping[str, tuple[int, int]]) -> dict[str, Any]:
+    """counts: point -> readings used, and how many of them have no receipt time and are taken to have arrived at their event time."""
+    used, assumed = (sum(c[i] for c in counts.values()) for i in (0, 1))
+    return {"availability": f"assumed for {assumed} of {used} readings" if assumed else "recorded", "assumed_receipts": {name: c[1] for name, c in sorted(counts.items()) if c[1]}}
+
+
+def readings_of(record: Mapping[str, Any]) -> Iterable[tuple[str, str, bool]]:
+    """Point, event time and whether the arrival was assumed, for each reading one stored step looked at."""
+    for entry in (*record.get("weather", {}).values(), *record.get("commands", {}).values()):
+        for origin in (entry, entry.get("accepted", {})):
+            if "point" in origin:
+                yield origin["point"], origin["event"], origin.get("receipt_assumed", False)
+    for name, p in record.get("predictions", {}).items():
+        if p.get("last_event"):
+            yield name, p["last_event"], p.get("last_receipt_assumed", False)
+
+
+CONDITION = "causal only if every reading without a receipt time had arrived by its event time; the recording does not show this"
 
 
 class Interrupted(Exception):
@@ -135,7 +155,10 @@ def plan(adapter: Any, text: str, epw: bytes, source: MemorySource, body: Mappin
         raise ValueError(f"not usable as a target: {', '.join(unknown[:5])}. " + "; ".join(f"{b['point']}: {b['why']}" for b in bound if b["point"] in unknown[:5]))
     if not wanted:
         raise ValueError("no point of the trace can be predicted by this model: " + "; ".join(f"{b['point']}: {b['why']}" for b in bound if b["status"] != "ok")[:600])
-    return {"config": cfg, "begin": iso(begin), "first": iso(first), "last_target": iso(end), "utc_offset_h": offset, "table": table, "graph": built, "bindings": bound, "targets": list(wanted), "weather_points": weather,
+    arrival = availability({name: tuple(source.per_point.get(name, (0, 0))) for name in usable})
+    if arrival["assumed_receipts"] and MODES[cfg["weather"]]["claim"] == "causal":
+        arrival["claim_condition"] = CONDITION
+    return {**arrival, "config": cfg, "begin": iso(begin), "first": iso(first), "last_target": iso(end), "utc_offset_h": offset, "table": table, "graph": built, "bindings": bound, "targets": list(wanted), "weather_points": weather,
             "assumed": {k: d[4] for k, d in DRIVERS.items() if k not in seen and cfg["weather"] != "weather_file"}}
 
 
@@ -185,37 +208,61 @@ class Forecaster:
 
     @staticmethod
     def _origin(row: Mapping[str, Any]) -> dict[str, Any]:
-        return {"point": row["point"], "event": iso(row["event"]), "receipt": iso(row["receipt"]), "revision": row["revision"], **({"age_s": row["age_s"], "passed": row["passed"]} if "age_s" in row else {"gap_s": row["gap_s"]})}
+        return {"point": row["point"], "event": iso(row["event"]), "receipt": iso(row["receipt"]), **({"receipt_assumed": True} if row.get("receipt_assumed") else {}), "revision": row["revision"], **({"age_s": row["age_s"], "passed": row["passed"]} if "age_s" in row else {"gap_s": row["gap_s"]})}
 
     def requests(self, t: dt.datetime, sample: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
-        """What the controller had asked for by t. A command that is refused changes nothing; an expired one is given back to the model."""
-        out, fresh = {}, {}
+        """What the controller had asked for by t, and which command of each point is in force.
+
+        An accepted command ends by its own event time, whatever came after it: it is used while its age is at most expires_s.
+        A refused command changes nothing. A release always counts. Only values that depend on each other are refused together.
+        """
+        out, fresh, held = {}, {}, self.accepted
         for twin, point in self.commands.items():
-            row, expires = self.known.newest(point, t), self.source.header.points[point].get("expires_s")
+            expires = self.source.header.points[point].get("expires_s")
+            if old := held.get(twin):
+                event = dt.datetime.fromisoformat(old["event"])
+                if expires is not None and (t - event).total_seconds() > expires or not self.known.at(point, event)["good"]:
+                    del held[twin]
+            row = self.known.newest(point, t)
             if row is None:
-                out[twin] = {"requested": None, "used": None, "rule": "no command yet"}
+                out[twin] = {"requested": None, "rule": "no command yet"}
                 continue
-            entry = {"requested": row["value"], **self._origin(row)}
+            out[twin] = entry = {"requested": row["value"], **self._origin(row)}
             if expires is not None and row["age_s"] > expires:
-                self.accepted.pop(twin, None)
-                out[twin] = {**entry, "used": None, "rule": f"older than {expires:g} s: given back to the model"}
-                continue
-            try:
-                self.table.check({twin: row["value"]})
-                fresh[twin] = entry
-            except (ValueError, KeyError) as exc:
-                old = self.accepted.get(twin)
-                out[twin] = {**entry, "used": old["requested"] if old else None, "rule": f"refused: {str(exc).strip(chr(34) + chr(39))}"}
-        together = {**{k: v["requested"] for k, v in self.accepted.items()}, **{k: v["requested"] for k, v in fresh.items()}}
-        try:
-            self.table.check_together(together, sample)
-            self.accepted.update(fresh)
-            out.update({k: {**v, "used": v["requested"], "rule": "used" if v["requested"] is not None else "released by the controller"} for k, v in fresh.items()})
-        except ValueError as exc:
-            for k, v in fresh.items():
-                old = self.accepted.get(k)
-                same = bool(old) and old["requested"] == v["requested"]
-                out[k] = {**v, "used": old["requested"] if old else None, "rule": "used" if same else f"refused: {exc}"}
+                held.pop(twin, None)
+                entry["rule"] = f"older than {expires:g} s: given back to the model"
+            elif row["value"] is None:
+                held.pop(twin, None)
+                entry["rule"] = "released by the controller"
+            else:
+                try:
+                    self.table.check({twin: row["value"]})
+                except (ValueError, KeyError) as exc:
+                    entry["rule"] = f"refused: {str(exc).strip(chr(34) + chr(39))}"
+                    continue
+                command = {"value": row["value"], **{key: v for key, v in self._origin(row).items() if key not in ("age_s", "passed")}, "expires_at": iso(row["event"] + dt.timedelta(seconds=expires)) if expires is not None else None}
+                group = "house" if self.table.profile == profiles.HOUSE else self.table.inputs[twin].get("below", twin)
+                fresh.setdefault(group, {})[twin] = command
+        for group in fresh.values():
+            # The same value again only renews its own command.
+            changed = {k: c for k, c in group.items() if k not in held or held[k]["value"] != c["value"]}
+            held.update({k: c for k, c in group.items() if k not in changed})
+            rule = "used"
+            if changed:
+                together = {k: c["value"] for k, c in {**held, **changed}.items()}
+                try:
+                    self.table.check(together)
+                    self.table.check_together(together, sample)
+                    held.update(changed)
+                except (ValueError, KeyError) as exc:
+                    rule = f"refused: {str(exc).strip(chr(34) + chr(39))}"
+            for k in group:
+                out[k]["rule"] = rule if k in changed else "used"
+        for twin, entry in out.items():
+            command = held.get(twin)
+            entry["used"] = command["value"] if command else None
+            if command:
+                entry["accepted"] = {**command, "age_s": (t - dt.datetime.fromisoformat(command["event"])).total_seconds()}
         return out
 
     def learn(self, t: dt.datetime) -> None:
@@ -261,6 +308,9 @@ class Forecaster:
 
     def run(self, keep: Callable[[int, dict[str, Any], str, float], None], stop: Any = None, stored: Iterable[Mapping[str, Any]] = (), progress: Callable[[int, int], None] = lambda *_: None) -> dict[str, Any]:
         stored = {s["k"]: s for s in stored}
+        if any(s.get("format") != FORMAT for s in stored.values()):
+            raise RuntimeError("these steps were stored by an earlier version, which did not keep where each command and reading came from, so they can not be continued; start the forecast again")
+        counts, read = {"lead-in": 0, "issued": 0, "withheld": 0}, {}
         state, total, began = self.start(), self.lead_in + self.cfg["intervals"], time.perf_counter()
         repeated, largest = 0, 0.0
         try:
@@ -276,7 +326,7 @@ class Forecaster:
                 old = stored.get(k)
                 if old:  # what was decided then is repeated, also when a reading has come in since
                     weather, asked, stale = old["weather"], old["commands"], old["stale"]
-                    self.accepted = {n: {"requested": c["used"]} for n, c in asked.items() if c["used"] is not None}
+                    self.accepted = {n: {key: v for key, v in c["accepted"].items() if key != "age_s"} for n, c in asked.items() if "accepted" in c}
                 else:
                     weather, stale = self.weather(t)
                     asked = self.requests(t, sample)
@@ -304,12 +354,24 @@ class Forecaster:
                     raise RuntimeError(f"the stored step {k} does not fit to the ones before it")
                 if not old:
                     keep(k, record, self.chain, spent)
+                counts[record["status"]] += 1
+                for point, event, assumed in readings_of(record):
+                    read[point, event] = read.get((point, event), False) or assumed
                 progress(k + 1, total)
         finally:
             self.adapter.stop(state)
         ms = sorted(self.latency)
         at = lambda q: round(ms[min(len(ms) - 1, int(q * len(ms)))], 2)
-        return {"steps": total, "issued": self.cfg["intervals"], "repeated_after_interruption": repeated, "largest_repeat_difference": round(largest, 6) if repeated else None, "wall_s": round(time.perf_counter() - began, 2),
+        per_point: dict[str, list[int]] = {}
+        for (point, _), assumed in read.items():
+            c = per_point.setdefault(point, [0, 0])
+            c[0] += 1
+            c[1] += assumed
+        arrival = availability(per_point)
+        if arrival["assumed_receipts"] and MODES[self.cfg["weather"]]["claim"] == "causal":
+            arrival["claim_condition"] = CONDITION
+        judged = counts["issued"] + counts["withheld"]
+        return {**arrival, "steps": total, "lead_in": counts["lead-in"], "issued": counts["issued"], "withheld": counts["withheld"], "coverage": round(counts["issued"] / judged, 4) if judged else None, "repeated_after_interruption": repeated, "largest_repeat_difference": round(largest, 6) if repeated else None, "wall_s": round(time.perf_counter() - began, 2),
                 "step_ms": {"p50": at(0.5), "p95": at(0.95), "p99": at(0.99), "max": round(ms[-1], 2)}, "excluded_readings": dict(self.known.excluded), "refused_readings": len(self.source.refused), "chain": self.chain,
                 "engine_missing": sorted(missing)}
 
@@ -320,10 +382,11 @@ class Forecaster:
             now, last = sample.get(twin), self.known.newest(name, t)
             shift = self.offsets.get(name)
             predictions[name] = {"simulated": now, "correction": round(shift[0], 4) if shift else None, "value": round(now + (shift[0] if shift else 0.0), 4) if now is not None else None,
-                                 "last": round(last["value"], 4) if last else None, "last_event": iso(last["event"]) if last else None, "last_age_s": last["age_s"] if last else None}
+                                 "last": round(last["value"], 4) if last else None, "last_event": iso(last["event"]) if last else None, "last_age_s": last["age_s"] if last else None,
+                                 **({"last_receipt_assumed": True} if last and last.get("receipt_assumed") else {})}
         why = [f"{x} is older than {self.cfg['weather_max_age_s']:g} s" for x in stale]
         gone = [n for n in self.plan["targets"] if self.bound[n]["twin"] in missing]
-        return {"k": k, "issue_at": iso(t), "cutoff": iso(t), "target": iso(t + STEP), "status": "lead-in" if k < self.lead_in else "withheld" if why else "issued", "why": why + [f"EnergyPlus has no {self.bound[n]['twin']}" for n in gone],
+        return {"format": FORMAT, "k": k, "issue_at": iso(t), "cutoff": iso(t), "target": iso(t + STEP), "status": "lead-in" if k < self.lead_in else "withheld" if why else "issued", "why": why + [f"EnergyPlus has no {self.bound[n]['twin']}" for n in gone],
                 "stale": list(stale), "weather": dict(weather), "weather_used": {n: sample.get(f"weather_used.{n}") for n in (*DRIVERS, "sky_temp_c")}, "commands": dict(asked),
                 "applied": {n: applied.get(n) for n in asked}, "predictions": predictions}
 
