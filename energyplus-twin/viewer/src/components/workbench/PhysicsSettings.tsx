@@ -4,6 +4,7 @@ import { type Change, hasSlider, type PhysicsDoc, type Preview, readNumber, type
 import type { TwinServer } from '../../lib/twinServer';
 import { Findings, Problem, useDoc, useJob } from './parts';
 import { type Candidate, PublishSteps } from './PublishSteps';
+import { PhysicsAnswers } from './PhysicsAnswers';
 import { Experiments } from './Experiments';
 
 /** Ten sections of settings. Edits collect in a list, and nothing leaves that list without a click. */
@@ -11,6 +12,7 @@ export function PhysicsSettings({ server }: { server: TwinServer }) {
   const { doc, error, reload } = useDoc<PhysicsDoc>(server, '/api/model/physics');
   const [advanced, setAdvanced] = useState(false);
   const [open, setOpen] = useState('conduction');
+  const [asking, setAsking] = useState(false);
   const [changes, setChanges] = useState<Change[]>([]);
   const [profile, setProfile] = useState('');
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -75,6 +77,11 @@ export function PhysicsSettings({ server }: { server: TwinServer }) {
             </article>
           ))}
         </div>
+      </details>
+
+      <details className="wb-box" onToggle={(e) => { if (e.target === e.currentTarget) setAsking(e.currentTarget.open); }}>
+        <summary data-testid="answers-open">Questions about this building, its zones and sensors</summary>
+        {asking && <PhysicsAnswers key={doc.model_sha256} server={server} />}
       </details>
 
       <details className="wb-box">

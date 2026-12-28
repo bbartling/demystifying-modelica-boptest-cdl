@@ -99,31 +99,45 @@ class Reading:
         known = {c.casefold(): c for c in setting("conduction")["choices"]}
         return {known.get(v.casefold(), v) for v in (self.value("conduction"), *(o["algorithm"] for o in self.conduction()))}
 
-    def surfaces(self, whole: str | None = None) -> list[tuple[str, str, set[str]]]:
-        """Name, construction and conduction methods of every opaque surface. whole: another choice for the building."""
+    def surface_rows(self, whole: str | None = None) -> list[dict[str, Any]]:
+        """Every opaque surface with all the places that choose its conduction method; the first of `chain` counts."""
         known = {c.casefold(): c for c in setting("conduction")["choices"]}
         spell = lambda v: known.get(v.casefold(), v)
-        one: dict[str, str] = {}
-        listed: dict[str, str] = {}
-        built: dict[str, str] = {}
-        groups = [(i.get(1).casefold(), spell(i.get(2) or CTF)) for i in self.m.all(OVERRIDES[1])]
+        one, listed, built = {}, {}, {}
+        groups = [(i.get(1).casefold(), spell(i.get(2) or CTF), i) for i in self.m.all(OVERRIDES[1])]
         for i in self.m.all(OVERRIDES[0]):
-            one[i.get(0).casefold()] = spell(i.get(1) or CTF)
+            one[i.get(0).casefold()] = (spell(i.get(1) or CTF), i)
         for i in self.m.all(OVERRIDES[2]):
-            listed.update((name.casefold(), spell(i.get(1) or CTF)) for name in i.fields[2:] if name)
+            listed.update((name.casefold(), (spell(i.get(1) or CTF), i)) for name in i.fields[2:] if name)
         for i in self.m.all(OVERRIDES[3]):
-            built[i.get(2).casefold()] = spell(i.get(1) or CTF)
-        out = []
+            built[i.get(2).casefold()] = (spell(i.get(1) or CTF), i)
+        base = self.m.one("HeatBalanceAlgorithm")
+        proof = lambda item: {"object": item.kind, "name": item.get(0) or None, "line": item.line, "note": ""}
+        default = {"from": "building" if base and base.get(0) else "default", "value": spell(whole or self.value("conduction")),
+                   "proof": proof(base) if base else {"object": "HeatBalanceAlgorithm", "name": None, "line": None, "note": "not in the model: the default of EnergyPlus counts"}}
+        out, parents = [], {}
         for kind, index in SURFACES.items():
             for i in self.m.all(kind):
                 if kind == "FenestrationSurface:Detailed" and i.get(1).casefold() != "door":
                     continue  # glass has its own model
                 name, construction, groups_of = i.get(0), i.get(index).casefold(), _groups(kind, i)
                 # Later kinds win in EnergyPlus 26.1: one surface, group, list, construction.
-                grouped = next((method for group, method in reversed(groups) if group in groups_of), None)
-                own = built.get(construction) or listed.get(name.casefold()) or grouped or one.get(name.casefold())
-                out.append((name, construction, {own or spell(whole or self.value("conduction"))}))
+                grouped = next(((method, item) for group, method, item in reversed(groups) if group in groups_of), None)
+                found = [("construction", built.get(construction)), ("surface list", listed.get(name.casefold())), ("surface group", grouped), ("surface", one.get(name.casefold()))]
+                chain = [{"from": where, "value": hit[0], "proof": proof(hit[1])} for where, hit in found if hit] + [default]
+                door = kind in ("Door", "Door:Interzone", "FenestrationSurface:Detailed")
+                parent = parents.get(i.get(3 if kind == "FenestrationSurface:Detailed" else 2).casefold()) if door else None
+                side = ("inside the zone" if kind == "InternalMass" else (parent or {}).get("boundary", "unknown") if door else "ground" if "ground" in groups_of or any("ground" in g for g in groups_of)
+                        else (i.get(5 if kind == "BuildingSurface:Detailed" else 4).casefold() or "unknown") if kind.endswith(":Detailed") else "outdoors" if any("exterior" in g for g in groups_of) else "adiabatic" if kind.endswith("Adiabatic") else "surface")
+                row = {"name": name, "item": i, "construction": construction, "zone": parent["zone"] if parent else i.get(3 if kind == "BuildingSurface:Detailed" else 2), "boundary": side, "chain": chain,
+                       "class": i.get(1) if kind in ("BuildingSurface:Detailed", "FenestrationSurface:Detailed") else kind.split(":")[0]}
+                parents[name.casefold()] = row
+                out.append(row)
         return out
+
+    def surfaces(self, whole: str | None = None) -> list[tuple[str, str, set[str]]]:
+        """Name, construction and conduction methods of every opaque surface. whole: another choice for the building."""
+        return [(row["name"], row["construction"], {row["chain"][0]["value"]}) for row in self.surface_rows(whole)]
 
     def layers_with(self, method: str, whole: str | None = None) -> set[tuple[str, ...]]:
         return {tuple(self.layers[c]) for _, c, methods in self.surfaces(whole) if method in methods and self.layers.get(c)}
@@ -310,9 +324,14 @@ def _airflow(r: Reading) -> dict[str, Any]:
 def facts(r: Reading, findings: list[dict[str, str]], decision: Mapping[str, Any] | None) -> list[dict[str, Any]]:
     """Answers to questions an agent asks first. Each has its evidence, and none needs a language model."""
     codes = {f["code"] for f in findings}
-    mixing = [x["zone"] for x in _room_air(r) if x["model"] == "Mixing"]
+    from . import advice  # it builds on this module
+
+    b = advice.Building(r.m.text, r.m.sch)
+    rooms = {z: b.room_air(z) for z in r.zones}
+    mixing = [z for z, a in rooms.items() if a["effective"] == "Mixing"]
+    trials = advice.experiments(b, r.m.text)
     steps = r.steps()
-    raised = FINE if CONDFD in r.methods() and steps < FINE else steps
+    raised = advice.study_steps(r)
     changing = r.named(*CHANGING) & r.used
     ask = lambda key, question, answer, evidence: {"id": key, "question": question, "answer": answer, "evidence": evidence}
     return [
@@ -320,20 +339,22 @@ def facts(r: Reading, findings: list[dict[str, str]], decision: Mapping[str, Any
         ask("overrides", "Which surfaces use another method?", r.conduction() or "none", ", ".join(OVERRIDES)),
         ask("needs_condfd", "Does a construction need finite differences?", sorted(r.materials.get(c, c) for c in changing) or "no", "MaterialProperty:PhaseChange, PhaseChangeHysteresis and VariableThermalConductivity on used materials"),
         ask("moisture", "Are moisture properties available?", {"EMPD": sorted(r.named("MaterialProperty:MoisturePenetrationDepth:Settings")), "HAMT": sorted(r.named("MaterialProperty:HeatAndMoistureTransfer:Settings"))}, "MaterialProperty objects of the model"),
-        ask("stratification", "Can this model show layers of air?", "no" if len(mixing) == len(r.zones) else [x["zone"] for x in _room_air(r) if x["model"] != "Mixing"], "RoomAirModelType"),
-        ask("sensor", "Is a simulated zone temperature the same as a wall thermostat?", "No. It is the mean of the zone air. A wall sensor also feels the wall, has a height and answers slowly." if mixing else "Compare with the layer that holds the sensor.",
-            "RoomAirModelType; sensor models are under /api/uncertainty"),
+        ask("stratification", "Can this model show layers of air?", "no" if len(mixing) == len(r.zones) else {z: a["effective"] or f"not yet: {'; '.join(a['missing'])}" for z, a in rooms.items() if z not in mixing}, "RoomAirModelType and its settings"),
+        ask("sensor", "Which simulated value stands for a wall thermostat?", {z: s["variable"] or f"unknown: {s['why']}" for z, a in rooms.items() for s in [b.sensor(z, "wall", {}, a)]},
+            "per zone; a wall sensor also feels the wall, has a height and answers slowly. GET /api/model/physics/sensor asks for what is missing"),
+        ask("solver", "Which solvers does this model use?", {"conduction": sorted(r.methods()), "zone_air": r.value("zone_air"), "inside_convection": r.value("inside_convection"), "outside_convection": r.value("outside_convection"),
+                                                             "room_air": {z: a["effective"] for z, a in rooms.items()}, "root_finding": r.value("root_finding")}, "objects of these names, or the default of EnergyPlus"),
         ask("timestep", "Which timestep does EnergyPlus really use?", {"declared_per_hour": steps, "yearly_study_per_hour": raised, "live_per_hour": model.STEPS_PER_HOUR}, "Timestep, and the 20 per hour to which EnergyPlus raises it for finite differences"),
         ask("calibration", "Which changes end the calibration?", "Every change of the text, the weather file or EnergyPlus. " + (f"Now: {decision['label']}, {decision['reason']}." if decision else "Whether a score applies now was not asked here."), "GET /api/model/score"),
-        ask("next", "Which experiment comes next?", _next(codes, raised), "findings of this answer"),
+        ask("next", "Which experiment comes next?", [*_first(codes), *({"id": t["id"], "question": t["question"], "cases": [c["name"] for c in t["body"]["cases"]], "note": t["note"]} for t in trials if t["runnable"])],
+            "ready to send from GET /api/model/physics/answers; each case was checked against the rules"),
         ask("measure", "Which measurement would help most?", ["air temperature at two heights in one zone, for layers and sensor position", "supply air temperature and air flow of the unit, for the load of the zone", "surface temperature inside an outer wall, for convection and mass", "air leakage by a blower door test, for infiltration",
                                                                "sun on the site, for windows"], "each one separates two settings that look alike in a room temperature"),
     ]
 
 
-def _next(codes: set[str], steps: int) -> list[str]:
-    out = [f"correct first: {c}" for c in sorted(codes & {"phase-change-ignored", "timestep-too-long", "moisture-data-missing", "hamt-data-missing", "room-air-settings-missing", "simple-flows-ignored", "infiltration-twice"})]
-    return [*out, "timestep: this model at its own step and at twice as many", "inside_convection: TARP against AdaptiveConvectionAlgorithm", "outside_convection: DOE-2 against TARP", "zone_air: ThirdOrderBackwardDifference against AnalyticalSolution"]
+def _first(codes: set[str]) -> list[str]:
+    return [f"correct first: {c}" for c in sorted(codes & {"phase-change-ignored", "timestep-too-long", "moisture-data-missing", "hamt-data-missing", "room-air-settings-missing", "simple-flows-ignored", "infiltration-twice"})]
 
 
 # --- profiles ----------------------------------------------------------------------------------------

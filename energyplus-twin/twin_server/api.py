@@ -249,6 +249,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         """A dependency that refuses a caller without this permission, before anything else is looked at or changed."""
         def check(authorization: Optional[str] = auth_header) -> Optional[auth.Caller]:
             return gate.require(scope, authorization)
+        check.scope = scope  # agent_catalog.permissions reads it, so the published list can not differ from the routes
         return Depends(check)
 
     may_run, may_control, may_propose, may_publish, may_reset = map(allow, ("run", "control", "propose", "publish", "reset"))
@@ -470,7 +471,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
     @app.get("/api/agent", tags=["service"])
     def agent_entry(request: Request):
         base = str(request.base_url).rstrip("/")
-        return agent_catalog.bundle(version=VERSION, base_url=base, viewer=(VIEWER / "index.html").is_file())
+        return agent_catalog.bundle(version=VERSION, base_url=base, viewer=(VIEWER / "index.html").is_file(), routes=app.routes)
 
     @app.get("/agent.json", include_in_schema=False)
     def agent_json(request: Request):

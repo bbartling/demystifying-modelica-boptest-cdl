@@ -86,6 +86,15 @@ for (const [name, size] of [['desktop', { width: 1440, height: 900 }], ['phone',
   await page.getByText('Profiles: starting points').click();
   await page.getByText('Profiles: starting points').scrollIntoViewIfNeeded();
   await inspect(page, `${name}-profiles`);
+  await id(page, 'answers-open').click();
+  await id(page, 'answer-high_mass').click();
+  await inspect(page, `${name}-answers`);
+  await id(page, 'sensor-height_m').fill('1,5');
+  await id(page, 'sensor-ask').click();
+  await page.getByText('Still needed:').waitFor();
+  await id(page, 'sensor-answer').scrollIntoViewIfNeeded();
+  await inspect(page, `${name}-sensor`);
+  await id(page, 'answers-open').click();
   await page.getByText('What this model says about itself').click();
   await page.getByText('What this model says about itself').scrollIntoViewIfNeeded();
   await inspect(page, `${name}-facts`);
@@ -129,8 +138,8 @@ for (const [name, size] of [['desktop', { width: 1440, height: 900 }], ['phone',
     const say = async (m) => problems.push(`${name}: ${m}`);
     const publishSelf = async (path, body) => page.evaluate(async ([p, b]) => (await fetch(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) })).ok, [path, body]);
     const history = await page.evaluate(async () => (await fetch('/api/model/history')).json());
-    const other = (history.revisions ?? history.history ?? []).map((r) => r.version_id).find((v) => v && v !== history.baseline_version_id && v !== 'dea5c20bb1f9');
-    if (await page.locator('canvas').count() === 0) await say('the house has no drawing');
+    const other = history.versions.map((v) => v.id).find((v) => v !== history.active_version_id); // the house is active again here
+    await page.locator('canvas').first().waitFor({ timeout: 15000 }).catch(() => say('the house has no drawing'));
     await inspect(page, `${name}-model-house`);
     if (!other || !(await publishSelf('/api/model/revert', { version_id: other }))) await say('could not switch the model for the test');
     await id(page, 'building-view').waitFor({ timeout: 15000 });

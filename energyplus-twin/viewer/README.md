@@ -51,6 +51,8 @@ viewer.setTheme('light');
 viewer.destroy();
 ```
 
+The drawing shows the bundled house only. Tell it which model runs: `viewer.setModel(await (await fetch('/api/model/identity')).json())`. For another building the drawing and its readings are hidden. A server older than this viewer has no such route, and the page then shows the house as an example.
+
 After `npm run build`, see `examples/embed-basic.html`. Geometry defaults to `streaming/geometry.json` beside the page.
 
 `labs/tutorial10/deploy_nf.py --package-only` runs this build automatically when `dist/` is missing.

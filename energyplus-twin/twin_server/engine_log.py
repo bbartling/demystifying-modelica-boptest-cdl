@@ -24,3 +24,21 @@ def engine_log(text: str, limit: int = 40) -> dict[str, Any] | None:
     count = {k: sum(m["severity"] == k for m in messages) for k in ("warning", "severe", "fatal")}
     messages.sort(key=lambda m: ("fatal", "severe", "warning").index(m["severity"]))
     return {**count, "messages": [{**m, "message": m["message"][:600]} for m in messages[:limit]]}
+
+
+def used_physics(eio: str) -> dict[str, Any] | None:
+    """What EnergyPlus reports about its own choices (eplusout.eio with Output:Surfaces:List,Details). None without a report."""
+    out: dict[str, Any] = {"surfaces": {}, "room_air": {}, "zone_air": None, "steps_per_hour": None}
+    names = {"CTF": "ConductionTransferFunction", "EMPD": "MoisturePenetrationDepthConductionTransferFunction", "CondFD": "ConductionFiniteDifference", "HAMT": "CombinedHeatAndMoistureFiniteElement"}
+    for line in eio.splitlines():
+        c = [x.strip() for x in line.split(",")]
+        if c[0] == "HeatTransfer Surface" and len(c) > 19:
+            short = c[4].split(" - ")[0]
+            out["surfaces"][c[1].upper()] = {"method": names.get(short, c[4]), "outside_convection": c[18], "inside_convection": c[19]}
+        elif c[0] == "RoomAir Model" and len(c) > 2:
+            out["room_air"][c[1].upper()] = c[2]
+        elif c[0] == "Zone Air Solution Algorithm" and len(c) > 1:
+            out["zone_air"] = c[1]
+        elif c[0] == "Timesteps per Hour" and len(c) > 1:
+            out["steps_per_hour"] = int(c[1])
+    return out if out["surfaces"] else None

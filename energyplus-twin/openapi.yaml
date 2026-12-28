@@ -553,6 +553,40 @@ paths:
         '200': {description: 'Settings by section', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/physics/answers:
+    get:
+      tags: [physics]
+      operationId: getPhysicsAnswers
+      summary: Answers per zone, surface, layer and sensor, with evidence, and experiments that can run
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+        - {name: zone, in: query, description: Only this zone, schema: {type: string}}
+      responses:
+        '200': {description: 'Answers, schema twin-advice/v1', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/physics/sensor:
+    get:
+      tags: [physics]
+      operationId: getPhysicsSensor
+      summary: Which simulated value stands for a sensor, and what has to be known first
+      parameters:
+        - {name: version, in: query, schema: {type: string, default: active}}
+        - {name: zone, in: query, required: true, schema: {type: string}}
+        - {name: location, in: query, required: true, schema: {type: string, enum: [wall, pole, supply duct, return duct, surface]}}
+        - {name: point, in: query, schema: {type: string}}
+        - {name: height_m, in: query, schema: {type: number, minimum: 0, maximum: 100}}
+        - {name: mounting, in: query, schema: {type: string}}
+        - {name: time_constant_s, in: query, schema: {type: number, minimum: 0}}
+        - {name: delay_s, in: query, schema: {type: number, minimum: 0}}
+        - {name: radiation, in: query, schema: {type: string}}
+        - {name: node, in: query, schema: {type: string}}
+        - {name: mixing, in: query, schema: {type: string}}
+        - {name: surface, in: query, schema: {type: string}}
+      responses:
+        '200': {description: 'Variable, key, comparability and missing facts', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
   /api/model/physics/preview:
     post:
       tags: [physics]

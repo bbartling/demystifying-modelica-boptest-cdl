@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from typing import Any, Literal, Optional, Union
+from typing import Annotated, Any, Literal, Optional, Union
 
 from fastapi import FastAPI, Query
 from pydantic import Field
 
-from . import clock, experiments, identifiability, idf, model_workspace, physics, uncertainty
+from . import advice, checks, clock, experiments, identifiability, idf, model_workspace, physics, uncertainty
 from .api_models import VERSION, resolver
 from .body import RequestBody
 from .snapshot import Snapshot
@@ -26,6 +26,21 @@ class PhysicsBody(RequestBody):
     version: str = Field("active", max_length=80)
     note: str = Field("", max_length=500)
     expected_sha256: Optional[str] = Field(None, pattern="^[0-9a-f]{64}$", description="before_sha256 of the preview. Staging answers 412 when the model is another one by now")
+
+
+class SensorQuery(RequestBody):
+    version: str = Field("active", max_length=80)
+    zone: str = Field(min_length=1, max_length=200)
+    location: Literal["wall", "pole", "supply duct", "return duct", "surface"]
+    point: Optional[str] = Field(None, max_length=200)
+    height_m: Optional[float] = Field(None, ge=0, le=100)
+    mounting: Optional[str] = Field(None, max_length=60)
+    time_constant_s: Optional[float] = Field(None, ge=0)
+    delay_s: Optional[float] = Field(None, ge=0)
+    radiation: Optional[str] = Field(None, max_length=60)
+    node: Optional[str] = Field(None, max_length=200)
+    mixing: Optional[str] = Field(None, max_length=60)
+    surface: Optional[str] = Field(None, max_length=200)
 
 
 class Case(RequestBody):
@@ -135,6 +150,31 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_propos
     def physics_catalog():
         """The knowledge behind it, without a model: settings, room air models, weather inputs, clocks and profiles."""
         return physics.catalog()
+
+    @app.get("/api/model/physics/answers", tags=["physics"])
+    def physics_answers(version: str = Query("active", max_length=80, description=VERSION), zone: Optional[str] = Query(None, max_length=200, description="Only this zone")):
+        """Answers per zone, surface, layer and sensor position, with the lines that prove them, and experiments that this model can run. `basis` is engine after a check of this model."""
+        snap = pick(version)
+        report = checks.lookup(snap, adapter, revisions) if snap.weather_known else None
+        try:
+            doc = advice.answers(snap.text, engine=(report or {}).get("physics"), zone=zone)
+        except KeyError as exc:
+            raise fail(404, "not found", str(exc).strip("'\"")) from exc
+        except ValueError as exc:
+            raise fail(422, "invalid", str(exc)) from exc
+        return {**snap.identity(), "engine": adapter.build() if able else None, "report_at": report["created_at"] if report and report.get("physics") else None, **doc}
+
+    @app.get("/api/model/physics/sensor", tags=["physics"])
+    def physics_sensor(body: Annotated[SensorQuery, Query()]):
+        """Which simulated value stands for a sensor, and what has to be known first. Stores nothing."""
+        snap = pick(body.version)
+        report = checks.lookup(snap, adapter, revisions) if snap.weather_known else None
+        try:
+            return {**snap.identity(), **advice.sensor(snap.text, body.zone, body.location, body.model_dump(exclude={"version", "zone", "location"}), engine=(report or {}).get("physics"))}
+        except KeyError as exc:
+            raise fail(404, "not found", str(exc).strip("'\"")) from exc
+        except ValueError as exc:
+            raise fail(422, "invalid", str(exc)) from exc
 
     @app.post("/api/model/physics/preview", tags=["physics"], dependencies=[may_propose])
     def physics_preview(body: PhysicsBody):

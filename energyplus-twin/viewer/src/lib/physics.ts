@@ -33,6 +33,39 @@ export type Experiment = {
   period?: { start: number[]; days: number }; result: { reference: string; cases: CaseRow[]; note: string; autosized: string | null } | null;
 };
 
+export type Proof = { object: string; name: string | null; line: number | null; note: string };
+export type Used = { declared: string | null; from: string; effective: string | null; basis: 'engine' | 'rule' };
+export type Affected = { zone: string; surface: string | null; construction: string | null; layer: string | null; method?: string | null; room_air?: string | null; from: string; proof: Proof[] };
+export type Question = { id: string; question: string; applies: boolean | null; valid: boolean | null; answer: string; affected: Affected[]; missing: string[]; refusal: string | null; alternatives: string[]; measurements: string[]; limits: string[]; uncertainty: string; cost: string; source: string };
+export type Advice = {
+  engine_evidence: boolean; questions: Question[];
+  zones: { zone: string; room_air: Used & { missing: string[] }; zone_air: Used; airflow: { effective: string }; surfaces: { name: string; construction: string | null; storage_kj_m2k: number | null; conduction: Used; inside_convection: Used; outside_convection: Used }[] }[];
+};
+export type SensorAnswer = { variable: string | null; key: string | null; comparable: string; why: string; missing: string[]; errors_to_expect: string[]; sensor_facts: Record<string, string> };
+
+export const ANSWERS = '/api/model/physics/answers';
+const AIR: [string, string, boolean][] = [['point', 'Point name', false], ['height_m', 'Height (m)', true], ['radiation', 'Shielded or exposed', false], ['time_constant_s', 'Response (s)', true], ['delay_s', 'Delay (s)', true]];
+const DUCT: [string, string, boolean][] = [['point', 'Point name', false], ['node', 'EnergyPlus node', false], ['mixing', 'Single or averaging', false], ['time_constant_s', 'Response (s)', true], ['delay_s', 'Delay (s)', true]];
+/** What to ask for each place: field, label, and whether it is a number. */
+export const SENSOR_FIELDS: Record<string, [string, string, boolean][]> = { wall: AIR, pole: AIR, 'supply duct': DUCT, 'return duct': DUCT, surface: [AIR[0], ['surface', 'EnergyPlus surface', false], ...AIR.slice(2)] };
+
+/** Empty fields are left out, so that the server names them as missing instead of reading them as zero. */
+export function sensorPath(zone: string, told: Record<string, string>): string {
+  const query = new URLSearchParams({ zone, location: told.location });
+  for (const [key, , number] of SENSOR_FIELDS[told.location]) {
+    const text = (told[key] ?? '').trim();
+    if (text) query.set(key, number ? text.replace(',', '.') : text);
+  }
+  return `/api/model/physics/sensor?${query}`;
+}
+
+/** Unknown is a result of its own, never "no". */
+export function verdict(q: Pick<Question, 'applies' | 'valid'>): { text: string; tone: 'good' | 'bad' | 'none' } {
+  if (q.applies === null) return { text: 'Unknown', tone: 'none' };
+  if (!q.applies) return { text: 'Not in this model', tone: 'none' };
+  return q.valid ? { text: 'Complete', tone: 'good' } : { text: 'Incomplete', tone: 'bad' };
+}
+
 export const slot = (id: string, name?: string) => (name ? `${id}|${name}` : id);
 
 /** Puts one change into the list. The value the model has already is no change. */

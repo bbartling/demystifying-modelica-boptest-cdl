@@ -4,10 +4,47 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from . import catalog, model
+from . import auth, catalog, model
 
 
-def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: bool = True) -> dict:
+def permissions(routes) -> list[dict]:
+    """Every call with the permission that the route itself asks for."""
+    out = []
+    for route in routes:
+        if not getattr(route, "methods", None) or not route.path.startswith("/api") or not getattr(route, "dependant", None):
+            continue
+        scopes = [d.call.scope for d in route.dependant.dependencies if hasattr(d.call, "scope")]
+        need = scopes[0] if scopes else "read"
+        out += [{"call": f"{method} {route.path}", "permission": need, "roles": [r for r, has in auth.ROLES.items() if need in has]} for method in sorted(route.methods - {"HEAD", "OPTIONS"})]
+    return out
+
+
+# A step is complete by itself: {name} stands for a value that an earlier step took, or for what the caller brings.
+WORKFLOW = [
+    {"step": "import", "call": "POST /api/model/imports", "body": {"kind": "fresh", "model": {"name": "building.idf", "text": "{idf_text}"}}, "take": {"import_id": "id"},
+     "gives": "the original files, kept as they are. Add weather {name, text} for an EPW. The active model stays"},
+    {"step": "stage import", "call": "POST /api/model/imports/{import_id}/candidate", "take": {"candidate_id": "id"}, "gives": "a candidate; the active model stays"},
+    {"step": "inspect", "call": "GET /api/model/physics/answers", "query": {"version": "candidate:{candidate_id}"}, "gives": "per zone, surface, layer and sensor: what is declared, valid, effective and unknown, with evidence; experiments that can run"},
+    {"step": "settings", "call": "GET /api/model/physics", "query": {"version": "candidate:{candidate_id}"}, "take": {"steps_now": "facts.timestep.answer.declared_per_hour"}, "gives": "every setting with its allowed values, and findings"},
+    {"step": "preview", "call": "POST /api/model/physics/preview", "body": {"version": "candidate:{candidate_id}", "changes": "{changes}"}, "take": {"sha256": "before_sha256"}, "gives": "the text difference, and whether the calibration score ends"},
+    {"step": "stage change", "call": "POST /api/model/physics/stage", "body": {"version": "candidate:{candidate_id}", "changes": "{changes}", "expected_sha256": "{sha256}"}, "take": {"candidate_id": "id"}, "gives": "a second candidate with the change"},
+    {"step": "check", "call": "POST /api/model/candidates/{candidate_id}/check", "gives": "readiness, findings with line and recommendation, and a short simulation. Repeat inspect: the basis is then engine"},
+    {"step": "publish", "call": "POST /api/model/candidates/{candidate_id}/publish", "gives": "a new active model, only after the check passed. It stops running runs unless reset_runs=false; ask the owner first"},
+    {"step": "run", "call": "POST /api/runs", "body": {"clock_mode": "external", "config": {"start_at": "07-15T12:00"}}, "take": {"run_id": "run_id"}, "gives": "a run that waits for steps"},
+    {"step": "advance", "call": "POST /api/runs/{run_id}/advance", "body": {"steps": 3, "wait": True}, "gives": "values of each point after the steps"},
+    {"step": "stop", "call": "POST /api/runs/{run_id}/stop", "gives": "a finished run with its manifest"},
+    {"step": "repeat", "call": "POST /api/runs/{run_id}/reproduce", "take": {"other_id": "run_id"}, "gives": "the same run again from its stored inputs"},
+    {"step": "compare runs", "call": "GET /api/runs/{run_id}/compare/{other_id}", "gives": "differences of both runs, when the second has ended"},
+    {"step": "revert", "call": "POST /api/model/revert", "body": {"version_id": "baseline"}, "gives": "an earlier version with its weather file; history stays"},
+]
+
+
+def steps(routes) -> list[dict]:
+    need = {p["call"]: p for p in permissions(routes)} if routes else {}
+    return [{**s, **{k: need[s["call"]][k] for k in ("permission", "roles") if s["call"] in need}} for s in WORKFLOW]
+
+
+def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: bool = True, routes=()) -> dict:
     base = base_url.rstrip("/")
     step = catalog.default_step_seconds()
     return {
@@ -27,7 +64,7 @@ def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: b
             "module": "python -m twin_server.cli",
             "commands": ["bootstrap", "health", "validate-idf", "apply-idf", "history", "revert", "compare", "reset-model",
                          "check-idf", "import-model", "model-export", "graph", "run-manifest", "run-control", "run-reproduce", "run-compare",
-                         "physics", "physics-preview", "physics-stage", "experiments", "experiment", "experiment-start", "experiment-cancel", "identifiability", "calibration-tiers", "uncertainty", "residuals",
+                         "physics", "physics-answers", "score", "identity", "physics-preview", "physics-stage", "experiments", "experiment", "experiment-start", "experiment-cancel", "identifiability", "calibration-tiers", "uncertainty", "residuals",
                          "model-downgrade", "model-status", "model-backup", "model-restore", "model-import", "model-init", "model-prune"],
         },
         "api": {
@@ -51,6 +88,10 @@ def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: b
             "imports": "/api/model/imports",
             "candidate_check": "POST /api/model/candidates/{candidate_id}/check",
             "physics": "/api/model/physics",
+            "physics_answers": "/api/model/physics/answers",
+            "physics_sensor": "/api/model/physics/sensor?zone=&location=",
+            "score": "/api/model/score",
+            "identity": "/api/model/identity",
             "physics_catalog": "/api/physics/catalog",
             "physics_preview": "POST /api/model/physics/preview",
             "physics_stage": "POST /api/model/physics/stage",
@@ -67,22 +108,17 @@ def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: b
             "config": "/api/config",
             "sources": "/api/sources",
         },
-        "workflow": [
-            {"step": "inspect", "call": "GET /api/model/physics", "gives": "settings that count, findings, and answers with evidence under facts"},
-            {"step": "propose", "call": "POST /api/model/physics/stage or POST /api/model/candidates", "gives": "a candidate; the active model stays"},
-            {"step": "validate", "call": "POST /api/model/candidates/{candidate_id}/check", "gives": "findings with line and recommendation, and a short simulation"},
-            {"step": "simulate", "call": "POST /api/experiments", "gives": "variants over the same period, in the background"},
-            {"step": "preview", "call": "POST /api/model/physics/preview", "gives": "text difference, and whether the calibration ends"},
-            {"step": "compare", "call": "GET /api/experiments/{experiment_id}", "gives": "differences between simulations; none of them is a measurement"},
-            {"step": "publish", "call": "POST /api/model/candidates/{candidate_id}/publish", "gives": "a new active model, only after the check passed"},
-            {"step": "revert", "call": "POST /api/model/revert", "gives": "an earlier version; history stays"},
-        ],
-        "rules": ["Never change the active model without a candidate and its check.", "A solver that agrees with another solver is not proven right.", "Ask /api/calibration/identifiability before fitting parameters.",
+        "workflow": steps(routes),
+        "workflow_reading": "Replace {name} in call, query and body with a value that you bring (idf_text, changes) or that take names in an earlier answer. A path in take is a field of the answer; in a list, the row with that id.",
+        "sensitivity": "GET /api/model/physics/answers gives ready bodies under experiments; send one to POST /api/experiments and read GET /api/experiments/{experiment_id}. Differences there are between simulations, not measurements.",
+        "permissions": permissions(routes),
+        "roles": {role: list(scopes) for role, scopes in auth.ROLES.items()},
+        "rules": ["Never change the active model without a candidate and its check.", "A solver or a timestep is never fitted to measurements.", "Say that something is unknown when the answer says so; do not fill it in.", "A solver that agrees with another solver is not proven right.", "Ask /api/calibration/identifiability before fitting parameters.",
                   "Do not name a fault from a residual. Name the test that would decide.", "Every answer here comes from stored data and rules. No language model is needed."],
         "paths": {
             "idf_file": "energyplus-twin/model/house.idf",
             "io_map_file": "energyplus-twin/model/io_map.json",
             "model_store": "TWIN_MODEL_DB; /data/models.db in the container, energyplus-twin/data/model_workspace/models.db in a checkout",
         },
-        "errors": {"shape": {"error": "code", "detail": "human message"}, "http": {"invalid": 422, "conflict": 409, "stale version": 412, "model store": 503, "unauthorized": 401}},
+        "errors": {"shape": {"error": "code", "detail": "human message"}, "http": {"invalid": 422, "conflict": 409, "stale version": 412, "model store": 503, "unauthorized": 401, "role too low": 403}},
     }

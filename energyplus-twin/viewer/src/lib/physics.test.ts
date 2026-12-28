@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bars, percent, readNumber, show, withChange, worst, type CaseRow } from './physics';
+import { bars, percent, readNumber, sensorPath, show, verdict, withChange, worst, type CaseRow } from './physics';
 
 const number = { type: 'number' as const, low: 0, high: 1, low_exclusive: true };
 
@@ -44,5 +44,16 @@ describe('results', () => {
     expect(bars([done, { name: 'b', state: 'blocked', blocked: ['x'] }])).toEqual([{ name: 'a', difference: 0.4, seconds: 3 }]);
     expect(worst({ A: spread(1) }, 'bias')).toBe(2);
     expect(worst(undefined, 'max')).toBeNull();
+  });
+});
+
+describe('answers', () => {
+  it('leaves empty sensor fields out, so they stay unknown', () => {
+    expect(sensorPath('Zone A', { location: 'wall', height_m: '1,5', delay_s: ' ', node: 'x' })).toBe('/api/model/physics/sensor?zone=Zone+A&location=wall&height_m=1.5');
+  });
+  it('does not turn unknown into no', () => {
+    expect(verdict({ applies: null, valid: null }).text).toBe('Unknown');
+    expect(verdict({ applies: false, valid: null }).text).toBe('Not in this model');
+    expect(verdict({ applies: true, valid: false })).toEqual({ text: 'Incomplete', tone: 'bad' });
   });
 });

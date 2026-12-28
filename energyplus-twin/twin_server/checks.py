@@ -15,7 +15,7 @@ import threading
 from typing import Any
 
 from . import idf, model
-from .engine_log import engine_log
+from .engine_log import engine_log, used_physics
 from .model_store import utc
 from .snapshot import Snapshot
 from .validate import check, read_epw
@@ -65,6 +65,7 @@ def verify(text: str, adapter: Any, weather: bytes | None = None, simulate: bool
         cases, more = _simulate(text, adapter, data)
         findings += more
         out["simulation"] = cases
+        out["physics"] = next((c.pop("physics") for c in cases if c.get("physics")), None)
         out["profile"] = next((c["profile"] for c in cases if c.get("profile")), None)
     order = {"error": 0, "warning": 1, "info": 2}
     findings.sort(key=lambda f: (order[f["severity"]], f["line"] or 0))
@@ -122,11 +123,15 @@ def _case(text: str, adapter: Any, weather: bytes | None, name: str, start: str)
     from adapter_contract import RunConfig
 
     out: dict[str, Any] = {"name": name, "start_at": start, "minutes": 0, "ok": False, "error": None, "profile": None, "missing_points": [], "implausible": {}, "values": {}, "log": None}
+    ask = name == CASES[0][0]  # one of the cases also reports which physics EnergyPlus used
     state = None
     try:
         ready = adapter.prepare(text, weather, {"start_at": start})
+        if ask:
+            ready["artifacts"]["effective.idf"] += b"\nOutput:Surfaces:List,Details;\n"
         out["profile"] = ready["table"].profile
         state = adapter.start(RunConfig(f"check-{name}", "", adapter.engine, adapter.engine_version, 60, "external", {"start_at": start}, ready["artifacts"]))
+        state.data["keep_eio"] = ask
         out["missing_points"] = list(state.data["missing"])
         temperatures = [n for n, p in ready["table"].points.items() if p["direction"] == "output" and p["unit"] == "degC"]
         for _ in range(MINUTES):
@@ -143,6 +148,8 @@ def _case(text: str, adapter: Any, weather: bytes | None, name: str, start: str)
         if state is not None:
             adapter.stop(state)
             out["log"] = engine_log(state.data.get("log") or "")
+            if ask:
+                out["physics"] = used_physics(state.data.get("eio") or "")
     out["ok"] = not out["error"] and not out["implausible"]
     return out
 

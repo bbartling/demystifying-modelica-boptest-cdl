@@ -101,7 +101,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
   // Values, relays and real sensors belong to the bundled house. With another building, or while it is not known, none of them is used.
   const shownSample = sameModel(run?.model_sha256, identity) ? sample : null;
   const houseSample = view === 'house' ? shownSample : null;
-  const command = useMemo<Command>(() => ({ sp, fan }), [sp, fan]);
+  const command = useMemo<Command | null>(() => (view === 'equipment' ? null : { sp, fan }), [sp, fan, view]);
   const latest = useRef(command);
   latest.current = command;
   const key = JSON.stringify(command);
@@ -251,6 +251,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
   }, [view, relay]);
 
   const start = async () => {
+    if (view === 'waiting') return setError('The server has not said yet which model this is.');
     setBusy('start');
     setError('');
     if (clock === 'fast') await relay?.release('Fast clock: relays released.');

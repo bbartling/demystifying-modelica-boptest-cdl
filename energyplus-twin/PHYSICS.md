@@ -17,6 +17,20 @@ The viewer shows all of this under **Heat transfer** and **Models & sources**. E
 | Publish | `POST /api/model/candidates/{id}/publish` | Only after the check has passed. A failed check interrupts no run |
 | Revert | `POST /api/model/revert` | An earlier version becomes a new revision |
 
+`GET /api/agent` holds the whole way from an import to a revert under `workflow`, each step with its body and the permission that the route itself asks for. A test walks through it with nothing else than that document.
+
+## Questions about a building
+
+`GET /api/model/physics/answers`, or `physics-answers` on the command line, answers for one model:
+
+- **Zones.** Room air model, zone air method, surfaces with their layers, stored heat, conduction and convection, air flows, and sensor positions. Each choice says where it comes from (surface, group, list, construction, zone, building or default), and which choices it beats.
+- **Six questions.** Heavy walls, phase change, radiant floors, VAV supply with much glass, moisture in walls, and zones with different air. Each names zone, surface, construction and layer, what is missing, other explanations, what to measure, limits and cost. Without data the answer is a refusal and the list of what to bring.
+- **Experiments.** Comparisons that this model can run, as bodies for `POST /api/experiments`. EnergyPlus accepts at most 60 zone steps per hour, so at 60 there is no finer case and the answer says so. These show sensitivity. Never pick a solver because it fits measured data better.
+
+`basis` is `rule` when the answer was predicted from the text, and `engine` when EnergyPlus reported it in a stored check of the same model, weather file and build. Tests compare both for every surface of six small buildings and six example files of EnergyPlus. The limit of 150 kJ/(m² K) for a heavy surface is ours.
+
+`GET /api/model/physics/sensor?zone=&location=` says which output variable stands for a sensor. It stays `unknown` until point name, height or node, response, delay and shielding are given. In a zone with one air temperature, a height difference can not be seen at all. The text does not say where a diffuser hangs, so that stays unknown too.
+
 ## The catalog
 
 [`data/physics_catalog.json`](data/physics_catalog.json) has 55 settings in ten sections, 8 room air models, 13 weather inputs, 6 clocks and 13 profiles. A test compares names, positions, choices, defaults, units and lower limits with the `Energy+.schema.epJSON` of the installed EnergyPlus, and the list of weather actuators with a running model. Explanations are our own words; each names its section of the Input Output Reference 26.1.

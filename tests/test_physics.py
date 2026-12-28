@@ -385,7 +385,7 @@ class RouteTests(unittest.TestCase):
         doc = self.c.get("/agent.json")
         doc = doc if doc.status_code == 200 else self.c.get("/api/agent")
         paths = self.c.get("/openapi.json").json()["paths"]
-        self.assertEqual([w["step"] for w in doc.json()["workflow"]], ["inspect", "propose", "validate", "simulate", "preview", "compare", "publish", "revert"])
+        self.assertEqual([w["step"] for w in doc.json()["workflow"]], ["import", "stage import", "inspect", "settings", "preview", "stage change", "check", "publish", "run", "advance", "stop", "repeat", "compare runs", "revert"])
         for value in doc.json()["api"].values():
             route = value.split(" ")[-1].split("?")[0]
             if route.startswith("/api/"):

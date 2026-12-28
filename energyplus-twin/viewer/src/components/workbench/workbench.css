@@ -107,3 +107,9 @@
 .wb-scroll tbody th { min-width: 92px; }
 .wb-scroll td { min-width: 64px; }
 .wb-scroll td code, .wb-scroll th code { white-space: nowrap; }
+.wb-answer { border-top: 1px solid var(--line); padding: 8px 0; }
+.wb-answer summary { cursor: pointer; }
+.wb-verdict { border: 1px solid var(--line); border-radius: 6px; font-size: 12px; margin-right: 8px; padding: 1px 7px; white-space: nowrap; }
+.wb-verdict.good { border-color: var(--ok); }
+.wb-verdict.bad { border-color: var(--warn); }
+.wb-answer td small, .wb-box section td small { display: block; }

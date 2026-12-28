@@ -192,17 +192,18 @@ class SelectorTests(Case):
     """Every way to name a model, and what is said when the name alone is not enough."""
 
     def test_the_same_text_with_two_weather_files(self):
-        self.bring(TWO_ZONE, epw(1))
+        text = TWO_ZONE + "\n! only in this test, so that no other test has published it\n"
+        self.bring(text, epw(1))
         one = self.c.get("/api/model/history").json()["active_revision"]
-        self.bring(TWO_ZONE, epw(2))
+        self.bring(text, epw(2))
         two = self.c.get("/api/model/history").json()["active_revision"]
-        vid = sha(TWO_ZONE)[:12]
+        vid = sha(text)[:12]
         self.assertEqual((self.pair(f"revision:{one}")[1], self.pair(f"revision:{two}")[1]), (sha(epw(1)), sha(epw(2))))
         last = self.c.get(f"/api/model/score?version={vid}").json()
         self.assertEqual((last["weather_sha256"], last["weather_rule"], last["ambiguous"], last["other_weather"]), (sha(epw(2)), "last_publication", True, [sha(epw(1))]))
         self.assertFalse(self.c.get(f"/api/model/score?version=revision:{one}").json()["ambiguous"])
         back = self.c.post("/api/model/revert", json={"version_id": f"revision:{one}"})
-        self.assertEqual((back.status_code, self.pair()), (200, (sha(TWO_ZONE), sha(epw(1)))))
+        self.assertEqual((back.status_code, self.pair()), (200, (sha(text), sha(epw(1)))))
 
     def test_names_that_lead_nowhere(self):
         for name in ("revision:99999", "revision:-1", "revision:x", "revision:", "run:nobody", "candidate:none", "0" * 12, "nonsense"):

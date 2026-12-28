@@ -143,6 +143,9 @@ class EnergyPlusAdapter:
         conn.close()
         with contextlib.suppress(OSError):
             state.data["log"] = (state.data["folder"].path / "out" / "eplusout.err").read_text(encoding="utf-8", errors="replace")[:500_000]
+        if state.data.get("keep_eio"):
+            with contextlib.suppress(OSError):
+                state.data["eio"] = (state.data["folder"].path / "out" / "eplusout.eio").read_text(encoding="utf-8", errors="replace")[:20_000_000]
         state.data["folder"].close()
 
     def health(self) -> Health:
