@@ -40,6 +40,13 @@ class ReheatStartTests(unittest.TestCase):
         self.assertLessEqual(v["hottest"], study.LIMIT_C + 0.05)
         self.assertLess(v["largest"], study.LIMIT_C - 12)
 
+    def test_the_model_check_names_the_missing_limit(self):
+        from twin_server import validate
+        text = study.synthetic.MODEL.read_text(encoding="utf-8")
+        found = lambda idf: [f["message"].split("'")[1] for f in validate.check(idf, Path(os.environ["ENERGYPLUS_DIR"]))["findings"] if f["code"] == "no-reheat-limit"]
+        self.assertEqual(found(text), ["Zone A VAV Reheat", "Zone B VAV Reheat"])
+        self.assertEqual(found(study.limited(text)), [])
+
 
 if __name__ == "__main__":
     unittest.main()

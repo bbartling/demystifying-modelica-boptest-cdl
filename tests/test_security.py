@@ -157,6 +157,8 @@ class OriginTests(Case):
         self.assertEqual([self.post(c, o).status_code for o in ("http://gateway:8080", "https://twin.example", "http://gateway:9090")], [200, 200, 403])
         self.assertEqual(c.get("/health", headers={"Origin": "http://gateway:8080"}).headers["access-control-allow-origin"], "http://gateway:8080")
         self.assertEqual(self.post(self.server(TWIN_CORS="*"), "http://anywhere").status_code, 200)
+        asked = c.options("/api/storage/policy", headers={"Origin": "http://gateway:8080", "Access-Control-Request-Method": "PUT"})
+        self.assertEqual(asked.status_code, 200)
 
 
 class RebindingTests(Case):

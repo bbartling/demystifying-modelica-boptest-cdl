@@ -155,9 +155,9 @@ def _judge(rows: list[dict[str, Any]], join: bool) -> list[dict[str, Any]]:
                 r["codes"].append("joined")
                 notes.append(finding("joined", f"records {[*later['joined'], later['index']]} are one observation, because the reading between them was estimated", [*later["joined"], later["index"]], "info"))
                 continue
-            out([r], "estimated", "the reading was estimated, so this is the guess of the supplier and no measurement. Send it with join_estimated to count it together with the next real reading")
+            out([r], "estimated", "the reading was estimated, so this is the guess of the supplier and no measurement. Joined with the next one (join_estimated) it counts up to the next real reading")
             if later and not later["estimated"]:
-                out([later], "after-estimate", f"it begins at the estimated reading of record {r['index']}, so it holds the error of that estimate with the opposite sign")
+                out([later], "after-estimate", f"it begins at the estimated reading of the bill before, so it holds the error of that estimate with the opposite sign")
     seen: dict[str, str] = {}
     for meter, own in meters.items():
         mark = digest([own[0]["fuel"], [(r["start"], r["end"], round(r["kwh"], 6)) for r in own]])

@@ -477,7 +477,8 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, repo: Any, lab: exper
                 finally:
                     alive.discard(attempt)
             open_ = [p for p in doc.get("parameters", ()) if p["value"] is not None]
-            total = 1 + 2 * len(open_) if kind == "plan" else 6 + 14 * len(doc["fitting"])  # about
+            years = len({y for r in doc["split"] if r["use"] == "fit" for y in range(int(r["start"][:4]), int(r["end"][:4]) + 1)}) if kind == "plan" else 1
+            total = years * (1 + 2 * len(open_) + (doc["steps_per_hour"] != doc["model_steps_per_hour"])) if kind == "plan" else 6 + 14 * len(doc["fitting"])  # about
             try:
                 lab.submit({"id": attempt, "kind": f"calibration {kind}", "title": "", f"{kind}_id": key, "model_sha256": doc["model"]["sha256"], "total": total}, work(kind, key, attempt), dropped)
             except BaseException as exc:

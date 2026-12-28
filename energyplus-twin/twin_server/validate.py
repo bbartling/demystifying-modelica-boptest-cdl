@@ -303,6 +303,11 @@ def _hvac(model: Model, report: Report) -> None:
     if not connected:
         report.add("info", "no-equipment", "no zone has HVAC equipment, so only free-floating temperatures can be simulated", "Nothing to do for an envelope study.")
     for item in model.items:
+        if item.kind.casefold().startswith("airterminal:"):
+            row = model.row(item)
+            if str(row.get("reheat_coil_object_type") or "").casefold() in ("coil:heating:electric", "coil:heating:fuel") and row.get("maximum_reheat_air_temperature", 35.0) in (None, ""):
+                report.add("warning", "no-reheat-limit", f"{item.get(0)!r} has no Maximum Reheat Air Temperature, so EnergyPlus may heat a small air flow far beyond what a real coil allows",
+                           "Enter the limit of the installed coil, often 32 to 40 °C. It also changes autosized air flows.", item, "Maximum Reheat Air Temperature")
         if item.kind.casefold().startswith("coil:"):
             row = model.row(item)
             nodes = [v.casefold() for k, v in row.items() if isinstance(v, str) and v and k in ("air_inlet_node_name", "air_outlet_node_name")]

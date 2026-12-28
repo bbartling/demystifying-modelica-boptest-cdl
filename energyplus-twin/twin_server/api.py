@@ -163,7 +163,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
                   description="An EnergyPlus house behind plain HTTP and JSON. Set setpoints, read sensors, step it or let it run.")
     app.add_middleware(RequestGuard, max_bytes=int(float(os.environ.get("TWIN_MAX_BODY_MB", 16)) * 1_000_000), origin_allowed=gate.origin_allowed)
     app.add_middleware(CORSMiddleware, allow_origins=gate.origins, allow_origin_regex=None if "*" in gate.origins else auth.LOOPBACK.pattern,
-                       allow_methods=["GET", "POST", "DELETE"], allow_headers=["*"])
+                       allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["*"])
     app.state.runner, app.state.repo, app.state.closing = runner, repo, threading.Event()
 
     built_in = model.calibration()["model"]
