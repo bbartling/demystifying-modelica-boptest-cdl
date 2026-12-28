@@ -66,6 +66,17 @@ class Reading:
         self.materials = {i.get(0).casefold(): i.get(0) for i in m.all("Material")}
         self.used = {layer for layers in self.layers.values() for layer in layers}
         self.zones = [z.get(0) for z in m.all("Zone")]
+        spaces = {i.get(0).casefold(): (i.get(0), i.get(1)) for i in m.all("Space")}
+        self.lists = {i.get(0).casefold(): [(f, f) for f in i.fields[1:] if f] for i in m.all("ZoneList")}
+        self.lists |= {i.get(0).casefold(): [spaces.get(f.casefold(), (f, "")) for f in i.fields[1:] if f] for i in m.all("SpaceList")}
+        self.spaces = spaces
+
+    def places(self, name: str) -> list[tuple[str | None, str]]:
+        """What a field for a zone, space or list of them means: a prefix that EnergyPlus gives to the copy for this entry, and the zone."""
+        key = name.casefold()
+        if key in self.lists:
+            return [(entry, zone) for entry, zone in self.lists[key]]
+        return [(None, self.spaces[key][1] if key in self.spaces and key not in (z.casefold() for z in self.zones) else name)]
 
     def value(self, setting_id: str) -> str:
         s = setting(setting_id)
@@ -120,19 +131,20 @@ class Reading:
             for i in self.m.all(kind):
                 if kind == "FenestrationSurface:Detailed" and i.get(1).casefold() != "door":
                     continue  # glass has its own model
-                name, construction, groups_of = i.get(0), i.get(index).casefold(), _groups(kind, i)
-                # Later kinds win in EnergyPlus 26.1: one surface, group, list, construction.
-                grouped = next(((method, item) for group, method, item in reversed(groups) if group in groups_of), None)
-                found = [("construction", built.get(construction)), ("surface list", listed.get(name.casefold())), ("surface group", grouped), ("surface", one.get(name.casefold()))]
-                chain = [{"from": where, "value": hit[0], "proof": proof(hit[1])} for where, hit in found if hit] + [default]
-                door = kind in ("Door", "Door:Interzone", "FenestrationSurface:Detailed")
-                parent = parents.get(i.get(3 if kind == "FenestrationSurface:Detailed" else 2).casefold()) if door else None
-                side = ("inside the zone" if kind == "InternalMass" else (parent or {}).get("boundary", "unknown") if door else "ground" if "ground" in groups_of or any("ground" in g for g in groups_of)
-                        else (i.get(5 if kind == "BuildingSurface:Detailed" else 4).casefold() or "unknown") if kind.endswith(":Detailed") else "outdoors" if any("exterior" in g for g in groups_of) else "adiabatic" if kind.endswith("Adiabatic") else "surface")
-                row = {"name": name, "item": i, "construction": construction, "zone": parent["zone"] if parent else i.get(3 if kind == "BuildingSurface:Detailed" else 2), "boundary": side, "chain": chain,
-                       "class": i.get(1) if kind in ("BuildingSurface:Detailed", "FenestrationSurface:Detailed") else kind.split(":")[0]}
-                parents[name.casefold()] = row
-                out.append(row)
+                construction, groups_of = i.get(index).casefold(), _groups(kind, i)
+                for name, place in ([(f"{entry} {i.get(0)}" if entry else i.get(0), zone) for entry, zone in self.places(i.get(2) or i.get(3))] if kind == "InternalMass" else [(i.get(0), None)]):
+                    # Later kinds win in EnergyPlus 26.1: one surface, group, list, construction.
+                    grouped = next(((method, item) for group, method, item in reversed(groups) if group in groups_of), None)
+                    found = [("construction", built.get(construction)), ("surface list", listed.get(name.casefold())), ("surface group", grouped), ("surface", one.get(name.casefold()))]
+                    chain = [{"from": where, "value": hit[0], "proof": proof(hit[1])} for where, hit in found if hit] + [default]
+                    door = kind in ("Door", "Door:Interzone", "FenestrationSurface:Detailed")
+                    parent = parents.get(i.get(3 if kind == "FenestrationSurface:Detailed" else 2).casefold()) if door else None
+                    side = ("inside the zone" if kind == "InternalMass" else (parent or {}).get("boundary", "unknown") if door else "ground" if "ground" in groups_of or any("ground" in g for g in groups_of)
+                            else (i.get(5 if kind == "BuildingSurface:Detailed" else 4).casefold() or "unknown") if kind.endswith(":Detailed") else "outdoors" if any("exterior" in g for g in groups_of) else "adiabatic" if kind.endswith("Adiabatic") else "surface")
+                    row = {"name": name, "item": i, "construction": construction, "zone": place if place is not None else parent["zone"] if parent else i.get(3 if kind == "BuildingSurface:Detailed" else 2), "boundary": side, "chain": chain,
+                           "class": i.get(1) if kind in ("BuildingSurface:Detailed", "FenestrationSurface:Detailed") else kind.split(":")[0]}
+                    parents[name.casefold()] = row
+                    out.append(row)
         return out
 
     def surfaces(self, whole: str | None = None) -> list[tuple[str, str, set[str]]]:
@@ -156,11 +168,11 @@ class Reading:
         return self.value("afn").casefold() not in ("nomultizoneordistribution", "") and self.m.one("AirflowNetwork:SimulationControl") is not None
 
     def per_zone(self, kinds: Iterable[str], index: int = 1) -> dict[str, list[str]]:
-        lists = {i.get(0).casefold(): [f for f in i.fields[1:] if f] for i in self.m.all("ZoneList")}
+        """Names of the objects in each zone. One that reaches a zone through two of its spaces is there once."""
         out: dict[str, list[str]] = {}
         for i in self.m.all(*kinds):
-            for zone in lists.get(i.get(index).casefold(), [i.get(index)]):
-                out.setdefault(zone.casefold(), []).append(i.get(0) or i.kind)
+            for zone in {zone.casefold() for _, zone in self.places(i.get(index))}:
+                out.setdefault(zone, []).append(i.get(0) or i.kind)
         return out
 
     def radiant(self) -> bool:

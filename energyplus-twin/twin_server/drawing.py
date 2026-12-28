@@ -9,7 +9,8 @@ from . import idf, model
 
 HOUSE = "bundled_house"
 _GEOMETRY = re.compile(r"(globalgeometryrules|geometrytransform|zone|space|(wall|roofceiling|floor):detailed|buildingsurface:detailed|fenestrationsurface:detailed|(wall|roof|ceiling|floor|window|door|glazeddoor|shading)(:.*)?|roofceiling:.*)$")
-_CONSTRUCTION = {"buildingsurface:detailed": 2, "fenestrationsurface:detailed": 2, "wall:detailed": 1, "roofceiling:detailed": 1, "floor:detailed": 1}
+# Fields that are no part of the shape: constructions, and the convection methods of a zone.
+_NO_SHAPE = {"zone": (10, 11), "buildingsurface:detailed": (2,), "fenestrationsurface:detailed": (2,), "wall:detailed": (1,), "roofceiling:detailed": (1,), "floor:detailed": (1,)}
 
 
 def _word(value: str) -> str:
@@ -27,8 +28,10 @@ def _shape(text: str) -> tuple:
         if name == "building":
             out.append((name, _word(item.fields[1]) if len(item.fields) > 1 else ""))
         elif _GEOMETRY.match(name):
-            skip = _CONSTRUCTION.get(name)
-            out.append((name, *(_word(v) for i, v in enumerate(item.fields) if i != skip)))
+            words = [_word(v) for i, v in enumerate(item.fields) if i not in _NO_SHAPE.get(name, ())]
+            while words and not words[-1]:  # a blank field at the end is the same as none
+                words.pop()
+            out.append((name, *words))
     return tuple(sorted(out))
 
 

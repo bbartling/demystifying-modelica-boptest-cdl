@@ -98,10 +98,11 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
   const runId = active ? run!.run_id : null;
   const { identity, failed: noIdentity } = useIdentity(server, runId);
   const view = viewOf(identity, noIdentity);
+  const waiting = view === 'waiting'; // no thermostat decides before the server has said which building the run simulates
   // Values, relays and real sensors belong to the bundled house. With another building, or while it is not known, none of them is used.
   const shownSample = sameModel(run?.model_sha256, identity) ? sample : null;
   const houseSample = view === 'house' ? shownSample : null;
-  const command = useMemo<Command | null>(() => (view === 'equipment' ? null : { sp, fan }), [sp, fan, view]);
+  const command = useMemo<Command | null>(() => (view === 'equipment' || view === 'waiting' ? null : { sp, fan }), [sp, fan, view]);
   const latest = useRef(command);
   latest.current = command;
   const key = JSON.stringify(command);
@@ -187,7 +188,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
 
   // Live clock: decide once a minute, and soon after a changed setpoint.
   useEffect(() => {
-    if (!runId || clock !== 'live') return;
+    if (!runId || clock !== 'live' || waiting) return;
     const tick = () => void decide(() => controller.control(runId, 'live', command), key);
     const soon = setTimeout(tick, 600);
     const id = controller.drivesFastClock ? setInterval(tick, 60000) : 0;
@@ -195,11 +196,11 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
       clearTimeout(soon);
       clearInterval(id);
     };
-  }, [runId, clock, key, controller, decide]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [runId, clock, key, controller, decide, waiting]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Fast clock: batch after batch, each with the newest setpoint. Without a platform the server runs by itself.
   useEffect(() => {
-    if (!runId || clock !== 'fast' || !controller.drivesFastClock) return;
+    if (!runId || clock !== 'fast' || !controller.drivesFastClock || waiting) return;
     let off = false;
     void (async () => {
       for (let lost = 0; !off && lost < 3; ) {
@@ -214,12 +215,12 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
     return () => {
       off = true;
     };
-  }, [runId, clock, controller, decide, server]);
+  }, [runId, clock, controller, decide, server, waiting]);
   useEffect(() => {
-    if (!runId || clock !== 'fast' || controller.drivesFastClock) return;
+    if (!runId || clock !== 'fast' || controller.drivesFastClock || waiting) return;
     const id = setTimeout(() => void decide(() => controller.control(runId, 'fast', command), key), 300);
     return () => clearTimeout(id);
-  }, [runId, clock, key, controller, decide]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [runId, clock, key, controller, decide, waiting]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const calls = gateCalls({
     status: active && clock === 'live' && fresh && view === 'house' ? 'running' : 'stopped',

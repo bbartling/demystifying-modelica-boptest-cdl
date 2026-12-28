@@ -59,7 +59,6 @@ class Building:
         self.known = {c.casefold(): c for c in physics.setting("conduction")["choices"]}
         self.by_name = {k: {i.get(0).casefold(): i for i in self.m.all(k)} for k in ("Material", "Material:NoMass", "Material:AirGap", "Construction", *CHANGING, "MaterialProperty:MoisturePenetrationDepth:Settings")}
         self.sources = {i.get(1).casefold(): i for i in self.m.all("ConstructionProperty:InternalHeatSource")}
-        self.lists = {i.get(0).casefold(): [f for f in i.fields[1:] if f] for i in self.m.all("ZoneList")}
         self.nodes = {i.get(0).casefold(): [f for f in i.fields[1:] if f] for i in self.m.all("NodeList")}
         self.findings = physics.compatibility(self.r)
         self.coefficients = self._coefficients()
@@ -188,13 +187,13 @@ class Building:
     def windows(self, zone: str) -> list[dict[str, Any]]:
         walls = {s["name"].casefold(): s for s in self.surfaces if s["zone"].casefold() == zone.casefold()}
         out = []
-        for i in self.m.all("FenestrationSurface:Detailed", "Window"):
+        for i in self.m.all("FenestrationSurface:Detailed", "Window", "GlazedDoor", "Window:Interzone", "GlazedDoor:Interzone"):
             at = 3 if i.kind.casefold() == "fenestrationsurface:detailed" else 2
             if (at == 3 and i.get(1).casefold() not in ("window", "glassdoor")) or i.get(at).casefold() not in walls:
                 continue
             wall = walls[i.get(at).casefold()]
             seen = (self.engine or {}).get("surfaces", {}).get(i.get(0).upper(), {})
-            out.append({"name": i.get(0), "surface": wall["name"], "exterior": wall["boundary"] == "outdoors", "construction": i.get(at - 1), "inside_convection": self._convection("inside", i.get(0), zone, wall["boundary"]),
+            out.append({"name": i.get(0), "surface": wall["name"], "exterior": wall["boundary"] == "outdoors" and not i.kind.casefold().endswith(":interzone"), "construction": i.get(at - 1), "inside_convection": self._convection("inside", i.get(0), zone, wall["boundary"]),
                         "conduction": seen.get("method") or "own model for glass; the conduction choices do not apply", "proof": [_proof(i)]})
         return out
 
@@ -204,7 +203,7 @@ class Building:
         leaks, vents, mixes = (self.r.per_zone(k).get(key, []) for k in (physics.INFILTRATION, physics.VENTILATION, physics.MIXING))
         network = self.r.airflow_network()
         only_fan = network and self.r.value("afn").casefold() == physics.FAN_ONLY
-        factor = next((i for i in self.m.all("ZoneCapacitanceMultiplier:ResearchSpecial") if i.get(1).casefold() in (key, "") or name in self.lists.get(i.get(1).casefold(), [])), None)
+        factor = next((i for i in self.m.all("ZoneCapacitanceMultiplier:ResearchSpecial") if not i.get(1) or key in (zone.casefold() for _, zone in self.r.places(i.get(1)))), None)
         nodes, room = self.zone_nodes(name), self.room_air(name)
         seen = (self.engine or {}).get("zone_air")
         air = self.m.one("ZoneAirHeatBalanceAlgorithm")
@@ -251,9 +250,9 @@ class Building:
                             "why": f"The border between the layers moves. Compare {height} m with Room Air Zone Transition Height in every step."}
                 out["comparable"] = "with corrections" if out["variable"] and not missing else "unknown"
             elif kind == "OneNodeDisplacementVentilation":
-                at = [(i.get(0), _number(i.get(3))) for i in self.m.all("RoomAir:Node") if i.get(2).casefold() == zone.casefold() and _number(i.get(3)) is not None]
+                at = [(i.get(0), _number(i.get(3))) for i in self.m.all("RoomAir:Node") if i.get(2).casefold() == zone.casefold() and i.get(1).casefold() in ("control", "mundtroom") and _number(i.get(3)) is not None]
                 best = min(at, key=lambda n: abs(n[1] - height)) if at and height is not None else None
-                out |= {"variable": "System Node Temperature" if best else None, "key": best[0] if best else None, "comparable": "with corrections" if best and not missing else "unknown",
+                out |= {"variable": "Room Air Node Air Temperature" if best else None, "key": best[0] if best else None, "comparable": "with corrections" if best and not missing else "unknown",
                         "why": f"The nearest node of the model is at {best[1]} m." if best else "The model has nodes at several heights. Give the height of the sensor."}
             elif kind == "AirflowNetwork":
                 out |= {"variable": "RoomAirflowNetwork Node Temperature", "why": "The zone is a network of nodes. Which of them holds the sensor is not in the text."}
@@ -460,7 +459,7 @@ def questions(b: Building) -> list[dict[str, Any]]:
             uncertainty="Sorption data of the same material differ much between products.", source="Input Output Reference 26.1, sections 1.9.7 and 1.9.12",
             refusal="Values of another material are not filled in." if gaps else None)
     else:
-        add("moisture", "Do walls and furniture take up moisture in this simulation?", False, "No. No surface has a method for moisture, so only the air stores it." + (" A capacitance multiplier stands for the rest." if any(True for _ in r.m.all("ZoneCapacitanceMultiplier:ResearchSpecial")) else ""),
+        add("moisture", "Do walls and furniture take up moisture in this simulation?", False, "No. No surface has a method for moisture, so only the air stores it." + (" A capacitance multiplier stands for the rest." if any((_number(i.get(3)) or 1.0) != 1.0 for i in r.m.all("ZoneCapacitanceMultiplier:ResearchSpecial")) else ""),
             refusal="To add it, give penetration depth and sorption data of the inner layers (EMPD), or all six property objects of every layer (HAMT).")
     # 6. rooms with different air models
     rooms = [(z, b.room_air(z)) for z in r.zones]
