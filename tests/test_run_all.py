@@ -26,7 +26,8 @@ class PlaceholderStatusTests(unittest.TestCase):
     def test_placeholder_lessons_report_skip_on_success(self):
         lessons = [x for x in run_all.discover_lessons(run_all.LABS) if x.number in (8, 9)]
         self.assertEqual(len(lessons), 2)
-        with redirect_stdout(io.StringIO()):
+        # The marker file is what an earlier run left; without this the result depends on the order of the tests.
+        with redirect_stdout(io.StringIO()), patch.object(run_all, "lesson_reported_skip", return_value=True):
             results = run_all.execute(
                 lessons, skip=None, only=None, dry_run=False, runner=lambda _: 0, continue_on_error=True
             )

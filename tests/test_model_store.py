@@ -354,7 +354,7 @@ class RunPinTests(Case):
         epw.write_text("LOCATION,a,b,c,d,e,41.98,-87.92,-6.0,201.0\n", encoding="utf-8")
         config = mock.Mock(step_seconds=60, config={"start_at": "01-15"}, model_uri="active")
         with mock.patch.object(model, "weather_file", return_value=epw), \
-                mock.patch("twin_server.eplus_adapter.tempfile.mkdtemp") as mkdtemp, self.assertRaises(RuntimeError):
+                mock.patch("twin_server.workdir.tempfile.mkdtemp") as mkdtemp, self.assertRaises(RuntimeError):
             EnergyPlusAdapter(self.root).start(config)
         mkdtemp.assert_not_called()
 
@@ -1096,7 +1096,7 @@ class RunInputTests(PendingRestoreCase):
 
     def test_no_file_plays_two_parts(self):
         link = self.root / "link.db"
-        os.symlink(self.run_db, link)
+        (os.link if os.name == "nt" else os.symlink)(self.run_db, link)  # a symbolic link needs extra rights on Windows
         for source, runs in ((self.path, None), (self.path, self.pair / "twin.db"), (self.pair / "models.db", link), (self.pair / "models.db", self.pair / "models.db")):
             with self.subTest(source=source.name, runs=runs), self.unchanged():
                 extra = ("--runs", runs) if runs else ()
