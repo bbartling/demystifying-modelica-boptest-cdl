@@ -3,13 +3,12 @@ from __future__ import annotations
 
 import datetime as dt
 import multiprocessing
-import shutil
 import sys
-import tempfile
 from pathlib import Path
 from typing import Mapping
 
 from . import control_run, eplus_worker, model, model_workspace
+from .workdir import WorkDir
 
 sys.path.insert(0, str(model.LAB))
 from adapter_contract import AdapterState, Health, PointSpec, PointValue, RunConfig, StepResult  # noqa: E402
@@ -43,7 +42,8 @@ class EnergyPlusAdapter:
         epw = model.weather_file(self.root)
         begin = model.parse_start(run_config.config.get("start_at"), model.location(epw)[2])
         text = model.live_idf(model_workspace.run_idf(run_config.model_uri), begin.date())  # may refuse; nothing to clean up yet
-        work = Path(tempfile.mkdtemp(prefix="twin-"))
+        folder = WorkDir("run")
+        work = folder.path
         idf = work / "house.idf"
         idf.write_text(text, encoding="utf-8", newline="\n")
         context = multiprocessing.get_context("spawn")
@@ -55,7 +55,7 @@ class EnergyPlusAdapter:
         process.start()
         theirs.close()
         state = AdapterState(run_id=run_config.run_id, data={
-            "process": process, "conn": ours, "work": work, "commands": {}, "overrides": {}, "sample": {},
+            "process": process, "conn": ours, "folder": folder, "commands": {}, "overrides": {}, "sample": {},
             "start": begin.replace(hour=0, minute=0) + dt.timedelta(minutes=max(skip, 1)), "utc_offset_h": model.location(epw)[2]})
         try:
             state.data["sample"] = self._receive(state, START_TIMEOUT_S)
@@ -108,7 +108,7 @@ class EnergyPlusAdapter:
             process.kill()
             process.join(5)
         conn.close()
-        shutil.rmtree(state.data["work"], ignore_errors=True)
+        state.data["folder"].close()
 
     def health(self) -> Health:
         for path in (self.root / "pyenergyplus" / "api.py", model.weather_file(self.root)):

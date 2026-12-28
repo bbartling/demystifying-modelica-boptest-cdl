@@ -1,4 +1,4 @@
-"""Input shaping, equipment-call expansion, control_owner and optional API key."""
+"""Input shaping, equipment-call expansion and control_owner. Permissions are in auth.py."""
 from __future__ import annotations
 
 from typing import Any, Mapping
@@ -81,23 +81,3 @@ def assert_control_owner(run: Mapping[str, Any], client_owner: str | None) -> No
         from .runner import Busy
 
         raise Busy(f"another control client owns this run ({want}); send a matching X-Control-Owner header")
-
-
-def optional_api_key() -> str | None:
-    import os
-
-    key = (os.environ.get("TWIN_API_KEY") or "").strip()
-    return key or None
-
-
-def assert_api_auth(authorization: str | None) -> None:
-    """When TWIN_API_KEY is set, mutating calls need Authorization: Bearer <key>."""
-    want = optional_api_key()
-    if not want:
-        return
-    prefix = "Bearer "
-    got = authorization or ""
-    if got != prefix + want:
-        from .runner import Busy
-
-        raise Busy("API authentication failed; set Authorization Bearer to TWIN_API_KEY")

@@ -5,6 +5,7 @@ EnergyPlus drives itself and calls back; the callbacks below hold it still betwe
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -126,6 +127,8 @@ class Session:
 
 
 def main(conn, energyplus: str, idf: str, epw: str, out: str, skip_steps: int, commands: dict) -> None:
+    for name in [n for n in os.environ if n.startswith("TWIN_")]:  # keys and paths of the server are not for the engine
+        del os.environ[name]
     sys.path.insert(0, energyplus)
     from pyenergyplus.api import EnergyPlusAPI
 

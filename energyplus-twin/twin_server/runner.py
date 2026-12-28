@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 import os
 
@@ -32,6 +32,40 @@ class Busy(Exception):
     """The run is in a state that does not allow this request."""
 
 
+class StaleRun(Exception):
+    """The run changed after the caller last looked."""
+
+
+class KeyLocks:
+    """One lock for each Idempotency-Key in use, so that a repeated request waits for the first one instead of running beside it."""
+
+    def __init__(self):
+        self.guard, self.locks = threading.Lock(), {}
+
+    @contextlib.contextmanager
+    def __call__(self, scope: str, key: str | None):
+        if not key:
+            yield
+            return
+        with self.guard:
+            entry = self.locks.setdefault((scope, key), [threading.Lock(), 0])
+            entry[1] += 1
+        try:
+            with entry[0]:
+                yield
+        finally:
+            with self.guard:
+                entry[1] -= 1
+                if not entry[1]:
+                    del self.locks[(scope, key)]
+
+
+def next_step_s(run: Mapping[str, Any], time_s: float) -> float:
+    """Length of the next step. The last one is shorter when the duration is not a multiple of the step, so a run never passes its end."""
+    total = run.get("duration_s")
+    return min(run["step_seconds"], total - time_s) if total else run["step_seconds"]
+
+
 @dataclass
 class Job:
     job_id: int
@@ -42,6 +76,7 @@ class Job:
     state: str = "queued"
     error_text: str | None = None
     result: dict | None = None
+    remember: Callable[[dict], None] | None = None  # keeps the final answer for a retry
     done: threading.Event = field(default_factory=threading.Event)
 
     def public(self) -> dict:
@@ -50,7 +85,9 @@ class Job:
 
 
 class RunThread(threading.Thread):
-    def __init__(self, runner: "Runner", run: dict, artifact: str):
+    """Locks, always taken in this order: lock (engine state), admit (jobs and the end of the run), doc_lock (run_doc)."""
+
+    def __init__(self, runner: "Runner", run: dict, artifact: str, commands: Iterable[dict] = ()):
         super().__init__(daemon=True, name="run-" + run["run_id"][:8])
         self.runner, self.run_doc, self.artifact = runner, run, artifact
         self.adapter, self.repo = runner.adapter, runner.repo
@@ -60,6 +97,14 @@ class RunThread(threading.Thread):
         self.stop_now = threading.Event()
         self.started = threading.Event()  # set once the engine has answered, or has failed to start
         self.lock = threading.Lock()  # guards the adapter state against input writes from the API
+        self.admit = threading.Lock()
+        self.doc_lock = threading.Lock()
+        self.open_job: Job | None = None  # accepted and not finished; the queue is already empty while its steps run
+        self.closed = False  # the engine is going away: no more writes and jobs
+        self.finished = False
+        self.last_input: float | None = None  # on the monotonic clock, so a corrected wall clock releases nothing
+        self.commands = list(commands)  # recorded commands of an earlier run, applied at the same steps
+        self.is_replay = run.get("replay_of") is not None
         self.state = None
         self.busy_s = 0.0
         self.began = 0.0
@@ -88,6 +133,21 @@ class RunThread(threading.Thread):
         return bool(total) and self.state.time_s >= total
 
     # --- work ----------------------------------------------------------------------------------
+    def update(self, **changes: Any) -> dict:
+        with self.doc_lock:
+            self.run_doc = self.repo.update_run(self.run_id, **changes)
+            return self.run_doc
+
+    def merge_comfort(self, comfort: Mapping[str, Any]) -> None:
+        with self.doc_lock:
+            self.run_doc = self.repo.update_run(self.run_id, inputs=control_run.merge_comfort(self.run_doc.get("inputs") or {}, comfort))
+
+    def require_open(self) -> None:
+        if self.stop_now.is_set():
+            raise Busy("the run is stopping")
+        if self.closed:
+            raise Busy("the run has ended")
+
     def input_stale_s(self) -> float:
         run = self.run_doc
         cfg = run.get("config") or {}
@@ -99,14 +159,15 @@ class RunThread(threading.Thread):
         return 3.0 * float(run["step_seconds"])
 
     def relinquish_if_stale(self) -> None:
-        last = self.run_doc.get("last_input_at")
-        if not last:
+        if self.last_input is None or self.is_replay:
             return
-        if time.time() - float(last) <= self.input_stale_s():
+        if time.monotonic() - self.last_input <= self.input_stale_s():
             return
         clear = {k: None for k in control_run.writable_keys(self.adapter)}
         self.adapter.write_points(self.state, clear)
-        self.run_doc = self.repo.update_run(self.run_id, last_input_at=None)
+        self.last_input = None
+        self.repo.add_command(self.run_id, self.state.step_index, "stale", clear)
+        self.update(last_input_at=None)
         data = self.state.data
         if "overrides" in data:
             data["overrides"].clear()
@@ -114,10 +175,24 @@ class RunThread(threading.Thread):
     def step(self, inputs: Mapping[str, Any]) -> None:
         with self.lock:
             self.relinquish_if_stale()
+            if inputs:
+                self.repo.add_command(self.run_id, self.state.step_index, "command", inputs)
+            inputs = self.recorded(inputs)
             begin = time.perf_counter()
-            result = self.adapter.advance(self.state, self.run_doc["step_seconds"], inputs)
+            result = self.adapter.advance(self.state, next_step_s(self.run_doc, self.state.time_s), inputs)
             self.busy_s += time.perf_counter() - begin
         self.repo.add_values(self.run_id, result.step_index, self.model_time(), "engine", result.points)
+
+    def recorded(self, inputs: Mapping[str, Any]) -> Mapping[str, Any]:
+        """The commands of the earlier run that were given before this step."""
+        while self.commands and self.commands[0]["step_index"] <= self.state.step_index:
+            command = self.commands.pop(0)
+            self.repo.add_command(self.run_id, self.state.step_index, command["kind"], command["values"])
+            if command["kind"] == "command":
+                inputs = {**inputs, **command["values"]}
+            else:
+                self.adapter.write_points(self.state, command["values"])
+        return inputs
 
     def run(self) -> None:
         run = self.run_doc
@@ -138,6 +213,8 @@ class RunThread(threading.Thread):
         except Exception as exc:  # noqa: BLE001 - every failure has to reach the client
             failure = f"{type(exc).__name__}: {exc}" if not isinstance(exc, RuntimeError) else str(exc)
         finally:
+            with self.lock, self.admit:  # a write that is under way finishes first; every later one is refused
+                self.closed = True
             self.started.set()
             if self.state is not None:
                 self.adapter.stop(self.state)
@@ -149,16 +226,24 @@ class RunThread(threading.Thread):
 
     def close_jobs(self, failure: str | None) -> None:
         self.runner.forget(self.run_id)
-        while True:
-            try:
-                job = self.jobs.get_nowait()
-            except queue.Empty:
-                break
-            job.state, job.error_text = "failed", failure or "the run was stopped"
+        with self.admit:
+            if self.open_job:
+                self.open_job.state, self.open_job.error_text = "failed", failure or "the run was stopped"
+                self._complete(self.open_job)
+            self.finished = True
+            if self.stop_job:
+                self.stop_job.state = "done"
+                self.stop_job.done.set()
+
+    def _complete(self, job: Job) -> None:
+        """The caller holds admit. The answer is stored before anyone who waits for it goes on."""
+        self.open_job = None
+        try:
+            if job.remember:
+                job.remember(job.public())
+        finally:
+            self.runner.jobs.pop(job.job_id, None)
             job.done.set()
-        if self.stop_job:
-            self.stop_job.state = "done"
-            self.stop_job.done.set()
 
     def external(self) -> None:
         while not self.stop_now.is_set() and not self.at_end():
@@ -186,7 +271,8 @@ class RunThread(threading.Thread):
                 job.state, job.error_text = "failed", str(exc)
                 raise
             finally:
-                job.done.set()
+                with self.admit:
+                    self._complete(job)
 
     def self_clocked(self) -> None:
         run = self.run_doc
@@ -197,7 +283,7 @@ class RunThread(threading.Thread):
         advances = 0
         while not self.at_end():
             if pace:
-                due = first + ((self.state.time_s + run["step_seconds"]) / run["speed"] if realtime else pace * (advances + 1))
+                due = first + ((self.state.time_s + next_step_s(run, self.state.time_s)) / run["speed"] if realtime else pace * (advances + 1))
                 if self.stop_now.wait(max(0.0, due - time.monotonic())):
                     return
             elif self.stop_now.is_set():
@@ -217,6 +303,9 @@ class Runner:
         self.max_runs, self.idle_stop_s, self.keep_runs = max_runs, idle_stop_s, keep_runs
         self.on_pruned = on_pruned
         self.threads: dict[str, RunThread] = {}
+        self.jobs: dict[int, Job] = {}  # accepted and not finished
+        self.once = KeyLocks()
+        self.closing = False
         self.ids = itertools.count(1)
         self.lock = threading.Lock()
 
@@ -224,15 +313,18 @@ class Runner:
         with self.lock:
             self.threads.pop(run_id, None)
 
-    def create(self, run: dict, artifact: str) -> dict:
+    def create(self, run: dict, artifact: str, key: tuple[str, str | None, str] | None = None, commands: Iterable[dict] = ()) -> dict:
+        """key: scope, Idempotency-Key and body, stored together with the run so that no crash separates them."""
         with self.lock:
+            if self.closing:
+                raise Busy("the server is closing")
             if len(self.threads) >= self.max_runs:
                 raise Busy(f"{self.max_runs} runs are active; stop one first (GET /api/runs?active=true)")
             doc = self.repo.add_run({**run, "status": "created", "worker_id": "in-process", "sim_time_s": 0, "step_index": 0,
                                      "progress_pct": 0 if run["duration_s"] else None, "eta_s": None, "finished": False,
-                                     "model_time": None, "step_ms": None, "error_text": None})
-            thread = self.threads[doc["run_id"]] = RunThread(self, doc, artifact)
-        thread.start()
+                                     "model_time": None, "step_ms": None, "error_text": None}, key)
+            thread = self.threads[doc["run_id"]] = RunThread(self, doc, artifact, commands)
+            thread.start()
         pruned = self.repo.prune(self.keep_runs)
         if pruned and self.on_pruned:
             self.on_pruned(pruned)
@@ -244,37 +336,58 @@ class Runner:
             raise Busy("the run is not active")
         return thread
 
-    def advance(self, run_id: str, steps: int, inputs: Mapping[str, Any], control_owner: str | None = None) -> Job:
+    def check_version(self, run_id: str, expected: int | None) -> None:
+        if expected is not None and (now := self.repo.run(run_id)["version"]) != expected:
+            raise StaleRun(f"the run is at version {now}")
+
+    def advance(self, run_id: str, steps: int, inputs: Mapping[str, Any], control_owner: str | None = None, expected: int | None = None,
+                remember: Callable[[dict], None] | None = None) -> Job:
+        """Queue one advance. Another one is refused until its last step is done, not only until it has left the queue."""
         thread = self.thread(run_id)
         control_run.assert_control_owner(thread.run_doc, control_owner)
         if thread.run_doc["clock_mode"] != "external":
             raise Busy("this run keeps its own clock; only clock_mode external can be advanced")
         thread.started.wait(START_WAIT_S)
-        if thread.state is None or thread.stop_now.is_set():
-            raise Busy("the run is not ready yet" if thread.state is None else "the run is stopping")
-        if not thread.jobs.empty():
-            raise Busy("another advance is still open")
-        comfort, actuator = control_run.split_inputs(thread.run_doc.get("controller_id") or "", inputs, self.adapter)
-        if comfort:
-            thread.run_doc = self.repo.update_run(run_id, inputs=control_run.merge_comfort(thread.run_doc.get("inputs") or {}, comfort))
-        job = Job(next(self.ids), run_id, "advance", steps, actuator)
-        thread.jobs.put(job)
+        if thread.state is None:
+            raise Busy("the run is not ready yet")
+        with thread.admit:
+            thread.require_open()
+            if thread.open_job:
+                raise Busy("another advance is still open")
+            self.check_version(run_id, expected)
+            comfort, actuator = control_run.split_inputs(thread.run_doc.get("controller_id") or "", inputs, self.adapter)
+            if comfort:
+                thread.merge_comfort(comfort)
+            job = Job(next(self.ids), run_id, "advance", steps, actuator, remember=remember)
+            if remember:
+                remember(job.public())
+            thread.open_job = self.jobs[job.job_id] = job
+            thread.jobs.put(job)
         return job
 
-    def write(self, run_id: str, inputs: Mapping[str, Any], control_owner: str | None = None) -> dict:
-        """Store overrides. The engine uses them from the next step on."""
+    def write(self, run_id: str, inputs: Mapping[str, Any], control_owner: str | None = None, expected: int | None = None) -> dict:
+        """Store overrides. The engine uses them from the next step on. The version is compared and the write made in one piece."""
         thread = self.thread(run_id)
         control_run.assert_control_owner(thread.run_doc, control_owner)
         thread.started.wait(START_WAIT_S)  # a setpoint may arrive while the engine is still starting
         if thread.state is None:
             raise Busy("the run is not ready yet")
+        thread.require_open()  # at once, also while a long step holds the lock
         comfort, actuator = control_run.split_inputs(thread.run_doc.get("controller_id") or "", inputs, self.adapter)
-        if comfort:
-            thread.run_doc = self.repo.update_run(run_id, inputs=control_run.merge_comfort(thread.run_doc.get("inputs") or {}, comfort))
         with thread.lock:
+            thread.require_open()
+            self.check_version(run_id, expected)
+            step, ts = thread.state.step_index, thread.model_time()
             if actuator:
                 self.adapter.write_points(thread.state, actuator)
-            step, ts = thread.state.step_index, thread.model_time()
+                self.repo.add_command(run_id, step, "override", actuator)
+                logged = {k: v for k, v in actuator.items() if v is not None}
+                if logged:
+                    self.repo.add_values(run_id, step, ts, "override", logged)
+                thread.last_input = time.monotonic()
+                thread.update(last_input_at=time.time())
+            if comfort:
+                thread.merge_comfort(comfort)
             data = thread.state.data
             if "overrides" in data:
                 overrides = dict(data.get("overrides") or {})
@@ -283,30 +396,30 @@ class Runner:
                 overrides = {} if ov is None else {"u": ov}
             else:
                 overrides = {k: v for k, v in actuator.items() if v is not None}
-        if actuator:
-            logged = {k: v for k, v in actuator.items() if v is not None}
-            if logged:
-                self.repo.add_values(run_id, step, ts, "override", logged)
-            thread.run_doc = self.repo.update_run(run_id, inputs=thread.run_doc.get("inputs") or {}, last_input_at=time.time())
-        return {
-            "run_id": run_id,
-            "version": thread.run_doc["version"],
-            "comfort": thread.run_doc.get("inputs") or {},
-            "overrides": overrides,
-            "applies_from_step": step + 1,
-        }
+            return {
+                "run_id": run_id,
+                "version": thread.run_doc["version"],
+                "comfort": thread.run_doc.get("inputs") or {},
+                "overrides": overrides,
+                "applies_from_step": step + 1,
+            }
 
     def stop(self, run_id: str) -> Job:
         thread = self.thread(run_id)
-        job = thread.stop_job or Job(next(self.ids), run_id, "stop")
-        thread.stop_job = job
-        thread.stop_now.set()
-        thread.jobs.put(Job(0, run_id, "wake"))
+        with thread.admit:
+            job = thread.stop_job = thread.stop_job or Job(next(self.ids), run_id, "stop")
+            thread.stop_now.set()
+            thread.jobs.put(Job(0, run_id, "wake"))
+            if thread.finished:  # it ended while this request was on its way
+                job.state = "done"
+                job.done.set()
         return job
 
     def close(self, timeout: float = 30.0) -> bool:
         """Stop every run and wait for its thread. False: a thread is still busy and may still use the repository."""
-        threads = list(self.threads.values())
+        with self.lock:
+            self.closing = True
+            threads = list(self.threads.values())
         for thread in threads:
             with contextlib.suppress(Busy):  # it ended by itself
                 self.stop(thread.run_id)

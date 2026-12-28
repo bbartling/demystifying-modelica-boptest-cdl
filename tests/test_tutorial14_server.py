@@ -78,7 +78,8 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(health["engine"], "example-first-order")
         self.assertEqual(c.get("/docs").status_code, 200)
         self.assertIn("text/html", c.get("/").headers["content-type"])
-        self.assertEqual(c.get("/health", headers={"Origin": "http://elsewhere"}).headers["access-control-allow-origin"], "*")
+        self.assertNotIn("access-control-allow-origin", c.get("/health", headers={"Origin": "http://elsewhere"}).headers)
+        self.assertEqual(c.get("/health", headers={"Origin": "http://localhost:5173"}).headers["access-control-allow-origin"], "http://localhost:5173")
         home = c.get("/").text
         self.assertIn("service_page.js", home)
         self.assertIn("twinFetch", home)

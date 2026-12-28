@@ -74,12 +74,16 @@ class EquipmentCallTests(unittest.TestCase):
     def test_stale_override_reveals_underlying_command(self):
         self.advance({"heat_call": 1})
         self.write({"heat_call": 0})
-        thread = SimpleNamespace(run_doc={"last_input_at": 10}, run_id="test", state=self.state,
-                                 adapter=self.adapter, input_stale_s=lambda: 60,
-                                 repo=Mock())
-        thread.repo.update_run.return_value = {"last_input_at": None}
-        with patch("twin_server.runner.time.time", return_value=100):
-            RunThread.relinquish_if_stale(thread)
+        repo = Mock()
+        repo.update_run.return_value = {"last_input_at": None}
+        thread = RunThread(SimpleNamespace(adapter=self.adapter, repo=repo), {"run_id": "test-run", "step_seconds": 20, "last_input_at": 10}, "")
+        thread.state, thread.last_input = self.state, 10.0
+        with patch("twin_server.runner.time.monotonic", return_value=69), patch("twin_server.runner.time.time", return_value=1e12):
+            thread.relinquish_if_stale()  # 59 s old; a wall clock that jumps does not release it
+            self.assertEqual(self.adapter.read_points(self.state)["heating_setpoint_c"], 5)
+        with patch("twin_server.runner.time.monotonic", return_value=71):
+            thread.relinquish_if_stale()
+        repo.add_command.assert_called_once()  # the release is part of the record of the run
         self.assertEqual(self.adapter.read_points(self.state)["heating_setpoint_c"], 23)
         self.assertIsNone(thread.run_doc["last_input_at"])
 

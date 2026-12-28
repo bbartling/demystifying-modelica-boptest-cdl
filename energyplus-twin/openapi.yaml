@@ -560,6 +560,25 @@ paths:
                 items: {$ref: '#/components/schemas/PointValue'}
               example:
                 - {point_name: y, ts: '2026-01-01T00:03:00Z', source: engine, value: 0.2592}
+  /api/runs/{run_id}/commands:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+    get:
+      tags: [runs]
+      operationId: listRunCommands
+      summary: Every request to the engine, in the order it was applied
+      description: >-
+        kind is command (sent with an advance), override (sent to inputs) or
+        stale (released by the server). A null value released the point. A
+        command with step_index n was applied after sample n.
+      responses:
+        '200':
+          description: Commands
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {type: object, additionalProperties: true}
   /api/runs/{run_id}/inputs:
     parameters:
       - $ref: '#/components/parameters/RunId'

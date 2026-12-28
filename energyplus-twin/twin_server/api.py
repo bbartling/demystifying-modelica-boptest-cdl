@@ -22,10 +22,12 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import agent_catalog, calibration_metrics, heat_transfer, model, model_workspace, project_config, recovery, sources
+from . import agent_catalog, auth, calibration_metrics, clock, heat_transfer, model, model_workspace, project_config, recovery, sources
 from .eplus_adapter import EnergyPlusAdapter
+from .guard import RequestGuard
+from . import workdir
 from . import control_run
-from .runner import DAY_S, Busy, Runner
+from .runner import DAY_S, Busy, Runner, StaleRun
 from .model_store import StaleRevision, StoreError
 from .store import Conflict, Repository, SqliteRepository, utc_now
 
@@ -82,6 +84,8 @@ class RevertBody(BaseModel):
 
 def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float = 15.0, **limits) -> FastAPI:
     adapter = adapter or EnergyPlusAdapter()
+    gate = auth.Gatekeeper()  # first, so that a wrong setting changes nothing
+    workdir.sweep()
     # The app takes over the repository and closes it on shutdown.
     guards = [recovery.StoreLock(model_workspace.store_path())]  # no restore while this server runs
     try:
@@ -125,9 +129,16 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
                 for guard in guards:
                     guard.release()
 
-    app = FastAPI(title="Digital-twin server", version=VERSION, lifespan=life,
+    def reading(request: Request) -> None:
+        """/health stays open for probes. The pages and the interface description hold no data of the building."""
+        if request.url.path.startswith("/api/"):
+            gate.require("read", request.headers.get("authorization"))
+
+    app = FastAPI(title="Digital-twin server", version=VERSION, lifespan=life, dependencies=[Depends(reading)],
                   description="An EnergyPlus house behind plain HTTP and JSON. Set setpoints, read sensors, step it or let it run.")
-    app.add_middleware(CORSMiddleware, allow_origins=os.environ.get("TWIN_CORS", "*").split(","), allow_methods=["*"], allow_headers=["*"])
+    app.add_middleware(RequestGuard, max_bytes=int(float(os.environ.get("TWIN_MAX_BODY_MB", 16)) * 1_000_000), origin_allowed=gate.origin_allowed)
+    app.add_middleware(CORSMiddleware, allow_origins=gate.origins, allow_origin_regex=None if "*" in gate.origins else auth.LOOPBACK.pattern,
+                       allow_methods=["GET", "POST", "DELETE"], allow_headers=["*"])
     app.state.runner, app.state.repo = runner, repo
 
     built_in = model.calibration()["model"]
@@ -152,8 +163,17 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
     async def reused(_request, exc: Conflict):
         return JSONResponse({"error": "conflict", "detail": str(exc)}, 409)
 
+    @app.exception_handler(auth.AuthError)
+    async def not_allowed(_request, exc: auth.AuthError):
+        return JSONResponse({"error": "unauthorized" if exc.status == 401 else "forbidden", "detail": str(exc)}, exc.status,
+                            {"WWW-Authenticate": "Bearer"} if exc.status == 401 else None)
+
     @app.exception_handler(StaleRevision)
     async def stale_model(_request, exc: StaleRevision):
+        return JSONResponse({"error": "stale version", "detail": str(exc)}, 412)
+
+    @app.exception_handler(StaleRun)
+    async def stale_run(_request, exc: StaleRun):
         return JSONResponse({"error": "stale version", "detail": str(exc)}, 412)
 
     @app.exception_handler(StoreError)
@@ -174,10 +194,6 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
             raise fail(404, "not found", "no such run")
         return enrich_run(run)
 
-    def check_version(run: dict, wanted: int | None) -> None:
-        if wanted is not None and wanted != run["version"]:
-            raise fail(412, "stale version", f"the run is at version {run['version']}")
-
     def check_inputs(inputs: dict) -> None:
         checker = getattr(adapter, "check_inputs", None)
         try:
@@ -192,18 +208,20 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
     owner_header = Header(None, alias="X-Control-Owner", max_length=120)
     auth_header = Header(None, alias="Authorization", max_length=300)
 
-    def require_mutating_auth(authorization: Optional[str] = auth_header) -> None:
-        try:
-            control_run.assert_api_auth(authorization)
-        except Busy as exc:
-            raise fail(401, "unauthorized", str(exc)) from exc
+    def allow(scope: str):
+        """A dependency that refuses a caller without this permission, before anything else is looked at or changed."""
+        def check(authorization: Optional[str] = auth_header) -> Optional[auth.Caller]:
+            return gate.require(scope, authorization)
+        return Depends(check)
+
+    may_run, may_control, may_propose, may_publish, may_reset = map(allow, ("run", "control", "propose", "publish", "reset"))
 
     # --- models ----------------------------------------------------------------------------------
     @app.get("/api/models", tags=["models"])
     def list_models(engine: Optional[str] = None, engine_version: Optional[str] = None):
         return [m for m in repo.models() if engine in (None, m["engine"]) and engine_version in (None, m["engine_version"])]
 
-    @app.post("/api/models", tags=["models"], status_code=201)
+    @app.post("/api/models", tags=["models"], status_code=201, dependencies=[may_propose])
     def register_model(body: ModelCreate):
         """This server has one built-in model. Only the same artifact can be registered; a full service would store others."""
         if body.sha256 != default["sha256"]:
@@ -305,18 +323,16 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
                 if reset_runs and answer["applied"] else []
         return {**answer, **_stop_runs(before)}
 
-    @app.post("/api/model/apply", tags=["models"])
-    def model_apply(body: IdfBody, reset_runs: bool = Query(True), version: Optional[str] = token_header,
-                    _auth: None = Depends(require_mutating_auth)):
+    @app.post("/api/model/apply", tags=["models"], dependencies=[may_publish])
+    def model_apply(body: IdfBody, reset_runs: bool = Query(True), version: Optional[str] = token_header):
         """Publish the text as the active model. Runs stop only after it is stored; a refused edit leaves them alone."""
         try:
             return _publish(lambda: model_workspace.apply_idf(body.idf, body.note or "api", version), reset_runs)
         except ValueError as exc:
             raise fail(422, "invalid", str(exc)) from exc
 
-    @app.post("/api/model/revert", tags=["models"])
-    def model_revert(body: RevertBody, reset_runs: bool = Query(True), version: Optional[str] = token_header,
-                     _auth: None = Depends(require_mutating_auth)):
+    @app.post("/api/model/revert", tags=["models"], dependencies=[may_publish])
+    def model_revert(body: RevertBody, reset_runs: bool = Query(True), version: Optional[str] = token_header):
         try:
             return _publish(lambda: model_workspace.revert(body.version_id, version), reset_runs)
         except KeyError as exc:
@@ -328,8 +344,8 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
     def model_candidates():
         return {"candidates": revisions.candidates()}
 
-    @app.post("/api/model/candidates", tags=["models"], status_code=201)
-    def model_stage(body: IdfBody, version: Optional[str] = token_header, _auth: None = Depends(require_mutating_auth)):
+    @app.post("/api/model/candidates", tags=["models"], status_code=201, dependencies=[may_propose])
+    def model_stage(body: IdfBody, version: Optional[str] = token_header):
         """Store a candidate next to the active model without using it."""
         try:
             return model_workspace.stage(body.idf, body.note, version)
@@ -343,16 +359,16 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         except KeyError as exc:
             raise fail(404, "not found", "no such candidate") from exc
 
-    @app.post("/api/model/candidates/{candidate_id}/publish", tags=["models"])
-    def model_publish(candidate_id: uuid.UUID, reset_runs: bool = Query(True), _auth: None = Depends(require_mutating_auth)):
+    @app.post("/api/model/candidates/{candidate_id}/publish", tags=["models"], dependencies=[may_publish])
+    def model_publish(candidate_id: uuid.UUID, reset_runs: bool = Query(True)):
         """Make a candidate active. 412 when another model was published since it was staged; the candidate stays."""
         try:
             return _publish(lambda: model_workspace.publish_candidate(str(candidate_id)), reset_runs)
         except KeyError as exc:
             raise fail(404, "not found", "no such candidate") from exc
 
-    @app.delete("/api/model/candidates/{candidate_id}", tags=["models"])
-    def model_discard(candidate_id: uuid.UUID, _auth: None = Depends(require_mutating_auth)):
+    @app.delete("/api/model/candidates/{candidate_id}", tags=["models"], dependencies=[may_propose])
+    def model_discard(candidate_id: uuid.UUID):
         try:
             revisions.discard_candidate(str(candidate_id))
         except KeyError as exc:
@@ -382,20 +398,23 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
     def agent_json(request: Request):
         return agent_entry(request)
 
-    @app.post("/api/runs/reset", tags=["runs"])
-    def reset_runs(_auth: None = Depends(require_mutating_auth)):
+    @app.post("/api/runs/reset", tags=["runs"], dependencies=[may_reset])
+    def reset_runs():
         """Stop every active run so a new session can start clean."""
         result = _stop_runs([r["run_id"] for r in repo.runs(active_only=True, limit=10000)])
         return {"stopped": result["stopped_runs"], "still_stopping": result["still_stopping"]}
 
-    @app.post("/api/runs", tags=["runs"], status_code=202)
-    def create_run(body: RunCreate, key: Optional[str] = key_header, control_owner_h: Optional[str] = owner_header,
-                   _auth: None = Depends(require_mutating_auth)):
+    @app.post("/api/runs", tags=["runs"], status_code=202, dependencies=[may_run])
+    def create_run(body: RunCreate, key: Optional[str] = key_header, control_owner_h: Optional[str] = owner_header):
         text = body.model_dump_json()
-        old = repo.replay("runs", key, text)
-        if old:
-            stored = repo.run(old["run_id"]) or old
-            return enrich_run(stored) if stored.get("run_id") else stored
+        with runner.once("runs", key):
+            old = repo.replay("runs", key, text)
+            if old:
+                stored = repo.run(old["run_id"])
+                return enrich_run(stored) if stored else old
+            return start_run(body, control_owner_h, ("runs", key, text))
+
+    def start_run(body: RunCreate, control_owner_h: str | None, once: tuple[str, str | None, str]) -> dict:
         if body.model_id is not None and str(body.model_id) != default["model_id"]:
             raise fail(422, "invalid", "no such model")
         if body.step_seconds % 60:
@@ -409,6 +428,9 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
             model.parse_start(body.config.get("start_at"), 0)
         except (TypeError, ValueError) as exc:
             raise fail(422, "invalid", str(exc)) from exc
+        if (body.duration_s or 0) % 60:
+            low = body.duration_s // 60 * 60
+            raise fail(422, "invalid", f"duration_s must be a multiple of 60, the engine step; use {low} or {low + 60}")
         duration = body.duration_s or (None if body.clock_mode == "external" else DAY_S)
         owner = (body.control_owner or control_owner_h or "").strip() or None
         run_id = str(uuid.uuid4())
@@ -419,37 +441,42 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
                                      "asset_id": str(body.asset_id) if body.asset_id else None, "clock_mode": body.clock_mode,
                                      "step_seconds": body.step_seconds, "duration_s": duration, "speed": speed, "steps_per_second": rate,
                                      "controller_id": body.controller_id, "fan_mode": body.fan_mode, "control_owner": owner,
-                                     "inputs": {k: v for k, v in body.inputs.items() if v is not None}, "config": body.config}, "sha256:" + pinned["sha256"])
+                                     "inputs": {k: v for k, v in body.inputs.items() if v is not None}, "config": body.config}, "sha256:" + pinned["sha256"], once)
             except Busy:
                 release_models([run_id])
                 raise
-        repo.remember("runs", key, text, {"run_id": run["run_id"]})
         return enrich_run(run)
 
     @app.get("/api/runs/{run_id}", tags=["runs"])
     def run_status(run: dict = Depends(get_run)):
         return run
 
-    @app.post("/api/runs/{run_id}/advance", tags=["runs"], status_code=202)
+    @app.post("/api/runs/{run_id}/advance", tags=["runs"], status_code=202, dependencies=[may_run])
     def advance(body: Advance, run: dict = Depends(get_run), key: Optional[str] = key_header, version: Optional[int] = version_header,
-                control_owner: Optional[str] = owner_header, _auth: None = Depends(require_mutating_auth)):
+                control_owner: Optional[str] = owner_header):
         scope, text = "advance/" + run["run_id"], body.model_dump_json()
-        old = repo.replay(scope, key, text)
-        if old:
-            return old
-        check_version(run, version)
-        check_inputs(body.inputs)
-        job = runner.advance(run["run_id"], body.steps, body.inputs, control_owner)
-        if body.wait:
-            job.done.wait(120)
-            if job.state == "failed":
-                raise fail(409, "conflict", job.error_text or "the step failed")
-        answer = job.public()
-        repo.remember(scope, key, text, answer)
-        return JSONResponse(answer, 200 if job.state == "done" else 202)
+        with runner.once(scope, key):
+            answer = repo.replay(scope, key, text)
+            if answer:
+                job = runner.jobs.get(answer["job_id"])
+                if job is None:  # it ended since the look, or an earlier server process took it with it
+                    answer = repo.replay(scope, key, text)
+                    if answer["state"] not in ("done", "failed"):
+                        answer = {**answer, "state": "failed", "error_text": "the server restarted before the steps were done"}
+            else:
+                check_inputs(body.inputs)
+                job = runner.advance(run["run_id"], body.steps, body.inputs, control_owner, version,
+                                     (lambda doc: repo.remember(scope, key, text, doc)) if key else None)
+        if job is not None:
+            if body.wait:
+                job.done.wait(120)
+            answer = job.public()
+        if body.wait and answer["state"] == "failed":
+            raise fail(409, "conflict", answer.get("error_text") or "the step failed")
+        return JSONResponse(answer, 200 if answer["state"] == "done" else 202)
 
-    @app.post("/api/runs/{run_id}/stop", tags=["runs"], status_code=202)
-    def stop(run: dict = Depends(get_run), wait: bool = True, control_owner: Optional[str] = owner_header, _auth: None = Depends(require_mutating_auth)):
+    @app.post("/api/runs/{run_id}/stop", tags=["runs"], status_code=202, dependencies=[may_run])
+    def stop(run: dict = Depends(get_run), wait: bool = True, control_owner: Optional[str] = owner_header):
         """Safe to repeat: a run that has already ended answers with its state."""
         if run["run_id"] not in runner.threads:
             return {"run_id": run["run_id"], "job_id": 0, "kind": "stop", "state": "done"}
@@ -472,23 +499,28 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         """Without from and to: the latest value of every point. Times are model times."""
         return repo.values(run["run_id"], point, source, start, end, limit)
 
-    @app.post("/api/runs/{run_id}/inputs", tags=["runs"])
+    @app.post("/api/runs/{run_id}/inputs", tags=["runs"], dependencies=[may_control])
     def write_inputs(body: Inputs, run: dict = Depends(get_run), key: Optional[str] = key_header, version: Optional[int] = version_header,
-                     control_owner: Optional[str] = owner_header, _auth: None = Depends(require_mutating_auth)):
+                     control_owner: Optional[str] = owner_header):
         if not key:
             raise fail(422, "invalid", "the Idempotency-Key header is required")
         scope, text = "inputs/" + run["run_id"], json.dumps(body.inputs, sort_keys=True)
-        old = repo.replay(scope, key, text)
-        if old:
-            return old
-        check_version(run, version)
-        check_inputs(body.inputs)
-        try:
-            answer = runner.write(run["run_id"], body.inputs, control_owner)
-        except (KeyError, ValueError) as exc:
-            raise fail(422, "invalid", str(exc).strip("'\"")) from exc
-        repo.remember(scope, key, text, answer)
+        with runner.once(scope, key):
+            old = repo.replay(scope, key, text)
+            if old:
+                return old
+            check_inputs(body.inputs)
+            try:
+                answer = runner.write(run["run_id"], body.inputs, control_owner, version)
+            except (KeyError, ValueError) as exc:
+                raise fail(422, "invalid", str(exc).strip("'\"")) from exc
+            repo.remember(scope, key, text, answer)
         return answer
+
+    @app.get("/api/runs/{run_id}/commands", tags=["runs"])
+    def commands(run: dict = Depends(get_run)):
+        """Every request to the engine in the order it was applied. null released the point; kind stale is a release by the server."""
+        return repo.commands(run["run_id"])
 
     # --- service ---------------------------------------------------------------------------------
     @app.get("/health", tags=["service"])
@@ -505,7 +537,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
             "ok": ok, "detail": problem or h.detail, "version": VERSION, "engine": adapter.engine, "engine_version": adapter.engine_version,
             "model_sha256": active and active["sha256"], "active_revision": active and active["revision"], "active_token": active and active["token"], "calibrated_sha256": default["sha256"],
             "active_runs": len(runner.threads), "max_runs": runner.max_runs, "viewer": viewer,
-            "weather": weather,
+            "weather": weather, "auth": gate.public()["mode"], "clock": clock.CONVENTION,
             "defaults": {"step_seconds": catalog.default_step_seconds(), "clock_mode": "realtime"},
             "io_map": "/api/model/io_map",
             "agent": "/api/agent",

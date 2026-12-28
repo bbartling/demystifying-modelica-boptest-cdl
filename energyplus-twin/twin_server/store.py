@@ -32,13 +32,15 @@ class Repository(Protocol):
     def add_model(self, model: dict) -> dict: ...
     def models(self) -> list[dict]: ...
     def model(self, model_id: str) -> dict | None: ...
-    def add_run(self, run: dict) -> dict: ...
+    def add_run(self, run: dict, key: tuple[str, str | None, str] | None = None) -> dict: ...
     def run(self, run_id: str) -> dict | None: ...
     def runs(self, active_only: bool = False, limit: int = 50) -> list[dict]: ...
     def update_run(self, run_id: str, **changes: Any) -> dict: ...
     def add_values(self, run_id: str, step_index: int, ts: str, source: str, values: Mapping[str, Any]) -> None: ...
     def values(self, run_id: str, names: Iterable[str] = (), source: str | None = None, start: str | None = None,
                end: str | None = None, limit: int = 1000) -> list[dict]: ...
+    def add_command(self, run_id: str, step_index: int, kind: str, values: Mapping[str, Any]) -> None: ...
+    def commands(self, run_id: str) -> list[dict]: ...
     def replay(self, scope: str, key: str | None, body: str) -> dict | None: ...
     def remember(self, scope: str, key: str | None, body: str, answer: dict) -> None: ...
     def prune(self, keep_runs: int) -> list[str]: ...
@@ -153,6 +155,8 @@ class SqliteRepository:
             CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, created_at TEXT, status TEXT, doc TEXT);
             CREATE TABLE IF NOT EXISTS samples (run_id TEXT, step_index INTEGER, ts TEXT, source TEXT, doc TEXT);
             CREATE INDEX IF NOT EXISTS samples_by_run ON samples (run_id, step_index);
+            CREATE TABLE IF NOT EXISTS commands (seq INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, step_index INTEGER, kind TEXT, doc TEXT);
+            CREATE INDEX IF NOT EXISTS commands_by_run ON commands (run_id, seq);
             CREATE TABLE IF NOT EXISTS answers (scope TEXT, key TEXT, body TEXT, answer TEXT, PRIMARY KEY (scope, key));
             CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
             COMMIT;
@@ -192,10 +196,33 @@ class SqliteRepository:
         rows = self._all("SELECT doc FROM models WHERE model_id = ?", (model_id,))
         return json.loads(rows[0][0]) if rows else None
 
-    def add_run(self, run: dict) -> dict:
+    @contextlib.contextmanager
+    def _transaction(self):
+        with self.lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                yield
+                self.db.execute("COMMIT")
+            except BaseException:
+                self.db.execute("ROLLBACK")
+                raise
+
+    def add_run(self, run: dict, key: tuple[str, str | None, str] | None = None) -> dict:
+        """key: scope, Idempotency-Key and body of the request, kept in the same transaction as the run."""
         run = {"run_id": str(uuid.uuid4()), "created_at": utc_now(), "version": 0, **run}
-        self._all("INSERT INTO runs VALUES (?, ?, ?, ?)", (run["run_id"], run["created_at"], run["status"], json.dumps(run)))
+        with self._transaction():
+            self.db.execute("INSERT INTO runs VALUES (?, ?, ?, ?)", (run["run_id"], run["created_at"], run["status"], json.dumps(run)))
+            if key and key[1]:
+                self.db.execute("INSERT INTO answers VALUES (?, ?, ?, ?)", (*key, json.dumps({"run_id": run["run_id"]})))
         return run
+
+    def add_command(self, run_id: str, step_index: int, kind: str, values: Mapping[str, Any]) -> None:
+        """Everything that was asked of the engine, in order. A null releases a point. Kinds: command, override, stale."""
+        self._all("INSERT INTO commands (run_id, step_index, kind, doc) VALUES (?, ?, ?, ?)", (run_id, step_index, kind, json.dumps(dict(values))))
+
+    def commands(self, run_id: str) -> list[dict]:
+        rows = self._all("SELECT seq, step_index, kind, doc FROM commands WHERE run_id = ? ORDER BY seq", (run_id,))
+        return [{"seq": s, "step_index": i, "kind": k, "values": json.loads(d)} for s, i, k, d in rows]
 
     def run(self, run_id: str) -> dict | None:
         rows = self._all("SELECT doc FROM runs WHERE run_id = ?", (run_id,))
@@ -256,6 +283,8 @@ class SqliteRepository:
         """Delete the oldest finished runs and return their ids."""
         old = [r["run_id"] for r in self.runs(limit=100000)[keep_runs:] if r["status"] not in ACTIVE]
         for run_id in old:
-            for sql in ("DELETE FROM samples WHERE run_id = ?", "DELETE FROM runs WHERE run_id = ?", "DELETE FROM answers WHERE scope LIKE '%' || ?"):
-                self._all(sql, (run_id,))
+            with self._transaction():
+                for sql in ("DELETE FROM samples WHERE run_id = ?", "DELETE FROM commands WHERE run_id = ?", "DELETE FROM runs WHERE run_id = ?",
+                            "DELETE FROM answers WHERE scope LIKE '%' || ?", "DELETE FROM answers WHERE scope = 'runs' AND json_extract(answer, '$.run_id') = ?"):
+                    self.db.execute(sql, (run_id,))
         return old

@@ -8,7 +8,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import agent_catalog, model, model_workspace
+from . import agent_catalog, auth, model, model_workspace
 from . import recovery
 from .model_store import ModelStore, StaleRevision, StoreError
 
@@ -173,6 +173,12 @@ def cmd_model_prune(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_make_token(args: argparse.Namespace) -> int:
+    token, entry = auth.new_token(args.name, args.role)
+    print(json.dumps({"token": token, "note": "shown once; give it to the client", "tokens_file_entry": entry}, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--url", default="", help="Twin base URL (omit for local file operations only)")
@@ -236,6 +242,10 @@ def build_parser() -> argparse.ArgumentParser:
     n.add_argument("--discard-missing", action="store_true", help="Start again although this server had a store that is now gone")
     n.add_argument("--discard-runs", action="store_true", help="Go on without the earlier runs; what is left of the run database moves to a set-aside folder")
     n.set_defaults(func=cmd_model_init)
+    m = sub.add_parser("make-token", help="Make a token and the entry with its hash for TWIN_TOKENS_FILE")
+    m.add_argument("name", help="Who will use it")
+    m.add_argument("--role", choices=list(auth.ROLES), default="viewer")
+    m.set_defaults(func=cmd_make_token)
     q = sub.add_parser("model-prune", help="List old versions that nothing needs; --yes removes them")
     q.add_argument("--keep", type=int, default=20, help="Newest published models to keep (default 20)")
     q.add_argument("--yes", action="store_true")
