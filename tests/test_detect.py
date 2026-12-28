@@ -43,6 +43,84 @@ def judge(d: detect.Day):
     return found, {c["cause"] for c in detect.retrospective_diagnosis(d, found)}
 
 
+class LearnTests(unittest.TestCase):
+    """The reference days are read by the same rule as the day that is judged."""
+    def limit(self, d):
+        return detect.learn([d, made(2), made(3)])["points"]["T"]["parts"]["day"]["limit"]
+
+    def test_withheld_minutes_teach_nothing(self):
+        d, usual = made(1), NORMAL["points"]["T"]["parts"]["day"]["limit"]
+        d["withheld"] = [300 <= i < 312 for i in range(720)]
+        for i in range(300, 312):
+            d["points"]["T"]["simulated"][i] = 90.0
+        self.assertLess(self.limit(d), 1.5 * usual)
+
+    def test_a_mean_does_not_reach_across_a_gap_or_a_jump_in_the_time(self):
+        for name in ("gap", "jump"):
+            with self.subTest(name):
+                d = made(1)
+                for i in range(292, 300):  # eight wild readings: too few for a mean of their own
+                    d["points"]["T"]["measured"][i] += 50
+                for i in (291, 300):
+                    if name == "gap":
+                        d["points"]["T"]["measured"][i] = None
+                if name == "jump":
+                    d["targets"] = [(T0 + dt.timedelta(minutes=i + 60 * (i >= 292) + 60 * (i >= 300))).isoformat() for i in range(720)]
+                self.assertLess(self.limit(d), 1.5 * NORMAL["points"]["T"]["parts"]["day"]["limit"])
+
+    def test_the_longest_stand_still_ends_at_a_jump_in_the_time(self):
+        d = made(1)
+        d["points"]["T"]["measured"][280:320] = [24.0] * 40
+        whole = detect.learn([d, made(2)])["points"]["T"]["longest_still"]
+        d["targets"] = [(T0 + dt.timedelta(minutes=i + 60 * (i >= 300))).isoformat() for i in range(720)]
+        self.assertEqual((whole, detect.learn([d, made(2)])["points"]["T"]["longest_still"]), (39, 19))
+
+
+class UnjudgedTests(unittest.TestCase):
+    def test_nothing_is_said_in_a_mode_that_the_reference_days_did_not_have(self):
+        stuck = made(9, lambda i, n, v: 24.0 if n == "T" and i > 100 else v)
+        stuck["points"]["T"]["measured"][101:] = [24.0] * 619
+        slow = made(9)
+        for n in ("T", "FLOW", "DAMPER", "DAT"):
+            slow["points"][n]["measured"] = slow["points"][n]["measured"][20:] + [None] * 20
+        for name, d, cause in (("stuck", stuck, "stuck sensor"), ("clock", slow, "clock of the controller")):
+            with self.subTest(name):
+                self.assertIn(cause, judge(d)[1])
+                found, causes = judge({**d, "modes": ["never seen"] * 720})
+                self.assertEqual((found["events"], causes, set(found["judged"].values())), ([], set(), {0.0}))
+
+    def test_leaving_out_the_worst_readings_is_no_explanation(self):
+        """The model is wrong for half an hour, and the next 45 minutes are not judged. No large shift has anything to compare the bad readings with."""
+        rng = random.Random(3)
+        sim = [1.0 if i < 30 else None if i < 75 else 0.02 * math.sin(i / 200) for i in range(360)]
+        real = [None if v is None else rng.gauss(0, 0.01) for v in sim]
+        shift, part, _, _ = detect.lag({"simulated": sim, "measured": real}, 360)
+        self.assertLess(part, 0.5, shift)
+
+    def test_too_few_judged_minutes_name_no_clock(self):
+        d = made(9)
+        for n in ("T", "FLOW", "DAMPER", "DAT"):
+            d["points"][n]["measured"] = d["points"][n]["measured"][20:] + [None] * 20
+        d["modes"] = ["day" if i % 360 >= 200 else "never seen" for i in range(720)]  # 160 judged minutes in each window of 360, half of it is 180
+        self.assertNotIn("lag", {e["kind"] for e in detect.detect(d, NORMAL)["events"]})
+
+    def test_a_still_event_begins_where_the_value_stopped(self):
+        d = made(9)
+        p = d["points"]["T"]
+        p["measured"][100:] = [24.0 if i % 2 == 0 else None for i in range(100, 720)]
+        p["arrived"] = [d["targets"][i] for i in range(720)]
+        p["arrived"][102] = d["targets"][700]
+        e = next(e for e in detect.detect(d, NORMAL)["events"] if e["kind"] == "still")
+        self.assertEqual((e["from"], e["alarm"], e["alarm_at"]), (100, 220, d["targets"][700]))
+
+    def test_an_assumed_arrival_stays_marked(self):
+        d = made(9, lambda i, n, v: v + 2 if n == "T" and i > 200 else v)
+        for assumed in (False, True):
+            d["points"]["T"]["assumed"] = [assumed] * 720
+            e = next(e for e in detect.detect(d, NORMAL)["events"] if e["point"] == "T")
+            self.assertEqual(e.get("receipt_assumed", False), assumed)
+
+
 class DetectTests(unittest.TestCase):
     def test_a_healthy_day_is_quiet(self):
         for seed in range(10, 16):

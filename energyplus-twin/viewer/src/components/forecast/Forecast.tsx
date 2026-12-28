@@ -105,7 +105,7 @@ export function Evidence({ step, series, row }: { step: Step | null; series: Ser
   const tz = useContext(Tz);
   if (!step) return null;
   const p = step.predictions[series.point];
-  const line = (name: string, i: Step['weather'][string]) => <tr key={name}><td>{name}</td><td>{num(i.value ?? i.used ?? null)}</td><td className="fc-left">{i.rule}</td><td>{i.point ?? '—'}</td><td>{i.event ? clock(i.event, tz) : '—'}</td><td>{i.age_s == null ? '—' : `${Math.round(i.age_s / 60)} min`}</td></tr>;
+  const line = (name: string, i: Step['weather'][string]) => <tr key={name}><td>{name}</td><td>{num(i.value ?? i.used ?? null)}</td><td className="fc-left">{i.rule}</td><td>{i.point ?? '—'}</td><td>{i.event ? clock(i.event, tz) : '—'}</td><td>{!i.receipt ? '—' : i.receipt_assumed ? 'not recorded' : clock(i.receipt, tz)}</td><td>{i.age_s == null ? '—' : `${Math.round(i.age_s / 60)} min`}</td></tr>;
   return (
     <section className="wb-box" data-testid="fc-evidence">
       <h4>{clock(step.target, tz)}</h4>
@@ -120,7 +120,7 @@ export function Evidence({ step, series, row }: { step: Step | null; series: Ser
       {step.why.map((w) => <p className="wb-warn" key={w}>{w}</p>)}
       <details>
         <summary>What was known at {clock(step.cutoff, tz)}</summary>
-        <div className="fc-scroll"><table><thead><tr><th>Input</th><th>Value</th><th className="fc-left">Why</th><th>Point</th><th>Read at</th><th>Age</th></tr></thead>
+        <div className="fc-scroll"><table><thead><tr><th>Input</th><th>Value</th><th className="fc-left">Why</th><th>Point</th><th>Read at</th><th>Arrived</th><th>Age</th></tr></thead>
           <tbody>{Object.entries(step.weather).map(([n, i]) => line(n, i))}{Object.entries(step.commands).map(([n, i]) => line(n, i))}</tbody></table></div>
         <small>Step {step.k}, stored before the next reading was taken. Hash <code>{step.chain.slice(0, 16)}</code></small>
       </details>

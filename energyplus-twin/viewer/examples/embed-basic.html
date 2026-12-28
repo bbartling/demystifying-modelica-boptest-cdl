@@ -13,7 +13,9 @@
     <div id="house"></div>
     <script type="module">
       import { createHouseViewer, emptySignals } from '../dist/embed/house-viewer.js';
-      const viewer = await createHouseViewer({ container: document.getElementById('house') });
+      // Values are shown only when the page says which model they belong to. With a server: await (await fetch('/api/model/identity')).json()
+      const model = { version_id: 'example', revision: null, drawing: { kind: 'bundled_house' } };
+      const viewer = await createHouseViewer({ container: document.getElementById('house'), model });
       viewer.setSignals({ ...emptySignals('running'), zoneC: 22, outdoorC: -3 });
     </script>
   </body>

@@ -20,7 +20,11 @@ STEPS = (1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60)  # Timestep, "Allowable value
 HEAVY = 150.0  # kJ/(m2 K). A limit of this service for calling a surface heavy, not one of EnergyPlus
 DAY = 86400.0
 LAYERED = ("ThreeNodeDisplacementVentilation", "UnderFloorAirDistributionInterior", "UnderFloorAirDistributionExterior")
-THERMOSTAT_HEIGHT = {"RoomAirSettings:ThreeNodeDisplacementVentilation": 3, "RoomAirSettings:UnderFloorAirDistributionInterior": 5, "RoomAirSettings:UnderFloorAirDistributionExterior": 5}
+THERMOSTAT_HEIGHT = {"RoomAirSettings:ThreeNodeDisplacementVentilation": (3, 1.1), "RoomAirSettings:UnderFloorAirDistributionInterior": (5, 1.2), "RoomAirSettings:UnderFloorAirDistributionExterior": (5, 1.2)}  # field and the default of a blank one, m
+BORDER, MIXED = "Room Air Zone Transition Height", "Room Air Zone Is Mixed Status"
+SUBZONE = {layer: f"Room Air Zone {layer.title()} Subzone Temperature" for layer in ("floor", "occupied", "mixed")}
+FLOOR_TOP = 0.2  # m, the fixed thickness of the floor subzone. Engineering Reference 26.1, section 13.3.3
+COMPARE = {"<": float.__lt__, ">": float.__gt__, "==": float.__eq__}
 VAV = tuple(f"AirTerminal:{k}" for k in ("SingleDuct:VAV:NoReheat", "SingleDuct:VAV:Reheat", "SingleDuct:VAV:Reheat:VariableSpeedFan", "SingleDuct:VAV:HeatAndCool:NoReheat", "SingleDuct:VAV:HeatAndCool:Reheat",
                                           "SingleDuct:SeriesPIU:Reheat", "SingleDuct:ParallelPIU:Reheat", "DualDuct:VAV", "DualDuct:VAV:OutdoorAir"))
 # How EnergyPlus writes a convection model in eplusout.eio.
@@ -48,6 +52,56 @@ def _proof(item: idf.Item | None, note: str = "", missing: str = "") -> dict[str
 def _number(text: str) -> float | None:
     v = idf.number(text)
     return float(v) if v is not None and math.isfinite(v) else None
+
+
+def _output(variable: str, key: str, layer: str | None = None, use_when: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    return {"variable": variable, "key": key, "layer": layer, "use_when": use_when}
+
+
+def _selection(kind: str, height: float | None = None, candidates: Iterable[dict[str, Any]] = (), depends_on: Iterable[dict[str, Any]] = (), when_mixed: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Which output counts, as data: a program that reads only the answer can choose in every time step."""
+    return {"kind": kind, "height_m": height, "candidates": list(candidates), "depends_on": list(depends_on), "when_mixed": when_mixed, "at_boundary": "unknown", "if_missing": "unknown"}
+
+
+def choose(selection: Mapping[str, Any], values: Mapping[str, float]) -> dict[str, Any]:
+    """The value of one time step, {variable name: value}, by the rule of `selection`. Unknown has a reason; no other output stands in."""
+    def unknown(reason: str) -> dict[str, Any]:
+        return {"value": None, "variable": None, "key": None, "reason": reason}
+
+    def read(name: str) -> float | None:
+        try:
+            v = float(values[name])
+        except (KeyError, TypeError, ValueError):
+            return None
+        return v if math.isfinite(v) else None
+
+    def take(row: Mapping[str, Any], reason: str) -> dict[str, Any]:
+        v = read(row["variable"])
+        return unknown(f"there is no value of {row['variable']}") if v is None else {"value": v, "variable": row["variable"], "key": row["key"], "reason": reason}
+
+    kind, rows = selection["kind"], selection["candidates"]
+    if kind == "fixed":
+        return take(rows[0], "one output in every step")
+    if kind != "by_transition_height":
+        return unknown("it is not known which output stands for the sensor")
+    seen = {d["variable"]: read(d["variable"]) for d in selection["depends_on"]}
+    gone = [name for name, v in seen.items() if v is None]
+    if gone:
+        return unknown(f"there is no value of {', '.join(gone)}")
+    mixed = selection["when_mixed"]
+    status = seen[mixed["signal"]]
+    if COMPARE[mixed["operator"]](status, float(mixed["value"])):
+        return take(mixed, "the zone is well mixed in this step")
+    if status != mixed["otherwise"]:
+        return unknown(f"{mixed['signal']} is {status}: the zone was mixed during a part of the step only")
+    border = seen[rows[0]["use_when"]["signal"]]
+    if border <= 0:
+        return unknown(f"{rows[0]['use_when']['signal']} is {border}, which is no height")
+    for row in rows:
+        when = row["use_when"]
+        if COMPARE[when["operator"]](seen[when["signal"]], float(when["value"])):
+            return take(row, f"the border is at {border} m")
+    return unknown("the sensor is at the border between two layers")
 
 
 class Building:
@@ -179,7 +233,10 @@ class Building:
         seen = REPORTED.get(seen.casefold(), seen) if seen else None
         settings = kind["settings_object"] if kind else None
         own = next((i for i in self.m.all(settings) if zone.casefold() in (i.get(0).casefold(), i.get(1).casefold())), None) if settings else None
-        height = _number(own.get(THERMOSTAT_HEIGHT[settings])) if own and settings in THERMOSTAT_HEIGHT else None
+        height = None
+        if own and settings in THERMOSTAT_HEIGHT:
+            field, default = THERMOSTAT_HEIGHT[settings]
+            height = _number(own.get(field)) if own.get(field).strip() else default
         return {"declared": named if item else None, "from": "zone" if item else "default", "valid": not wrong, "missing": wrong, "effective": seen or (None if wrong else kind["model"]), "basis": "engine" if seen else "rule",
                 "layers": kind["temperatures"] if kind and not wrong else [], "thermostat_height_m": height, "unknown": ["no room air model is effective: EnergyPlus refuses this model"] if wrong and not seen else [],
                 "proof": [_proof(item, missing="RoomAirModelType"), *([_proof(own)] if own else [])], "source": kind["source"] if kind else None}
@@ -227,8 +284,11 @@ class Building:
         nodes = nodes or self.zone_nodes(zone)
         need = {"wall": ("point", "height_m", "time_constant_s", "delay_s", "radiation"), "pole": ("point", "height_m", "time_constant_s", "delay_s", "radiation"),
                 "surface": ("point", "surface", "time_constant_s", "delay_s", "radiation")}.get(where, ("point", "node", "mixing", "time_constant_s", "delay_s"))
+        height = _number(str(told.get("height_m") if told.get("height_m") is not None else ""))
+        told = {**told, "height_m": height if height is not None and height >= 0 else None}
         missing = [k for k in need if told.get(k) in (None, "")]
-        out: dict[str, Any] = {"location": where, "variable": None, "key": None, "comparable": "unknown", "why": "", "missing": missing, "errors_to_expect": [], "source": f"{REFERENCE}, eplusout.rdd and room air models"}
+        out: dict[str, Any] = {"location": where, "variable": None, "key": None, "comparable": "unknown", "why": "", "missing": missing, "errors_to_expect": [], "source": f"{REFERENCE}, eplusout.rdd and room air models",
+                               "selection": _selection("unknown", told.get("height_m"))}
         if where in ("wall", "pole"):
             if not room["valid"] and room["basis"] != "engine":
                 return {**out, "why": f"zone {zone} has no working room air model: {'; '.join(room['missing'])}. No simulated temperature stands for a sensor here."}
@@ -239,16 +299,20 @@ class Building:
                         "why": "This zone has one temperature for all its air. It does not depend on height, so a difference between heights can not be seen in the simulation."}
             elif kind in LAYERED:
                 fixed = room["thermostat_height_m"]
+                layers = {layer: _output(SUBZONE[layer], zone, layer) for layer in (("floor", "occupied", "mixed") if kind == LAYERED[0] else ("occupied", "mixed"))}
                 if height is None:
-                    out |= {"why": "This zone has layers. Without the height of the sensor it is not known which layer it is in."}
-                elif fixed is not None and abs(height - fixed) <= 0.05:
+                    out |= {"why": "This zone has layers. Without the height of the sensor it is not known which layer it is in.", "selection": _selection("unknown", candidates=layers.values())}
+                elif fixed is not None and abs(height - fixed) <= 0.05 + 1e-9:
                     out |= {"variable": "Room Air Zone Thermostat Temperature", "key": zone, "why": f"The model has its control point at {fixed} m, the height of the sensor."}
-                elif height <= 0.2 and kind == LAYERED[0]:
-                    out |= {"variable": "Room Air Zone Floor Subzone Temperature", "key": zone, "why": "The lowest 0.2 m are a layer of their own."}
+                elif height <= FLOOR_TOP and "floor" in layers:
+                    out |= {"variable": SUBZONE["floor"], "key": zone, "why": f"The lowest {FLOOR_TOP} m are a layer of their own."}
                 else:
-                    out |= {"variable": "Room Air Zone Occupied Subzone Temperature below, Room Air Zone Mixed Subzone Temperature above", "key": zone,
-                            "why": f"The border between the layers moves. Compare {height} m with Room Air Zone Transition Height in every step."}
-                out["comparable"] = "with corrections" if out["variable"] and not missing else "unknown"
+                    rows = [{**layers[layer], "use_when": {"signal": BORDER, "operator": operator, "value": height}} for layer, operator in (("occupied", ">"), ("mixed", "<"))]
+                    mixed = {**layers["mixed"], "signal": MIXED, "operator": "==", "value": 1, "otherwise": 0}
+                    out |= {"selection": _selection("by_transition_height", height, rows, [{"variable": BORDER, "key": zone, "unit": "m"}, {"variable": MIXED, "key": zone, "unit": ""}], mixed),
+                            "why": f"The border between the layers moves. Compare {height} m with {BORDER} in every step, as `selection` says."}
+                out["errors_to_expect"].append("the model has one temperature per layer, so a sensor near a border can read in between")
+                out["comparable"] = "with corrections" if (out["variable"] or out["selection"]["kind"] == "by_transition_height") and not missing else "unknown"
             elif kind == "OneNodeDisplacementVentilation":
                 at = [(i.get(0), _number(i.get(3))) for i in self.m.all("RoomAir:Node") if i.get(2).casefold() == zone.casefold() and i.get(1).casefold() in ("control", "mundtroom") and _number(i.get(3)) is not None]
                 best = min(at, key=lambda n: abs(n[1] - height)) if at and height is not None else None
@@ -257,7 +321,8 @@ class Building:
             elif kind == "AirflowNetwork":
                 out |= {"variable": "RoomAirflowNetwork Node Temperature", "why": "The zone is a network of nodes. Which of them holds the sensor is not in the text."}
             elif kind == "CrossVentilation":
-                out |= {"variable": "Room Air Zone Jet Region Temperature or Room Air Zone Recirculation Region Temperature", "key": zone, "why": "The text does not say in which region the sensor hangs, and the height is not modelled."}
+                regions = [_output(f"Room Air Zone {name} Region Temperature", zone, name.lower()) for name in ("Jet", "Recirculation")]
+                out |= {"why": "The text does not say in which region the sensor hangs, and the height is not modelled.", "selection": _selection("unknown", height, regions)}
             else:
                 out |= {"why": "The temperature pattern is given and does not react to conditions, so it can not explain a sensor."}
         elif where in ("supply duct", "return duct"):
@@ -276,6 +341,8 @@ class Building:
             out |= {"variable": "Surface Inside Face Temperature" if hit or not name else None, "key": hit["name"] if hit else None, "errors_to_expect": ["a contact sensor also feels the air", "one point of a wall that EnergyPlus treats as uniform"],
                     "why": "The mean temperature of the whole inside face." if hit or not name else f"zone {zone} has no surface {name}"}
             out["comparable"] = "with corrections" if hit and not missing else "unknown"
+        if out["variable"] and out["key"]:
+            out["selection"] = _selection("fixed", told.get("height_m"), [_output(out["variable"], out["key"])])
         return out
 
     # --- radiant -------------------------------------------------------------------------------

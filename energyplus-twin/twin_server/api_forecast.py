@@ -1,9 +1,11 @@
 """Routes for traces of recorded data and for one-minute forecasts. Everything here reads recordings; nothing is sent to a building."""
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import hashlib
 import math
+import sqlite3
 import threading
 import uuid
 from functools import lru_cache
@@ -257,13 +259,26 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, lab: experiments.Lab, fail
         """The open attempt. One that nothing works on any more, because its end could not be stored, is ended here."""
         now = store.attempt(key)
         if now and now[0] not in alive and now == store.attempt(key):
-            store.halt(key, now[0])
+            with contextlib.suppress(Stale):  # it ended in this moment
+                store.halt(key, now[0])
         return store.attempt(key)
+
+    def seen(doc: dict) -> dict:
+        """The state as it is. Nothing works on an attempt that is open and not alive, so nobody has to wait for it."""
+        key = doc["forecast_id"]
+        if doc["state"] not in ("queued", "running"):
+            return doc
+        try:
+            settle(key)
+            return store.get(key)
+        except sqlite3.Error:
+            now = store.attempt(key)
+            return doc if now is None or now[0] in alive else {**doc, "state": "cancelled" if now[1] else "interrupted", "error": "it stopped, and its end could not be stored yet"}
 
     def submit(key: str, attempt: str) -> dict:
         """Hand an open attempt to the laboratory. If that fails, the attempt ends and the same request can be sent again."""
-        doc = store.get(key)
         try:
+            doc = store.get(key)
             lab.submit({"id": attempt, "kind": "forecast", "title": doc["title"], "forecast_id": key, "model_sha256": doc["model"]["sha256"], "total": doc["steps"]}, work(key, attempt), lambda: dropped(key, attempt))
         except BaseException as exc:
             if attempt not in lab.stops:  # it did not take the job, so nobody else ends the attempt
@@ -352,11 +367,11 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, lab: experiments.Lab, fail
     @app.get("/api/forecasts", tags=["forecast"])
     def list_forecasts():
         keep = ("forecast_id", "created_at", "title", "state", "error", "claim", "claim_condition", "availability", "origin", "trace_id", "tz", "first_issue_at", "last_target", "model", "reference_score", "targets", "steps")
-        return {"forecasts": [{k: d.get(k) for k in keep} | {"steps_stored": store.count(d["forecast_id"])} for d in store.all()]}
+        return {"forecasts": [{k: d.get(k) for k in keep} | {"steps_stored": store.count(d["forecast_id"])} for d in map(seen, store.all())]}
 
     @app.get("/api/forecasts/{forecast_id}", tags=["forecast"])
     def read_forecast(forecast_id: uuid.UUID):
-        return shown(forecast_of(forecast_id))
+        return shown(seen(forecast_of(forecast_id)))
 
     @app.get("/api/forecasts/{forecast_id}/graph", tags=["forecast"])
     def forecast_graph(forecast_id: uuid.UUID):
@@ -372,7 +387,7 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, lab: experiments.Lab, fail
             raise fail(404, "not found", f"{point} was not predicted; the points are {', '.join(doc['targets'])}")
         binding = next(b for b in doc["bindings"] if b["point"] == point)
         records = store.steps(str(forecast_id))
-        return {"forecast_id": str(forecast_id), "point": point, "unit": binding["twin_unit"], "claim": doc["claim"], "origin": doc["origin"], "binding": binding, "rows": [r for r in series(records, known_for(doc), point) if r["status"] != "lead-in"]}
+        return {"forecast_id": str(forecast_id), "point": point, "unit": binding["twin_unit"], "claim": doc["claim"], "claim_condition": doc.get("claim_condition"), "availability": doc.get("availability"), "origin": doc["origin"], "binding": binding, "rows": [r for r in series(records, known_for(doc), point) if r["status"] != "lead-in"]}
 
     @app.get("/api/forecasts/{forecast_id}/commands", tags=["forecast"])
     def forecast_commands(forecast_id: uuid.UUID):
@@ -413,6 +428,7 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, lab: experiments.Lab, fail
                     lab.cancel(now[0])
                 except (Stale, KeyError):  # it ended in this moment
                     pass
-            if store.get(key)["state"] == "interrupted" and not store.attempt(key):  # nothing runs, and the same start sent again must not begin it
-                store.update(key, state="cancelled", error=None)
+            with repo._transaction():
+                if store.get(key)["state"] == "interrupted" and not store.attempt(key):  # nothing runs, and the same start sent again must not begin it
+                    store.update(key, state="cancelled", error=None)
         return shown(store.get(key))

@@ -91,6 +91,7 @@ def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: b
             "physics_answers": "/api/model/physics/answers",
             "physics_sensor": "/api/model/physics/sensor?zone=&location=",
             "score": "/api/model/score",
+            "verify_calibration": "POST /api/model/imports/{import_id}/verify-calibration",
             "identity": "/api/model/identity",
             "geometry": "/api/model/geometry",
             "physics_catalog": "/api/physics/catalog",
@@ -154,7 +155,7 @@ def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: b
         "storage": {"reading": api_storage.READING, "cli": "python -m twin_server.retention report|export|verify|read|plan|apply"},
         "permissions": permissions(routes),
         "roles": {role: list(scopes) for role, scopes in auth.ROLES.items()},
-        "rules": ["Never change the active model without a candidate and its check.", "A solver or a timestep is never fitted to measurements.", "Say that something is unknown when the answer says so; do not fill it in.", "A solver that agrees with another solver is not proven right.", "Ask /api/calibration/identifiability before fitting parameters.",
+        "rules": ["Never change the active model without a candidate and its check.", "A solver or a timestep is never fitted to measurements.", "Say that something is unknown when the answer says so; do not fill it in.", "A solver that agrees with another solver is not proven right.", "A verified score counts only for the text, weather, EnergyPlus and bills of its receipt.", "Ask /api/calibration/identifiability before fitting parameters.",
                   "Do not name a fault from a residual. Name the test that would decide.", "Every answer here comes from stored data and rules. No language model is needed."],
         "paths": {
             "idf_file": "energyplus-twin/model/house.idf",

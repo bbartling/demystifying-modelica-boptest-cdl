@@ -1,6 +1,7 @@
 """Where things are: spaces, lists, glazed doors and room air nodes, as EnergyPlus 26.1 itself reports them."""
 from __future__ import annotations
 
+import collections
 import subprocess
 import sys
 import tempfile
@@ -95,6 +96,95 @@ class EngineTests(unittest.TestCase):
         rows = [s for z in advice.answers(BASE + SPACES + more, engine=used)["zones"] for s in z["surfaces"] if s["class"] == "InternalMass"]
         self.assertEqual(len(rows), 5)
         self.assertEqual({s["conduction"]["basis"] for s in rows}, {"engine"})
+
+
+VARIABLE = "Room Air Zone "
+
+
+@unittest.skipUnless(READY, "EnergyPlus 26.1 is not installed")
+class SensorOutputTests(unittest.TestCase):
+    """Every output a sensor answer names, against the list and the values of a run."""
+
+    def run_example(self, name: str, change=lambda text: text):
+        source = ADAPTER.root / "ExampleFiles" / name
+        if not source.is_file():
+            self.skipTest(f"{name} is not in this installation")
+        text = change(source.read_text(encoding="utf-8", errors="replace"))
+        wanted = [VARIABLE + n for n in ("Mixed Subzone Temperature", "Occupied Subzone Temperature", "Floor Subzone Temperature", "Transition Height", "Is Mixed Status", "Thermostat Temperature")]
+        more = "".join(f"\nOutput:Variable,*,{n},Timestep;" for n in wanted) + "\nOutput:VariableDictionary,Regular;\n"
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        Path(folder.name, "in.idf").write_text(text + more, encoding="utf-8")
+        Path(folder.name, "in.epw").write_bytes(ADAPTER.weather())
+        exe = next(p for p in (ADAPTER.root / "energyplus.exe", ADAPTER.root / "energyplus") if p.exists())
+        done = subprocess.run([str(exe), "-D", "-w", "in.epw", "in.idf"], cwd=folder.name, capture_output=True, timeout=300)
+        self.assertEqual(done.returncode, 0, name)
+        listed = {line.split(",")[2].split(" [")[0] for line in Path(folder.name, "eplusout.rdd").read_text(errors="replace").splitlines() if line.count(",") >= 2 and not line.startswith(("!", "Program"))}
+        ids, rows, step = {}, collections.defaultdict(dict), 0
+        lines = iter(Path(folder.name, "eplusout.eso").read_text(errors="replace").splitlines())
+        for line in lines:
+            if line.startswith("End of Data Dictionary"):
+                break
+            part = line.split(",")
+            if len(part) > 3 and VARIABLE in line:
+                ids[part[0]] = (part[2], part[3].split(" [")[0])
+        for line in lines:
+            part = line.split(",")
+            step += part[0] == "2"
+            if part[0] in ids:
+                rows[ids[part[0]][0], step][ids[part[0]][1]] = float(part[1])
+        return text, listed, list(rows.values())
+
+    def check_names(self, text: str, listed: set) -> None:
+        for z in advice.answers(text)["zones"]:
+            answers = [*z["sensors"], *(advice.sensor(text, z["zone"], "wall", {"height_m": h}) for h in (0.1, 1.1, 1.7))]
+            for s in answers:
+                for name in filter(None, [s["variable"]]):
+                    self.assertIn(name, listed, (z["zone"], s["location"]))
+            for s in answers:
+                for row in [*s["selection"]["candidates"], *s["selection"]["depends_on"]]:
+                    self.assertIn(row["variable"], listed, (z["zone"], s["location"]))
+
+    def test_a_displacement_run_picks_the_layer(self):
+        text, listed, rows = self.run_example("DisplacementVent_1ZoneOffice.idf")
+        self.check_names(text, listed)
+        zone = advice.answers(text)["zones"][0]["zone"]
+        stratified = [r for r in rows if r[VARIABLE + "Is Mixed Status"] == 0]
+        self.assertTrue(stratified)
+        height = 1.7
+        selection = advice.sensor(text, zone, "wall", {"height_m": height})["selection"]
+        seen = set()
+        for row in stratified:
+            border = row[VARIABLE + "Transition Height"]
+            want = VARIABLE + ("Occupied Subzone Temperature" if border > height else "Mixed Subzone Temperature")
+            got = advice.choose(selection, row)
+            self.assertEqual((got["variable"], got["value"]), (want, row[want]))
+            seen.add(want)
+        self.assertEqual(len(seen), 2, "the border of this example passes the sensor")
+
+    def test_an_underfloor_zone_has_the_same_signals_and_no_floor_layer(self):
+        def underfloor(text: str) -> str:
+            old = idf.Model(text)
+            text = old.splice(*(lambda i: (i.start, i.end))(old.one("RoomAirSettings:ThreeNodeDisplacementVentilation")),
+                              "RoomAirSettings:UnderFloorAirDistributionInterior, ZONE1, , , , , 1.1, 1.1, 0.4;").text
+            return text.replace("ThreeNodeDisplacementVentilation,  !- Room-Air", "UnderFloorAirDistributionInterior,  !- Room-Air")
+
+        text, listed, rows = self.run_example("DisplacementVent_1ZoneOffice.idf", underfloor)
+        self.check_names(text, listed)
+        self.assertNotIn(VARIABLE + "Floor Subzone Temperature", {k for r in rows for k in r if r[k]})
+        selection = advice.sensor(text, "ZONE1", "wall", {"height_m": 0.1})["selection"]
+        self.assertEqual(selection["kind"], "by_transition_height")
+        self.assertTrue(all(advice.choose(selection, r)["value"] is not None for r in rows if r[VARIABLE + "Is Mixed Status"] == 1))
+
+    def test_the_other_models_name_outputs_that_exist(self):
+        for name in ("CrossVent_1Zone_AirflowNetwork.idf", "Mundt_System_Always_On.idf", "RoomAirflowNetwork.idf"):
+            with self.subTest(name):
+                text, listed, _ = self.run_example(name)
+                self.check_names(text, listed)
+                if name.startswith("CrossVent"):
+                    zone = next(z["zone"] for z in advice.answers(text)["zones"] if z["room_air"]["effective"] == "CrossVentilation")
+                    got = advice.sensor(text, zone, "wall", {"height_m": 1.0})
+                    self.assertEqual((got["variable"], got["selection"]["kind"], len(got["selection"]["candidates"])), (None, "unknown", 2))
 
 
 if __name__ == "__main__":

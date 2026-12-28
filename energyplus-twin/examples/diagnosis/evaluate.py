@@ -1,4 +1,4 @@
-"""Test detection on held-out made days and write what came out.
+"""Test detection on made days that were not used to write the rules, but were judged before the rules were last corrected, and write what came out.
 
   python energyplus-twin/examples/diagnosis/evaluate.py --write energyplus-twin/examples/diagnosis/RESULTS.md
 
@@ -63,7 +63,8 @@ def judge(label: dict, answer: dict, targets: list[str]) -> dict:
     faults = label.get("faults") or ([label] if label["where"] else [])
     events = sorted(answer["events"], key=lambda e: dt.datetime.fromisoformat(e["alarm_at"]))
     time_of = dt.datetime.fromisoformat
-    fits = [[e for e in events if f["observable"] and set(e["point"].split(", ")) <= set(f["affects"]) and time_of(targets[e["alarm"]]) >= time_of(f["onset"])] for f in faults]  # by the minute it shows, not by the arrival
+    fits = [[e for e in events if f["observable"] and set(e["point"].split(", ")) <= set(f["affects"]) and time_of(targets[e["alarm"]]) >= time_of(f["onset"])
+             and (e["kind"] != "deviation" or time_of(targets[e["since"]]) >= time_of(f["onset"]))] for f in faults]  # by the minutes it shows, not by the arrival. One that was outside before is no sign of this fault
     taken: dict[str, int] = {}  # event id: the fault it is matched to
 
     def match(i: int, tried: set) -> bool:
@@ -98,7 +99,8 @@ def judge(label: dict, answer: dict, targets: list[str]) -> dict:
         since = time_of(f["visible"] or f["onset"]) if e else None
         decided = [time_of(c["decided_at"]) for c in own]
         results.append({"verdict": verdict, "detected": e is not None, "event_id": e["id"] if e else None, "cause_known": f["cause"] is not None, "observable": bool(f["observable"]),
-                        "delay_min": round((time_of(e["alarm_at"]) - since).total_seconds() / 60) if e else None, "diagnosis_min": round((min(decided) - since).total_seconds() / 60) if decided else None})
+                        "delay_min": round((time_of(e["alarm_at"]) - since).total_seconds() / 60) if e else None,
+                        "from_start_min": round((time_of(e["alarm_at"]) - time_of(f["onset"])).total_seconds() / 60) if e else None, "diagnosis_min": round((min(decided) - since).total_seconds() / 60) if decided else None})
     top = results[0] if results else {"verdict": "false alarm" if events or named else "quiet", "detected": False, "delay_min": None, "diagnosis_min": None}
     shares = answer["judged"].values()
     return {**top, "faults": results, "false_alarms": sum(e["id"] not in eligible for e in events), "further_events": len(eligible - set(taken)), "false_diagnoses": false_diagnoses,
@@ -126,7 +128,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--write", type=Path)
     p.add_argument("--workers", type=int, default=4)
-    p.add_argument("--development", action="store_true", help="the days on which the rules were developed, one of each kind, instead of the held-out ones")
+    p.add_argument("--development", action="store_true", help="the days on which the rules were developed, one of each kind, instead of the later ones")
     p.add_argument("--hard", action="store_true", help="small faults, and one kind that no rule was written for")
     p.add_argument("--keep", type=Path, help="keep recordings, answers and labels in this folder")
     a = p.parse_args()
@@ -151,7 +153,7 @@ def main() -> None:
             label = json.loads((folder / "labels" / f"{c['name']}.json").read_text(encoding="utf-8"))
             rows.append((label, judge(label, answers[c["name"]], days[c["name"]]["targets"]), answers[c["name"]]))
     build = EnergyPlusAdapter().build()
-    text = report(rows, normal, f"EnergyPlus {build['version']} ({build['build']}), {len(jobs)} reference days, {len(rest)} {'hard' if a.hard else 'development' if a.development else 'held-out'} days")
+    text = report(rows, normal, f"EnergyPlus {build['version']} ({build['build']}), {len(jobs)} reference days, {len(rest)} {'hard' if a.hard else 'development' if a.development else 'earlier-judged'} days")
     if a.write:
         a.write.write_text(text, encoding="utf-8", newline="\n")
     print(text, f"\n{time.time() - began:.0f} s")
@@ -162,8 +164,8 @@ def report(rows: list[tuple], normal: dict, title: str) -> str:
     base = sorted({(label["day"], label["seed"]) for label, _, _ in rows})
     by_day = [[j for label, j, _ in rows if (label["day"], label["seed"]) == d] for d in base]
     enough = len(base) >= LEAST_DAYS
-    out = ["# Finding faults on made days", "", "Written by `evaluate.py`. **Everything here is synthetic.** Building, sensors and faults are made, and " + ("the rules were finished before these days were made. They have small faults, another load, for which no rule was written, and a fault in the sensor that the controller itself uses. A review had asked about that last one before, so its true cause was added to the possible ones in advance. It is no unseen case." if hard else "the made faults are larger and cleaner than most real ones, and of the kinds the rules were written for. [Smaller and unknown faults](RESULTS_HARD.md) show the limits.") + " These numbers are no promise for a real building. [README.md](README.md) says how an answer is judged.", "", title + ".", "",
-           f"95 % intervals are a percentile bootstrap over the {len(base)} base days (2000 draws, fixed seed); the variants of one day stay together." if enough else f"No intervals are given: the variants of one date and seed share weather and noise, and there are only {len(base)} independent base days ({LEAST_DAYS} are needed).", "",
+    out = ["# Finding faults on made days", "", "Written by `evaluate.py`. **Everything here is synthetic.** Building, sensors and faults are made, and " + ("the rules were first finished before these days were made, but they have been corrected since these days were judged, so this is no longer an unseen test. The days have small faults, another load, for which no rule was written, and a fault in the sensor that the controller itself uses. A review had asked about that last one before, so its true cause was added to the possible ones in advance. It is no unseen case." if hard else "the made faults are larger and cleaner than most real ones, and of the kinds the rules were written for. The rules have been corrected since these days were first judged, so this is no longer an unseen test. [Smaller and unknown faults](RESULTS_HARD.md) show the limits.") + " These numbers are no promise for a real building. [README.md](README.md) says how an answer is judged.", "", title + ".", "",
+           f"95 % intervals are a percentile bootstrap over the {len(base)} base days (2000 draws, fixed seed); the variants of one day stay together." if enough else f"No intervals are given: the variants of one date and seed share weather and noise, and there {'is' if len(base) == 1 else 'are'} only {len(base)} independent base day{'' if len(base) == 1 else 's'} ({LEAST_DAYS} are needed).", "",
            "| Question | Answer |" + (" 95 % interval |" if enough else ""), "| --- | --- |" + (" --- |" if enough else "")]
 
     def line(question: str, answer: object, interval: str = "") -> None:
@@ -198,9 +200,10 @@ def report(rows: list[tuple], normal: dict, title: str) -> str:
     share("Faults with no cause named", lambda j: [f["verdict"] in ("abstained", "no answer") for f in seen(j) if f["cause_known"]])
     share("Wrong cause named", lambda j: [f["verdict"] in ("wrong cause", "right cause and others") for f in seen(j)])
     share("No cause named where none could be known", lambda j: [f["verdict"] == "abstained" for f in seen(j) if not f["cause_known"]])
-    line("Online detection delay, minutes: median, 90th percentile, largest", spread([f["delay_min"] for f in faults if f["detected"]]))
+    line("Online detection delay after the start of the fault, minutes: median, 90th percentile, largest", spread([f["from_start_min"] for f in faults if f["detected"]]))
+    line("Online detection delay after the true values had visibly moved, minutes: the same", spread([f["delay_min"] for f in faults if f["detected"]]))
     line("Diagnosis at the end of the day, minutes: median, 90th percentile, largest", spread([f["diagnosis_min"] for f in faults if f["diagnosis_min"] is not None]))
-    out += ["", "| Day | Where | Size | Outdoor °C | Events | False alarms | Delay, min | Diagnosis, min | Result | Named | Least coverage |", "| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | --- | --- | ---: |"]
+    out += ["", "| Day | Where | Size | Outdoor °C | Events | False alarms | Delay after visible, min | Diagnosis, min | Result | Named | Least coverage |", "| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | --- | --- | ---: |"]
     for label, j, answer in rows:
         out.append(f"| {label['kind']} | {label['where'] or 'no fault'} | {label['size'] if label['size'] is not None else ''} | {label['outdoor'][0]} to {label['outdoor'][1]} | {len(answer['events'])} | {j['false_alarms']} | {j['delay_min'] if j['delay_min'] is not None else ''} | {j['diagnosis_min'] if j['diagnosis_min'] is not None else ''} | {j['verdict']} | {', '.join(j['named'])} | {j['coverage']} |")
     steady = [m for m in next(iter(normal["points"].values()))["parts"] if not m.startswith("change")]

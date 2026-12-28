@@ -157,3 +157,12 @@ The two-zone model with gas heating, 12 + 12 fit bills of 2025 and 12 + 12 holdo
 | The same estimate, not marked | 0.437 | 28.0 | 1.2 % / 1.3 % | The two errors cancel here. The misfit is 4.4 times what was assumed, and a warning says so. |
 
 A good score on the holdout shows that the energy is right. It does not show that a value is the true one.
+
+## What a verified score is tied to
+
+`POST /api/model/imports/{id}/verify-calibration` simulates one year and compares it with 12 monthly values. The server then stores a receipt. It names the model text, the EnergyPlus build, the bills and the weather by the bytes that were simulated. A receipt is never changed. A second check adds another one.
+
+- The score counts only for the inputs of a receipt. After a change of the installed weather file it no longer applies.
+- For each fuel the newest check with the same inputs counts. One fuel outside the limits is enough for `not_reproduced`. Checks of every import with the same text count together. A damaged receipt makes a good answer `unknown`. For a run, the EnergyPlus of its manifest counts and not the one installed now.
+- A check from before receipts existed is `unknown`, unless its stored digest proves which weather it used.
+- The fitted parameters may still be useful with other weather. The score does not say how good they are there.

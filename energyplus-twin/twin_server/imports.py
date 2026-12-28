@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 from typing import Any, Mapping
 
-from . import checks, idf, model, study, validate
+from . import checks, idf, model, receipts, study, validate
 from .model_store import WEATHER, ModelStore, utc
 
 KINDS = ("calibrated", "fresh")
@@ -158,19 +158,30 @@ def verify_calibration(store: ModelStore, adapter: Any, import_id: str, monthly_
         raise ValueError("a model that can not run can not be verified")
     if len(monthly_kwh) != 12 or min(monthly_kwh) < 0:
         raise ValueError("give 12 monthly values in kWh, none below zero")
-    data = store.import_file(import_id, doc["weather_file"]) if doc["weather_file"] else adapter.weather()
     with checks.place(checks._year, "another calibration is being verified"):
-        result = study.run_cases([("year", study.period_text(text_of(store, doc)))], data, adapter, 1, stop)["year"]
+        # Read once: these bytes are simulated, and their identity goes into the receipt.
+        try:
+            data = store.import_file(import_id, doc["weather_file"]) if doc["weather_file"] else adapter.weather()
+        except OSError as exc:
+            raise ValueError(f"the weather file of the installation can not be read: {exc.strerror or 'error'}") from exc
+        engine, text = adapter.build(), text_of(store, doc)
+        result = study.run_cases([("year", study.period_text(text))], data, adapter, 1, stop)["year"]
+        if adapter.build() != engine:
+            raise ValueError("EnergyPlus was changed during the simulation. Verify again.")
     if "error" in result:
         raise ValueError(result["error"])
     if fuel not in result["monthly_kwh"]:
         raise ValueError(f"the model has no {fuel} meter")
     score = study.score(monthly_kwh, result["monthly_kwh"][fuel], parameters)
     passed = abs(score["nmbe_pct"]) <= LIMITS["nmbe_pct"] and score["cvrmse_pct"] <= LIMITS["cvrmse_pct"]
-    verified = {**score, "limits": LIMITS, "pass": passed, "fuel": fuel, "checked_at": utc(), "engine": adapter.build(), "case_sha256": result["case_sha256"], "weather_file": doc["weather_file"] or WEATHER,
+    verified = {**score, "limits": LIMITS, "pass": passed, "fuel": fuel, "checked_at": utc(), "engine": engine, "case_sha256": result["case_sha256"], "weather_file": doc["weather_file"] or WEATHER,
                 "own_weather": bool(doc["weather_file"]), "measured_kwh": monthly_kwh, "modeled_kwh": [round(v, 2) for v in result["monthly_kwh"][fuel]],
                 "caveats": [*(() if doc["weather_file"] else ("The weather of the bundled house was used, not that of the building.",)),
                             *(("The weather file joins months of different years, so it is not the weather of the bills.",) if (doc["weather"] or {}).get("typical_year", True) else ()),
                             "The bills came with the request. This server can not know whether they were used for fitting."]}
-    return store.update_import(import_id, calibration={**doc["calibration"], "status": "verified" if passed else "not_reproduced", "verified": verified,
-                                                       "note": "Verified means that this server ran the year and compared it with the bills given here."})
+    receipt = receipts.make(verified, import_id, model.sha256(text), data, "import" if doc["weather_file"] else "installation", parameters)
+    kept = {} if doc["weather_file"] else {f"_checked-weather-{receipt['weather']['sha256'][:12]}.epw": data}
+    try:
+        return store.add_receipt(import_id, receipt, verified, "Verified means that this server ran the year and compared it with the bills given here.", kept)
+    except KeyError as exc:
+        raise ValueError("the import was deleted during the simulation; nothing was stored") from exc

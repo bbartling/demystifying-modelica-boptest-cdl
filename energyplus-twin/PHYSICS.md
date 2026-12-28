@@ -31,6 +31,8 @@ The viewer shows all of this under **Heat transfer** and **Models & sources**. E
 
 `GET /api/model/physics/sensor?zone=&location=` says which output variable stands for a sensor. It stays `unknown` until point name, height or node, response, delay and shielding are given. In a zone with one air temperature, a height difference can not be seen at all. The text does not say where a diffuser hangs, so that stays unknown too.
 
+`variable` and `key` name one EnergyPlus output, or are null. `selection` says the same as data. In a zone with layers, a sensor above the floor layer and away from the thermostat height is in the occupied or the mixed subzone, and the border between them moves. Then `variable` is null and `selection.kind` is `by_transition_height`: log the `candidates` and the signals in `depends_on`, and apply the rule in every time step. While `Room Air Zone Is Mixed Status` is 1, the zone has one temperature. A status between 0 and 1, a height of the border that is missing or negative, a sensor exactly at the border or a missing value give unknown, never another layer. With cross ventilation the two regions are listed, but nothing says which one holds the sensor.
+
 ## The catalog
 
 [`data/physics_catalog.json`](data/physics_catalog.json) has 55 settings in ten sections, 8 room air models, 13 weather inputs, 6 clocks and 13 profiles. A test compares names, positions, choices, defaults, units and lower limits with the `Energy+.schema.epJSON` of the installed EnergyPlus, and the list of weather actuators with a running model. Explanations are our own words; each names its section of the Input Output Reference 26.1.

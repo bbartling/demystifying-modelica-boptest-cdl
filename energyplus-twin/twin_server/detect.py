@@ -44,18 +44,25 @@ def day(records: Iterable[Mapping[str, Any]], known: Any, bindings: Iterable[Map
     for n, b in bound.items():
         if any(n in r["predictions"] for r in kept):
             rows = [known.newest(n, t, t - forecast.STEP) for t in (dt.datetime.fromisoformat(r["target"]) for r in kept)]
-            points[n] = {"twin": b["twin"], "simulated": [(r["predictions"].get(n) or {}).get("simulated") for r in kept], "measured": [r["value"] if r else None for r in rows], "arrived": [forecast.iso(r["receipt"]) if r else None for r in rows]}
+            points[n] = {"twin": b["twin"], "simulated": [(r["predictions"].get(n) or {}).get("simulated") for r in kept], "measured": [r["value"] if r else None for r in rows], "arrived": [forecast.iso(r["receipt"]) if r else None for r in rows],
+                         "assumed": [bool(r and r.get("receipt_assumed")) for r in rows]}
     return {"targets": [r["target"] for r in kept], "withheld": [r["status"] == "withheld" for r in kept], "modes": modes, "outdoor": [(r["weather"].get("dry_bulb_c") or {}).get("value") for r in kept], "points": points}
 
 
-def _means(p: Mapping[str, Sequence[float | None]]) -> list[float | None]:
-    """Mean of measured minus simulated over the last 15 minutes, or None where too few readings came."""
-    gap = [m - s if m is not None and s is not None else None for m, s in zip(p["measured"], p["simulated"])]
+def _means(d: Day, name: str) -> list[float | None]:
+    """Mean of measured minus simulated over the last 15 minutes of an unbroken stretch, as detect() takes it. None where it has too few."""
+    p, starts, withheld = d["points"][name], _starts(d), _withheld(d)
+    gaps: list[float] = []
     out: list[float | None] = []
-    for i in range(len(gap)):
-        good = [g for g in gap[max(0, i - WINDOW + 1):i + 1] if g is not None]
-        out.append(math.fsum(good) / len(good) if len(good) >= ENOUGH else None)
+    for i, (m, s) in enumerate(zip(p["measured"], p["simulated"])):
+        whole = m is not None and s is not None and not withheld[i]
+        gaps = [*([] if starts[i] == i or not whole else gaps[1 - WINDOW:]), *([m - s] if whole else [])]
+        out.append(math.fsum(gaps) / len(gaps) if len(gaps) >= ENOUGH else None)
     return out
+
+
+def _withheld(d: Day) -> Sequence[bool]:
+    return d.get("withheld") or [False] * len(d["targets"])
 
 
 def _starts(d: Day) -> list[int]:
@@ -67,10 +74,12 @@ def _starts(d: Day) -> list[int]:
     return out
 
 
-def _still(values: Sequence[float | None]) -> list[int]:
-    """Minutes since the value last changed. A missing reading neither ends nor lengthens it."""
-    out, last, run = [], None, 0
-    for v in values:
+def _still(d: Day, name: str) -> list[int]:
+    """Readings since the value last changed. A missing one neither ends nor lengthens it, a jump in the time ends it."""
+    out, last, run, starts = [], None, 0, _starts(d)
+    for i, v in enumerate(d["points"][name]["measured"]):
+        if starts[i] == i:
+            last, run = None, 0
         if v is not None:
             run, last = (run + 1, last) if v == last else (0, v)
         out.append(run)
@@ -88,10 +97,10 @@ def learn(days: Sequence[Day]) -> dict[str, Any]:
         for d in days:
             if name not in d["points"]:
                 continue
-            for part, m, out_c in zip(d["modes"], _means(d["points"][name]), d["outdoor"]):
+            for part, m, out_c in zip(d["modes"], _means(d, name), d["outdoor"]):
                 if m is not None:
                     rows.setdefault(part, []).append((m, out_c))
-            still = max(still, *_still(d["points"][name]["measured"]))
+            still = max(still, *_still(d, name))
         parts = {}
         for part, values in rows.items():
             if len(values) >= WINDOW:
@@ -112,16 +121,21 @@ def lag(p: Mapping[str, Sequence[float | None]], end: int, first: int = 0) -> tu
     if len(seen) < LAG_WINDOW / 2 or not inside:
         return None
 
-    def left(shift: int) -> tuple[float, float]:
-        gaps = [v - sim[i - shift] for i, v in seen if first <= i - shift < end and sim[i - shift] is not None]
-        if len(gaps) < len(seen) * 0.7:
-            return math.inf, 0.0
+    def spread(gaps: Sequence[float]) -> tuple[float, float]:
         middle = math.fsum(gaps) / len(gaps)
         return math.sqrt(math.fsum((g - middle) ** 2 for g in gaps) / len(gaps)), middle
-    now = left(0)[0]
+
+    def left(shift: int) -> tuple[float, float]:
+        """The part of the difference that is left with this shift, from the readings that can be compared with and without it.
+        Otherwise a shift that only leaves out the worst readings would look like an explanation."""
+        both = [(v - sim[i], v - sim[i - shift]) for i, v in seen if first <= i - shift < end and sim[i - shift] is not None and sim[i] is not None]
+        if len(both) < len(seen) * 0.7:
+            return math.inf, 0.0
+        now, (after, middle) = spread([g for g, _ in both])[0], spread([g for _, g in both])
+        return after / now if now > 0 else 1.0, middle
     best = min(range(-MOST_LAG, MOST_LAG + 1), key=lambda s: (left(s)[0], abs(s)))
-    after, stays = left(best)
-    return best, 1 - after / now if now > 0 else 0.0, max(inside) - min(inside), stays
+    part, stays = left(best)
+    return best, 1 - part if math.isfinite(part) else 0.0, max(inside) - min(inside), stays
 
 
 def detect(d: Day, normal: Mapping[str, Any]) -> dict[str, Any]:
@@ -130,7 +144,7 @@ def detect(d: Day, normal: Mapping[str, Any]) -> dict[str, Any]:
     reading it was drawn from had arrived, so a late or corrected reading makes the alarm later, never earlier. judged and limits sum up
     the data given."""
     events, judged = [], {}
-    starts, withheld = _starts(d), d.get("withheld") or [False] * len(d["targets"])
+    starts, withheld = _starts(d), _withheld(d)
 
     def fits(limits: Mapping[str, Any], c: float | None) -> bool:
         return limits["outdoor"] is None or (c is not None and limits["outdoor"][0] - WEATHER_ROOM <= c <= limits["outdoor"][1] + WEATHER_ROOM)
@@ -143,6 +157,11 @@ def detect(d: Day, normal: Mapping[str, Any]) -> dict[str, Any]:
         event["id"] = f"{event['point']}/{event['kind']}/{d['targets'][event['alarm']]}"
         events.append(event)
         return event
+
+    def known(name: str, i: int) -> dict[str, Any] | None:
+        """The limits of this minute, or None where the reference days say nothing about it."""
+        limits = normal["points"].get(name, {"parts": {}})["parts"].get(d["modes"][i])
+        return limits if limits is not None and fits(limits, d["outdoor"][i]) and not withheld[i] else None
     for name, p in d["points"].items():
         ref = normal["points"].get(name)
         if not ref:
@@ -150,8 +169,8 @@ def detect(d: Day, normal: Mapping[str, Any]) -> dict[str, Any]:
         gaps: list[float] = []  # measured minus simulated, the last minutes of this stretch only
         outside, open_, count, since, first = 0, None, 0, 0, 0
         for i, (measured, simulated) in enumerate(zip(p["measured"], p["simulated"])):
-            limits = ref["parts"].get(d["modes"][i])
-            usable_ = measured is not None and simulated is not None and limits is not None and fits(limits, d["outdoor"][i]) and not withheld[i]
+            limits = known(name, i)
+            usable_ = measured is not None and simulated is not None and limits is not None
             if not usable_ or starts[i] == i:
                 close(open_, i, f"gap in the time before {d['targets'][i]}" if usable_ else f"not judged from {d['targets'][i]}")
                 gaps, outside, open_, first = [], 0, None, i
@@ -170,7 +189,7 @@ def detect(d: Day, normal: Mapping[str, Any]) -> dict[str, Any]:
                     close(open_, i, "deviation of the other sign")
                     open_ = None
                 if abs(outside) >= HOLD and open_ is None:
-                    open_ = began({"kind": "deviation", "point": name, "alarm": i, "sign": side, "largest": off, "limit": limits["limit"], "end": i, "from": max(first, since - WINDOW + 1), "closed": None, "closed_at": None})
+                    open_ = began({"kind": "deviation", "point": name, "alarm": i, "sign": side, "largest": off, "limit": limits["limit"], "end": i, "from": max(first, since - WINDOW + 1), "since": since, "closed": None, "closed_at": None})
                 elif open_:
                     open_["end"] = i
                     if abs(off) > abs(open_["largest"]):
@@ -178,17 +197,20 @@ def detect(d: Day, normal: Mapping[str, Any]) -> dict[str, Any]:
             else:
                 outside = 0
                 if open_ and i - open_["end"] > HOLD:
-                    close(open_, i, f"back inside the limit for {HOLD} minutes")
+                    close(open_, i, f"back inside the limit for more than {HOLD} minutes")
                     open_ = None
         judged[name] = round(count / max(1, len(p["measured"])), 4)
         need = max(STILL, 3 * ref["longest_still"])
-        run, last, stuck = 0, None, None
+        run, last, stuck, moved = 0, None, None, 0
         for i, v in enumerate(p["measured"]):
             if starts[i] == i:
                 if stuck:
                     close(stuck, i, f"gap in the time before {d['targets'][i]}")
                     break
-                run, last = 0, None
+                run, last, moved = 0, None, i
+            if known(name, i) is None and not stuck:
+                run, last = 0, None  # healthy days say nothing about this minute
+                continue
             if stuck:
                 if v is not None and v != last:
                     close(stuck, i, "the value moved again")
@@ -196,13 +218,17 @@ def detect(d: Day, normal: Mapping[str, Any]) -> dict[str, Any]:
                 stuck["end"] = i
                 continue
             if v is not None:
+                if v != last:
+                    moved = i
                 run, last = (run + 1, last) if v == last else (0, v)
             if run >= need:  # one event for a point is enough
-                stuck = began({"kind": "still", "point": name, "alarm": i, "sign": 0, "largest": 0.0, "limit": need, "end": i, "from": max(starts[i], i - need), "closed": None, "closed_at": None})
+                stuck = began({"kind": "still", "point": name, "alarm": i, "sign": 0, "largest": 0.0, "limit": need, "end": i, "from": moved, "since": moved, "closed": None, "closed_at": None})
     for group in _devices(d).values():
+        # Both values of a minute that is not judged are left out, so lag() asks for half a window of judged minutes.
+        judged_only = {n: {key: [v if known(n, j) else None for j, v in enumerate(d["points"][n][key])] for key in ("measured", "simulated")} for n in group}
         for i in range(120, len(d["targets"]) + 1, 30):
             first = starts[i - 1]
-            found = {n: lag({**d["points"][n], "simulated": [None if w else v for v, w in zip(d["points"][n]["simulated"], withheld)]}, i, first) for n in group}
+            found = {n: lag(judged_only[n], i, first) for n in group}
             clear = {}
             for n, v in found.items():
                 own = normal["points"].get(n, {"parts": {}})["parts"].values()
@@ -212,11 +238,13 @@ def detect(d: Day, normal: Mapping[str, Any]) -> dict[str, Any]:
                     clear[n] = v
             shifts = [v[0] for v in clear.values()]
             if len(shifts) >= 2 and max(shifts) - min(shifts) <= 3:
-                began({"kind": "lag", "point": ", ".join(sorted(clear)), "alarm": i - 1, "sign": 1 if shifts[0] > 0 else -1, "largest": sorted(shifts)[len(shifts) // 2], "limit": LEAST_LAG, "end": i - 1, "from": max(first, i - LAG_WINDOW), "closed": None, "closed_at": None})
+                began({"kind": "lag", "point": ", ".join(sorted(clear)), "alarm": i - 1, "sign": 1 if shifts[0] > 0 else -1, "largest": sorted(shifts)[len(shifts) // 2], "limit": LEAST_LAG, "end": i - 1, "from": max(first, i - LAG_WINDOW), "since": max(first, i - LAG_WINDOW), "closed": None, "closed_at": None})
                 break
     for e in events:
         came = [dt.datetime.fromisoformat(a) for n in e["point"].split(", ") for a in d["points"][n].get("arrived", ())[e["from"]:e["alarm"] + 1] if a]
         e["alarm_at"] = max([dt.datetime.fromisoformat(d["targets"][e["alarm"]]), *came]).isoformat()
+        if any(a for n in e["point"].split(", ") for a in d["points"][n].get("assumed", ())[e["from"]:e["alarm"] + 1]):
+            e["receipt_assumed"] = True  # then alarm_at is no recorded time
         for key in ("largest", "limit"):
             e[key] = round(e[key], 4)
     return {"events": sorted(events, key=lambda e: e["alarm"]), "judged": judged, "limits": {n: max((q["limit"] for m, q in v["parts"].items() if m in d["modes"]), default=math.inf) for n, v in normal["points"].items()}}

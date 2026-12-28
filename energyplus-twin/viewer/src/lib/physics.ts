@@ -41,7 +41,14 @@ export type Advice = {
   engine_evidence: boolean; questions: Question[];
   zones: { zone: string; room_air: Used & { missing: string[] }; zone_air: Used; airflow: { effective: string }; surfaces: { name: string; construction: string | null; storage_kj_m2k: number | null; conduction: Used; inside_convection: Used; outside_convection: Used }[] }[];
 };
-export type SensorAnswer = { variable: string | null; key: string | null; comparable: string; why: string; missing: string[]; errors_to_expect: string[]; sensor_facts: Record<string, string> };
+type Rule = { signal: string; operator: string; value: number };
+export type Selection = {
+  kind: 'fixed' | 'by_transition_height' | 'unknown'; height_m: number | null; at_boundary: string; if_missing: string;
+  candidates: { variable: string; key: string; layer: string | null; use_when: Rule | null }[];
+  depends_on: { variable: string; key: string; unit: string }[];
+  when_mixed: (Rule & { variable: string; key: string }) | null;
+};
+export type SensorAnswer = { selection?: Selection; variable: string | null; key: string | null; comparable: string; why: string; missing: string[]; errors_to_expect: string[]; sensor_facts: Record<string, string> };
 
 export const ANSWERS = '/api/model/physics/answers';
 const AIR: [string, string, boolean][] = [['point', 'Point name', false], ['height_m', 'Height (m)', true], ['radiation', 'Shielded or exposed', false], ['time_constant_s', 'Response (s)', true], ['delay_s', 'Delay (s)', true]];
@@ -110,3 +117,15 @@ export const bars = (cases: CaseRow[]) =>
   cases.filter((c) => c.state === 'done').map((c) => ({ name: c.name, difference: worst(c.difference?.zone_temperature_k, 'rmse') ?? 0, seconds: c.runtime_s ?? 0 }));
 
 export const short = (sha: string | null | undefined) => (sha ?? '').slice(0, 12);
+
+/** The rule by which one of several outputs stands for a sensor, a sentence for each. Empty when one output always does. */
+export function selectionText(s: Selection | undefined): string[] {
+  if (!s || s.kind === 'fixed' || !s.candidates.length) return [];
+  if (s.kind === 'unknown') return [`Possible, but nothing decides between them: ${s.candidates.map((c) => c.variable).join('; ')}.`];
+  const when = (r: Rule) => `${r.signal} ${r.operator === '==' ? 'is' : r.operator} ${r.value}`;
+  return [
+    ...(s.when_mixed ? [`${s.when_mixed.variable}, while ${when(s.when_mixed)}.`] : []),
+    ...s.candidates.map((c) => `${c.variable}, ${s.when_mixed ? 'otherwise ' : ''}while ${c.use_when ? when(c.use_when) : 'it applies'}.`),
+    `Unknown at the border and when a value is missing. Record in every step: ${s.depends_on.map((d) => d.variable).join(' and ')}.`,
+  ];
+}

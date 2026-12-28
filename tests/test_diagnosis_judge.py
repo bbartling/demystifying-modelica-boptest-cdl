@@ -20,8 +20,8 @@ TARGETS = [(T0 + dt.timedelta(minutes=i)).isoformat() for i in range(1440)]
 at = TARGETS.__getitem__
 
 
-def event(key: str, point: str, minute: int) -> dict:
-    return {"id": key, "kind": "deviation", "point": point, "alarm": minute, "alarm_at": at(minute)}
+def event(key: str, point: str, minute: int, since: int | None = None) -> dict:
+    return {"id": key, "kind": "deviation", "point": point, "alarm": minute, "alarm_at": at(minute), "since": max(0, minute - 14) if since is None else since}
 
 
 def cause(name, events, points, possible=None) -> dict:
@@ -53,6 +53,11 @@ class JudgeTests(unittest.TestCase):
     def test_an_early_event(self):
         j = judge(label(), [event("a", "T", 200)], [cause("zone air sensor", ["a"], ["T"])])
         self.assertEqual((j["verdict"], j["detected"], j["false_alarms"], j["false_diagnoses"], j["delay_min"]), ("missed", False, 1, 1, None))
+
+    def test_an_event_that_began_before_the_fault_is_no_sign_of_it(self):
+        for since, found in ((299, False), (300, True)):
+            j = judge(label(), [event("a", "T", 314, since)], [cause("zone air sensor", ["a"], ["T"])])
+            self.assertEqual((j["detected"], j["false_alarms"], j["false_diagnoses"]), (found, int(not found), int(not found)), since)
 
     def test_an_unrelated_event(self):
         j = judge(label(), [event("b", "OTHER", 400)])
@@ -114,7 +119,7 @@ def rows(days: int) -> list[tuple]:
     for n in range(days):
         base = {"day": f"d{n}", "seed": n, "kind": "x", "size": None, "outdoor": [20, 30]}
         for what, events, causes in ((label(where=None, name=None, affects=()), [event("a", "T", 20)] if n == 0 else [], []),
-                                     (label(), [event("a", "T", 300 + 10 * (n + 1))], [cause("zone air sensor", ["a"], ["T"])])):
+                                     (label(), [event("a", "T", 300 + 10 * (n + 1), 300)], [cause("zone air sensor", ["a"], ["T"])])):
             answer = {"events": events, "causes": causes, "judged": {"T": 1.0, "OTHER": 0.5}}
             out.append(({**what, **base}, evaluate.judge(what, answer, TARGETS), answer))
     return out
@@ -125,16 +130,17 @@ NORMAL = {"points": {"T": {"parts": {"day": {"usual": 0.0, "limit": 0.1, "outdoo
 
 class ReportTests(unittest.TestCase):
     def test_counts_and_denominators_and_no_interval_for_few_days(self):
-        text = evaluate.report(rows(3), NORMAL, "EnergyPlus x, 2 reference days, 6 held-out days")
+        text = evaluate.report(rows(3), NORMAL, "EnergyPlus x, 2 reference days, 6 earlier-judged days")
         for wanted in ("| Independent base days (date and seed) | 3 |", "| Seeds | 3 |", "| Scenarios | 6 |", "| Days without a fault | 3 |", "| Eligible minutes, of all points | 17280 |", "| Judged share of them | 75.0 % |",
                        "| False alarms per eligible day without a fault | 0.33 (1 events on 3 days) |", "| Faults missed | 0 of 3 |", "| Faults with no cause named | 0 of 3 |", "| Wrong cause named | 0 of 3 |",
-                       "| Online detection delay, minutes: median, 90th percentile, largest | 20, 30, 30 |", "No intervals are given"):
+                       "| Online detection delay after the start of the fault, minutes: median, 90th percentile, largest | 20, 30, 30 |",
+                       "| Online detection delay after the true values had visibly moved, minutes: the same | 20, 30, 30 |", "No intervals are given"):
             self.assertIn(wanted, text)
         self.assertNotIn(" to 100 %", text)
 
     def test_twelve_base_days_give_a_bootstrap_that_repeats(self):
-        first = evaluate.report(rows(12), NORMAL, "EnergyPlus x, 2 reference days, 24 held-out days")
-        self.assertEqual(first, evaluate.report(rows(12), NORMAL, "EnergyPlus x, 2 reference days, 24 held-out days"))
+        first = evaluate.report(rows(12), NORMAL, "EnergyPlus x, 2 reference days, 24 earlier-judged days")
+        self.assertEqual(first, evaluate.report(rows(12), NORMAL, "EnergyPlus x, 2 reference days, 24 earlier-judged days"))
         self.assertIn("bootstrap over the 12 base days", first)
 
 

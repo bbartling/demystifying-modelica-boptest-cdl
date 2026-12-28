@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bars, percent, readNumber, sensorPath, show, verdict, withChange, worst, type CaseRow } from './physics';
+import { bars, percent, readNumber, selectionText, sensorPath, show, verdict, withChange, worst, type CaseRow } from './physics';
 
 const number = { type: 'number' as const, low: 0, high: 1, low_exclusive: true };
 
@@ -55,5 +55,20 @@ describe('answers', () => {
     expect(verdict({ applies: null, valid: null }).text).toBe('Unknown');
     expect(verdict({ applies: false, valid: null }).text).toBe('Not in this model');
     expect(verdict({ applies: true, valid: false })).toEqual({ text: 'Incomplete', tone: 'bad' });
+  });
+});
+
+describe('which output stands for a sensor', () => {
+  const border = 'Room Air Zone Transition Height';
+  const layer = (name: string, operator: string) => ({ variable: `Room Air Zone ${name} Subzone Temperature`, key: 'Zone A', layer: name.toLowerCase(), use_when: { signal: border, operator, value: 1.7 } });
+  const base = { height_m: 1.7, at_boundary: 'unknown', if_missing: 'unknown', depends_on: [{ variable: border, key: 'Zone A', unit: 'm' }], when_mixed: null };
+  it('says the rule of a zone with layers and never one of them as the answer', () => {
+    const lines = selectionText({ ...base, kind: 'by_transition_height', candidates: [layer('Occupied', '>'), layer('Mixed', '<')], when_mixed: { signal: 'Room Air Zone Is Mixed Status', operator: '==', value: 1, variable: 'Room Air Zone Mixed Subzone Temperature', key: 'Zone A' } });
+    expect(lines).toEqual(['Room Air Zone Mixed Subzone Temperature, while Room Air Zone Is Mixed Status is 1.', `Room Air Zone Occupied Subzone Temperature, otherwise while ${border} > 1.7.`,
+      `Room Air Zone Mixed Subzone Temperature, otherwise while ${border} < 1.7.`, `Unknown at the border and when a value is missing. Record in every step: ${border}.`]);
+  });
+  it('lists what can not be decided, and says nothing for one fixed output', () => {
+    expect(selectionText({ ...base, kind: 'unknown', candidates: [layer('Jet', '>')] })[0]).toContain('nothing decides');
+    expect([selectionText(undefined), selectionText({ ...base, kind: 'fixed', candidates: [layer('Mixed', '<')] })]).toEqual([[], []]);
   });
 });
