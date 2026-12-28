@@ -69,6 +69,10 @@ export type Guideline14 = {
 export const ACTIVE: Run['status'][] = ['created', 'starting', 'ready', 'running'];
 export const isActive = (run: Run | null) => run !== null && ACTIVE.includes(run.status) && !run.finished;
 
+/** Kept for this browser tab only, and never part of the bundle. Servers without tokens do not need it. */
+export const tokenOf = (url: string) => sessionStorage.getItem(`twin_token ${url}`) ?? '';
+export const saveToken = (url: string, token: string) => (token ? sessionStorage.setItem(`twin_token ${url}`, token) : sessionStorage.removeItem(`twin_token ${url}`));
+
 export class TwinServer {
   readonly url: string;
   readonly controlOwner: string;
@@ -78,29 +82,38 @@ export class TwinServer {
   }
 
   private headers(mutating: boolean): Record<string, string> | undefined {
-    if (!mutating) return undefined;
+    const token = tokenOf(this.url);
+    const known: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+    if (!mutating) return token ? known : undefined;
     return {
+      ...known,
       'Content-Type': 'application/json',
       'Idempotency-Key': `${Date.now()}-${Math.random().toString(36).slice(2)}`,
       ...(this.controlOwner ? { 'X-Control-Owner': this.controlOwner } : {}),
     };
   }
 
-  private async call<T>(path: string, body?: unknown): Promise<T> {
+  /** For the model and physics pages: any method, and time for a simulation. */
+  request = <T>(path: string, options: { method?: string; body?: unknown; timeoutMs?: number; version?: string } = {}) => this.call<T>(path, options.body, options);
+
+  private async call<T>(path: string, body?: unknown, options: { method?: string; timeoutMs?: number; version?: string } = {}): Promise<T> {
     let r: Response;
     try {
       r = await fetch(this.url + path, {
-        method: body === undefined ? 'GET' : 'POST',
+        method: options.method ?? (body === undefined ? 'GET' : 'POST'),
         cache: 'no-store',
-        headers: this.headers(body !== undefined),
+        headers: { ...this.headers(body !== undefined || options.method === 'DELETE'), ...(options.version ? { 'If-Match-Version': options.version } : {}) },
         body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(options.timeoutMs ?? 10000),
       });
     } catch {
       throw new Error(`No answer from ${this.url || 'the twin server'}`);
     }
     const answer = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(answer.detail || answer.error || `HTTP ${r.status}`);
+    if (!r.ok) {
+      const text = typeof answer.detail === 'string' ? answer.detail : answer.error || `HTTP ${r.status}`;
+      throw Object.assign(new Error(text), { status: r.status, report: answer.report });
+    }
     return answer as T;
   }
 
@@ -116,7 +129,7 @@ export class TwinServer {
   sourceText = async (sourceId: string) => {
     let r: Response;
     try {
-      r = await fetch(`${this.url}/api/sources/${sourceId}`, { cache: 'no-store', signal: AbortSignal.timeout(15000) });
+      r = await fetch(`${this.url}/api/sources/${sourceId}`, { cache: 'no-store', headers: this.headers(false), signal: AbortSignal.timeout(15000) });
     } catch {
       throw new Error(`No answer from ${this.url || 'the twin server'}`);
     }

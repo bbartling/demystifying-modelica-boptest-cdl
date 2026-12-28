@@ -16,7 +16,7 @@ import { gateCalls, RelayController, type RelayState } from './lib/relay';
 import { aroundSetpoint, centerOf, moveSetpoint, type Setpoints } from './lib/setpoints';
 import { loadConfig, type TwinConfig } from './lib/twinConfig';
 import { applyTheme, loadTheme, saveTheme, type ThemeMode } from './lib/theme';
-import { isActive, type Run, type Sample, TwinServer } from './lib/twinServer';
+import { isActive, type Run, type Sample, saveToken, tokenOf, TwinServer } from './lib/twinServer';
 import { callOf, pinsOf, surfacesOf } from './lib/twinView';
 import type { RealValue, Values } from './lib/schematic';
 import { formatTemp, type UnitMode } from './lib/units';
@@ -67,6 +67,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
   const [busy, setBusy] = useState<'start' | 'stop' | null>(null);
   const [error, setError] = useState('');
   const [address, setAddress] = useState(config.twin);
+  const [token, setToken] = useState(() => tokenOf(config.twin));
   const [now, setNow] = useState(Date.now());
   const [stepSeconds, setStepSeconds] = useState(60);
   const [outdoorPinLabel, setOutdoorPinLabel] = useState('Outdoor');
@@ -350,10 +351,14 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
             e.preventDefault();
             const twin = address.trim().replace(/\/+$/, '');
             localStorage.setItem('twin_url', twin);
+            saveToken(twin, token.trim());
             onConfig({ ...config, twin });
           }}>
             <label>Twin server
               <input data-testid="twin-url" value={address} disabled={active} placeholder={onNf ? 'http://192.168.1.50:5010' : 'this server'} onChange={(e) => setAddress(e.target.value)} />
+            </label>
+            <label>Access token, only if the server asks for one
+              <input data-testid="twin-token" type="password" autoComplete="off" value={token} disabled={active} placeholder="kept in this tab only" onChange={(e) => setToken(e.target.value)} />
             </label>
             <button type="submit" disabled={active}>Use</button>
             <a href={`${config.twin}/docs`} target="_blank" rel="noreferrer">API docs</a>

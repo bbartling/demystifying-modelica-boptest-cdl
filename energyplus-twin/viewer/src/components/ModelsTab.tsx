@@ -3,8 +3,15 @@ import type { TwinServer } from '../lib/twinServer';
 import { MODE_LABEL, RUNS_ON_LABEL, STATUS_CLASS, type TwinProjectBundle } from '../lib/projectConfig';
 import { CodePanel } from './CodePanel';
 import { DiagramPane } from './DiagramPane';
+import { Equipment } from './workbench/Equipment';
+import { ModelHistory } from './workbench/ModelHistory';
+import { ModelImport } from './workbench/ModelImport';
+import { RunHistory } from './workbench/RunHistory';
 
-type Pane = 'topology' | 'idf' | 'modelica' | 'cdl';
+type Pane = 'topology' | 'import' | 'history' | 'runs' | 'equipment' | 'idf' | 'modelica' | 'cdl';
+const PANES: Record<Pane, string> = {
+  topology: 'Where it runs', import: 'Import & check', history: 'History', runs: 'Runs', equipment: 'Equipment & points', idf: 'IDF', modelica: 'Modelica house', cdl: 'CDL thermostat',
+};
 
 type Props = {
   server: TwinServer;
@@ -102,9 +109,9 @@ export default function ModelsTab({ server, activeControllerId, activeController
   return (
     <main className="models-tab" data-testid="models-tab">
       <nav className="models-subtabs" role="tablist" aria-label="Model sources">
-        {(['topology', 'idf', 'modelica', 'cdl'] as const).map((p) => (
+        {(Object.keys(PANES) as Pane[]).map((p) => (
           <button key={p} type="button" role="tab" aria-selected={pane === p} data-testid={`models-${p}`} onClick={() => setPane(p)}>
-            {p === 'topology' ? 'Where it runs' : p === 'idf' ? 'IDF' : p === 'modelica' ? 'Modelica house' : 'CDL thermostat'}
+            {PANES[p]}
           </button>
         ))}
       </nav>
@@ -190,6 +197,10 @@ export default function ModelsTab({ server, activeControllerId, activeController
         </section>
       )}
 
+      {pane === 'import' && <ModelImport server={server} />}
+      {pane === 'history' && <ModelHistory server={server} />}
+      {pane === 'runs' && <RunHistory server={server} />}
+      {pane === 'equipment' && <Equipment server={server} />}
       {pane === 'idf' && <CodePanel code={idf || 'Loading…'} language="idf" label="EnergyPlus IDF (working copy on twin host)" />}
       {pane === 'modelica' && (
         <>

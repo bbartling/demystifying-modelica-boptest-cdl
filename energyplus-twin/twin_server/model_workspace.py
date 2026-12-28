@@ -5,6 +5,8 @@ model store: TWIN_MODEL_DB, or data/model_workspace/models.db in a source checko
 """
 from __future__ import annotations
 
+import difflib
+import itertools
 import json
 import os
 import re
@@ -328,6 +330,7 @@ def compare_versions(a: str, b: str) -> dict[str, Any]:
     lines_a, lines_b = text_a.splitlines(), text_b.splitlines()
     changed = sum(1 for i in range(max(len(lines_a), len(lines_b))) if (lines_a[i:i+1] or [""])[0] != (lines_b[i:i+1] or [""])[0])
     return {
+        "diff": list(itertools.islice(difflib.unified_diff(lines_a, lines_b, id_a, id_b, lineterm="", n=2), 2000)),
         "a": {"id": id_a, "sha256": sha_a, "lines": len(lines_a)},
         "b": {"id": id_b, "sha256": sha_b, "lines": len(lines_b)},
         "identical": sha_a == sha_b,
