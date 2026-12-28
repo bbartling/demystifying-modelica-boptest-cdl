@@ -27,10 +27,11 @@ No intervals are given: the variants of one date and seed share weather and nois
 | Faults with no cause named | 2 of 10 |
 | Wrong cause named | 0 of 13 |
 | No cause named where none could be known | 1 of 3 |
-| Online detection delay, minutes: median, 90th percentile, largest | 24, 246, 376 |
+| Online detection delay after the start of the fault, minutes: median, 90th percentile, largest | 32, 246, 376 |
+| Online detection delay after the true values had visibly moved, minutes: the same | 24, 246, 376 |
 | Diagnosis at the end of the day, minutes: median, 90th percentile, largest | 960, 1440, 1440 |
 
-| Day | Where | Size | Outdoor °C | Events | False alarms | Delay, min | Diagnosis, min | Result | Named | Least coverage |
+| Day | Where | Size | Outdoor °C | Events | False alarms | Delay after visible, min | Diagnosis, min | Result | Named | Least coverage |
 | --- | --- | ---: | --- | ---: | ---: | ---: | ---: | --- | --- | ---: |
 | healthy | no fault |  | 20.1 to 29.8 | 0 | 0 |  |  | quiet |  | 0.9104 |
 | sensor bias 0.1 K | telemetry | 0.1 | 16 to 25 | 2 | 0 | 197 | 960 | abstained |  | 0.5007 |
