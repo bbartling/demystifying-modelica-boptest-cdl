@@ -14,7 +14,17 @@ docker compose -f energyplus-twin/docker-compose.yml up --build
 
 Wait for `GET http://127.0.0.1:5010/health` with `"ok": true`, then open `http://127.0.0.1:5010/viewer/`. Interactive API docs: `/docs`.
 
-Optional auth for mutating routes: set `TWIN_API_KEY` on the container and send `Authorization: Bearer <key>`.
+Send `Authorization: Bearer <token>` when the server has tokens. Ask for the `engineer` role: it can check, import, stage and simulate, and it can not publish. See [OPERATIONS.md](OPERATIONS.md).
+
+## Workflow
+
+Inspect → propose → validate → simulate → preview → compare → publish → revert. The calls are under `workflow` in `GET /api/agent` and in [PHYSICS.md](PHYSICS.md). Read `facts` and `findings` of `GET /api/model/physics` before you propose anything. Rules:
+
+- Work on a candidate. Leave publishing to a person unless they gave you that task.
+- An experiment compares simulations. Do not call a result accurate because two solvers agree.
+- Ask `POST /api/calibration/identifiability` before fitting. Do not fit what it keeps fixed.
+- Do not name a fault from a residual. Name the test that would decide.
+- Use point names from `GET /api/model/graph`. They follow the model, so do not assume the names of the house.
 
 ## CLI (same host or container)
 

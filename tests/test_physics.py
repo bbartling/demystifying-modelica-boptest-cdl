@@ -17,7 +17,7 @@ sys.path.insert(0, str(APP))
 
 from adapter_contract import FirstOrderLagAdapter  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from twin_server import experiments, identifiability, model, physics, study, uncertainty  # noqa: E402
+from twin_server import experiments, identifiability, idf, model, physics, study, uncertainty  # noqa: E402
 from twin_server.api import create_app  # noqa: E402
 
 HOUSE = model.calibrated_idf()
@@ -93,6 +93,47 @@ class DescriptionTests(unittest.TestCase):
         ):
             with self.subTest(code):
                 self.assertEqual(codes(HOUSE + "\n" + extra + "\n").get(code), severity)
+
+    def test_moisture_rules_look_only_at_the_surfaces_with_that_method(self):
+        first = physics.Reading(idf.Model(HOUSE))
+        floor = next(i for i in first.m.all("BuildingSurface:Detailed") if i.get(1).casefold() == "floor")
+        inner = first.layers[floor.get(2).casefold()][-1]
+        data = f"\nMaterialProperty:MoisturePenetrationDepth:Settings,{inner},8,0.01,1,0.01,1;\n"
+        only_floor = HOUSE + data + f"SurfaceProperty:HeatTransferAlgorithm,{floor.get(0)},{physics.EMPD};\n"
+        self.assertNotIn("moisture-data-missing", codes(only_floor))
+        self.assertEqual(codes(HOUSE + data + f"HeatBalanceAlgorithm,{physics.EMPD};\n")["moisture-data-missing"], "error")  # this crashes EnergyPlus 26.1
+        profile = next(p for p in physics.describe(HOUSE + data)["profiles"] if p["id"] == "moisture")
+        self.assertFalse(profile["usable"])
+        hamt = f"SurfaceProperty:HeatTransferAlgorithm,{floor.get(0)},{physics.HAMT};\n"
+        self.assertEqual(codes(HOUSE + hamt)["hamt-data-missing"], "error")
+        self.assertEqual(fact(HOUSE + hamt, "timestep")["yearly_study_per_hour"], 4)  # EnergyPlus raises it for finite differences only
+
+    def test_a_group_choice_reaches_only_its_surfaces(self):
+        m = physics.Reading(idf.Model(HOUSE + "\nSurfaceProperty:HeatTransferAlgorithm:MultipleSurface,x,AllExteriorWalls,ConductionFiniteDifference;\n"))
+        kinds = {i.get(0): (i.get(1).casefold(), i.get(5).casefold()) for i in m.m.all("BuildingSurface:Detailed")}
+        chosen = {name for name, _, methods in m.surfaces() if methods == {physics.CONDFD}}
+        self.assertEqual(chosen, {n for n, k in kinds.items() if k == ("wall", "outdoors")})
+        self.assertTrue(chosen)
+
+    def test_a_network_that_works_with_the_fan_only_keeps_simple_flows(self):
+        text = HOUSE + "\nAirflowNetwork:SimulationControl,net,%s;\n"
+        self.assertIn("simple-flows-ignored", codes(text % "MultizoneWithoutDistribution"))
+        self.assertEqual(codes(text % "MultizoneWithDistributionOnlyDuringFanOperation"), {"simple-flows-fan-off": "info"})
+
+    def test_a_change_without_effect_is_said(self):
+        flow = HOUSE.replace("AirChanges/Hour", "Flow/Zone")
+        self.assertNotEqual(flow, HOUSE)
+        name = next(i for i in idf.Model(HOUSE).all("ZoneInfiltration:DesignFlowRate")).get(0)
+        change = [{"id": "infil_ach", "name": name, "value": 3.0}]
+        self.assertIn("change-without-effect", {f["code"] for f in physics.preview(flow, change)["findings"]})
+        self.assertNotIn("change-without-effect", {f["code"] for f in physics.preview(HOUSE, change)["findings"]})
+        days = [{"id": "shadow_update", "value": "Timestep"}, {"id": "shadow_days", "value": 7}]
+        self.assertIn("change-without-effect", {f["code"] for f in physics.preview(HOUSE, days)["findings"]})
+
+    def test_choices_of_one_zone_are_checked(self):
+        zone = next(iter(idf.Model(HOUSE).all("Zone"))).get(0)
+        doc = physics.preview(HOUSE, [{"id": "zone_outside_convection", "name": zone, "value": "SimpleCombined"}])
+        self.assertIn("combined-coefficient", {f["code"] for f in doc["findings"]})
 
     def test_phase_change_needs_finite_differences(self):
         layer = next(i for i in physics.Reading(physics.idf.Model(HOUSE)).used)
@@ -171,6 +212,10 @@ class UncertaintyTests(unittest.TestCase):
         self.assertGreater(len(doc["possible_causes"]), 1)
         self.assertTrue(all(c["test"] for c in doc["possible_causes"]))
 
+    def test_a_misspelled_sensor_property_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "time_constant;"):
+            uncertainty.observe([1.0, 2.0], 60, {"time_constant": 300})
+
     def test_a_short_difference_does_not_count(self):
         room = [20.0] * 100
         seen = [22.0 if 40 <= i < 50 else 20.0 for i in range(100)]
@@ -205,6 +250,31 @@ class IdentifiabilityTests(unittest.TestCase):
         self.assertEqual(len(doc["fit"]), 2)
         self.assertFalse(doc["gate"]["ok"])
         self.assertEqual(identifiability.gate(1, 365, 3)["allowed"], 4)
+
+    def test_monthly_gas_counts_beside_hourly_electricity(self):
+        result = {"monthly_kwh": {"electricity": [100.0] * 12, "gas": [50.0] * 12}, "hourly": {"electricity": [1.0] * 8760}, "series": {}}
+        y, sigma, independent = identifiability.observations(result, 1, 0.05, 0.5)
+        self.assertEqual((len(y), independent), (8772, 377))
+        self.assertAlmostEqual(sigma[-1], 2.5)
+
+    def test_a_straight_line_near_a_bound_is_not_bent(self):
+        from unittest import mock
+        text = HOUSE
+        light = next(iter(idf.Model(text).all("Lights")))
+        now = float(idf.Model(text).one("Lights").get(5))
+
+        def simulate(cases, *_a, **_k):
+            out = {}
+            for name, case in cases:
+                x = float(idf.Model(case).one("Lights").get(5))
+                out[name] = {"monthly_kwh": {"electricity": [100 + 10 * x] * 12}, "case_sha256": "0"}
+            return out
+        row = {"id": "lights", "value": now, "points": [now - 0.1, now + 1.0], "prior_sd": 1.0}
+        cases = [("base", text)] + [(f"lights|{side}", idf.Model(text).set(light, 5, repr(v)).text) for side, v in zip(("low", "high"), row["points"])]
+        adapter = mock.Mock(root="x")
+        with mock.patch.object(identifiability, "plan", return_value=([row], cases)), mock.patch.object(identifiability.study, "run_cases", simulate), mock.patch.object(identifiability.idf, "schema"):
+            doc = identifiability.run(text, b"", adapter, [], 0, 0.05, 0.5, 1)
+        self.assertAlmostEqual(doc["steps"][0]["nonlinearity"], 0, 6)
 
     def test_starting_points_are_repeatable_and_inside(self):
         rows = [{"id": "a", "low": 1, "high": 2}, {"id": "b", "low": -1, "high": 0}]

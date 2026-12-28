@@ -20,7 +20,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from . import agent_catalog, api_models, api_physics, auth, calibration_metrics, checks, clock, heat_transfer, manifest, model, model_workspace, profiles, project_config, recovery, sources
 from .eplus_adapter import EnergyPlusAdapter
@@ -62,6 +62,15 @@ class RunCreate(BaseModel):
     model_config = {"json_schema_extra": {"examples": [{"clock_mode": "batch", "duration_s": 86400, "controller_id": "energyplus_builtin",
                                                        "config": {"start_at": "12-24"}}]}}
 
+    @model_validator(mode="before")
+    @classmethod
+    def options_belong_in_config(cls, body: Any) -> Any:
+        """Left out in silence, a wrong place would give a run with another speed or date than asked for."""
+        misplaced = [k for k in ("start_at", "speed", "steps_per_second") if isinstance(body, dict) and k in body]
+        if misplaced:
+            raise ValueError(f"put {', '.join(misplaced)} inside config")
+        return body
+
 
 class Advance(BaseModel):
     steps: int = Field(1, ge=1, le=1440)
@@ -88,10 +97,15 @@ class ReproduceBody(BaseModel):
 
 def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float = 15.0, **limits) -> FastAPI:
     adapter = adapter or EnergyPlusAdapter()
-    gate = auth.Gatekeeper()  # first, so that a wrong setting changes nothing
-    workdir.sweep()
-    model_workspace.upgrade_store()  # before the lock below, because it needs the store alone
-    # The app takes over the repository and closes it on shutdown.
+    # The app takes over the repository and closes it on shutdown, and here when it refuses to start.
+    try:
+        gate = auth.Gatekeeper()  # first, so that a wrong setting changes nothing
+        workdir.sweep()
+        model_workspace.upgrade_store()  # before the lock below, because it needs the store alone
+    except BaseException:
+        if repo is not None:
+            repo.close()
+        raise
     guards = [recovery.StoreLock(model_workspace.store_path())]  # no restore while this server runs
     try:
         run_db = model_workspace.run_db_path()

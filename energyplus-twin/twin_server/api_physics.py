@@ -61,7 +61,7 @@ class ResidualBody(BaseModel):
     step_seconds: float = Field(60, gt=0)
     budget: dict[str, Any] = Field(description="Sources of GET /api/uncertainty, each a number or {value, given_as}")
     sensor: Optional[dict[str, float]] = Field(None, description="time_constant_s, delay_s, offset, resolution")
-    clock_uncertainty_s: float = Field(0, ge=0)
+    clock_uncertainty_s: float = Field(0, ge=0, description="Largest plausible clock error, plus or minus. It counts as evenly spread, so it is divided by the root of 3")
     hold_s: float = Field(900, ge=0, description="A difference counts only when it lasts this long")
 
 

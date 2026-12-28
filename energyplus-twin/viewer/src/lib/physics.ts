@@ -6,7 +6,7 @@ export type Instance = { name: string; declared: Value; value: Value; effective:
 export type Setting = {
   id: string; section: string; level: 'basic' | 'advanced'; name: string; object: string; field: string; idf_field: string; per: string | null;
   type: 'choice' | 'number' | 'integer'; choices: (string | number)[] | null; choice_help?: Record<string, string>; default: Value; units: string | null;
-  low: number | null; high: number | null; low_exclusive: boolean; explanation: string; applies: string; companions: string[]; limitations: string; cost: string; numerics: string;
+  low: number | null; high: number | null; low_exclusive: boolean; high_exclusive?: boolean; explanation: string; applies: string; companions: string[]; limitations: string; cost: string; numerics: string;
   source: string; editable: boolean; restart: boolean; in_model: boolean; declared?: Value; value?: Value; effective?: Value; why?: string | null; from?: string; instances?: Instance[];
 };
 export type Section = { id: string; title: string; summary: string; settings: Setting[]; findings: Finding[] };
@@ -42,12 +42,12 @@ export function withChange(changes: Change[], next: Change, current: Value | und
 }
 
 /** Text of a number field as a value, or a reason why it is none. */
-export function readNumber(text: string, s: Pick<Setting, 'type' | 'low' | 'high' | 'low_exclusive'>): { value: number } | { error: string } {
+export function readNumber(text: string, s: Pick<Setting, 'type' | 'low' | 'high' | 'low_exclusive' | 'high_exclusive'>): { value: number } | { error: string } {
   const value = Number(text.trim().replace(',', '.'));
   if (!text.trim() || !Number.isFinite(value)) return { error: 'Enter a number.' };
   if (s.type === 'integer' && !Number.isInteger(value)) return { error: 'Enter a whole number.' };
   if (s.low !== null && (value < s.low || (s.low_exclusive && value === s.low))) return { error: `Must be ${s.low_exclusive ? 'above' : 'at least'} ${s.low}.` };
-  if (s.high !== null && value > s.high) return { error: `Must be at most ${s.high}.` };
+  if (s.high !== null && (value > s.high || (s.high_exclusive && value === s.high))) return { error: `Must be ${s.high_exclusive ? 'below' : 'at most'} ${s.high}.` };
   return { value };
 }
 

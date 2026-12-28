@@ -23,7 +23,7 @@ EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Sta
 | [labs/tutorial12](demystifying-modelica-boptest-cdl/labs/tutorial12/README.md) | Offline field-comparison pilot (`replay.py`, synthetic log); `--publish` refreshes `REPORT.md` and the figure | `run_all.py` |
 | [labs/tutorial13](demystifying-modelica-boptest-cdl/labs/tutorial13/README.md) | Upstream Alfalfa: strengths and limits (reading) | none |
 | [demystifying-modelica-boptest-cdl/labs/tutorial15](demystifying-modelica-boptest-cdl/labs/tutorial15/README.md) | Staged Modelica `LittleHouse` vs EnergyPlus (Lesson 1 house); external CDL; Guideline 14 | `run_all.py` |
-| [energyplus-twin](energyplus-twin/README.md) | Lean FastAPI + EnergyPlus twin server (`twin_server/`, Docker, port 5010) that names no building platform and has exactly one IDF, `model/house.idf` (never add a second; control and setpoints go through the API), plus the engine-agnostic Postgres design: `schema.sql`, `openapi.yaml`, `adapter_contract.py` | Docker, or EnergyPlus 26.1 |
+| [energyplus-twin](energyplus-twin/README.md) | Lean FastAPI + EnergyPlus twin server (`twin_server/`, Docker, port 5010) that names no building platform and ships exactly one IDF in its image, `model/house.idf` (never add a second to `model/`; `examples/two_zone/two_zone.idf` is a synthetic test building outside the image; users import their own through the API; control and setpoints go through the API), plus the engine-agnostic Postgres design: `schema.sql`, `openapi.yaml`, `adapter_contract.py` | Docker, or EnergyPlus 26.1 |
 
 ## Toolchain (Windows)
 
@@ -51,6 +51,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-28 | this change | Lesson 14: any EnergyPlus 26.1 model can be imported, checked, simulated and published; points come from its text. Runs have manifests and can be repeated exactly. Roles, an origin rule (set `TWIN_CORS` for a viewer on another host), physics settings, experiments, uncertainty and identifiability. See [PHYSICS.md](energyplus-twin/PHYSICS.md) and [OPERATIONS.md](energyplus-twin/OPERATIONS.md). |
 | 2026-12-27 | this change | Lesson 14: model edits are stored revisions that outlive the container, with stale-edit checks, candidates, backup, restore and import of older edits. The bundled `house.idf` is never written. |
 | 2026-12-27 | this change | Link Lesson 0 to the offline fit and solver experiments. Add a synthetic two-zone VAV replay and calibration lab to the viewer. |
 | 2026-12-27 | this change | Lessons 10 and 14 request one-minute control intervals. Twin clocks, call release, model history and calibration labels have regression coverage. See the [building roadmap](energyplus-twin/ROADMAP.md). |

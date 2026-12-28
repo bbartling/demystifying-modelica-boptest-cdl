@@ -2,7 +2,7 @@
 
 **Start with the [calibration guide](CALIBRATION.md).** Open the viewer's **Calibration & VAV lab** for a synthetic 27-case bill fit, an exportable parameter plan, a solver comparison and a [two-zone VAV replay](examples/two_zone/README.md). These static experiments run independently of the active house and edge framework. The [SciPy example](examples/calibration/README.md) runs offline.
 
-[Course home](../demystifying-modelica-boptest-cdl/README.md) | [Lesson 14 walkthrough](../demystifying-modelica-boptest-cdl/labs/tutorial14/README.md) | [Agent guide](AGENTS.md) | [Bindings](bindings/README.md) | [Engineering roadmap](ROADMAP.md)
+[Course home](../demystifying-modelica-boptest-cdl/README.md) | [Lesson 14 walkthrough](../demystifying-modelica-boptest-cdl/labs/tutorial14/README.md) | [Agent guide](AGENTS.md) | [Bindings](bindings/README.md) | [Engineering roadmap](ROADMAP.md) | [Physics](PHYSICS.md) | [Operations](OPERATIONS.md)
 
 This lesson has two parts:
 
@@ -29,7 +29,9 @@ Open <http://127.0.0.1:5010/>. You need only Docker. The first build downloads E
 
 The heat-transfer endpoint reports global settings for the current working IDF. Zone and surface overrides may take precedence. The declared zone timestep can differ from the live worker's one-minute timestep.
 
-To use it from other computers, set `TWIN_BIND=0.0.0.0` first. **The server has no login. Keep it on a network you trust.**
+To use it from other computers, set `TWIN_BIND=0.0.0.0`, and set tokens first: **without them everybody who reaches the port may change models and runs.** [OPERATIONS.md](OPERATIONS.md) has roles, settings, upgrade steps and the origin rule for viewers on another host.
+
+Bring in your own building under **Models & sources, Import & check**. [PHYSICS.md](PHYSICS.md) explains the way from a proposal to an active model, the physics settings and the experiments.
 
 The service page (`/`), the same React build at [`/viewer/`](viewer/README.md) on this container, and the Normal Framework [`energyplus-twin`](../demystifying-modelica-boptest-cdl/labs/tutorial10/README.md) static app all call this HTTP API. Rebuild the viewer with [`energyplus-twin/viewer`](viewer/README.md) and redeploy Docker or the edge app to refresh the UI. Open [`openapi.yaml`](openapi.yaml) or `/docs` for the full spec.
 
@@ -170,7 +172,7 @@ They run the vectors through `thermostat_core.js`, the source hook, the hook pac
 
 ### One IDF, and only one
 
-**The server has a single EnergyPlus model: [`model/house.idf`](model/house.idf).** It is the calibrated [Lesson 0](../demystifying-modelica-boptest-cdl/labs/tutorial00/README.md) little house, solved with **Chicago O'Hare TMY3** weather (`USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw`, see [`data/guideline14.json`](data/guideline14.json)). The container holds no other IDF or EPW. Please do not add a second one for a new controller, setpoint or client.
+**The image has a single EnergyPlus model: [`model/house.idf`](model/house.idf).** It is the calibrated [Lesson 0](../demystifying-modelica-boptest-cdl/labs/tutorial00/README.md) little house, solved with **Chicago O'Hare TMY3** weather (`USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw`, see [`data/guideline14.json`](data/guideline14.json)). The container holds no other IDF or EPW. Please do not add a second one for a new controller, setpoint or client.
 
 | You want to change | Change this, not the IDF |
 | --- | --- |

@@ -116,6 +116,21 @@ class PublishGateTests(unittest.TestCase):
         self.assertEqual(c.get("/api/model/history").json(), before)
         self.assertEqual(c.get(f"/api/runs/{run}").json()["status"], "ready")
 
+    def test_a_comparison_shows_the_changed_lines(self):
+        c = client(self)
+        staged = c.post("/api/model/candidates", json={"idf": HOUSE + "\n! a new last line\n"})
+        self.assertEqual(staged.status_code, 201, staged.text)
+        c.post(f"/api/model/candidates/{staged.json()['id']}/publish")
+        doc = c.get("/api/model/compare", params={"a": "baseline", "b": "active"}).json()
+        self.assertIn("+! a new last line", "\n".join(doc["diff"]) if isinstance(doc["diff"], list) else doc["diff"])
+
+    def test_an_option_in_the_wrong_place_is_refused(self):
+        c = client(self)
+        answer = c.post("/api/runs", json={"clock_mode": "realtime", "speed": 60})
+        self.assertEqual(answer.status_code, 422)
+        self.assertIn("put speed inside config", answer.text)
+        self.assertEqual(c.get("/api/runs").json(), [])
+
     def test_a_stale_token_is_refused_before_the_slow_check(self):
         c = client(self)
         answer = c.post("/api/model/apply", json={"idf": HOUSE.replace("Zone,", "Zonee,", 1)}, headers={"If-Match-Version": "other.1"})

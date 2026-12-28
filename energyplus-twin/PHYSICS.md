@@ -1,0 +1,87 @@
+# Physics settings, experiments and what data can prove
+
+[Service README](README.md) | [Calibration guide](CALIBRATION.md) | [Operations](OPERATIONS.md) | [Agent guide](AGENTS.md)
+
+The viewer shows all of this under **Heat transfer** and **Models & sources**. Every page has an API behind it, and no answer needs a language model.
+
+## From an idea to an active model, and back
+
+| Step | Call | What it does |
+| --- | --- | --- |
+| Inspect | `GET /api/model/physics` | Every setting with its declared and effective value, findings, and answers with evidence under `facts` |
+| Propose | `POST /api/model/physics/stage`, `POST /api/model/candidates` or `POST /api/model/imports` | Stores a candidate. The active model stays |
+| Validate | `POST /api/model/candidates/{id}/check` | Static checks with line numbers, then one winter and one summer hour in EnergyPlus |
+| Simulate | `POST /api/experiments` | Variants over the same period, in the background, in their own processes |
+| Preview | `POST /api/model/physics/preview` | Text difference, and whether the calibration ends |
+| Compare | `GET /api/experiments/{id}` | Differences from the first case |
+| Publish | `POST /api/model/candidates/{id}/publish` | Only after the check has passed. A failed check interrupts no run |
+| Revert | `POST /api/model/revert` | An earlier version becomes a new revision |
+
+## The catalog
+
+[`data/physics_catalog.json`](data/physics_catalog.json) has 55 settings in ten sections, 8 room air models, 13 weather inputs, 6 clocks and 13 profiles. A test compares names, positions, choices, defaults, units and lower limits with the `Energy+.schema.epJSON` of the installed EnergyPlus, and the list of weather actuators with a running model. Explanations are our own words; each names its section of the Input Output Reference 26.1.
+
+A profile fills a change list. It never replaces the settings of a model by itself. The service refuses one whose objects are missing, for example `natural` without an AirflowNetwork.
+
+| Rule that is checked | Severity |
+| --- | --- |
+| A surface with CombinedHeatAndMoistureFiniteElement without all six moisture objects, or with other layers than `Material` | error |
+| A surface with moisture penetration depth whose inner layer has no data. EnergyPlus 26.1 crashes on it | error |
+| Room air model without its settings object; cross ventilation without an airflow network | error |
+| Phase-change or variable-conductivity material in a surface without finite differences; fewer than 20 steps per hour with finite differences or heat and moisture transfer | warning |
+| Infiltration, ventilation or mixing objects beside an active airflow network, which ignores them. A note only when the network works with the fan alone | warning |
+| Several infiltration objects in one zone; outdoor air from three places | warning |
+| Zone capacitance multiplier other than 1; attic correlation for a whole building; combined outside coefficient | warning |
+
+These rules read the text. They can not see wrong material data or wrong geometry.
+
+## Results of the yearly sensitivity matrix
+
+`python examples/sensitivity_matrix.py out` repeats it. [Full tables](examples/sensitivity_results.md), EnergyPlus 26.1, both bundled models, 365 days, reference: the same model at one minute.
+
+| Change | House, electricity | House, heating load | Two zones, heating load | Two zones, cooling load |
+| --- | --- | --- | --- | --- |
+| 15 min instead of 1 min | −0.12 % | −0.3 % | −0.1 % | 0.0 % |
+| Finite differences instead of transfer functions | 0.0 % | 0.0 % | 0.0 % | 0.0 % |
+| Inside convection: adaptive instead of TARP | −1.3 % | −5.8 % | −21.8 % | +20.5 % |
+| Outside convection: MoWiTT instead of DOE-2 | −0.05 % | −3.4 % | −1.2 % | +1.5 % |
+
+- In these two models the convection correlation matters far more than the timestep or the solver. That says where a measurement would help. It does not say which correlation is right.
+- The two-zone model sizes its own equipment, so a part of its differences is other equipment.
+- 15-minute steps change the yearly energy little and single temperatures by up to 0.38 K. The count of HVAC starts depends on the step (405 at one minute, 162 at 15) and also on the air solver (347), because EnergyPlus averages cycling within a step. Do not read it as compressor starts.
+- The house gives two psychrometric warnings in a year at 1 and 2 minutes (March 21, 10:27 and November 24, 15:15 at one minute) and none at 3 minutes or more. Yearly energy does not show them. They stay visible in every result and are not suppressed.
+- A yearly one-minute run needs about 0.1 ms for each simulated minute. This is the engine alone. A live step also crosses processes and the database.
+
+## Can this data determine that parameter?
+
+`GET /api/calibration/tiers` lists what six kinds of measurement support, from monthly bills (tier 0) to heat meters (tier 5). `POST /api/calibration/identifiability` moves each parameter up and down, simulates a year each time and answers with
+
+- the response of the data in units of its uncertainty,
+- the similarity of any two responses, and the condition number,
+- how much of the prior uncertainty would remain,
+- which parameters to fit, which to keep fixed, and why.
+
+Twelve bills never allow more than two parameters here. In the house, lighting and plug power have the same response, so only one of them can be fitted. The analysis is local and assumes a correct model structure, so real confidence is lower. Simulated tiers are 0, 1 and 2. Tiers 3 to 5 are guidance: they need point data of the building that this service does not store yet.
+
+[`calibration_fit.py`](examples/calibration/calibration_fit.py) does the fit itself, with bounds, a pull toward the starting values and a separate validation period. `identifiability.multistart` gives repeatable starting points.
+
+## Is this difference a fault?
+
+`POST /api/uncertainty/residuals` compares a measured with a simulated series:
+
+1. It turns the simulated value into what the sensor would report: time constant, delay, known offset, rounding.
+2. It adds the standard uncertainties of accuracy, resolution, drift, calibration, location, weather, parameters, equipment, occupancy, schedule and solver as squares, and the effect of a clock error where the value changes quickly.
+3. It reports a difference only when it is larger than twice that uncertainty for the holding time.
+4. It lists possible causes, each with a test that would decide. `attribution` is always `null`: the data of one residual can not prove a cause.
+
+A simulated zone temperature is the mean of the zone air. A wall sensor feels the wall and has a height. Give that as `location`, or compare with a room air model that has layers.
+
+## Other tools
+
+[EnergyPlus-MCP](https://github.com/LBNL-ETA/EnergyPlus-MCP) (looked at on 2026-12-28: version 0.3.0) lets an assistant read, edit and simulate IDF files. We did not build it in: its default engine is EnergyPlus 26.2 and this service is tied to 26.1, it edits files while this service needs revisions, checks and rollback, and nothing here may depend on an assistant. It can be useful beside the service to draft a model. Set it to 26.1, then bring the file in through `POST /api/model/imports`, where it is checked like any other. We have not run it.
+
+## Limits
+
+- Experiments live in memory. A restart forgets them; the manifest hashes in a result are enough to repeat them.
+- Specialized physics is checked and explained, and one can only choose what the model has data for. No material data is invented. A `RoomAirModelType`, an AirflowNetwork or moisture data must be written into the model text.
+- Nothing here has been compared with a real building.

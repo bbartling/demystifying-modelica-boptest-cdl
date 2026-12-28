@@ -86,6 +86,7 @@
    "editable": true,
    "restart": true,
    "source": "Input Output Reference 26.1, section 1.5.7, page 56",
+   "high_exclusive": false,
    "choice_help": {
     "ConductionTransferFunction": "Sensible heat only. Constant properties. Fast. The usual choice.",
     "MoisturePenetrationDepthConductionTransferFunction": "Adds moisture storage at the inside surface (EMPD). Needs MaterialProperty:MoisturePenetrationDepth:Settings on the inner material.",
@@ -118,7 +119,8 @@
    "numerics": "A limit only. The solution below it does not change.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.5.7, page 56"
+   "source": "Input Output Reference 26.1, section 1.5.7, page 56",
+   "high_exclusive": false
   },
   {
    "id": "min_hc",
@@ -145,7 +147,8 @@
    "numerics": "Zero can make the heat balance fail.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.5.7, page 56"
+   "source": "Input Output Reference 26.1, section 1.5.7, page 56",
+   "high_exclusive": false
   },
   {
    "id": "max_hc",
@@ -172,7 +175,8 @@
    "numerics": "A limit only. It matters when a correlation gives an extreme value.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.5.7, page 56"
+   "source": "Input Output Reference 26.1, section 1.5.7, page 56",
+   "high_exclusive": false
   },
   {
    "id": "condfd_scheme",
@@ -203,6 +207,7 @@
    "editable": true,
    "restart": true,
    "source": "Input Output Reference 26.1, section 1.5.8, page 58",
+   "high_exclusive": false,
    "choice_help": {
     "CrankNicholsonSecondOrder": "Second order in time. Can be unstable after sudden changes.",
     "FullyImplicitFirstOrder": "First order in time. More stable. The default."
@@ -233,7 +238,8 @@
    "numerics": "Node spacing is the square root of constant × diffusivity × timestep, so the timestep changes the grid as well.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.5.8, page 58"
+   "source": "Input Output Reference 26.1, section 1.5.8, page 58",
+   "high_exclusive": false
   },
   {
    "id": "condfd_relax",
@@ -260,7 +266,8 @@
    "numerics": "Lower values help a run that does not converge, and take longer.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.5.8, page 58"
+   "source": "Input Output Reference 26.1, section 1.5.8, page 58",
+   "high_exclusive": false
   },
   {
    "id": "condfd_tol",
@@ -287,7 +294,8 @@
    "numerics": "A smaller tolerance needs more iterations in each step.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.5.8, page 58"
+   "source": "Input Output Reference 26.1, section 1.5.8, page 58",
+   "high_exclusive": false
   },
   {
    "id": "capacitance_t",
@@ -316,7 +324,8 @@
    "numerics": "Damps oscillation and hides its cause.",
    "editable": false,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.5.15, page 68"
+   "source": "Input Output Reference 26.1, section 1.5.15, page 68",
+   "high_exclusive": false
   },
   {
    "id": "capacitance_w",
@@ -345,7 +354,8 @@
    "numerics": "Damps humidity changes and hides their cause.",
    "editable": false,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.5.15, page 68"
+   "source": "Input Output Reference 26.1, section 1.5.15, page 68",
+   "high_exclusive": false
   },
   {
    "id": "inside_convection",
@@ -379,6 +389,7 @@
    "editable": true,
    "restart": true,
    "source": "Input Output Reference 26.1, section 1.5.5, page 55",
+   "high_exclusive": false,
    "choice_help": {
     "Simple": "Constant coefficients by surface direction. No air movement.",
     "TARP": "Natural convection by temperature difference and tilt. The default.",
@@ -420,6 +431,7 @@
    "editable": true,
    "restart": true,
    "source": "Input Output Reference 26.1, section 1.10.3, page 263",
+   "high_exclusive": false,
    "choice_help": {
     "Simple": "Constant coefficients by surface direction. No air movement.",
     "TARP": "Natural convection by temperature difference and tilt. The default.",
@@ -461,6 +473,7 @@
    "editable": true,
    "restart": true,
    "source": "Input Output Reference 26.1, section 1.5.6, page 55",
+   "high_exclusive": false,
    "choice_help": {
     "DOE-2": "Wind and roughness, from measurements on glass, with natural convection. The default.",
     "TARP": "Separate natural and wind part, with windward and leeward sides.",
@@ -501,6 +514,7 @@
    "editable": true,
    "restart": true,
    "source": "Input Output Reference 26.1, section 1.10.3, page 263",
+   "high_exclusive": false,
    "choice_help": {
     "DOE-2": "Wind and roughness, from measurements on glass, with natural convection. The default.",
     "TARP": "Separate natural and wind part, with windward and leeward sides.",
@@ -543,6 +557,7 @@
    "editable": true,
    "restart": true,
    "source": "Input Output Reference 26.1, section 1.5.4, page 48",
+   "high_exclusive": false,
    "choice_help": {
     "Country": "Flat, open country.",
     "Suburbs": "Rough, wooded country and suburbs.",
@@ -576,7 +591,8 @@
    "numerics": "No influence on the solution method. It changes an input.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.7.12, page 107"
+   "source": "Input Output Reference 26.1, section 1.7.12, page 107",
+   "high_exclusive": false
   },
   {
    "id": "zone_air",
@@ -608,6 +624,7 @@
    "editable": true,
    "restart": true,
    "source": "Input Output Reference 26.1, section 1.5.9, page 59",
+   "high_exclusive": false,
    "choice_help": {
     "ThirdOrderBackwardDifference": "Uses three earlier steps. The default.",
     "AnalyticalSolution": "Exact for constant conditions within a step. Can not overshoot.",
@@ -640,12 +657,13 @@
    "explanation": "Adjusts mixing between zones or return air so that air mass is conserved.",
    "applies": "For models with ZoneMixing and unequal supply and exhaust.",
    "companions": [],
-   "limitations": "Changes flows that were entered on purpose.",
+   "limitations": "Changes flows that were entered on purpose. Depending on its other fields it also changes infiltration.",
    "cost": "low",
    "numerics": "Adds an iteration over the zone air flows.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.17.13, page 677"
+   "source": "Input Output Reference 26.1, section 1.17.13, page 677",
+   "high_exclusive": false
   },
   {
    "id": "room_air",
@@ -683,7 +701,8 @@
    "numerics": "Models with layers have more states. Short steps and small layers can oscillate.",
    "editable": false,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.13.2, page 469"
+   "source": "Input Output Reference 26.1, section 1.13.2, page 469",
+   "high_exclusive": false
   },
   {
    "id": "infil_a",
@@ -710,7 +729,8 @@
    "numerics": "The flow is found once in each step from the state of the last one. No iteration.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.17.1, page 624"
+   "source": "Input Output Reference 26.1, section 1.17.1, page 624",
+   "high_exclusive": false
   },
   {
    "id": "infil_b",
@@ -737,7 +757,8 @@
    "numerics": "The flow is found once in each step from the state of the last one. No iteration.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.17.1, page 624"
+   "source": "Input Output Reference 26.1, section 1.17.1, page 624",
+   "high_exclusive": false
   },
   {
    "id": "infil_c",
@@ -764,7 +785,8 @@
    "numerics": "The flow is found once in each step from the state of the last one. No iteration.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.17.1, page 624"
+   "source": "Input Output Reference 26.1, section 1.17.1, page 624",
+   "high_exclusive": false
   },
   {
    "id": "infil_d",
@@ -791,7 +813,8 @@
    "numerics": "The flow is found once in each step from the state of the last one. No iteration.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.17.1, page 624"
+   "source": "Input Output Reference 26.1, section 1.17.1, page 624",
+   "high_exclusive": false
   },
   {
    "id": "infil_ach",
@@ -818,7 +841,8 @@
    "numerics": "The flow is found once in each step from the state of the last one. No iteration.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.17.1, page 624"
+   "source": "Input Output Reference 26.1, section 1.17.1, page 624",
+   "high_exclusive": false
   },
   {
    "id": "ela",
@@ -845,7 +869,8 @@
    "numerics": "The flow is found once in each step from the state of the last one. No iteration.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.17.2, page 627"
+   "source": "Input Output Reference 26.1, section 1.17.2, page 627",
+   "high_exclusive": false
   },
   {
    "id": "flow_coef",
@@ -872,7 +897,8 @@
    "numerics": "The flow is found once in each step from the state of the last one. No iteration.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.17.3, page 629"
+   "source": "Input Output Reference 26.1, section 1.17.3, page 629",
+   "high_exclusive": false
   },
   {
    "id": "afn",
@@ -903,12 +929,13 @@
     "AirflowNetwork:MultiZone:Surface",
     "leakage or opening components"
    ],
-   "limitations": "While it is active, ZoneInfiltration, ZoneVentilation, ZoneMixing and ZoneCrossMixing objects are not simulated.",
+   "limitations": "With the network active, ZoneInfiltration, ZoneVentilation, ZoneMixing and ZoneCrossMixing objects are not simulated. With MultizoneWithDistributionOnlyDuringFanOperation they still count while the fan is off.",
    "cost": "high",
    "numerics": "Solves a set of nonlinear pressure equations in every step. Openings that are very large or very small can keep it from converging.",
    "editable": false,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.27.5, page 1171"
+   "source": "Input Output Reference 26.1, section 1.27.5, page 1171",
+   "high_exclusive": false
   },
   {
    "id": "solar",
@@ -942,6 +969,7 @@
    "editable": true,
    "restart": true,
    "source": "Input Output Reference 26.1, section 1.5.4, page 48",
+   "high_exclusive": false,
    "choice_help": {
     "MinimalShadowing": "No outside shading except window and door reveals. Sun falls on the floor.",
     "FullExterior": "Outside shading. Sun falls on the floor. The default.",
@@ -980,7 +1008,8 @@
    "numerics": "No influence on the heat balance solution. It changes how sunlight is divided.",
    "editable": false,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.5.11, page 62"
+   "source": "Input Output Reference 26.1, section 1.5.11, page 62",
+   "high_exclusive": false
   },
   {
    "id": "shadow_update",
@@ -1011,6 +1040,7 @@
    "editable": true,
    "restart": true,
    "source": "Input Output Reference 26.1, section 1.5.11, page 62",
+   "high_exclusive": false,
    "choice_help": {
     "Periodic": "Every so many days.",
     "Timestep": "Every timestep. Slower."
@@ -1041,7 +1071,8 @@
    "numerics": "A long period makes solar gains jump at its ends.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.5.11, page 62"
+   "source": "Input Output Reference 26.1, section 1.5.11, page 62",
+   "high_exclusive": false
   },
   {
    "id": "sky_diffuse",
@@ -1072,6 +1103,7 @@
    "editable": true,
    "restart": true,
    "source": "Input Output Reference 26.1, section 1.5.11, page 62",
+   "high_exclusive": false,
    "choice_help": {
     "SimpleSkyDiffuseModeling": "Computed once.",
     "DetailedSkyDiffuseModeling": "Follows changing shading transmittance."
@@ -1106,6 +1138,7 @@
    "editable": true,
    "restart": true,
    "source": "Input Output Reference 26.1, section 1.5.17, page 70",
+   "high_exclusive": false,
    "choice_help": {
     "ScriptF": "Every surface sees every other one. The default.",
     "CarrollMRT": "All surfaces see one mean temperature. Faster in zones with many surfaces."
@@ -1136,7 +1169,8 @@
    "numerics": "No influence on the solution method. It is a property of the building.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.9.28, page 197"
+   "source": "Input Output Reference 26.1, section 1.9.28, page 197",
+   "high_exclusive": false
   },
   {
    "id": "glass_shgc",
@@ -1153,7 +1187,7 @@
    "default": null,
    "units": null,
    "low": 0.0,
-   "high": null,
+   "high": 1.0,
    "low_exclusive": true,
    "explanation": "Part of the sun on the window that becomes heat in the room.",
    "applies": "For windows known only by their label.",
@@ -1163,7 +1197,8 @@
    "numerics": "No influence on the solution method. It is a property of the building.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.9.28, page 197"
+   "source": "Input Output Reference 26.1, section 1.9.28, page 197",
+   "high_exclusive": true
   },
   {
    "id": "solar_absorptance",
@@ -1190,7 +1225,8 @@
    "numerics": "No influence on the solution method. It is a property of the building.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.9.3, page 153"
+   "source": "Input Output Reference 26.1, section 1.9.3, page 153",
+   "high_exclusive": false
   },
   {
    "id": "thermal_absorptance",
@@ -1217,7 +1253,8 @@
    "numerics": "No influence on the solution method. It is a property of the building.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.9.3, page 153"
+   "source": "Input Output Reference 26.1, section 1.9.3, page 153",
+   "high_exclusive": false
   },
   {
    "id": "ground_jan",
@@ -1244,7 +1281,8 @@
    "numerics": "A fixed boundary temperature for each month. It steps at the start of a month.",
    "editable": false,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.7.13, page 108"
+   "source": "Input Output Reference 26.1, section 1.7.13, page 108",
+   "high_exclusive": false
   },
   {
    "id": "ground_jul",
@@ -1271,7 +1309,8 @@
    "numerics": "A fixed boundary temperature for each month. It steps at the start of a month.",
    "editable": false,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.7.13, page 108"
+   "source": "Input Output Reference 26.1, section 1.7.13, page 108",
+   "high_exclusive": false
   },
   {
    "id": "timestep",
@@ -1311,7 +1350,8 @@
    "numerics": "Shorter steps couple surface and air temperatures more closely. Hourly weather is interpolated and does not gain detail.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.5.2, page 45"
+   "source": "Input Output Reference 26.1, section 1.5.2, page 45",
+   "high_exclusive": false
   },
   {
    "id": "min_system_step",
@@ -1338,7 +1378,8 @@
    "numerics": "A longer minimum hides short cycles.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.5.3, page 47"
+   "source": "Input Output Reference 26.1, section 1.5.3, page 47",
+   "high_exclusive": false
   },
   {
    "id": "max_hvac_iter",
@@ -1365,7 +1406,8 @@
    "numerics": "When it is reached, the last values are used and a warning is written. Raising it hides an oscillating control loop.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.5.3, page 47"
+   "source": "Input Output Reference 26.1, section 1.5.3, page 47",
+   "high_exclusive": false
   },
   {
    "id": "min_plant_iter",
@@ -1392,7 +1434,8 @@
    "numerics": "More iterations bring plant loops that depend on each other closer to agreement.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.5.3, page 47"
+   "source": "Input Output Reference 26.1, section 1.5.3, page 47",
+   "high_exclusive": false
   },
   {
    "id": "max_plant_iter",
@@ -1419,7 +1462,8 @@
    "numerics": "When it is reached, the last values are used.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.5.3, page 47"
+   "source": "Input Output Reference 26.1, section 1.5.3, page 47",
+   "high_exclusive": false
   },
   {
    "id": "root_finding",
@@ -1452,7 +1496,8 @@
    "numerics": "Another method can find a part load that the usual one misses. The result should agree within the tolerance.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.5.18, page 79"
+   "source": "Input Output Reference 26.1, section 1.5.18, page 79",
+   "high_exclusive": false
   },
   {
    "id": "load_tol",
@@ -1479,7 +1524,8 @@
    "numerics": "Too loose ends the warmup early.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.5.4, page 48"
+   "source": "Input Output Reference 26.1, section 1.5.4, page 48",
+   "high_exclusive": false
   },
   {
    "id": "temp_tol",
@@ -1506,7 +1552,8 @@
    "numerics": "A loose value leaves heavy walls at a wrong starting temperature.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.5.4, page 48"
+   "source": "Input Output Reference 26.1, section 1.5.4, page 48",
+   "high_exclusive": false
   },
   {
    "id": "max_warmup",
@@ -1533,7 +1580,8 @@
    "numerics": "Too few days leave the memory of the start values in the first results.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.5.4, page 48"
+   "source": "Input Output Reference 26.1, section 1.5.4, page 48",
+   "high_exclusive": false
   },
   {
    "id": "min_warmup",
@@ -1560,7 +1608,8 @@
    "numerics": "More days bring heavy constructions closer to their periodic state.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.5.4, page 48"
+   "source": "Input Output Reference 26.1, section 1.5.4, page 48",
+   "high_exclusive": false
   },
   {
    "id": "size_h",
@@ -1587,7 +1636,8 @@
    "numerics": "No direct influence. Oversized equipment cycles more often.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.18.5, page 709"
+   "source": "Input Output Reference 26.1, section 1.18.5, page 709",
+   "high_exclusive": false
   },
   {
    "id": "size_c",
@@ -1614,7 +1664,8 @@
    "numerics": "No direct influence. Oversized equipment cycles more often.",
    "editable": true,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.18.5, page 709"
+   "source": "Input Output Reference 26.1, section 1.18.5, page 709",
+   "high_exclusive": false
   },
   {
    "id": "sc_zone",
@@ -1645,6 +1696,7 @@
    "editable": true,
    "restart": true,
    "source": "Input Output Reference 26.1, section 1.5.16, page 69",
+   "high_exclusive": false,
    "choice_help": {
     "No": "Skip.",
     "Yes": "Run."
@@ -1679,6 +1731,7 @@
    "editable": true,
    "restart": true,
    "source": "Input Output Reference 26.1, section 1.5.16, page 69",
+   "high_exclusive": false,
    "choice_help": {
     "No": "Skip.",
     "Yes": "Run."
@@ -1713,6 +1766,7 @@
    "editable": true,
    "restart": true,
    "source": "Input Output Reference 26.1, section 1.5.16, page 69",
+   "high_exclusive": false,
    "choice_help": {
     "No": "Skip.",
     "Yes": "Run."
@@ -1753,7 +1807,8 @@
    "numerics": "No influence on the solution method. It changes an input of the outside surface balance.",
    "editable": false,
    "restart": true,
-   "source": "Input Output Reference 26.1, section 1.7.10, page 103"
+   "source": "Input Output Reference 26.1, section 1.7.10, page 103",
+   "high_exclusive": false
   }
  ],
  "room_air_models": [

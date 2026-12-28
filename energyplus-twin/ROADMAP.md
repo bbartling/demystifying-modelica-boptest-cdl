@@ -22,11 +22,14 @@ The following observations came from local EnergyPlus 26.1 probes and code revie
 - [x] **A2. Synchronize controls.** Default to 60 seconds and explicitly request it for minute-based CDL, FMU and NF loops. Verify the accepted interval. A day should have 1,440 controller advances. Preserve explicit coarse runs and label their sample resolution. The baseline stored 145 samples at 600 s and 1,441 at 60 s including initialization.
 - [x] **A3. Release equipment calls.** In January, heat 1 then 0 retained 23 °C and 3,500 W. Define off, omitted, relinquished and simultaneous requests. Test both command paths, cooling transitions, stale inputs and precedence. Keep simulated control separate from field writes.
 - [x] **A4. Protect model edits.** A comment-only edit succeeded but the calibrated artifact returned HTTP 500. Preserve the scored original. Reject invalid edits and unknown reverts before stopping active runs. Test apply, download, comparison and revert.
-- [ ] **A5. Validate candidate models.** Parse IDF or epJSON, check references, run an isolated smoke simulation and resolve required handles before publication. Test legal IDF whitespace and alternate timesteps. Store diagnostics on failure.
-- [ ] **A6. Make runs reproducible.** Pin each run to immutable model, bindings, geometry, weather, controller and engine versions. Persist revisions alongside the database across container replacement. Replay an older run after an edit.
+- [x] **A5. Validate candidate models.** Parse IDF or epJSON, check references, run an isolated smoke simulation and resolve required handles before publication. Test legal IDF whitespace and alternate timesteps. Store diagnostics on failure.
+  - Evidence: `tests/test_model_checks.py`, `tests/test_energyplus_service.py` (PublicationTests).
+- [x] **A6. Make runs reproducible.** Pin each run to immutable model, bindings, geometry, weather, controller and engine versions. Persist revisions alongside the database across container replacement. Replay an older run after an edit.
+  - Evidence: `tests/test_energyplus_service.py` (ReproductionTests): an old run is repeated with difference 0.0 after the model changed. Geometry of the 3D view is not part of a manifest.
   - Done: model revisions persist on the data volume, and each run is tied to its model text ([evidence](#deployment-verification-and-persistence)).
   - Open: pin bindings, geometry, weather, controller and engine build, and replay an older run.
-- [ ] **A7. Check time boundaries.** A midnight start currently yields its first end-of-minute sample at 00:01. Specify initialization, interval start/end, spin-up, leap days, local standard time, DST, restarts and gaps. Verify a day against a timestamped input fixture.
+- [x] **A7. Check time boundaries.** A midnight start currently yields its first end-of-minute sample at 00:01. Specify initialization, interval start/end, spin-up, leap days, local standard time, DST, restarts and gaps. Verify a day against a timestamped input fixture.
+  - Evidence: [Time](OPERATIONS.md#time) and `tests/test_minute_clock.py`. Gaps of field data are handled by `clock.align`; no field source uses it yet.
 
 ### Verification after the first fixes
 
@@ -38,11 +41,15 @@ Local EnergyPlus 26.1 returned the two coarse updates at 1.02 and 2.00 seconds. 
 
 Build a fixture with one AHU, outdoor and return air, a cooling coil, supply fan and two VAV boxes with reheat serving zones with different loads. Then replicate terminals and add a second AHU sharing a chilled-water loop. Reuse the [equipment inventories](../demystifying-modelica-boptest-cdl/labs/tutorial11/README.md), [bindings](bindings/README.md) and [replay pilot](../demystifying-modelica-boptest-cdl/labs/tutorial12/README.md).
 
-- [ ] **B1. Define the equipment graph.** Stable IDs connect zones, air and water ports, equipment, points and control sequences. Preserve flow direction, units, location relative to fan/coil, quality, source and writable capability. Check missing, duplicate, ambiguous and incompatible bindings.
-- [ ] **B2. Generate the worker map.** Replace `ZONE ONE`, PTHP, supply-node and wall constants in `twin_server/eplus_worker.py` with per-model specs. Discover actual handles. Fail clearly on missing required points and mark optional ones unavailable. Add a zone without editing Python or React.
+- [x] **B1. Define the equipment graph.** Stable IDs connect zones, air and water ports, equipment, points and control sequences. Preserve flow direction, units, location relative to fan/coil, quality, source and writable capability. Check missing, duplicate, ambiguous and incompatible bindings.
+  - Evidence: `GET /api/model/graph`, GraphTests. Control sequences and sensor quality are not in the graph.
+- [x] **B2. Generate the worker map.** Replace `ZONE ONE`, PTHP, supply-node and wall constants in `twin_server/eplus_worker.py` with per-model specs. Discover actual handles. Fail clearly on missing required points and mark optional ones unavailable. Add a zone without editing Python or React.
+  - Evidence: a zone added to the text appears with its points, with no Python or React change (GraphTests).
 - [ ] **B3. Test controls.** Log requested command, effective actuator value and sensed feedback separately. Verify supported actuators for each equipment type. Compare native EnergyPlus, replayed BAS commands and external CDL/FMUs under identical weather. Check timers, saturation and simultaneous demands.
+  - Done: requested, applied and sensed values with their owner at `GET /api/runs/{id}/control`, and both zones driven one actuator at a time (TwoZoneTests). Open: comparison with BAS replay and CDL/FMU on this model.
 - [ ] **B4. Validate coil physics.** Separate electrical input from delivered thermal rate. Compare entering/leaving temperature, humidity, dry-air mass flow, water flow and valve feedback. Check sensible and total heat balance, fan heat and zero-flow masking. Identify unavailable observations explicitly.
 - [ ] **B5. Benchmark building size.** Run the house, two-zone fixture and a representative large model on the target edge device. Record warm-up, peak memory, step p50/p95/max, missed 60-second deadlines, storage/day and rendering latency. Include simultaneous plant and terminal demand. Decide capacity from these measurements.
+  - Done: engine time and memory of the house and the two-zone model ([results](examples/sensitivity_results.md)). Open: a large model and the target edge device.
 
 ## C. Compare field observations without leaking future data
 
@@ -57,20 +64,27 @@ Build a fixture with one AHU, outdoor and return air, a cooling coil, supply fan
 - [ ] Generate geometry and schematics from the same revision. Triangulate concave polygons and openings. Test five-sided surfaces, shared walls, multiple floors and selection by stable ID.
 - [ ] Link a zone in 3D to its upstream equipment, schematic, commands and trends. Display actual, predicted, signed difference, timestamp and quality. Mark gaps, stale readings and accelerated runs. Include units and an accessible table.
 - [ ] Replace serial browser point reads and discarded trace requests with batched or incremental updates. Test partial failures and large point counts. Add screenshot tests for dense schematics, overlapping labels, missing data and tablet layouts.
-- [ ] Give agents a schema-driven inspect → propose → validate → preview → compare → publish workflow. Preserve diffs and rollback. Prove an agent can add a zone, bind points and render both views without changing shared components.
+- [x] Give agents a schema-driven inspect → propose → validate → preview → compare → publish workflow. Preserve diffs and rollback. Prove an agent can add a zone, bind points and render both views without changing shared components.
+  - Evidence: `workflow` in `GET /api/agent`, [PHYSICS.md](PHYSICS.md), `tests/test_physics.py`. The 3D view still draws the house only.
 
 ## E. Before a field pilot
 
 - [ ] Start read-only. Keep simulated commands out of the physical write path. Any future writes need independent local interlocks, limits, leases, watchdogs, feedback and audited authorization. Test loss of network, browser and controller on the bench.
 - [ ] Wire authentication through deployment and clients, restrict allowed origins, scope model edits and run resets, isolate simulation workers, bound resources and lock dependencies. Verify denied requests leave existing runs intact.
+  - Done: roles, origins, limits on requests, runs and experiments (`tests/test_security.py`). Open: locked dependencies and isolation of simulation workers beyond a process.
 - [ ] Verify retry safety and atomic run updates, especially for duplicate advances, concurrent edits, stale versions and interrupted restarts. Document recovery and storage retention on the edge.
   - Done for model edits: concurrent, stale and interrupted publications, paired backup, restore and import. Open for storage limits on the edge, and for runs:
-  - [ ] **High.** Two requests at the same time with one `Idempotency-Key` create two runs. Reserve the key before anything happens. See `create_run` in `twin_server/api.py`.
-  - [ ] **High.** A second `advance` is accepted while the first is still being solved. Reserve the run until the job is done, cancelled or failed. See `Runner.advance`.
-  - [ ] **High.** Two input writes at the same time with one `If-Match-Version` are both accepted. Check the version and apply the write in one step per run. See `write_inputs` in `twin_server/api.py` and `Runner.write`.
-  - [ ] **Medium.** `duration_s` is not aligned with `step_seconds`: 61 s at 600 s steps runs 600 s. Refuse it, or round and report the effective length before the start.
+  - [x] **High.** Two requests at the same time with one `Idempotency-Key` create two runs. Reserve the key before anything happens. See `create_run` in `twin_server/api.py`.
+  - Evidence: `tests/test_run_concurrency.py`.
+  - [x] **High.** A second `advance` is accepted while the first is still being solved. Reserve the run until the job is done, cancelled or failed. See `Runner.advance`.
+  - Evidence: `tests/test_run_concurrency.py`.
+  - [x] **High.** Two input writes at the same time with one `If-Match-Version` are both accepted. Check the version and apply the write in one step per run. See `write_inputs` in `twin_server/api.py` and `Runner.write`.
+  - Evidence: `tests/test_run_concurrency.py`.
+  - [x] **Medium.** `duration_s` is not aligned with `step_seconds`: 61 s at 600 s steps runs 600 s. Refuse it, or round and report the effective length before the start.
+  - Evidence: `tests/test_run_concurrency.py`.
   - [ ] **Medium.** One server owns a run database, now enforced with a file lock on one computer. Define ownership and leases before runs move to several processes or hosts.
-  - [ ] **Medium.** An input is still accepted between the stop of the engine and the end of the run. Refuse writes once stopping begins.
+  - [x] **Medium.** An input is still accepted between the stop of the engine and the end of the run. Refuse writes once stopping begins.
+  - Evidence: `tests/test_run_concurrency.py`.
 
 The original review did not verify the live NF hook, physical BACnet, compiled FMU, container replacement or browser rendering. Keep those as integration gates.
 

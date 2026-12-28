@@ -59,6 +59,24 @@ class CatalogTests(unittest.TestCase):
                 self.assertEqual(s["default"], spec.get("default"))
                 self.assertEqual(s["units"], spec.get("units"))
                 self.assertEqual(s["low"], spec.get("minimum", spec.get("exclusiveMinimum")))
+                self.assertEqual(s["high"], spec.get("maximum", spec.get("exclusiveMaximum")))
+                self.assertEqual((s["low_exclusive"], s["high_exclusive"]), ("exclusiveMinimum" in spec, "exclusiveMaximum" in spec))
+
+    def test_shipped_examples_have_no_false_errors(self):
+        """These models of the EnergyPlus team run, so an error here would be a mistake of a rule."""
+        names = ("HAMT_DailyProfileReport", "HAMT_HourlyProfileReport", "1ZoneUncontrolledFourAlgorithms", "1ZoneUncontrolledCondFDWithVariableKat24C", "AirflowNetwork_Simple_House", "AirflowNetwork_Simple_SmallOffice",
+                 "RoomAirflowNetwork", "UserDefinedRoomAirPatterns", "MoistureMaterials")
+        seen = 0
+        for name in names:
+            path = ADAPTER.root / "ExampleFiles" / f"{name}.idf"
+            if path.is_file():
+                seen += 1
+                with self.subTest(name):
+                    found = physics.compatibility(physics.Reading(idf.Model(path.read_text(encoding="latin-1"))))
+                    self.assertEqual([f for f in found if f["severity"] == "error"], [])
+                    if name.startswith("AirflowNetwork_Simple"):
+                        self.assertNotIn("simple-flows-ignored", {f["code"] for f in found})
+        self.assertGreater(seen, 5)
 
     def test_weather_actuators_exist_in_a_running_model(self):
         with tempfile.TemporaryDirectory() as folder:

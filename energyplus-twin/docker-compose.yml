@@ -14,6 +14,11 @@ services:
     environment:
       TWIN_MAX_RUNS: "3"
       TWIN_STEP_SECONDS: "${TWIN_STEP_SECONDS:-60}"
+      # Who may use the server, see OPERATIONS.md. Empty: open, and only for pages of this server.
+      TWIN_API_KEY: "${TWIN_API_KEY:-}"
+      TWIN_TOKENS_FILE: "${TWIN_TOKENS_FILE:-}"
+      TWIN_PROTECT_READS: "${TWIN_PROTECT_READS:-}"
+      TWIN_CORS: "${TWIN_CORS:-}"
     volumes:
       - twin-data:/data
     init: true

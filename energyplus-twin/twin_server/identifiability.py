@@ -113,7 +113,7 @@ def analyse(names: Sequence[str], columns: Sequence[Sequence[float]], tier: int,
         best = max(open_, key=lambda i: _dot(rest[i], rest[i]))
         new = math.sqrt(_dot(rest[best], rest[best]))
         if size[best] < NOTICEABLE:
-            why[best] = f"too weak: its whole plausible range moves the data by {size[best]:.2g} measurement uncertainties"
+            why[best] = f"too weak: one prior standard deviation moves the data by {size[best]:.2g} measurement uncertainties"
         elif chosen and (new < NOTICEABLE or max(abs(cosine[best][i]) for i in chosen) > TOO_ALIKE):
             twin = max(chosen, key=lambda i: abs(cosine[best][i]))
             why[best] = f"looks like {names[twin]} (similarity {abs(cosine[best][twin]):.3f})" if abs(cosine[best][twin]) > 0.8 else "looks like a combination of the chosen parameters"
@@ -193,7 +193,13 @@ def observations(result: Mapping[str, Any], tier: int, relative: float, temperat
             if name.startswith("zone_temperature_k|"):
                 y += result["hourly"][name]
                 sigma += [temperature_k * inflate] * len(result["hourly"][name])
-    return y, sigma, len(y) // 24
+    independent = len(y) // 24
+    if "gas" in fuels:  # gas is still read once a month
+        gas = result["monthly_kwh"]["gas"]
+        y += gas
+        sigma += [relative * sum(gas) / len(gas)] * len(gas)
+        independent += len(gas)
+    return y, sigma, independent
 
 
 def run(text: str, weather: bytes, adapter: Any, parameters: Sequence[Mapping[str, Any]], tier: int, relative: float, temperature_k: float, workers: int,
@@ -211,7 +217,8 @@ def run(text: str, weather: bytes, adapter: Any, parameters: Sequence[Mapping[st
         slope = [(h - l) / (b - a) for l, h in zip(low, high)]
         columns.append([s * scale / u for s, u in zip(slope, sigma)])
         middle = a < row["value"] < b
-        bend = math.sqrt(math.fsum((h + l - 2 * m) ** 2 for l, h, m in zip(low, high, base)) / max(math.fsum((h - l) ** 2 for l, h in zip(low, high)), 1e-300)) if middle else None
+        part = (row["value"] - a) / (b - a)  # a bound can make the two steps unequal
+        bend = 2 * math.sqrt(math.fsum((l + part * (h - l) - m) ** 2 for l, h, m in zip(low, high, base)) / max(math.fsum((h - l) ** 2 for l, h in zip(low, high)), 1e-300)) if middle else None
         row["nonlinearity"] = round(bend, 4) if bend is not None else None
     return {**analyse([r["id"] for r in rows], columns, tier, independent), "steps": rows, "simulations": len(cases), "model_sha256": model.sha256(text), "assumed_uncertainty": {"energy_fraction": relative, "temperature_k": temperature_k},
             "engine": adapter.build(), "case_sha256": {n: r["case_sha256"] for n, r in results.items()}}

@@ -57,6 +57,9 @@ def combine(budget: Mapping[str, Any]) -> dict[str, Any]:
 def observe(values: Sequence[float], dt_s: float, sensor: Mapping[str, float] | None = None) -> list[float]:
     """What a sensor would report for this simulated series. The first value counts as steady before the series."""
     sensor = sensor or {}
+    unknown = sorted(set(sensor) - {"time_constant_s", "delay_s", "offset", "resolution"})
+    if unknown:
+        raise ValueError(f"unknown sensor property {', '.join(unknown)}; known: time_constant_s, delay_s, offset, resolution")
     tau, delay, step = (float(sensor.get(k) or 0) for k in ("time_constant_s", "delay_s", "resolution"))
     if dt_s <= 0 or min(tau, delay, step) < 0:
         raise ValueError("time step, time constant, delay and resolution can not be negative, and the time step not zero")
@@ -142,4 +145,4 @@ def residuals(measured: Sequence[float], simulated: Sequence[float], dt_s: float
             hints.append("numerical error")
     return {"verdict": "unexplained difference" if spans else "within uncertainty", "attribution": None, "spans": spans, "share_over": round(sum(over) / n, 4), "mean": round(mean, 5), "spread": round(spread, 5),
             "budget": base, "shift": {**shift, "seconds": shift["steps"] * dt_s}, "possible_causes": [c for c in CAUSES if c["cause"] in hints], "series": rows,
-            "note": "No fault is named here. A cause needs a test of its own." if spans else "The data do not show a difference. That does not prove that there is none: a large uncertainty hides small faults."}
+            "note": "No fault is named here. A cause needs a test of its own." if spans else f"Some values differ by more than the uncertainty, but never for {hold_s:g} s in a row." if any(over) else "The data do not show a difference. That does not prove that there is none: a large uncertainty hides small faults."}
