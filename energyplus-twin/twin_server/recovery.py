@@ -110,6 +110,10 @@ def require_agreement(links: RunLinks, store_id: str, available: set[str], path:
 
 
 # --- backup ----------------------------------------------------------------------------------------
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 def _file_sha(path: Path) -> str:
     with path.open("rb") as handle:
         return hashlib.file_digest(handle, "sha256").hexdigest() if hasattr(hashlib, "file_digest") else hashlib.sha256(handle.read()).hexdigest()
@@ -121,6 +125,7 @@ def backup_pair(store: ModelStore, run_db: Path, out: Path) -> dict[str, Any]:
         raise FileExistsError(f"{out} already exists")
     if not run_db.is_file():
         raise StoreError(f"there is no run database at {run_db}")
+    taken = _now()  # when the copy began; the publication time of the model is in "active"
     temp = Path(tempfile.mkdtemp(prefix=".twin-backup.", dir=out.parent))
     try:
         # Runs first: every run in the copy already had its model in the store, and a stored run keeps its model.
@@ -130,7 +135,7 @@ def backup_pair(store: ModelStore, run_db: Path, out: Path) -> dict[str, Any]:
         if links.store_id is None:  # written by an older version and not yet used by this one
             _adjust_runs(temp / PAIR["runs"], info["store_id"])
         require_agreement(links, info["store_id"], ModelStore(temp / PAIR["models"], backup=True).available(), temp)
-        manifest = {"format": 1, "created_at": info["active"]["published_at"], "store_id": info["store_id"], "active": info["active"],
+        manifest = {"format": 1, "created_at": taken.isoformat(), "store_id": info["store_id"], "active": info["active"],
                     "runs": len(links.models) + len(links.unrecorded), "sha256": {name: _file_sha(temp / name) for name in PAIR.values()}}
         (temp / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         for name in (*PAIR.values(), "manifest.json"):
@@ -177,7 +182,7 @@ def require_finished(store: Path, run_db: Path | None = None) -> None:
 
 
 def _stamp() -> str:
-    return f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}"
+    return f"{_now():%Y%m%dT%H%M%S%fZ}"
 
 
 def _fingerprint(path: Path) -> dict[str, Any] | None:
