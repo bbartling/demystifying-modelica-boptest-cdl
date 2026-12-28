@@ -17,6 +17,7 @@ export async function createHouseViewer(options: HouseViewerOptions): Promise<Ho
   host.style.width = '100%';
   host.style.height = '100%';
   host.style.minHeight = '240px';
+  host.style.position = 'relative';
   container.appendChild(host);
   const root: Root = createRoot(host);
   let bump = () => {};
@@ -24,6 +25,7 @@ export async function createHouseViewer(options: HouseViewerOptions): Promise<Ho
     signals: emptySignals('idle') as TwinSignals,
     theme: options.theme ?? loadTheme(),
     unit: (options.unit ?? 'C') as UnitMode,
+    model: options.model ?? null,
     geometry: null as GeometryJson | null,
   };
   applyTheme(bag.theme, host);
@@ -34,6 +36,7 @@ export async function createHouseViewer(options: HouseViewerOptions): Promise<Ho
     return (
       <HouseViewerRoot
         geometryUrl={options.geometryUrl}
+        model={bag.model}
         signals={bag.signals}
         unit={bag.unit}
         theme={bag.theme}
@@ -59,6 +62,10 @@ export async function createHouseViewer(options: HouseViewerOptions): Promise<Ho
       bag.signals = next;
       bump();
     },
+    setModel(next) {
+      bag.model = next;
+      bump();
+    },
     setTheme(mode) {
       bag.theme = mode;
       saveTheme(mode);
@@ -77,5 +84,5 @@ export async function createHouseViewer(options: HouseViewerOptions): Promise<Ho
   };
 }
 
-export type { HouseViewer, HouseViewerOptions } from './types';
+export type { HouseViewer, HouseViewerOptions, ModelOfSignals } from './types';
 export { emptySignals } from '../lib/liveTypes';

@@ -1,5 +1,6 @@
 /** Client of the EnergyPlus twin server. Plain HTTP and JSON, the same for every platform. */
 
+import type { Score } from './identity';
 import type { TwinProjectBundle } from './projectConfig';
 
 export type Run = {
@@ -16,12 +17,13 @@ export type Run = {
   finished: boolean;
   step_ms: number | null;
   error_text: string | null;
+  model_sha256?: string | null;
   controller_id?: string;
   controller?: { controller_id: string; label: string; runs_on: string; algorithm?: string; compose_profile?: string | null };
 };
 export type Sample = Record<string, number | null>;
 export type TracePoint = { step: number; c: number };
-type Score = { nmbe_pct: number; cvrmse_pct: number; pass: boolean };
+type Metrics = { nmbe_pct: number; cvrmse_pct: number; pass: boolean };
 type Limits = { nmbe_pct: number; cvrmse_pct: number };
 export type WeatherInfo = { file: string; location: string; kind: string; source: string };
 export type ControllerOption = {
@@ -51,15 +53,16 @@ export type DemoResponse = {
 };
 
 export type Guideline14 = {
+  score_of_active?: Score;
   same_model_as_live_twin: boolean;
   simulated_days: number;
   target: { kind: string; note: string };
   model: { name: string; engine_version: string; weather_file: string; method: string; idf_sha256: string; inputs: { infiltration_ach: number; lighting_w_per_m2: number } };
   model_id: string;
-  monthly: Score & { limits: Limits; scored: boolean };
+  monthly: Metrics & { limits: Limits; scored: boolean };
   hourly: { limits: Limits; scored: boolean; pass: boolean | null; note: string };
-  baseline: Score;
-  live_step_check: Score & { step_s: number; annual_kwh: number };
+  baseline: Metrics;
+  live_step_check: Metrics & { step_s: number; annual_kwh: number };
   fuel: { electricity: boolean; gas: boolean };
   annual: { bill_kwh: number; model_kwh: number; heating_kwh: number; cooling_kwh: number; fans_kwh: number };
   months: { month: number; bill_kwh: number; model_kwh: number; baseline_kwh: number; error_pct: number; heating_kwh: number; cooling_kwh: number; fans_kwh: number }[];

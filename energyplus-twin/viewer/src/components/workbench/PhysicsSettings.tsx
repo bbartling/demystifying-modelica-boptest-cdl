@@ -1,3 +1,4 @@
+import { ScoreBadge } from '../ScoreBadge';
 import { useEffect, useMemo, useState } from 'react';
 import { type Change, hasSlider, type PhysicsDoc, type Preview, readNumber, type Setting, show, slot, type Value, withChange } from '../../lib/physics';
 import type { TwinServer } from '../../lib/twinServer';
@@ -34,7 +35,7 @@ export function PhysicsSettings({ server }: { server: TwinServer }) {
       <div className="heat-meta">
         <span>EnergyPlus {doc.engine_version}</span>
         <span>Live zone timestep <b>{doc.live_step_seconds} s</b></span>
-        <span>{doc.matches_calibrated ? 'Calibrated model' : 'Not the calibrated model'}</span>
+        <ScoreBadge score={doc.score} />
       </div>
       <p className="heat-sha">Active model SHA-256 <code>{doc.model_sha256}</code></p>
       <Findings items={doc.findings} empty="No physics settings of this model contradict each other." />

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Guideline14 as Doc, TwinServer } from '../lib/twinServer';
+import { ScoreBadge } from './ScoreBadge';
 import { signed } from '../lib/twinView';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -24,7 +25,8 @@ export default function Guideline14({ server }: { server: TwinServer }) {
         </div>
         <p>Monthly limits shown below assess aggregate energy agreement. Hourly performance requires hourly observations. A monthly pass does not establish minute-level temperature accuracy.</p>
       </header>
-      {!doc.same_model_as_live_twin && <p role="status">The working model has changed. These scores apply only to the calibrated version.</p>}
+      {doc.score_of_active ? <div role="status"><h2>What this means for the active model</h2><ScoreBadge score={doc.score_of_active} detail /></div>
+        : !doc.same_model_as_live_twin && <p role="status">The working model has changed. These scores apply only to the calibrated version.</p>}
       <div className="scores">
         <Score name="NMBE" value={`${signed(m.nmbe_pct, 2)} %`} limit={`limit ±${m.limits.nmbe_pct} %`} pass={Math.abs(m.nmbe_pct) <= m.limits.nmbe_pct} />
         <Score name="CV(RMSE)" value={`${m.cvrmse_pct.toFixed(2)} %`} limit={`limit ${m.limits.cvrmse_pct} %`} pass={m.cvrmse_pct <= m.limits.cvrmse_pct} />

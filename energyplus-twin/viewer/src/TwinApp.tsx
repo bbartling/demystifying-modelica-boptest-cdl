@@ -5,6 +5,10 @@ import '@fontsource/jetbrains-mono/latin-500.css';
 import '@fontsource/jetbrains-mono/latin-700.css';
 import './twin.css';
 import { HouseScene } from './components/HouseScene';
+import { BuildingView, ModelLine } from './components/BuildingView';
+import { ScoreBadge } from './components/ScoreBadge';
+import { sameModel, viewOf } from './lib/identity';
+import { useIdentity } from './lib/useIdentity';
 import { ProgressBar } from './components/ProgressBar';
 import { SchematicTab } from './components/schematic/SchematicTab';
 import { SetpointStepper } from './components/SetpointStepper';
@@ -92,6 +96,11 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
 
   const active = isActive(run);
   const runId = active ? run!.run_id : null;
+  const { identity, failed: noIdentity } = useIdentity(server, runId);
+  const view = viewOf(identity, noIdentity);
+  // Values, relays and real sensors belong to the bundled house. With another building, or while it is not known, none of them is used.
+  const shownSample = sameModel(run?.model_sha256, identity) ? sample : null;
+  const houseSample = view === 'house' ? shownSample : null;
   const command = useMemo<Command>(() => ({ sp, fan }), [sp, fan]);
   const latest = useRef(command);
   latest.current = command;
@@ -213,7 +222,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
   }, [runId, clock, key, controller, decide]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const calls = gateCalls({
-    status: active && clock === 'live' && fresh ? 'running' : 'stopped',
+    status: active && clock === 'live' && fresh && view === 'house' ? 'running' : 'stopped',
     cdlMode: controller.name === 'CDL',
     callHeat: decision.call?.heating ?? null,
     callCool: decision.call?.cooling ?? null,
@@ -236,6 +245,10 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
     const id = setInterval(() => void relay.sync(latestCalls.current), 5000); // keeps the lease alive
     return () => clearInterval(id);
   }, [relay, calls.heat, calls.cool]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (view !== 'house' && view !== 'waiting') void relay?.release('Another building: relays released and disarmed.');
+  }, [view, relay]);
 
   const start = async () => {
     setBusy('start');
@@ -271,20 +284,20 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
     setBusy(null);
   };
 
-  const call = active ? callOf(decision, sample) : null;
+  const call = active ? callOf(decision, houseSample) : null;
   const signals = useMemo<TwinSignals>(() => ({
     ...emptySignals(active ? 'running' : 'idle'),
-    zoneC: sample?.zone_temp_c ?? null,
-    outdoorC: sample?.outdoor_temp_c ?? null,
-    surfByName: surfacesOf(sample),
-  }), [sample, active]);
+    zoneC: houseSample?.zone_temp_c ?? null,
+    outdoorC: houseSample?.outdoor_temp_c ?? null,
+    surfByName: surfacesOf(houseSample),
+  }), [houseSample, active]);
   const runCtrl = active && run?.controller ? { label: run.controller.label, runsOn: run.controller.runs_on } : { label: controller.label, runsOn: controller.runsOn };
   const scenePins = useMemo(
-    () => pinsOf(sample, onNf && config.zoneTemp ? { c: real.c, label: 'Real zone' } : null, outdoorPinLabel),
-    [sample, onNf, config.zoneTemp, real.c, outdoorPinLabel],
+    () => view === 'example' ? [] : pinsOf(houseSample, onNf && config.zoneTemp && view === 'house' ? { c: real.c, label: 'Real zone' } : null, outdoorPinLabel),
+    [houseSample, view, onNf, config.zoneTemp, real.c, outdoorPinLabel],
   );
   const values = useMemo<Values>(() => ({
-    sim: sample,
+    sim: houseSample,
     real: Object.fromEntries([
       ...sensors.map((b): [string, RealValue] => [b.id, points[b.id] ?? { value: null, name: b.real_point, quantity: 'none', error: '' }]),
       ...relays.relays.map((r): [string, RealValue] => [`${r.role}_call`, { value: r.on === null ? null : Number(r.on), name: r.name, quantity: 'none', error: '' }]),
@@ -293,7 +306,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
     running: active,
     comparable: active && clock === 'live',
     mode: unit,
-  }), [sample, sensors, points, relays, call, separate, sp, unit, active, clock]);
+  }), [houseSample, sensors, points, relays, call, separate, sp, unit, active, clock]);
   const onZone = (c: number) => setSp(aroundSetpoint(c, unit));
   const onSide = (which: 'heat' | 'cool', c: number) => setSp((s) => moveSetpoint(s, which, c));
 
@@ -369,6 +382,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
       {error && <div className="error" role="alert" data-testid="error">{error} <button type="button" aria-label="Close this message" onClick={() => setError('')}>×</button></div>}
       {onNf && !config.twin && <div className="error" role="alert">Set the address of the twin server under ⚙.</div>}
 
+      {(tab === 'live' || tab === 'schematic') && <ModelLine identity={identity} failed={noIdentity}><ScoreBadge score={identity?.score} />{view === 'example' && <b>Example drawing, not the simulated building</b>}</ModelLine>}
       {tab === 'heat' ? (
         <Suspense fallback={null}><HeatTransfer server={server} /></Suspense>
       ) : tab === 'gl14' ? (
@@ -381,6 +395,8 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
             activeControllerLabel={active && run?.controller ? run.controller.label : controller.label}
           />
         </Suspense>
+      ) : view === 'waiting' ? null : view === 'equipment' && identity ? (
+        <BuildingView identity={identity} run={run} sample={shownSample} onEquipment={() => setTab('models')} />
       ) : tab === 'schematic' ? (
         <>
           <SchematicTab values={values}>
@@ -397,13 +413,13 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
             </div>
             <span className="note">{!active ? '' : applied === key ? 'In use' : 'Sending…'}</span>
             <button type="button" data-testid="sp-mode" aria-pressed={separate} onClick={() => setSeparate((s) => !s)}>{separate ? 'Separate heat/cool' : 'Single setpoint'}</button>
-            {relay && (
+            {relay && view === 'house' && (
               <RelayArmButton state={relays} clock={clock}
                 onArm={() => void relay.arm().then(() => relay.sync(latestCalls.current))} onRelease={() => void relay.release()} />
             )}
           </SchematicTab>
           <footer className="legend" data-testid="legend">
-            <span className="sim"><i />EnergyPlus Digital Twin</span>
+            <span className="sim"><i />EnergyPlus Digital Twin</span>{view === 'example' && <span>Example drawing</span>}
             {onNf && config.bindings.length > 0 && <span className="real"><i />Real BACnet</span>}
           </footer>
         </>
@@ -413,7 +429,7 @@ function Twin({ config, onConfig }: { config: TwinConfig; onConfig: (c: TwinConf
             {geo && (
               <HouseScene
                 geometry={geo} ep={null} signals={signals} unit={unit} focus={focus} resets={resets} epOverlay={false} pins={scenePins} spin={spin} theme={theme}
-                controls={{ heatSp: sp.heat, coolSp: sp.cool, single: !separate, started: active, onZoneSetpoint: onZone, applied: active && applied === key, call, relay: null, onSetpoint: onSide, realC: onNf && config.zoneTemp ? real.c : undefined }}
+                controls={{ heatSp: sp.heat, coolSp: sp.cool, single: !separate, started: active, onZoneSetpoint: onZone, applied: active && applied === key, call, relay: null, onSetpoint: onSide, realC: onNf && config.zoneTemp && view === 'house' ? real.c : undefined }}
                 onBackgroundClick={() => setFocus('overview')}
                 onThermostatClick={() => setFocus('thermostat')}
               />

@@ -17,7 +17,7 @@ export type Profile = {
 export type WeatherInput = { variable: string; weather_file: string | null; actuator: string[] | null; runtime: boolean; other: string | null; note: string };
 export type ClockRow = Record<string, string>;
 export type PhysicsDoc = {
-  model_sha256: string; engine_version: string; matches_calibrated: boolean; live_step_seconds: number; sections: Section[]; findings: Finding[];
+  model_sha256: string; engine_version: string; matches_calibrated: boolean | null; score: import('./identity').Score | null; live_step_seconds: number; sections: Section[]; findings: Finding[];
   facts: { id: string; question: string; answer: unknown; evidence: string }[]; weather_inputs: WeatherInput[]; clocks: ClockRow[]; profiles: Profile[];
 };
 export type Change = { id: string; value: string | number; name?: string };

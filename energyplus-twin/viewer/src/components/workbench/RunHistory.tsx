@@ -1,10 +1,12 @@
+import { ScoreBadge } from '../ScoreBadge';
+import type { Score } from '../../lib/identity';
 import { useEffect, useState } from 'react';
 import { show, short } from '../../lib/physics';
 import type { Run, TwinServer } from '../../lib/twinServer';
 import { Problem, useDoc, useJob, when } from './parts';
 
 type Row = Run & { created_at: string; model_version_id: string; point_profile: string; manifest_sha256: string | null; replay_of?: string | null };
-type Manifest = { manifest_sha256: string; engine: Record<string, string>; model: { sha256: string; matches_calibrated: boolean }; controller: Record<string, string>; artifacts: Record<string, string>; changes_to_model: string[]; time: Record<string, unknown>; replay_of: string | null };
+type Manifest = { manifest_sha256: string; engine: Record<string, string>; model: { sha256: string; matches_calibrated: boolean }; score?: Score; controller: Record<string, string>; artifacts: Record<string, string>; changes_to_model: string[]; time: Record<string, unknown>; replay_of: string | null };
 const ENDED = ['stopped', 'failed', 'lost'];
 type Compared = { identical: boolean; steps_compared: number; different_inputs: string[]; largest: { point: string; max_difference: number } | null };
 
@@ -58,7 +60,7 @@ export function RunHistory({ server }: { server: TwinServer }) {
             <>
               <dl className="wb-pairs">
                 <div><dt>EnergyPlus</dt><dd>{manifest.engine.version} build {manifest.engine.build}</dd></div>
-                <div><dt>calibrated model</dt><dd>{manifest.model.matches_calibrated ? 'yes' : 'no'}</dd></div>
+                <div><dt>score at the start</dt><dd><ScoreBadge score={manifest.score} /></dd></div>
                 <div><dt>controller</dt><dd>{manifest.controller.id}</dd></div>
                 <div><dt>starts</dt><dd>{show(manifest.time.start_at)}</dd></div>
                 <div><dt>manifest</dt><dd><code>{short(manifest.manifest_sha256)}</code></dd></div>

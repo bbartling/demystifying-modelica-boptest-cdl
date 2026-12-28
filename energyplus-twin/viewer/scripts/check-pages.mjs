@@ -122,6 +122,34 @@ for (const [name, size] of [['desktop', { width: 1440, height: 900 }], ['phone',
     await page.getByRole('button', { name: /Checking/ }).waitFor({ state: 'detached', timeout: 30000 });
   } else await inspect(page, `${name}-history`);
 
+  // The model changes while the page is open: no picture and no value of the house may stay on another building.
+  if (idf) {
+    await id(page, 'tab-live').click();
+    await id(page, 'model-line').waitFor();
+    const say = async (m) => problems.push(`${name}: ${m}`);
+    const publishSelf = async (path, body) => page.evaluate(async ([p, b]) => (await fetch(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) })).ok, [path, body]);
+    const history = await page.evaluate(async () => (await fetch('/api/model/history')).json());
+    const other = (history.revisions ?? history.history ?? []).map((r) => r.version_id).find((v) => v && v !== history.baseline_version_id && v !== 'dea5c20bb1f9');
+    if (await page.locator('canvas').count() === 0) await say('the house has no drawing');
+    await inspect(page, `${name}-model-house`);
+    if (!other || !(await publishSelf('/api/model/revert', { version_id: other }))) await say('could not switch the model for the test');
+    await id(page, 'building-view').waitFor({ timeout: 15000 });
+    if (await page.locator('canvas').count()) await say('the drawing of the house stayed on another building');
+    await inspect(page, `${name}-model-switched`);
+    await id(page, 'tab-schematic').click();
+    await id(page, 'building-view').waitFor();
+    if (await id(page, 'schematic-tab').count()) await say('the schematic of the house stayed on another building');
+    await id(page, 'tab-live').click();
+    await id(page, 'start').click();
+    await page.getByText('Simulated by EnergyPlus in run').waitFor({ timeout: 30000 });
+    await inspect(page, `${name}-model-switched-values`);
+    if (await id(page, 'stop').count()) await id(page, 'stop').click();
+    await id(page, 'start').waitFor({ timeout: 30000 });
+    if (!(await publishSelf('/api/model/revert', { version_id: 'baseline' }))) await say('could not switch back');
+    await id(page, 'building-view').waitFor({ state: 'detached', timeout: 15000 });
+    await page.locator('canvas').first().waitFor();
+  }
+
   // Runs: one short run through the page, then its exact repetition.
   await id(page, 'tab-live').click();
   await id(page, 'clock-fast').click();

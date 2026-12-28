@@ -191,3 +191,9 @@ body,
 .pin strong { color: var(--text); font-size: 14px; font-weight: 700; }
 .pin small { display: block; font-size: 9px; color: var(--muted); }
 .pin[data-muted] { filter: saturate(0.3); }
+
+.score-badge { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; font-weight: 600; font-size: 12px; }
+.score-badge.ok { color: var(--ok); }
+.score-badge.warn { color: var(--warn); }
+.score-badge.bad { color: var(--bad); }
+.score-detail p { margin: 4px 0; }

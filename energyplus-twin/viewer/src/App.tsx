@@ -661,7 +661,7 @@ export default function App() {
           justifyContent: 'space-between',
         }}
       >
-        <span>Lesson 1 house geometry · BOPTEST twin</span>
+        <span><b>Example drawing: Lesson 1 house.</b> Values come from the BOPTEST test case, not from an EnergyPlus model of this drawing.</span>
         <span>
           Unit drawing adapted from{' '}
           <a href="https://github.com/jscott3201/kelva-bms" style={{ color: 'var(--muted)' }} rel="noreferrer" target="_blank">

@@ -1,3 +1,4 @@
+import { ScoreBadge } from './ScoreBadge';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TwinServer } from '../lib/twinServer';
 import { MODE_LABEL, RUNS_ON_LABEL, STATUS_CLASS, type TwinProjectBundle } from '../lib/projectConfig';
@@ -141,12 +142,10 @@ export default function ModelsTab({ server, activeControllerId, activeController
               <dt>Mode config</dt>
               <dd className={validation.mode_configuration_ok ? 'good' : 'bad'}>{validation.mode_configuration_ok ? 'ok' : 'blocked'}</dd>
               <dt>Guideline 14 IDF</dt>
-              <dd className={calibration.matches_guideline14_baseline ? 'good' : 'warn'} data-testid="calibration-status">
+              <dd data-testid="calibration-status">
                 {config.simulation_mode === 'modelica_only'
                   ? 'not scored (Modelica-only)'
-                  : calibration.matches_guideline14_baseline
-                    ? 'matches calibrated baseline'
-                    : 'drifted from baseline'}
+                  : <ScoreBadge score={calibration.score} />}
               </dd>
             </dl>
             {!validation.mode_configuration_ok && (
