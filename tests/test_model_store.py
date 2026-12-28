@@ -1418,6 +1418,7 @@ class TokenTests(RecoveryCase):
         file.write_text(A, encoding="utf-8")
         token = self.cli("history")[1]["active_token"]
         self.assertEqual(self.cli("apply-idf", file, "--if-version", "1")[0], 1)
+        self.assertEqual(self.cli("apply-idf", file, "--if-version", "")[0], 1)
         self.assertEqual(self.cli("apply-idf", file, "--if-version", token)[0], 0)
         self.assertEqual(self.cli("reset-model", "--if-version", token)[0], 1)
 

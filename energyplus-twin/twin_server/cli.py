@@ -99,7 +99,7 @@ def cmd_apply_idf(args: argparse.Namespace) -> int:
     else:
         model_workspace.validate_idf(text)
         model_workspace.ensure_baseline().require_token(args.if_version)
-        token = args.if_version or model_workspace.active_revision()["token"]  # the weather belongs to this revision
+        token = model_workspace.active_revision()["token"] if args.if_version is None else args.if_version  # the weather belongs to this revision
         weather = None if args.bundled_weather else model_workspace.active_weather()
         _checked(text, weather)
         print(json.dumps(model_workspace.apply_idf(text, args.note or "cli", token, weather), indent=2))

@@ -413,7 +413,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
     def model_stage(body: IdfBody, version: Optional[str] = token_header):
         """Store a candidate next to the active model without using it."""
         try:
-            token = version or model_workspace.active_revision()["token"]  # read first: the weather belongs to this revision
+            token = model_workspace.active_revision()["token"] if version is None else version  # read first: the weather belongs to this revision
             weather = kept_weather(body)
             return model_workspace.stage(body.idf, body.note, token, revisions.blob(weather) if weather else None)
         except ValueError as exc:
