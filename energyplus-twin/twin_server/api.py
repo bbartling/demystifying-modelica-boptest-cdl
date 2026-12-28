@@ -236,7 +236,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         try:
             if checker:
                 checker(inputs)
-        except (KeyError, ValueError) as exc:
+        except (KeyError, ValueError, OverflowError) as exc:
             raise fail(422, "invalid", str(exc).strip("'\"")) from exc
 
     key_header = Header(None, alias="Idempotency-Key", max_length=255)
@@ -383,7 +383,12 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
             revisions.require_token(version)
             weather = kept_weather(body)
             _verify(body.idf, weather)
-            return _publish(lambda: model_workspace.apply_idf(body.idf, body.note or "api", version, weather), reset_runs)
+
+            def store() -> dict:
+                if kept_weather(body) != weather:
+                    raise StaleRevision("a model with another weather file was published during the check; look at it and try again")
+                return model_workspace.apply_idf(body.idf, body.note or "api", version, weather)
+            return _publish(store, reset_runs)
         except ValueError as exc:
             raise api_models.refusal(fail, exc) from exc
 
@@ -393,7 +398,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         try:
             revisions.require_token(version)
             text = model_workspace.version_text(body.version_id)
-            _verify(text, revisions.last_weather(model.sha256(text)))
+            _verify(text, model_workspace.weather_of(body.version_id))
             return _publish(lambda: model_workspace.revert(body.version_id, version), reset_runs)
         except KeyError as exc:
             raise fail(404, "not found", str(exc).strip("'\"")) from exc
@@ -408,8 +413,9 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
     def model_stage(body: IdfBody, version: Optional[str] = token_header):
         """Store a candidate next to the active model without using it."""
         try:
+            token = version or model_workspace.active_revision()["token"]  # read first: the weather belongs to this revision
             weather = kept_weather(body)
-            return model_workspace.stage(body.idf, body.note, version, revisions.blob(weather) if weather else None)
+            return model_workspace.stage(body.idf, body.note, token, revisions.blob(weather) if weather else None)
         except ValueError as exc:
             raise fail(422, "invalid", str(exc)) from exc
 

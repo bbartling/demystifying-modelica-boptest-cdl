@@ -9,6 +9,7 @@ services:
       dockerfile: energyplus-twin/Dockerfile
     image: energyplus-twin:0.2
     platform: linux/amd64
+    stop_grace_period: 30s
     ports:
       - "${TWIN_BIND:-127.0.0.1}:${TWIN_PORT:-5010}:5010"
     environment:

@@ -298,7 +298,7 @@ class SqliteRepository:
     def prune(self, keep_runs: int) -> list[str]:
         """Delete the oldest finished runs and return their ids. The original of a kept repetition stays, so the two can be compared."""
         runs = self.runs(limit=100000)
-        originals = {r.get("replay_of") for r in runs[:keep_runs]}
+        originals = {r.get("replay_of") for i, r in enumerate(runs) if i < keep_runs or r["status"] in ACTIVE}
         old = [r["run_id"] for r in runs[keep_runs:] if r["status"] not in ACTIVE and r["run_id"] not in originals]
         for run_id in old:
             with self._transaction():

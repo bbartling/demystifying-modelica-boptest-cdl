@@ -181,9 +181,13 @@ class EnergyPlusAdapter:
     @staticmethod
     def _receive(state: AdapterState, timeout: float) -> dict:
         conn, process = state.data["conn"], state.data["process"]
-        if not conn.poll(timeout):
-            raise RuntimeError("EnergyPlus did not answer" + ("" if process.is_alive() else " (process ended)"))
-        kind, value, *rest = conn.recv()
+        try:
+            if not conn.poll(timeout):
+                raise RuntimeError("EnergyPlus did not answer" + ("" if process.is_alive() else " (process ended)"))
+            kind, value, *rest = conn.recv()
+        except (EOFError, OSError) as exc:  # it died without a word, for example with an access violation
+            process.join(5)
+            raise RuntimeError(f"EnergyPlus crashed without a message (exit code {process.exitcode}). The model asks for something that this version can not do.") from exc
         if kind != "sample":
             raise RuntimeError(value or "EnergyPlus reached the end of its run period")
         state.data["applied"], state.data["missing"] = rest

@@ -99,9 +99,10 @@ def cmd_apply_idf(args: argparse.Namespace) -> int:
     else:
         model_workspace.validate_idf(text)
         model_workspace.ensure_baseline().require_token(args.if_version)
+        token = args.if_version or model_workspace.active_revision()["token"]  # the weather belongs to this revision
         weather = None if args.bundled_weather else model_workspace.active_weather()
         _checked(text, weather)
-        print(json.dumps(model_workspace.apply_idf(text, args.note or "cli", args.if_version, weather), indent=2))
+        print(json.dumps(model_workspace.apply_idf(text, args.note or "cli", token, weather), indent=2))
     return 0
 
 
@@ -119,7 +120,7 @@ def cmd_revert(args: argparse.Namespace) -> int:
     else:
         store, text = model_workspace.ensure_baseline(), model_workspace.version_text(args.version_id)
         store.require_token(args.if_version)
-        _checked(text, store.last_weather(model.sha256(text)))
+        _checked(text, model_workspace.weather_of(args.version_id))
         print(json.dumps(model_workspace.revert(args.version_id, args.if_version), indent=2))
     return 0
 
@@ -403,7 +404,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         # Commands on the local store share it with a server, and never overlap a restore. Restore, import and discard lock it themselves.
         if args.cmd in LOCAL_STORE and not getattr(args, "url", ""):
-            if args.cmd not in ("model-status", "model-backup"):  # these only read, also a store of an older format
+            if args.cmd not in ("model-status", "model-backup", "model-downgrade"):  # these only read, also a store of an older format
                 model_workspace.upgrade_store()  # needs the store alone, so before the shared lock
             with recovery.StoreLock(model_workspace.store_path()):
                 recovery.require_finished(model_workspace.store_path(), model_workspace.run_db_path())

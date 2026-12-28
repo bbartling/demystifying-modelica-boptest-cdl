@@ -1,6 +1,7 @@
 """Physics settings, sensor models and identifiability. Runs without EnergyPlus; test_energyplus_service.py has the simulated part."""
 from __future__ import annotations
 
+import dataclasses
 import math
 import random
 import sys
@@ -114,6 +115,26 @@ class DescriptionTests(unittest.TestCase):
         chosen = {name for name, _, methods in m.surfaces() if methods == {physics.CONDFD}}
         self.assertEqual(chosen, {n for n, k in kinds.items() if k == ("wall", "outdoors")})
         self.assertTrue(chosen)
+
+    def test_ground_and_foundation_count_as_exterior(self):
+        floor = next(i for i in idf.Model(HOUSE).all("BuildingSurface:Detailed") if i.get(1).casefold() == "floor")
+        for outside, ground in (("Ground", True), ("Foundation", False), ("OtherSideCoefficients", False), ("Outdoors", False)):
+            fields = list(floor.fields)
+            fields[5] = outside
+            names = physics._groups("BuildingSurface:Detailed", dataclasses.replace(floor, fields=fields))
+            self.assertEqual(names, {"allexteriorsurfaces", "allexteriorfloors"} | ({"allgroundcontactsurfaces"} if ground else set()), outside)
+
+    def test_the_later_kind_of_choice_wins(self):
+        wall = next(i for i in idf.Model(HOUSE).all("BuildingSurface:Detailed") if i.get(1).casefold() == "wall" and i.get(5).casefold() == "outdoors")
+        name, built = wall.get(0), wall.get(2)
+        lines = ((f"SurfaceProperty:HeatTransferAlgorithm,{name},{physics.CONDFD};", physics.CONDFD),
+                 (f"SurfaceProperty:HeatTransferAlgorithm:MultipleSurface,g,AllExteriorWalls,{physics.EMPD};", physics.EMPD),
+                 (f"SurfaceProperty:HeatTransferAlgorithm:SurfaceList,l,{physics.CTF},{name};", physics.CTF),
+                 (f"SurfaceProperty:HeatTransferAlgorithm:Construction,c,{physics.CONDFD},{built};", physics.CONDFD))
+        text = HOUSE
+        for line, wins in lines:
+            text += "\n" + line
+            self.assertEqual({n: m for n, _, m in physics.Reading(idf.Model(text)).surfaces()}[name], {wins}, line)
 
     def test_a_network_that_works_with_the_fan_only_keeps_simple_flows(self):
         text = HOUSE + "\nAirflowNetwork:SimulationControl,net,%s;\n"

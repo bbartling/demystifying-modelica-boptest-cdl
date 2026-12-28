@@ -179,7 +179,8 @@ class NumberTests(Case):
         head = {"Content-Type": "application/json"}
         for path, text in (("/api/runs", '{"clock_mode": "external", "config": {"note": NaN}}'), ("/api/runs", '{"clock_mode": "external", "config": {"speed": Infinity}}'),
                            ("/api/model/imports", '{"kind": "fresh", "model": {"name": "a.idf", "text": "x"}, "calibration": {"nmbe_pct": NaN}}'),
-                           ("/api/runs", '{"clock_mode": "external", "config": {"speed": 1' + "0" * 400 + "}}"), ("/api/runs", '{"clock_mode": "external", "config": {"input_stale_s": "abc"}}')):
+                           ("/api/runs", '{"clock_mode": "external", "config": {"speed": 1' + "0" * 400 + "}}"), ("/api/runs", '{"clock_mode": "external", "config": {"input_stale_s": "abc"}}'),
+                           ("/api/runs", '{"clock_mode": "external", "config": {"a": %s1%s}}' % ("[" * 300, "]" * 300)), ("/api/runs", '{"clock_mode": "external", "inputs": {"u": 1' + "0" * 400 + "}}")):
             with self.subTest(text[:80]):
                 self.assertEqual(c.post(path, content=text, headers=head).status_code, 422)
         self.assertEqual(c.app.state.runner.threads, {})

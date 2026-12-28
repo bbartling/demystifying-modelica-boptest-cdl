@@ -77,11 +77,17 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_propos
         except KeyError as exc:
             raise fail(404, "not found", str(exc).strip("'\"")) from exc
 
+    def weather_sha(version: str) -> str | None:
+        try:
+            return model_workspace.weather_of(version)
+        except KeyError as exc:
+            raise fail(404, "not found", str(exc).strip("'\"")) from exc
+
     def weather(version: str) -> bytes:
         if version.startswith("candidate:"):
             sha = revisions.candidate_weather(version.removeprefix("candidate:"))
         else:
-            sha = revisions.active()[0].get("weather_sha256") if version == "active" else revisions.last_weather(model.sha256(pick(version)))
+            sha = weather_sha(version)
         return revisions.blob(sha) if sha else adapter.weather()
 
     def changed(body: PhysicsBody) -> dict[str, Any]:
@@ -111,6 +117,7 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_propos
     @app.post("/api/model/physics/stage", tags=["physics"], status_code=201, dependencies=[may_propose])
     def physics_stage(body: PhysicsBody):
         """Store the change as a candidate. The active model stays; check and publish the candidate as usual."""
+        token = model_workspace.active_revision()["token"]  # read first: text and weather belong to this revision
         seen = changed(body)
         if body.expected_sha256 and body.expected_sha256 != seen["before_sha256"]:
             raise fail(412, "stale version", "the model is another one than in the preview; preview the change again")
@@ -119,13 +126,13 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_propos
         if seen["blocked"]:
             raise fail(422, "invalid", next(f["message"] for f in seen["findings"] if f["severity"] == "error"))
         words = ", ".join(f"{c['id']}={c['to']}" for c in seen["changes"])
-        candidate = model_workspace.stage(seen["idf"], (body.note or f"physics: {words}")[:500], None, weather(body.version) if own_weather(body.version) else None)
+        candidate = model_workspace.stage(seen["idf"], (body.note or f"physics: {words}")[:500], token, weather(body.version) if own_weather(body.version) else None)
         return {**candidate, **{k: seen[k] for k in ("changes", "findings", "ends_calibration")}}
 
     def own_weather(version: str) -> bool:
         if version.startswith("candidate:"):
             return bool(revisions.candidate_weather(version.removeprefix("candidate:")))
-        return bool(revisions.active()[0].get("weather_sha256") if version == "active" else revisions.last_weather(model.sha256(pick(version))))
+        return bool(weather_sha(version))
 
     # --- background work -----------------------------------------------------------------------
     def submit(work: Any) -> dict[str, Any]:

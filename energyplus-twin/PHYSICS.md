@@ -84,4 +84,5 @@ A simulated zone temperature is the mean of the zone air. A wall sensor feels th
 
 - Experiments live in memory. A restart forgets them; the manifest hashes in a result are enough to repeat them.
 - Specialized physics is checked and explained, and one can only choose what the model has data for. No material data is invented. A `RoomAirModelType`, an AirflowNetwork or moisture data must be written into the model text.
+- The rules do not know every defect of EnergyPlus. Version 26.1 crashes on some legal combinations, for example finite differences for a group of all surfaces with one on the ground. The simulation before publication catches that and names the exit code.
 - Nothing here has been compared with a real building.

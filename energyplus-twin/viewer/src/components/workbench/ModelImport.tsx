@@ -32,6 +32,7 @@ export function ModelImport({ server }: { server: TwinServer }) {
   const [claim, setClaim] = useState({ nmbe_pct: '', cvrmse_pct: '' });
   const [doc, setDoc] = useState<Doc | null>(null);
   const [notice, setNotice] = useState('');
+  const [staged, setStaged] = useState(''); // until the list has been read again
   const { busy, failure, run } = useJob();
   const again = () => { reload(); reloadCandidates(); };
   const send = () => run('import', async () => {
@@ -83,8 +84,9 @@ export function ModelImport({ server }: { server: TwinServer }) {
             <div><dt>calibration</dt><dd>{doc.calibration.status}</dd></div>
           </dl>
           {doc.changes.length > 0 && <p className="wb-warn">Converted on arrival: {doc.changes.join('; ')}. The original file is kept.</p>}
-          {doc.errors === 0 && waiting && !waiting.candidates.some((c) => c.id === doc.candidate_id) && <button type="button" data-testid="import-stage" disabled={!!busy} onClick={() => void run('stage', async () => {
+          {doc.errors === 0 && waiting && staged !== doc.id && !waiting.candidates.some((c) => c.id === doc.candidate_id) && <button type="button" data-testid="import-stage" disabled={!!busy} onClick={() => void run('stage', async () => {
             await server.request<Candidate>(`/api/model/imports/${doc.id}/candidate`, { body: {}, timeoutMs: 60000 });
+            setStaged(doc.id);
             setDoc(await server.request<Doc>(`/api/model/imports/${doc.id}`));
             again();
           })}>Make it a candidate</button>}
@@ -96,7 +98,7 @@ export function ModelImport({ server }: { server: TwinServer }) {
         {notice && <p className="wb-ok" role="status">{notice}</p>}
         {waitingError && <Problem failure={new Error(waitingError)} onRetry={again} />}
         {waiting && !waiting.candidates.length && <p className="wb-muted">None. A candidate waits here until you check and publish it.</p>}
-        {waiting?.candidates.map((c) => <PublishSteps key={c.id} server={server} candidate={c} onDone={(what) => { setNotice(what === 'published' ? 'Published. It is the active model now.' : 'Discarded.'); again(); }} />)}
+        {waiting?.candidates.map((c) => <PublishSteps key={c.id} server={server} candidate={c} onDone={(what) => { setStaged(''); setNotice(what === 'published' ? 'Published. It is the active model now.' : 'Discarded.'); again(); }} />)}
       </section>
 
       <section className="models-card">

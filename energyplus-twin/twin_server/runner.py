@@ -257,11 +257,14 @@ class RunThread(threading.Thread):
         with self.admit:
             if self.open_job:
                 self.open_job.state, self.open_job.error_text = "failed", failure or "the run was stopped"
-                self._complete(self.open_job)
-            self.finished = True
-            if self.stop_job:
-                self.stop_job.state = "done"
-                self.stop_job.done.set()
+            try:
+                if self.open_job:
+                    self._complete(self.open_job)
+            finally:  # the answer can not be stored on a full disk
+                self.finished = True
+                if self.stop_job:
+                    self.stop_job.state = "done"
+                    self.stop_job.done.set()
 
     def _complete(self, job: Job) -> None:
         """The caller holds admit. The answer is stored before anyone who waits for it goes on."""

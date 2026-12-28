@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import io
 import sqlite3
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import isolated_twin  # noqa: E402,F401
@@ -17,7 +19,7 @@ sys.path.insert(0, str(APP))
 
 from adapter_contract import FirstOrderLagAdapter  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from twin_server import checks, idf, manifest, model, profiles, study, validate  # noqa: E402
+from twin_server import checks, cli, idf, manifest, model, model_workspace, profiles, study, validate  # noqa: E402
 from twin_server.api import create_app  # noqa: E402
 from twin_server.engine_log import engine_log  # noqa: E402
 from twin_server.model_store import MANIFEST, WEATHER, ModelStore, StoreError, digest  # noqa: E402
@@ -228,6 +230,23 @@ class OwnWeatherTests(unittest.TestCase):
         self.assertEqual((answer["applied"], answer["weather_sha256"], answer["stopped_runs"]), (True, None, [run]))
 
 
+    def test_the_original_always_has_its_own_weather(self):
+        house = model.calibrated_idf()
+        self.assertEqual(self.c.post("/api/model/apply", json={"idf": house}).json()["weather_sha256"], self.weather)
+        answer = self.c.post("/api/model/revert", json={"version_id": "baseline"}).json()
+        self.assertEqual((answer["applied"], answer.get("weather_sha256")), (True, None))
+
+    def test_a_publication_between_two_reads_can_not_mix_weather_and_revision(self):
+        real = model_workspace.active_weather
+
+        def slow():
+            seen = real()
+            model_workspace.apply_idf(TWO_ZONE + "\n! other\n", weather=None)
+            return seen
+        with mock.patch.object(model_workspace, "active_weather", slow):
+            self.assertEqual(self.c.post("/api/model/candidates", json={"idf": TWO_ZONE + "\n! mine\n"}).status_code, 412)
+
+
 class StoreFormatTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -253,9 +272,6 @@ class StoreFormatTests(unittest.TestCase):
         self.assertEqual(links.missing(set()), [("r", "a" * 64)])
 
     def test_a_failing_upgrade_makes_one_backup(self):
-        from unittest import mock
-        from twin_server import model_workspace
-        from twin_server.model_store import ModelStore
         model_workspace.ensure_baseline()
         model_workspace.reset_to_baseline()  # another test may have published a model with its own weather
         path = model_workspace.store_path()
@@ -268,6 +284,9 @@ class StoreFormatTests(unittest.TestCase):
                 for _ in range(3):
                     self.assertRaises(OSError, model_workspace.upgrade_store)
             self.assertEqual(len(list(old.parent.glob("old.db.format2-*"))), 1)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.main(["model-downgrade", str(self.folder / "copy.db")]), 0)
+            self.assertEqual(ModelStore(old, backup=True).format(), 2)  # the store itself stays
             self.assertEqual(model_workspace.upgrade_store()["to"], 3)
 
     def test_a_model_with_its_own_weather_is_not_downgraded(self):
@@ -288,6 +307,17 @@ class StoreFormatTests(unittest.TestCase):
         self.store.unpin(["run-1"])
         with self.assertRaises((KeyError, StoreError)):
             self.store.blob(shas[WEATHER])
+
+
+class CrashTests(unittest.TestCase):
+    def test_an_engine_that_dies_is_an_error_with_its_exit_code(self):
+        from adapter_contract import AdapterState
+        from twin_server.eplus_adapter import EnergyPlusAdapter
+        for how in (EOFError(), BrokenPipeError()):
+            process = mock.Mock(exitcode=3221225477)
+            conn = mock.Mock(poll=mock.Mock(return_value=True), recv=mock.Mock(side_effect=how))
+            with self.assertRaisesRegex(RuntimeError, "crashed.*3221225477"):
+                EnergyPlusAdapter._receive(AdapterState(run_id="r", data={"conn": conn, "process": process}), 1)
 
 
 class NumberTests(unittest.TestCase):

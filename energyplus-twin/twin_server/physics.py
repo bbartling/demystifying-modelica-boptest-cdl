@@ -46,14 +46,15 @@ def _groups(kind: str, item: idf.Item) -> set[str]:
     """Names of SurfaceProperty:HeatTransferAlgorithm:MultipleSurface that include this surface."""
     if kind == "BuildingSurface:Detailed":
         part, outside = item.get(1).casefold(), item.get(5).casefold()
+    elif kind == "FenestrationSurface:Detailed":  # a door: it has a partner when it leads to another zone
+        part, outside = "door", "surface" if item.get(4) else "outdoors"
     else:
         part = next((p for p in ("wall", "roof", "ceiling", "floor") if kind.casefold().startswith(p)), "")
-        outside = "outdoors" if kind in ("Wall:Exterior", "Roof") else "ground" if kind in ("Wall:Underground", "Floor:GroundContact") else item.get(4).casefold() if kind.endswith(":Detailed") else "surface"
-    if outside.startswith("ground"):
-        return {"allgroundcontactsurfaces"}
-    if outside == "outdoors":
-        return {"allexteriorsurfaces", f"allexterior{part}s"}
-    return {"allinteriorsurfaces", f"allinterior{part}s"}
+        outside = "outdoors" if kind in ("Wall:Exterior", "Roof") else "ground" if kind in ("Wall:Underground", "Floor:GroundContact") else "outdoors" if kind == "Door" else item.get(4).casefold() if kind.endswith(":Detailed") else "surface"
+    if outside in ("surface", "zone", "space", "adiabatic"):
+        return {"allinteriorsurfaces", f"allinterior{part}s"}
+    # EnergyPlus counts everything else as exterior: ground, foundation and other side conditions as well.
+    return {"allexteriorsurfaces", f"allexterior{part}s"} | ({"allgroundcontactsurfaces"} if outside == "ground" else set())
 
 
 class Reading:
@@ -102,24 +103,26 @@ class Reading:
         """Name, construction and conduction methods of every opaque surface. whole: another choice for the building."""
         known = {c.casefold(): c for c in setting("conduction")["choices"]}
         spell = lambda v: known.get(v.casefold(), v)
-        one: dict[str, set[str]] = {}
-        built: dict[str, set[str]] = {}
+        one: dict[str, str] = {}
+        listed: dict[str, str] = {}
+        built: dict[str, str] = {}
         groups = [(i.get(1).casefold(), spell(i.get(2) or CTF)) for i in self.m.all(OVERRIDES[1])]
         for i in self.m.all(OVERRIDES[0]):
-            one.setdefault(i.get(0).casefold(), set()).add(spell(i.get(1) or CTF))
+            one[i.get(0).casefold()] = spell(i.get(1) or CTF)
         for i in self.m.all(OVERRIDES[2]):
-            for name in i.fields[2:]:
-                one.setdefault(name.casefold(), set()).add(spell(i.get(1) or CTF))
+            listed.update((name.casefold(), spell(i.get(1) or CTF)) for name in i.fields[2:] if name)
         for i in self.m.all(OVERRIDES[3]):
-            built.setdefault(i.get(2).casefold(), set()).add(spell(i.get(1) or CTF))
+            built[i.get(2).casefold()] = spell(i.get(1) or CTF)
         out = []
         for kind, index in SURFACES.items():
             for i in self.m.all(kind):
                 if kind == "FenestrationSurface:Detailed" and i.get(1).casefold() != "door":
                     continue  # glass has its own model
                 name, construction, groups_of = i.get(0), i.get(index).casefold(), _groups(kind, i)
-                own = one.get(name.casefold(), set()) | built.get(construction, set()) | {method for group, method in groups if group in groups_of}
-                out.append((name, construction, own or {spell(whole or self.value("conduction"))}))
+                # Later kinds win in EnergyPlus 26.1: one surface, group, list, construction.
+                grouped = next((method for group, method in reversed(groups) if group in groups_of), None)
+                own = built.get(construction) or listed.get(name.casefold()) or grouped or one.get(name.casefold())
+                out.append((name, construction, {own or spell(whole or self.value("conduction"))}))
         return out
 
     def layers_with(self, method: str, whole: str | None = None) -> set[tuple[str, ...]]:

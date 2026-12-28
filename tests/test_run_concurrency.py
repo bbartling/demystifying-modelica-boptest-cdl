@@ -18,6 +18,7 @@ sys.path.insert(0, str(APP))
 from adapter_contract import FirstOrderLagAdapter  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from twin_server.api import create_app  # noqa: E402
+from twin_server.runner import Job  # noqa: E402
 from twin_server.store import SqliteRepository  # noqa: E402
 
 WAIT = 10
@@ -271,6 +272,22 @@ class EndingTests(Case):
         add(4, replay_of="r0")
         self.assertEqual(self.repo.prune(2), ["r2", "r1"])
         self.assertIsNotNone(self.repo.run("r0"))
+        self.repo.update_run("r4", status="running")  # and also when newer runs push a repetition that still runs out of the window
+        add(5)
+        self.assertEqual(self.repo.prune(1), ["r3"])
+        self.assertIsNotNone(self.repo.run("r0"))
+
+    def test_an_answer_that_can_not_be_stored_does_not_hold_the_stop(self):
+        run = self.client.post("/api/runs", json={"clock_mode": "external"}).json()["run_id"]
+        thread = self.client.app.state.runner.threads[run]
+        thread.started.wait(WAIT)
+
+        def full(_answer):
+            raise OSError("disk full")
+        with thread.admit:
+            thread.open_job = Job(10**6, run, "advance", remember=full)
+        self.assertEqual(self.client.post(f"/api/runs/{run}/stop").json()["state"], "done")
+        self.assertTrue(thread.finished)
 
 
 if __name__ == "__main__":

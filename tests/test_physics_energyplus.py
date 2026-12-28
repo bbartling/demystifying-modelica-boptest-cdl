@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -17,7 +18,7 @@ from repo_paths import APP  # noqa: E402
 sys.path.insert(0, str(APP))
 
 from fastapi.testclient import TestClient  # noqa: E402
-from twin_server import idf, model, physics, study  # noqa: E402
+from twin_server import checks, idf, model, physics, study  # noqa: E402
 from twin_server.api import create_app  # noqa: E402
 from twin_server.eplus_adapter import EnergyPlusAdapter  # noqa: E402
 
@@ -103,6 +104,46 @@ class ProfileTests(unittest.TestCase):
                 with self.subTest(label, profile=name):
                     self.assertNotIn("error", result)
                     self.assertEqual(result["log"]["severe"], 0, result["log"]["messages"])
+
+    def test_energyplus_uses_the_conduction_method_that_the_rules_expect(self):
+        """Groups, and which choice wins, compared surface by surface with the report of EnergyPlus."""
+        house = idf.Model(study.period_text(HOUSE, (7, 1), 1))
+        surfaces = list(house.all("BuildingSurface:Detailed"))
+        floor = next(i for i in surfaces if i.get(1).casefold() == "floor")
+        walls = ",".join(i.get(0) for i in surfaces if i.get(1).casefold() == "wall")
+        kind = "SurfaceProperty:HeatTransferAlgorithm"
+        group = lambda name: f"{kind}:MultipleSurface,g,{name},{physics.CONDFD};\n"
+        ground = house.set(floor, 5, "Ground").text
+        cases = {name: ground + group(name) for name in ("AllExteriorFloors", "AllGroundContactSurfaces", "AllExteriorWalls", "AllInteriorFloors")}
+        cases["AllExteriorSurfaces"] = house.text + group("AllExteriorSurfaces")
+        cases["list after group"] = house.text + group("AllExteriorWalls") + f"{kind}:SurfaceList,l,{physics.CTF},{walls};\n"
+        cases["group after one"] = house.text + group("AllExteriorWalls") + "".join(f"{kind},{w},{physics.CTF};\n" for w in walls.split(","))
+
+        def used(text: str) -> dict[str, str]:
+            with tempfile.TemporaryDirectory() as folder:
+                Path(folder, "in.idf").write_text(text + "\nOutput:Surfaces:List,Details;\n", encoding="utf-8")
+                Path(folder, "in.epw").write_bytes(ADAPTER.weather())
+                program = Path(ADAPTER.root) / ("energyplus.exe" if sys.platform == "win32" else "energyplus")
+                subprocess.run([str(program), "-w", str(Path(folder, "in.epw")), "-d", folder, str(Path(folder, "in.idf"))], check=True, timeout=120, capture_output=True)
+                rows = [[c.strip() for c in line.split(",")] for line in Path(folder, "eplusout.eio").read_text(encoding="utf-8", errors="replace").splitlines()]
+            return {r[1].casefold(): next(c for c in r if c.startswith(("CTF", "CondFD"))) for r in rows if r[0] == "HeatTransfer Surface"}
+        with ThreadPoolExecutor(4) as pool:
+            reports = dict(zip(cases, pool.map(used, cases.values())))
+        for name, text in cases.items():
+            with self.subTest(name):
+                expected = {n.casefold(): "CondFD" if methods == {physics.CONDFD} else "CTF" for n, _, methods in physics.Reading(idf.Model(text)).surfaces()}
+                self.assertEqual({n: m.split(" ")[0] for n, m in reports[name].items() if n in expected}, expected)
+        self.assertIn("CondFD", " ".join(reports["AllExteriorFloors"].values()))
+
+    def test_a_crash_of_energyplus_is_a_report(self):
+        """EnergyPlus 26.1 for Windows ends with an access violation when a group gives every surface finite differences and one lies on the ground."""
+        house = idf.Model(HOUSE)
+        floor = next(i for i in house.all("BuildingSurface:Detailed") if i.get(1).casefold() == "floor")
+        text = house.set(floor, 5, "Ground").text + f"\nSurfaceProperty:HeatTransferAlgorithm:MultipleSurface,g,AllExteriorSurfaces,{physics.CONDFD};\n"
+        report = checks.verify(text, ADAPTER)
+        if report["ok"]:
+            self.skipTest("this build of EnergyPlus does not crash here")
+        self.assertIn("simulation-failed", {f["code"] for f in report["findings"]})
 
     def test_every_choice_of_the_main_settings_simulates(self):
         cases = []

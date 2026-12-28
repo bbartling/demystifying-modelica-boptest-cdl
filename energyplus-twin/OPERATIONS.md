@@ -61,12 +61,12 @@ It prints the token once, and an entry with its hash for the tokens file. `X-Con
 
 - A sample stands for the end of its interval, `(start, end]`. The first sample is the initial state, so a day at one minute has 1,441.
 - Model time is the local standard time of the weather file, with no daylight saving. February 29 is refused.
-- `duration_s` must be a whole number of steps.
+- `duration_s` must be a multiple of 60. The last step is shorter when a longer one does not fit.
 - Six clocks are not the same: zone timestep, HVAC step, communication interval, sensor sampling, controller interval, wall clock. The viewer lists them under HVAC solver.
 
 ## Weather of a model
 
-An imported model can bring its own EPW. Later edits keep it. `"weather": "bundled"`, or `apply-idf --bundled-weather`, goes back to the file of the bundled house. Runs stop when the weather file changes, just as with another model. Reverting to a text that was published with two weather files takes the later one.
+An imported model can bring its own EPW. Later edits keep it. `"weather": "bundled"`, or `apply-idf --bundled-weather`, goes back to the file of the bundled house. Runs stop when the weather file changes, just as with another model. Reverting to a text that was published with two weather files takes the later one. `baseline` and `reset-model` mean the scored house with its own weather file.
 
 ## Repeat a run
 

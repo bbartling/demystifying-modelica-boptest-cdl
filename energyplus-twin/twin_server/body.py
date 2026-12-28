@@ -7,18 +7,33 @@ from typing import Any
 from pydantic import BaseModel, model_validator
 
 
-def finite(value: Any) -> bool:
-    if isinstance(value, float):
-        return math.isfinite(value)
-    if isinstance(value, dict):
-        return all(finite(v) for v in value.values())
-    return all(finite(v) for v in value) if isinstance(value, (list, tuple)) else True
+DEEPEST = 60
+
+
+def problem(value: Any) -> str | None:
+    """Without recursion, because the depth is the choice of the client."""
+    rest = [(value, 0)]
+    while rest:
+        v, depth = rest.pop()
+        if depth > DEEPEST:
+            return f"the body is nested more than {DEEPEST} levels deep"
+        if isinstance(v, (int, float)):
+            try:
+                if not math.isfinite(v):
+                    return "numbers must be finite; NaN and Infinity are not JSON"
+            except OverflowError:
+                return "a number is too large"
+        elif isinstance(v, dict):
+            rest += [(x, depth + 1) for x in v.values()]
+        elif isinstance(v, (list, tuple)):
+            rest += [(x, depth + 1) for x in v]
+    return None
 
 
 class RequestBody(BaseModel):
     @model_validator(mode="before")
     @classmethod
-    def only_finite_numbers(cls, body: Any) -> Any:
-        if not finite(body):
-            raise ValueError("numbers must be finite; NaN and Infinity are not JSON")
+    def only_plain_values(cls, body: Any) -> Any:
+        if found := problem(body):
+            raise ValueError(found)
         return body

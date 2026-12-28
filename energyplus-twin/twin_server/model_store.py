@@ -271,6 +271,8 @@ class ModelStore:
         """A backup of this store that a server of format 2 can restore. Says what that server can not know."""
         self.backup(out)
         copy = ModelStore(out, backup=True)
+        if copy.format() == 2:
+            return {**copy.verify(), "left_out": {}}
         try:
             with copy._open(write=True) as db:
                 count = lambda table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
@@ -426,11 +428,11 @@ class ModelStore:
         with self._open(write=True) as db:
             return self._switch(db, text, "apply", note, source, expected, weather)
 
-    def revert(self, version_id: str, expected: str | None = None) -> dict[str, Any]:
+    def revert(self, version_id: str, expected: str | None = None, house_weather: bool = False) -> dict[str, Any]:
         with self._open(write=True) as db:
             sha = self._version(db, version_id)["sha256"]
             row = db.execute("SELECT max(revision) FROM publications WHERE sha256 = ?", (sha,)).fetchone()
-            weather = self._inputs(db, "publication_inputs", "revision", row[0]).get(WEATHER)
+            weather = None if house_weather else self._inputs(db, "publication_inputs", "revision", row[0]).get(WEATHER)
             return self._switch(db, self._content(db, sha), "revert", f"revert to {version_id}", "api", expected, weather)
 
     def import_versions(self, versions: Iterable[dict[str, Any]], active: str) -> None:
