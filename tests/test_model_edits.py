@@ -1,4 +1,5 @@
 """Model edit history and API safety using an isolated working copy."""
+import os
 import sys
 import tempfile
 import unittest
@@ -7,10 +8,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import isolated_twin  # noqa: E402,F401
 sys.path.insert(0, str(ROOT / "energyplus-twin"))
 
 from fastapi.testclient import TestClient
-from twin_server import model, model_workspace as ws
+from twin_server import model
 from twin_server.api import create_app
 
 
@@ -23,15 +26,8 @@ class ModelEditsTests(unittest.TestCase):
         root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
         working = root / "house.idf"
         working.write_text(original, encoding="utf-8", newline="\n")
-        workspace = root / "workspace"
-        for obj, attr, value in (
-            (model, "IDF", working),
-            (ws, "WORKSPACE", workspace),
-            (ws, "HISTORY", workspace / "history"),
-            (ws, "MANIFEST", workspace / "manifest.json"),
-            (ws, "BASELINE", workspace / "baseline.idf"),
-        ):
-            self.stack.enter_context(patch.object(obj, attr, value))
+        self.stack.enter_context(patch.object(model, "IDF", working))
+        self.stack.enter_context(patch.dict(os.environ, TWIN_MODEL_DB=str(root / "models.db")))
         self.client = self.stack.enter_context(TestClient(create_app()))
 
     def test_apply_download_compare_revert(self):
@@ -42,6 +38,7 @@ class ModelEditsTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         version = response.json()["version_id"]
         self.assertEqual(self.client.get("/api/model/idf").text, edited)
+        self.assertEqual(model.IDF.read_text(encoding="utf-8"), original, "an edit must not write the scored file")
         self.assertEqual(self.client.get(f"/api/models/{model_id}/artifact").text, original)
         comparison = self.client.get("/api/model/compare", params={"a": "active", "b": "calibrated"}).json()
         self.assertFalse(comparison["identical"])

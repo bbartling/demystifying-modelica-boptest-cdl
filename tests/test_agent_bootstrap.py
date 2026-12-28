@@ -2,14 +2,17 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import isolated_twin  # noqa: E402,F401
 from repo_paths import APP as EPLUS_APP
 
 sys.path.insert(0, str(EPLUS_APP))
@@ -27,16 +30,14 @@ class AgentBootstrapTests(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         idf = Path(self._tmp.name) / "house.idf"
-        data = Path(self._tmp.name) / "data" / "model_workspace"
         shutil.copy2(model.IDF, idf)
         self._orig_idf = model.IDF
         self._orig_lab = model.LAB
         model.IDF = idf
         model.LAB = Path(self._tmp.name)
-        model_workspace.WORKSPACE = model.LAB / "data" / "model_workspace"
-        model_workspace.HISTORY = model_workspace.WORKSPACE / "history"
-        model_workspace.MANIFEST = model_workspace.WORKSPACE / "manifest.json"
-        model_workspace.BASELINE = model_workspace.WORKSPACE / "baseline.idf"
+        env = mock.patch.dict(os.environ, TWIN_MODEL_DB=str(model.LAB / "models.db"))
+        env.start()
+        self.addCleanup(env.stop)
         model.calibration.cache_clear()
         model_workspace.ensure_baseline()
 
@@ -93,8 +94,6 @@ class AgentBootstrapTests(unittest.TestCase):
         self.assertEqual(cli_main(["validate-idf", str(path)]), 0)
 
     def test_cli_accepts_url_after_subcommand(self):
-        from unittest import mock
-
         with mock.patch("twin_server.cli._http", return_value={"ok": True}) as http:
             self.assertEqual(cli_main(["bootstrap", "--url", "http://127.0.0.1:5010"]), 0)
             http.assert_any_call("http://127.0.0.1:5010", "GET", "/health")

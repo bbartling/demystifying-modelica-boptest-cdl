@@ -13,6 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import isolated_twin  # noqa: E402,F401
 from repo_paths import APP as EPLUS_APP, COURSE, LABS
 
 LAB = EPLUS_APP
@@ -209,7 +210,8 @@ class ServerTests(unittest.TestCase):
 
 class ModelTests(unittest.TestCase):
     def test_guideline_14_result(self):
-        doc = TestClient(create_app(LagAdapter())).get("/api/calibration/guideline14").json()
+        with TestClient(create_app(LagAdapter())) as client:
+            doc = client.get("/api/calibration/guideline14").json()
         self.assertTrue(doc["same_model_as_live_twin"])
         self.assertEqual((doc["simulated_days"], len(doc["months"])), (365, 12))
         limits = (doc["monthly"]["limits"], doc["hourly"]["limits"])
@@ -245,7 +247,8 @@ class ModelTests(unittest.TestCase):
 
     def test_an_edited_idf_is_refused(self):
         from unittest import mock
-        with mock.patch.object(model, "sha256", return_value="0" * 64), self.assertRaisesRegex(RuntimeError, "Guideline 14"):
+        nowhere = mock.patch.dict(os.environ, TWIN_MODEL_DB=str(LAB / "no-such-store.db"))  # no second copy of the original either
+        with nowhere, mock.patch.object(model, "sha256", return_value="0" * 64), self.assertRaisesRegex(RuntimeError, "Guideline 14"):
             model.calibrated_idf()
 
     def test_start_times(self):

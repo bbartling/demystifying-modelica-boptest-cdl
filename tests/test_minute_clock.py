@@ -6,6 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import isolated_twin  # noqa: E402,F401
 sys.path.insert(0, str(ROOT / "energyplus-twin"))
 sys.path.insert(0, str(ROOT / "energyplus-twin" / "controller"))
 

@@ -294,7 +294,9 @@ def load_file_config() -> dict[str, Any]:
 def resolved_config() -> TwinProjectConfig:
     raw = load_file_config()
     raw = {k: v for k, v in raw.items() if k != "building"}  # never freeze site label in JSON
-    site = _parse_idf_site(model_workspace_safe_idf())
+    from . import model_workspace
+
+    site = _parse_idf_site(model_workspace.current_idf())
     weather = _weather_from_epw()
     cfg = TwinProjectConfig.model_validate(
         {
@@ -311,16 +313,6 @@ def resolved_config() -> TwinProjectConfig:
             "modelica_solver_available": os.environ.get("TWIN_MODELICA", "").strip() == "1",
         }
     )
-
-
-def model_workspace_safe_idf() -> str:
-    try:
-        from . import model_workspace
-
-        model_workspace.ensure_baseline()
-        return model_workspace.current_idf()
-    except Exception:  # noqa: BLE001
-        return model.calibrated_idf()
 
 
 def validate_runtime(cfg: TwinProjectConfig) -> list[dict[str, str]]:

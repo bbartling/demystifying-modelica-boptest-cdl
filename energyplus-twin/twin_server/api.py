@@ -6,10 +6,12 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Callable, Literal, Optional
 
 from . import catalog
 
@@ -20,10 +22,11 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import agent_catalog, calibration_metrics, heat_transfer, model, model_workspace, project_config, sources
+from . import agent_catalog, calibration_metrics, heat_transfer, model, model_workspace, project_config, recovery, sources
 from .eplus_adapter import EnergyPlusAdapter
 from . import control_run
 from .runner import DAY_S, Busy, Runner
+from .model_store import StaleRevision, StoreError
 from .store import Conflict, Repository, SqliteRepository, utc_now
 
 STATIC = Path(__file__).parent / "static"
@@ -77,16 +80,50 @@ class RevertBody(BaseModel):
     version_id: str = Field(min_length=1)
 
 
-def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAPI:
+def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float = 15.0, **limits) -> FastAPI:
     adapter = adapter or EnergyPlusAdapter()
-    repo = repo or SqliteRepository(os.environ.get("TWIN_DB", ":memory:"))
+    # The app takes over the repository and closes it on shutdown.
+    guards = [recovery.StoreLock(model_workspace.store_path())]  # no restore while this server runs
+    try:
+        run_db = model_workspace.run_db_path()
+        if repo is None and run_db is not None:  # a second server would mark the runs of the first one as lost
+            guards.append(recovery.StoreLock(run_db, exclusive=True, busy=f"another server already uses the run database {run_db}"))
+        # Everything is checked before the run database is opened for writing, so that a refusal changes neither file.
+        revisions = model_workspace.ensure_baseline()
+        if repo is not None:
+            recovery.require_agreement(repo.run_links(), revisions.store_id(), revisions.available(), revisions.path)
+        repo = repo or SqliteRepository(str(run_db or ":memory:"))
+        revisions.protect_runs(repo.run_links().with_model(revisions.available()))
+        repo.bind_model_store(revisions.store_id())
+    except BaseException:
+        if repo is not None:
+            repo.close()
+        for guard in guards:
+            guard.release()
+        raise
     limits = {"max_runs": int(os.environ.get("TWIN_MAX_RUNS", 3)), "idle_stop_s": float(os.environ.get("TWIN_IDLE_STOP_S", 1800)), **limits}
-    runner = Runner(adapter, repo, **limits)
+
+    def release_models(run_ids: list[str]) -> None:
+        try:
+            revisions.unpin(run_ids)
+        except StoreError:
+            pass  # a pin that stays only keeps a model longer
+
+    # A run is registered and a model is published one after the other, so every run is clearly before or after an edit.
+    model_gate = threading.Lock()
+    runner = Runner(adapter, repo, on_pruned=release_models, **limits)
 
     @asynccontextmanager
     async def life(_app):
-        yield
-        runner.close()
+        try:
+            yield
+        finally:
+            if runner.close():
+                if run_db is None and isinstance(repo, SqliteRepository) and repo.path == ":memory:":
+                    release_models(list(repo.run_links().run_ids()))  # these runs end with the process
+                repo.close()
+                for guard in guards:
+                    guard.release()
 
     app = FastAPI(title="Digital-twin server", version=VERSION, lifespan=life,
                   description="An EnergyPlus house behind plain HTTP and JSON. Set setpoints, read sensors, step it or let it run.")
@@ -114,6 +151,14 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
     @app.exception_handler(Conflict)
     async def reused(_request, exc: Conflict):
         return JSONResponse({"error": "conflict", "detail": str(exc)}, 409)
+
+    @app.exception_handler(StaleRevision)
+    async def stale_model(_request, exc: StaleRevision):
+        return JSONResponse({"error": "stale version", "detail": str(exc)}, 412)
+
+    @app.exception_handler(StoreError)
+    async def store_failed(_request, exc: StoreError):
+        return JSONResponse({"error": "model store", "detail": str(exc)}, 503)
 
     @app.exception_handler(Busy)
     async def busy(_request, exc: Busy):
@@ -143,6 +188,7 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
 
     key_header = Header(None, alias="Idempotency-Key", max_length=255)
     version_header = Header(None, alias="If-Match-Version", ge=0)
+    token_header = Header(None, alias="If-Match-Version", max_length=64, description="active_token of GET /api/model/history")
     owner_header = Header(None, alias="X-Control-Owner", max_length=120)
     auth_header = Header(None, alias="Authorization", max_length=300)
 
@@ -196,12 +242,10 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
 
     @app.get("/api/sources", tags=["models"])
     def list_model_sources():
-        model_workspace.ensure_baseline()
         return {"sources": sources.list_sources(), "cdl": sources.cdl_bundle()}
 
     @app.get("/api/sources/{source_id}", tags=["models"])
     def read_model_source(source_id: str):
-        model_workspace.ensure_baseline()
         try:
             text, mime = sources.read_source(source_id)
         except KeyError as exc:
@@ -231,10 +275,8 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
 
     @app.get("/api/model/history", tags=["models"])
     def model_history():
-        model_workspace.ensure_baseline()
-        doc = {"active_version_id": model_workspace.active_version_id(), "versions": model_workspace.list_versions()}
-        doc["active_sha256"] = model.sha256(model_workspace.current_idf())
-        return doc
+        """Published versions, the append-only publication log and the active revision number for If-Match-Version."""
+        return model_workspace.history()
 
     @app.get("/api/model/compare", tags=["models"])
     def model_compare(a: str = "active", b: str = "baseline"):
@@ -243,37 +285,79 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
         except KeyError as exc:
             raise fail(404, "not found", str(exc)) from exc
 
-    def _stop_active_runs() -> list[str]:
-        stopped = []
-        for run in repo.runs(active_only=True, limit=100):
+    def _stop_runs(run_ids: list[str]) -> dict[str, list[str]]:
+        """Stop exactly these runs. A run counts as stopped only when its thread has said so."""
+        jobs = {}
+        for run_id in run_ids:
             try:
-                runner.stop(run["run_id"]).done.wait(8)
-                stopped.append(run["run_id"])
+                jobs[run_id] = runner.stop(run_id)
             except Busy:
-                pass
-        return stopped
+                pass  # it ended by itself
+        end = time.monotonic() + stop_wait_s
+        done = {run_id: job.done.wait(max(0.0, end - time.monotonic())) for run_id, job in jobs.items()}
+        return {"stopped_runs": [r for r, ok in done.items() if ok], "still_stopping": [r for r, ok in done.items() if not ok]}
+
+    def _publish(change: Callable[[], dict], reset_runs: bool) -> dict:
+        """Publish, then stop the runs that were registered before and use another model. An unchanged model stops nothing."""
+        with model_gate:
+            answer = change()
+            before = [r["run_id"] for r in repo.runs(active_only=True, limit=10000) if r.get("model_sha256") != answer["sha256"]] \
+                if reset_runs and answer["applied"] else []
+        return {**answer, **_stop_runs(before)}
 
     @app.post("/api/model/apply", tags=["models"])
-    def model_apply(body: IdfBody, reset_runs: bool = Query(True), _auth: None = Depends(require_mutating_auth)):
+    def model_apply(body: IdfBody, reset_runs: bool = Query(True), version: Optional[str] = token_header,
+                    _auth: None = Depends(require_mutating_auth)):
+        """Publish the text as the active model. Runs stop only after it is stored; a refused edit leaves them alone."""
         try:
-            model_workspace.validate_idf(body.idf)
-            stopped = _stop_active_runs() if reset_runs else []
-            answer = model_workspace.apply_idf(body.idf, body.note or "api")
-            answer["stopped_runs"] = stopped
-            return answer
+            return _publish(lambda: model_workspace.apply_idf(body.idf, body.note or "api", version), reset_runs)
         except ValueError as exc:
             raise fail(422, "invalid", str(exc)) from exc
 
     @app.post("/api/model/revert", tags=["models"])
-    def model_revert(body: RevertBody, reset_runs: bool = Query(True), _auth: None = Depends(require_mutating_auth)):
+    def model_revert(body: RevertBody, reset_runs: bool = Query(True), version: Optional[str] = token_header,
+                     _auth: None = Depends(require_mutating_auth)):
         try:
-            model_workspace.validate_idf(model_workspace.version_text(body.version_id))
-            stopped = _stop_active_runs() if reset_runs else []
-            answer = model_workspace.revert(body.version_id)
-            answer["stopped_runs"] = stopped
-            return answer
-        except (KeyError, ValueError) as exc:
-            raise fail(404 if isinstance(exc, KeyError) else 422, "not found" if isinstance(exc, KeyError) else "invalid", str(exc)) from exc
+            return _publish(lambda: model_workspace.revert(body.version_id, version), reset_runs)
+        except KeyError as exc:
+            raise fail(404, "not found", str(exc).strip("'\"")) from exc
+        except ValueError as exc:
+            raise fail(422, "invalid", str(exc)) from exc
+
+    @app.get("/api/model/candidates", tags=["models"])
+    def model_candidates():
+        return {"candidates": revisions.candidates()}
+
+    @app.post("/api/model/candidates", tags=["models"], status_code=201)
+    def model_stage(body: IdfBody, version: Optional[str] = token_header, _auth: None = Depends(require_mutating_auth)):
+        """Store a candidate next to the active model without using it."""
+        try:
+            return model_workspace.stage(body.idf, body.note, version)
+        except ValueError as exc:
+            raise fail(422, "invalid", str(exc)) from exc
+
+    @app.get("/api/model/candidates/{candidate_id}/idf", tags=["models"], response_class=PlainTextResponse)
+    def model_candidate_idf(candidate_id: uuid.UUID):
+        try:
+            return revisions.candidate_text(str(candidate_id))
+        except KeyError as exc:
+            raise fail(404, "not found", "no such candidate") from exc
+
+    @app.post("/api/model/candidates/{candidate_id}/publish", tags=["models"])
+    def model_publish(candidate_id: uuid.UUID, reset_runs: bool = Query(True), _auth: None = Depends(require_mutating_auth)):
+        """Make a candidate active. 412 when another model was published since it was staged; the candidate stays."""
+        try:
+            return _publish(lambda: model_workspace.publish_candidate(str(candidate_id)), reset_runs)
+        except KeyError as exc:
+            raise fail(404, "not found", "no such candidate") from exc
+
+    @app.delete("/api/model/candidates/{candidate_id}", tags=["models"])
+    def model_discard(candidate_id: uuid.UUID, _auth: None = Depends(require_mutating_auth)):
+        try:
+            revisions.discard_candidate(str(candidate_id))
+        except KeyError as exc:
+            raise fail(404, "not found", "no such candidate") from exc
+        return {"discarded": str(candidate_id)}
 
     # --- runs ------------------------------------------------------------------------------------
     @app.get("/api/runs", tags=["runs"])
@@ -301,14 +385,8 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
     @app.post("/api/runs/reset", tags=["runs"])
     def reset_runs(_auth: None = Depends(require_mutating_auth)):
         """Stop every active run so a new session can start clean."""
-        stopped = []
-        for run in repo.runs(active_only=True, limit=100):
-            try:
-                runner.stop(run["run_id"]).done.wait(8)
-                stopped.append(run["run_id"])
-            except Busy:
-                pass
-        return {"stopped": stopped}
+        result = _stop_runs([r["run_id"] for r in repo.runs(active_only=True, limit=10000)])
+        return {"stopped": result["stopped_runs"], "still_stopping": result["still_stopping"]}
 
     @app.post("/api/runs", tags=["runs"], status_code=202)
     def create_run(body: RunCreate, key: Optional[str] = key_header, control_owner_h: Optional[str] = owner_header,
@@ -333,10 +411,18 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
             raise fail(422, "invalid", str(exc)) from exc
         duration = body.duration_s or (None if body.clock_mode == "external" else DAY_S)
         owner = (body.control_owner or control_owner_h or "").strip() or None
-        run = runner.create({"model_id": default["model_id"], "asset_id": str(body.asset_id) if body.asset_id else None, "clock_mode": body.clock_mode,
-                             "step_seconds": body.step_seconds, "duration_s": duration, "speed": speed, "steps_per_second": rate,
-                             "controller_id": body.controller_id, "fan_mode": body.fan_mode, "control_owner": owner,
-                             "inputs": {k: v for k, v in body.inputs.items() if v is not None}, "config": body.config}, default["artifact_uri"])
+        run_id = str(uuid.uuid4())
+        with model_gate:
+            pinned = revisions.pin_active(run_id)  # a model published from here on does not reach this run
+            try:
+                run = runner.create({"run_id": run_id, "model_id": default["model_id"], "model_version_id": pinned["version_id"], "model_sha256": pinned["sha256"],
+                                     "asset_id": str(body.asset_id) if body.asset_id else None, "clock_mode": body.clock_mode,
+                                     "step_seconds": body.step_seconds, "duration_s": duration, "speed": speed, "steps_per_second": rate,
+                                     "controller_id": body.controller_id, "fan_mode": body.fan_mode, "control_owner": owner,
+                                     "inputs": {k: v for k, v in body.inputs.items() if v is not None}, "config": body.config}, "sha256:" + pinned["sha256"])
+            except Busy:
+                release_models([run_id])
+                raise
         repo.remember("runs", key, text, {"run_id": run["run_id"]})
         return enrich_run(run)
 
@@ -408,11 +494,16 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
     @app.get("/health", tags=["service"])
     def health():
         h = adapter.health()
+        try:
+            active, problem = model_workspace.active_revision(), None
+        except StoreError as exc:
+            active, problem = None, str(exc)
+        ok = h.ok and active is not None
         weather = catalog.weather_summary()
         viewer = (VIEWER / "index.html").is_file()
         return JSONResponse({
-            "ok": h.ok, "detail": h.detail, "version": VERSION, "engine": adapter.engine, "engine_version": adapter.engine_version,
-            "model_sha256": model.sha256(model_workspace.current_idf()), "calibrated_sha256": default["sha256"],
+            "ok": ok, "detail": problem or h.detail, "version": VERSION, "engine": adapter.engine, "engine_version": adapter.engine_version,
+            "model_sha256": active and active["sha256"], "active_revision": active and active["revision"], "active_token": active and active["token"], "calibrated_sha256": default["sha256"],
             "active_runs": len(runner.threads), "max_runs": runner.max_runs, "viewer": viewer,
             "weather": weather,
             "defaults": {"step_seconds": catalog.default_step_seconds(), "clock_mode": "realtime"},
@@ -421,7 +512,7 @@ def create_app(adapter=None, repo: Repository | None = None, **limits) -> FastAP
             "demo": "/api/demo",
             "controllers": "/api/controllers",
             "config": "/api/config",
-        }, 200 if h.ok else 503)
+        }, 200 if ok else 503)
 
     @app.get("/", include_in_schema=False)
     def smoke_page():

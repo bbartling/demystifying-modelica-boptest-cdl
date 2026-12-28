@@ -5,6 +5,7 @@ config.speed) and batch (as fast as possible, or config.steps_per_second).
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import itertools
 import queue
@@ -12,7 +13,7 @@ import sys
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 import os
 
@@ -210,9 +211,11 @@ class RunThread(threading.Thread):
 
 
 class Runner:
-    def __init__(self, adapter: EngineAdapter, repo: Repository, max_runs: int = 3, idle_stop_s: float = 1800, keep_runs: int = 20):
+    def __init__(self, adapter: EngineAdapter, repo: Repository, max_runs: int = 3, idle_stop_s: float = 1800, keep_runs: int = 20,
+                 on_pruned: Callable[[list[str]], None] | None = None):
         self.adapter, self.repo = adapter, repo
         self.max_runs, self.idle_stop_s, self.keep_runs = max_runs, idle_stop_s, keep_runs
+        self.on_pruned = on_pruned
         self.threads: dict[str, RunThread] = {}
         self.ids = itertools.count(1)
         self.lock = threading.Lock()
@@ -229,8 +232,10 @@ class Runner:
                                      "progress_pct": 0 if run["duration_s"] else None, "eta_s": None, "finished": False,
                                      "model_time": None, "step_ms": None, "error_text": None})
             thread = self.threads[doc["run_id"]] = RunThread(self, doc, artifact)
-        self.repo.prune(self.keep_runs)
         thread.start()
+        pruned = self.repo.prune(self.keep_runs)
+        if pruned and self.on_pruned:
+            self.on_pruned(pruned)
         return doc
 
     def thread(self, run_id: str) -> RunThread:
@@ -299,6 +304,13 @@ class Runner:
         thread.jobs.put(Job(0, run_id, "wake"))
         return job
 
-    def close(self) -> None:
-        for thread in list(self.threads.values()):
-            self.stop(thread.run_id).done.wait(8)
+    def close(self, timeout: float = 30.0) -> bool:
+        """Stop every run and wait for its thread. False: a thread is still busy and may still use the repository."""
+        threads = list(self.threads.values())
+        for thread in threads:
+            with contextlib.suppress(Busy):  # it ended by itself
+                self.stop(thread.run_id)
+        end = time.monotonic() + timeout
+        for thread in threads:
+            thread.join(max(0.0, end - time.monotonic()))
+        return not any(thread.is_alive() for thread in threads)

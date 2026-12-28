@@ -77,7 +77,7 @@ Compare with Lesson 8: there you called `set_actuator_value` in the EnergyPlus c
 
 ## 4. Tune the IDF like an agent
 
-Use the model workspace API or CLI — never add a second IDF to the image; edit the single `model/house.idf` through the API.
+Use the model workspace API or CLI. Never add a second IDF to the image and never edit `model/house.idf`, the scored original. Each edit becomes a [stored revision](../../../energyplus-twin/README.md#model-revisions-and-recovery) that outlives the container.
 
 ~~~bash
 cd energyplus-twin
@@ -87,17 +87,17 @@ python -m twin_server.cli bootstrap --url http://127.0.0.1:5010
 
 # Fetch working copy, edit locally, validate before apply
 curl -s http://127.0.0.1:5010/api/model/idf -o /tmp/house.idf
-python -m twin_server.cli validate-idf model/house.idf
+python -m twin_server.cli validate-idf /tmp/house.idf
 
-# Apply a change (stops active runs by default)
-python -m twin_server.cli apply-idf model/house.idf --url http://127.0.0.1:5010 --reset-runs
+# Apply a change (stops active runs once the edit is accepted)
+python -m twin_server.cli apply-idf /tmp/house.idf --url http://127.0.0.1:5010
 
 # Compare active file to baseline; revert if needed
 python -m twin_server.cli compare active baseline --url http://127.0.0.1:5010
 python -m twin_server.cli history --url http://127.0.0.1:5010
 ~~~
 
-After edits, check `GET /api/calibration/guideline14` and `active_idf_sha256` in `/health`. Guideline 14 JSON only applies while the on-disk IDF still matches the scored hash ([`data/guideline14.json`](../../../energyplus-twin/data/guideline14.json)).
+After edits, check `GET /api/calibration/guideline14` and `active_idf_sha256` in `/health`. Guideline 14 JSON only applies while the active IDF still matches the scored hash ([`data/guideline14.json`](../../../energyplus-twin/data/guideline14.json)).
 
 ## 5. How this fits the course path
 

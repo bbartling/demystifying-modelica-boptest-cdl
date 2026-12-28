@@ -173,7 +173,78 @@ paths:
       operationId: idfHistory
       summary: Saved IDF versions in the model workspace
       responses:
-        '200': {description: Version list}
+        '200':
+          description: Published versions, the append-only publication log and the active revision
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [active_version_id, active_sha256, active_revision, active_token, versions, publications]
+                properties:
+                  active_version_id: {type: string}
+                  active_sha256: {type: string}
+                  active_revision: {type: integer, description: Position in the publication log; can repeat after a restore}
+                  active_token: {type: string, description: Send as If-Match-Version to refuse a stale edit}
+                  versions:
+                    type: array
+                    items: {type: object, required: [id, sha256, created_at, note, source]}
+                  publications:
+                    type: array
+                    items: {type: object, required: [revision, version_id, sha256, published_at, action, note]}
+        '503': {$ref: '#/components/responses/ModelStore'}
+  /api/model/candidates:
+    get:
+      tags: [models]
+      operationId: listCandidates
+      summary: Staged models that are not in use
+      responses:
+        '200': {description: Candidate list}
+    post:
+      tags: [models]
+      operationId: stageCandidate
+      summary: Store a candidate without making it active
+      parameters:
+        - $ref: '#/components/parameters/ActiveToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [idf], properties: {idf: {type: string}, note: {type: string}}}
+      responses:
+        '201': {description: 'Candidate with id, sha256 and base_token. It can be published only while that token is current'}
+        '412': {$ref: '#/components/responses/StaleVersion'}
+  /api/model/candidates/{candidate_id}:
+    delete:
+      tags: [models]
+      operationId: discardCandidate
+      summary: Remove a candidate
+      parameters:
+        - {name: candidate_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: Removed}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/model/candidates/{candidate_id}/idf:
+    get:
+      tags: [models]
+      operationId: getCandidateIdf
+      summary: Text of a candidate
+      parameters:
+        - {name: candidate_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: IDF text, content: {text/plain: {schema: {type: string}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/model/candidates/{candidate_id}/publish:
+    post:
+      tags: [models]
+      operationId: publishCandidate
+      summary: Make a candidate active
+      parameters:
+        - {name: candidate_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: reset_runs, in: query, schema: {type: boolean, default: true}}
+      responses:
+        '200': {description: Published}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '412': {$ref: '#/components/responses/StaleVersion'}
   /api/model/compare:
     get:
       tags: [models]
@@ -188,19 +259,28 @@ paths:
     post:
       tags: [models]
       operationId: applyIdf
-      summary: Replace working IDF after validation
+      summary: Publish a new active model after validation
+      parameters:
+        - $ref: '#/components/parameters/ActiveToken'
+        - {name: reset_runs, in: query, description: Stop active runs that use another model once the edit is stored; an unchanged model stops none, schema: {type: boolean, default: true}}
       requestBody:
         required: true
         content:
           application/json:
             schema: {type: object, required: [idf], properties: {idf: {type: string}, note: {type: string}}}
       responses:
-        '200': {description: Applied}
+        '200': {description: 'Applied, with version_id, sha256, revision, token, stopped_runs and still_stopping'}
+        '412': {$ref: '#/components/responses/StaleVersion'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '503': {$ref: '#/components/responses/ModelStore'}
   /api/model/revert:
     post:
       tags: [models]
       operationId: revertIdf
-      summary: Revert working IDF to baseline or a history version
+      summary: Publish the scored original or an earlier version again
+      parameters:
+        - $ref: '#/components/parameters/ActiveToken'
+        - {name: reset_runs, in: query, description: Stop active runs that use another model once the edit is stored; an unchanged model stops none, schema: {type: boolean, default: true}}
       requestBody:
         required: true
         content:
@@ -208,6 +288,10 @@ paths:
             schema: {type: object, required: [version_id], properties: {version_id: {type: string}}}
       responses:
         '200': {description: Reverted}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '412': {$ref: '#/components/responses/StaleVersion'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '503': {$ref: '#/components/responses/ModelStore'}
   /health:
     get:
       tags: [service]
@@ -613,6 +697,14 @@ components:
       in: header
       required: true
       schema: {type: string, maxLength: 255}
+    ActiveToken:
+      name: If-Match-Version
+      in: header
+      required: false
+      description: >-
+        active_token of GET /api/model/history. Opaque; compare it only for equality. Every restore ends all earlier
+        tokens. A revision number is not a token and gets 412.
+      schema: {type: string, maxLength: 64}
     IfMatchVersion:
       name: If-Match-Version
       in: header
@@ -631,7 +723,12 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
     StaleVersion:
-      description: If-Match-Version does not match runs.version
+      description: If-Match-Version, or the model a candidate is based on, is no longer current; nothing was changed
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    ModelStore:
+      description: Stored model revisions are damaged, missing or can not be written; nothing was changed
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}

@@ -2,14 +2,17 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
+import isolated_twin  # noqa: E402,F401
 from repo_paths import APP as EPLUS_APP
 
 sys.path.insert(0, str(EPLUS_APP))
@@ -40,11 +43,10 @@ class ProjectConfigTests(unittest.TestCase):
         (model.LAB / "data" / "sources").mkdir(parents=True)
         shutil.copy2(EPLUS_APP / "data" / "sources" / "HeatingThermostat.mo", project_config.SOURCES_DIR)
         shutil.copy2(EPLUS_APP / "data" / "sources" / "HeatingThermostat.cdl.json", project_config.SOURCES_DIR)
-        model_workspace.WORKSPACE = model.LAB / "data" / "model_workspace"
-        model_workspace.HISTORY = model_workspace.WORKSPACE / "history"
-        model_workspace.MANIFEST = model_workspace.WORKSPACE / "manifest.json"
-        model_workspace.BASELINE = model_workspace.WORKSPACE / "baseline.idf"
-        shutil.copytree(EPLUS_APP / "data", model.LAB / "data", dirs_exist_ok=True)
+        env = mock.patch.dict(os.environ, TWIN_MODEL_DB=str(model.LAB / "models.db"))
+        env.start()
+        self.addCleanup(env.stop)
+        shutil.copytree(EPLUS_APP / "data", model.LAB / "data", dirs_exist_ok=True, ignore=shutil.ignore_patterns("model_workspace"))
         project_config.load_file_config_clear()
         model.calibration.cache_clear()
         model_workspace.ensure_baseline()
@@ -153,7 +155,7 @@ class ProjectConfigTests(unittest.TestCase):
             "Site:Location,\n  WeatherFileLocation,\n  41.98, -87.92, -6.0, 201.0;",
             "Site:Location,\n  Denver Intl Ap CO USA TMY3 WMO#=725650,\n  39.77, -104.87, -7.0, 1610.0;",
         )
-        model.IDF.write_text(idf, encoding="utf-8")
+        model_workspace.apply_idf(idf)  # the bundled file is the scored original; edits are published
         model.calibration.cache_clear()
         bundle = project_config.public_bundle()
         loc = bundle["location"]

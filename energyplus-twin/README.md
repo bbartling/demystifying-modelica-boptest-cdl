@@ -180,7 +180,7 @@ They run the vectors through `thermostat_core.js`, the source hook, the hook pac
 | More zones or units, a Modelica FMU, another engine | An adapter behind [`EngineAdapter`](adapter_contract.py). More zones belong in this same IDF, scored again |
 | The building itself | This IDF, through Lesson 0; then `python -m twin_server.guideline14` scores it again |
 
-[`data/guideline14.json`](data/guideline14.json) locks the file by SHA-256. The server refuses an IDF that was not scored, and a test fails when a second one appears.
+[`data/guideline14.json`](data/guideline14.json) locks the bundled file by SHA-256 and the server never writes it. Edits made through the API are revisions in the model store, see [Model revisions and recovery](#model-revisions-and-recovery). A test fails when a second bundled IDF appears.
 
 The live house and the Guideline 14 result therefore use the same file. Each run gets a temporary copy in which only the time step (60 s in place of 15 min) and the start date change and the report requests are left out; a full year at 60 s still passes the monthly limits.
 
@@ -191,6 +191,100 @@ The live house and the Guideline 14 result therefore use the same file. Each run
 | Before calibration | −58.0 % | 60.5 % | fail |
 
 What this does not show: the bills are the made-up example bills of Lesson 0, not a real building. There are no hourly bills, so the hourly limits (10 % / 30 %) are not scored. The solved house is a simple box without a window; the 3D drawing is the Lesson 1 house with a gable roof.
+
+### Model revisions and recovery
+
+| Data | Where | Written by |
+| --- | --- | --- |
+| Scored original | `model/house.idf` in the image or checkout | Only `python -m twin_server.guideline14`; read-only for the container user |
+| Published versions, candidates, publication log, active revision | `TWIN_MODEL_DB`: `/data/models.db` in the container, `data/model_workspace/models.db` in a checkout | The server and the CLI |
+| Runs, samples, idempotency answers | `TWIN_DB`: `/data/twin.db` in the container, memory when unset | The server |
+
+Both databases sit on the `twin-data` volume, so revisions stay when the container is replaced. `docker compose down -v` deletes them. They are two files on purpose: runs can be dropped without touching a model, with `model-init --discard-runs` while the server is stopped. It moves every part of the run database to a folder `set-aside-<time>`; do not move the files by hand, because the last runs can be in `twin.db-wal`. The volume must belong to the container user `twin`; put it on a local disk, because SQLite locks are unreliable on network shares.
+
+- **Publication is all or nothing.** Text is stored under its SHA-256 and the new active revision is one SQLite transaction. A crash or a full disk leaves the earlier revision active. The log only grows; a revert is a new revision. A stored copy is compared before it is used again, so a damaged one is never published.
+- **Stale edits.** `GET /api/model/history` returns `active_token`. Send it as `If-Match-Version` (CLI `--if-version`) on apply, revert or a new candidate, and an edit based on an older model gets `412`. Treat it as opaque: revision numbers can repeat after a restore, tokens do not. Without the header the last writer wins.
+- **Candidates.** `POST /api/model/candidates` stores text without using it. `POST /api/model/candidates/{id}/publish` makes it active, or answers `412` when another model was published or a backup was restored since. The checks are still structural; a candidate is not simulated first.
+- **Runs keep their model.** A run is tied to the active version when it is created and reports `model_sha256`. An edit stops the runs that were created before it and use another model; it lists them in `stopped_runs`, or in `still_stopping` when one has not confirmed in time. An unchanged model stops nothing; use `POST /api/runs/reset` for that. Weather, point map and engine build are not pinned yet.
+- **Nothing is deleted by itself.** `model-prune` lists versions beyond the newest 20 and removes them with `--yes`. The active and scored models, candidates and the models of all stored runs always stay.
+- **Damage and mix-ups are errors.** At start the server checks every hash and record, that the store is the one this run database belongs to, and that it has the model of every stored run. Otherwise it stops with a message and changes neither file. It never falls back to the bundled house. While running, `/health` answers `503`.
+
+#### Backup and restore
+
+The two databases belong together, so back them up as a pair. Use one run database with one model store. It serves one server at a time; a second server is refused, because it would mark the running jobs of the first as lost. The commands work from `energyplus-twin/`; a backup is safe while the server runs.
+
+~~~bash
+docker compose exec twin python -m twin_server.cli model-status
+docker compose exec twin python -m twin_server.cli model-backup /data/backup-1 --with-runs
+docker compose exec -T twin tar -cf - -C /data backup-1 | tar -xf -   # copy to this computer
+
+# Restore: stop the server, check, then replace. Present files stay as *.replaced-<time>.
+docker compose stop twin
+docker compose run --rm twin python -m twin_server.cli model-restore /data/backup-1 --dry-run
+docker compose run --rm twin python -m twin_server.cli model-restore /data/backup-1 --replace
+docker compose up -d twin
+~~~
+
+For a new computer or volume, bring the copy back first, then run the restore commands above:
+
+~~~bash
+tar -cf - backup-1 | docker compose run --rm -T twin tar -xf - -C /data
+~~~
+
+| Situation | What happens |
+| --- | --- |
+| Backup of the models only (without `--with-runs`) | Restored when it has the model of every stored run; their pins are rebuilt. Otherwise refused, naming the runs |
+| Backup of another store, or stored runs would lose their model | Refused. `--accept-loss` restores anyway and marks those runs with `model_missing` |
+| The server or another command still uses the databases | Refused |
+| The run database is empty, damaged, another kind of file or belongs to another store | Refused, also with `--accept-loss`. A valid one without any run is fine |
+| The restore is interrupted | Before the replacement is decided, nothing has changed. After that the server refuses to start until you choose `--resume` or `--abort`, see below |
+| `twin.db` is gone or empty although the store knows runs | The server refuses to start. Restore a pair, or go on without the earlier runs with `model-init --discard-runs`. The same message can appear when you set `TWIN_DB` for the first time after a server without it was killed |
+| `models.db` is gone and there is no backup | `model-init --discard-missing` starts again from the scored house and marks the runs whose model is lost |
+| A valid store of another twin lies in this place | Refused. To use it on purpose, make a backup of it with `model-backup` and restore that with `--replace --accept-loss` |
+
+##### When a restore was interrupted
+
+Before it replaces anything, a restore writes `models.db.restoring` with the size and SHA-256 of every new and old file. While that record exists, no server and no command opens the databases. Both ways on check every file first, also the safety copies, and change nothing when one is wrong; both can be repeated when they are interrupted themselves.
+
+~~~bash
+docker compose stop twin
+docker compose run --rm twin python -m twin_server.cli model-restore --resume --dry-run   # what it would do; or --abort --dry-run
+docker compose run --rm twin python -m twin_server.cli model-restore --resume             # complete the restore
+docker compose run --rm twin python -m twin_server.cli model-restore --abort              # or put back the exact files from before
+~~~
+
+If a prepared file is damaged or missing, `--resume` says so. Use `--abort`, then restore again from the backup.
+
+**When a restore can not be completed** either way, because the old copies are damaged too, the record is unreadable, or something changed a file in between, do not delete or move anything by hand. Restore a paired backup with `--set-aside`. It moves every file of both databases to a new folder `set-aside-<time>` beside them, and it blocks every start until the backup is in place:
+
+~~~bash
+docker compose stop twin
+docker compose run --rm twin python -m twin_server.cli model-restore /data/backup-1 --set-aside
+~~~
+
+Restore only with this command. It checks the runs, and it ends old edit tokens and candidates: a candidate from before a restore must be staged again. A backup file copied over `models.db` by hand is refused. To undo a restore, give it the files it kept aside: `model-restore /data/models.db.replaced-<time> --runs /data/twin.db.replaced-<time> --replace`. Leave out `--runs` when only the models were replaced.
+
+#### Upgrade from a version without a model store
+
+Older versions kept edits inside the container. **Copy them out before the old container is removed or recreated, including by `docker compose up --build`. Nothing can recover them afterwards.** A stopped container still has them.
+
+~~~bash
+mkdir old-model
+docker compose stop twin
+docker compose cp twin:/app/energyplus-twin/data/model_workspace - | tar -xf - -C old-model
+docker compose cp twin:/app/energyplus-twin/model/house.idf - | tar -xf - -C old-model
+
+docker compose build twin
+docker compose run --rm -v "$PWD/old-model:/old:ro" twin python -m twin_server.cli model-import /old/model_workspace /old/house.idf --dry-run
+docker compose run --rm -v "$PWD/old-model:/old:ro" twin python -m twin_server.cli model-import /old/model_workspace /old/house.idf
+docker compose up -d twin
+~~~
+
+The import checks every file against its SHA-256 and changes nothing when one is missing or different, also when it is repeated. Repeating a complete import does nothing, and a store that already has other edits is refused. Skip it when the model was never edited: an existing volume that holds only `twin.db` starts with the scored house and keeps its runs. In a checkout, edits found in the old files are imported on the first start; the old files stay, and `model/house.idf` can then be put back with `git restore`.
+
+**Roll back.** Save the active text first with `curl -s http://127.0.0.1:5010/api/model/idf -o active.idf`. Finish or abort an interrupted restore before you go back; an older image does not know the record. It also ignores `models.db`, so apply that file there again. The store stays on the volume for the next upgrade. Runs made on the older image have no record of their model; `model-status` counts them.
+
+[`examples/persistence_check.py`](examples/persistence_check.py) repeats all of this except the import on containers and volumes of its own. CI runs it.
 
 ### This server or BOPTEST?
 
@@ -211,6 +305,7 @@ Use this server for a twin of one building that you calibrate. Use BOPTEST to co
 | Now | Full design | What stays the same |
 | --- | --- | --- |
 | SQLite behind `Repository` in [`store.py`](twin_server/store.py) | Postgres with [`schema.sql`](schema.sql) | The API |
+| Model revisions in [`model_store.py`](twin_server/model_store.py) | Shared content store | Version ids and hashes |
 | One thread for each run in [`runner.py`](twin_server/runner.py) | Workers that claim jobs with leases | `EngineAdapter` |
 | One built-in EnergyPlus model | Any registered model and engine | Runs, points, values, inputs |
 

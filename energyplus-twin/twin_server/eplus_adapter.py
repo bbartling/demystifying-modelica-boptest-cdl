@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Mapping
 
-from . import control_run, eplus_worker, model
+from . import control_run, eplus_worker, model, model_workspace
 
 sys.path.insert(0, str(model.LAB))
 from adapter_contract import AdapterState, Health, PointSpec, PointValue, RunConfig, StepResult  # noqa: E402
@@ -42,10 +42,10 @@ class EnergyPlusAdapter:
             raise ValueError("step_seconds must be a positive multiple of 60")
         epw = model.weather_file(self.root)
         begin = model.parse_start(run_config.config.get("start_at"), model.location(epw)[2])
-        text = model.active_idf()
+        text = model.live_idf(model_workspace.run_idf(run_config.model_uri), begin.date())  # may refuse; nothing to clean up yet
         work = Path(tempfile.mkdtemp(prefix="twin-"))
         idf = work / "house.idf"
-        idf.write_text(model.live_idf(text, begin.date()), encoding="utf-8", newline="\n")
+        idf.write_text(text, encoding="utf-8", newline="\n")
         context = multiprocessing.get_context("spawn")
         ours, theirs = context.Pipe()
         # The first sample is the end of the first minute, so the run starts there.
