@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ServerController } from './controllers';
 import { pageFor } from './page';
 import { mergeConfig } from './twinConfig';
-import { TwinServer } from './twinServer';
+import { saveToken, TwinServer } from './twinServer';
 import { callOf, duration, pinsOf, residual, signed, surfacesOf } from './twinView';
 
 const none = { runId: null, call: null, check: null, finished: false, published: null };
@@ -80,6 +80,20 @@ describe('twin without a platform', () => {
     expect(calls[0].key).not.toBe(calls[1].key);
   });
 
+  it('works where the browser blocks storage, and keeps the token of each server apart', async () => {
+    vi.stubGlobal('sessionStorage', undefined);
+    const sent: (string | undefined)[] = [];
+    vi.stubGlobal('fetch', async (_url: string, options: RequestInit) => {
+      sent.push((options.headers as Record<string, string> | undefined)?.Authorization);
+      return new Response('{"ok": true}');
+    });
+    saveToken('http://a', 'secret');
+    await new TwinServer('http://a').health();
+    await new TwinServer('http://b').health();
+    saveToken('http://a', '');
+    await new TwinServer('http://a').health();
+    expect(sent).toEqual(['Bearer secret', undefined, undefined]);
+  });
   it('passes on what the server says', async () => {
     vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ error: 'busy' }), { status: 409 }));
     await expect(new TwinServer('').health()).rejects.toThrow('busy');

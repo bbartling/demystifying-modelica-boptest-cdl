@@ -70,8 +70,22 @@ export const ACTIVE: Run['status'][] = ['created', 'starting', 'ready', 'running
 export const isActive = (run: Run | null) => run !== null && ACTIVE.includes(run.status) && !run.finished;
 
 /** Kept for this browser tab only, and never part of the bundle. Servers without tokens do not need it. */
-export const tokenOf = (url: string) => sessionStorage.getItem(`twin_token ${url}`) ?? '';
-export const saveToken = (url: string, token: string) => (token ? sessionStorage.setItem(`twin_token ${url}`, token) : sessionStorage.removeItem(`twin_token ${url}`));
+const unsaved = new Map<string, string>(); // for a browser that blocks storage: the token then lasts until the page is reloaded
+export function tokenOf(url: string): string {
+  try {
+    return sessionStorage.getItem(`twin_token ${url}`) ?? '';
+  } catch {
+    return unsaved.get(url) ?? '';
+  }
+}
+export function saveToken(url: string, token: string) {
+  try {
+    if (token) sessionStorage.setItem(`twin_token ${url}`, token);
+    else sessionStorage.removeItem(`twin_token ${url}`);
+  } catch {
+    unsaved.set(url, token);
+  }
+}
 
 export class TwinServer {
   readonly url: string;
