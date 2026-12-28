@@ -17,6 +17,7 @@ from typing import Any
 from . import idf, model
 from .engine_log import engine_log
 from .model_store import utc
+from .snapshot import Snapshot
 from .validate import check, read_epw
 
 FORMAT = "twin-validation/v1"
@@ -167,30 +168,30 @@ class NotVerified(ValueError):
         self.report = report
 
 
-def ensure(text: str, adapter: Any, store: Any, weather_sha: str | None = None) -> dict[str, Any] | None:
+def ensure(snap: Snapshot, adapter: Any, store: Any) -> dict[str, Any] | None:
     """Raise NotVerified unless this model may become active. A stored passing report of the same three inputs is enough."""
-    if weather_sha is None and same_as_scored(text):
+    if snap.weather is None and same_as_scored(snap.text):
         return None
-    report = lookup(text, adapter, store, weather_sha)
+    report = lookup(snap, adapter, store)
     if report is None or report["readiness"] != "simulated":
-        report = run_and_store(text, adapter, store, weather_sha)
+        report = run_and_store(snap, adapter, store)
     if not report["ok"] or (hasattr(adapter, "prepare") and report["readiness"] != "simulated"):
         raise NotVerified(report)
     return report
 
 
-def lookup(text: str, adapter: Any, store: Any, weather_sha: str | None) -> dict[str, Any] | None:
+def lookup(snap: Snapshot, adapter: Any, store: Any) -> dict[str, Any] | None:
     if not hasattr(adapter, "prepare"):
         return None
     try:
-        weather = weather_sha or hashlib.sha256(adapter.weather()).hexdigest()
-    except OSError:
+        weather = snap.weather_sha256 or hashlib.sha256(snap.weather_bytes(adapter)).hexdigest()
+    except (OSError, ValueError):
         return None
-    return store.report(hashlib.sha256(text.encode("utf-8")).hexdigest(), weather, engine_key(adapter.build()))
+    return store.report(snap.sha256, weather, engine_key(adapter.build()))
 
 
-def run_and_store(text: str, adapter: Any, store: Any, weather_sha: str | None = None) -> dict[str, Any]:
-    report = verify(text, adapter, store.blob(weather_sha) if weather_sha else None)
+def run_and_store(snap: Snapshot, adapter: Any, store: Any) -> dict[str, Any]:
+    report = verify(snap.text, adapter, snap.weather)
     if report["engine"].get("build") and report["weather_sha256"]:
         store.add_report(report["model_sha256"], report["weather_sha256"], engine_key(report["engine"]), report["ok"], report)
     return report

@@ -65,7 +65,7 @@ class DescriptionTests(unittest.TestCase):
         self.assertEqual((rows["timestep"]["declared"], rows["timestep"]["effective"]), (4, 60))
         self.assertIn("live runs", rows["timestep"]["why"])
         self.assertEqual((rows["inside_convection"]["declared"], rows["inside_convection"]["value"], rows["inside_convection"]["from"]), (None, "TARP", "default"))
-        self.assertTrue(doc["matches_calibrated"])
+        self.assertIsNone(doc["matches_calibrated"])  # the text alone does not decide it
         self.assertEqual(doc["findings"], [])
 
     def test_facts_follow_the_text(self):
@@ -73,7 +73,7 @@ class DescriptionTests(unittest.TestCase):
         changed = HOUSE + "\nHeatBalanceAlgorithm,ConductionFiniteDifference;\n"
         self.assertEqual(fact(changed, "heat_balance"), "ConductionFiniteDifference")
         self.assertEqual(fact(changed, "timestep"), {"declared_per_hour": 4, "yearly_study_per_hour": 20, "live_per_hour": 60})
-        self.assertFalse(physics.describe(changed)["matches_calibrated"])
+        self.assertIsNone(physics.describe(changed)["matches_calibrated"])
 
     def test_flows_are_kept_apart(self):
         doc = physics.describe(TWO_ZONE)["airflow"]
@@ -168,7 +168,7 @@ class ChangeTests(unittest.TestCase):
     def test_a_change_touches_nothing_else(self):
         p = physics.preview(HOUSE, [{"id": "max_warmup", "value": 40}])
         self.assertEqual(sum(a != b for a, b in zip(HOUSE.splitlines(), p["idf"].splitlines())), 1)
-        self.assertTrue(p["ends_calibration"] and p["changed"] and not p["blocked"])
+        self.assertTrue(p["changed"] and not p["blocked"])
         self.assertEqual(p["changes"][0]["from"], 25)
 
     def test_the_default_written_out_is_no_change(self):

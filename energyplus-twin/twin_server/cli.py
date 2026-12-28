@@ -8,7 +8,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import agent_catalog, auth, checks, imports, model, model_workspace
+from . import agent_catalog, api_models, auth, checks, imports, model, model_workspace, snapshot
 from . import recovery
 from .model_store import ModelStore, StaleRevision, StoreError
 
@@ -25,12 +25,11 @@ def _adapter():
     return EnergyPlusAdapter()
 
 
-def _checked(text: str, weather: str | None = None) -> None:
+def _checked(snap: snapshot.Snapshot) -> None:
     """The same rule as on the server: nothing becomes active unchecked."""
-    store = model_workspace.ensure_baseline()
-    active, own = store.active()
-    if text != own or weather != active.get("weather_sha256"):
-        checks.ensure(text, _adapter(), store, weather)
+    now = model_workspace.resolve("active")
+    if (snap.sha256, snap.weather_sha256) != (now.sha256, now.weather_sha256):
+        checks.ensure(snap, _adapter(), model_workspace.ensure_baseline())
 
 
 def _show(doc: dict) -> int:
@@ -99,10 +98,10 @@ def cmd_apply_idf(args: argparse.Namespace) -> int:
     else:
         model_workspace.validate_idf(text)
         model_workspace.ensure_baseline().require_token(args.if_version)
-        token = model_workspace.active_revision()["token"] if args.if_version is None else args.if_version  # the weather belongs to this revision
-        weather = None if args.bundled_weather else model_workspace.active_weather()
-        _checked(text, weather)
-        print(json.dumps(model_workspace.apply_idf(text, args.note or "cli", token, weather), indent=2))
+        base = model_workspace.resolve("active")
+        snap = snapshot.edited(text, None if args.bundled_weather else base)
+        _checked(snap)
+        print(json.dumps(model_workspace.apply_idf(text, args.note or "cli", base.token if args.if_version is None else args.if_version, snap.weather_sha256), indent=2))
     return 0
 
 
@@ -118,10 +117,10 @@ def cmd_revert(args: argparse.Namespace) -> int:
     if args.url:
         print(json.dumps(_http(args.url, "POST", "/api/model/revert" + _runs(args), {"version_id": args.version_id}, _headers(args)), indent=2))
     else:
-        store, text = model_workspace.ensure_baseline(), model_workspace.version_text(args.version_id)
-        store.require_token(args.if_version)
-        _checked(text, model_workspace.weather_of(args.version_id))
-        print(json.dumps(model_workspace.revert(args.version_id, args.if_version), indent=2))
+        model_workspace.ensure_baseline().require_token(args.if_version)
+        snap = model_workspace.resolve(args.version_id)
+        _checked(snap)
+        print(json.dumps(model_workspace.revert(snap, args.if_version), indent=2))
     return 0
 
 
@@ -177,10 +176,7 @@ def cmd_model_export(args: argparse.Namespace) -> int:
     if args.url:
         doc = _http(args.url, "GET", f"/api/model/export?version={args.version_id}", None, _auth(args))
     else:
-        store, text = model_workspace.ensure_baseline(), model_workspace.version_text(args.version_id)
-        sha, weather = model.sha256(text), store.last_weather(model.sha256(text))
-        doc = {"format": "twin-model-export/v1", "version_id": sha[:12], "sha256": sha, "model": {"name": f"{sha[:12]}.idf", "text": text},
-               "weather": {"name": "weather.epw", "sha256": weather, "base64": base64.b64encode(store.blob(weather)).decode("ascii")} if weather else None}
+        doc = api_models.export(model_workspace.resolve(args.version_id), _adapter(), model_workspace.ensure_baseline())
     args.out.mkdir(parents=True, exist_ok=False)
     # Fixed names: a name in the answer of a server must not choose a path here.
     (args.out / "model.idf").write_bytes(doc["model"]["text"].encode("utf-8"))
@@ -188,7 +184,7 @@ def cmd_model_export(args: argparse.Namespace) -> int:
         (args.out / "weather.epw").write_bytes(base64.b64decode(doc["weather"]["base64"]))
     if doc.get("report"):
         (args.out / "report.json").write_text(json.dumps(doc["report"], indent=1), encoding="utf-8")
-    return _show({"ok": True, "folder": str(args.out), "sha256": doc["sha256"], "files": sorted(p.name for p in args.out.iterdir())})
+    return _show({"ok": True, "folder": str(args.out), "sha256": doc["sha256"], "source": doc.get("source"), "score": doc.get("score"), "files": sorted(p.name for p in args.out.iterdir())})
 
 
 def _remote(path: str, method: str = "GET"):

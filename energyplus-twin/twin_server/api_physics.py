@@ -1,14 +1,17 @@
 """Routes for physics settings, experiments, uncertainty and identifiability. create_app() in api.py adds them to the application."""
 from __future__ import annotations
 
+import hashlib
 import uuid
 from typing import Any, Literal, Optional, Union
 
 from fastapi import FastAPI, Query
 from pydantic import Field
 
-from . import experiments, identifiability, idf, model, model_workspace, physics, uncertainty
+from . import experiments, identifiability, idf, model_workspace, physics, uncertainty
+from .api_models import VERSION, resolver
 from .body import RequestBody
+from .snapshot import Snapshot
 
 
 class Change(RequestBody):
@@ -71,36 +74,22 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_propos
     lab = experiments.Lab(adapter)
     able = hasattr(adapter, "prepare")
 
-    def pick(version: str) -> str:
-        try:
-            return revisions.candidate_text(version.removeprefix("candidate:")) if version.startswith("candidate:") else model_workspace.version_text(version)
-        except KeyError as exc:
-            raise fail(404, "not found", str(exc).strip("'\"")) from exc
+    pick = resolver(fail)
 
-    def weather_sha(version: str) -> str | None:
+    def changed(body: PhysicsBody, snap: Snapshot) -> dict[str, Any]:
         try:
-            return model_workspace.weather_of(version)
-        except KeyError as exc:
-            raise fail(404, "not found", str(exc).strip("'\"")) from exc
-
-    def weather(version: str) -> bytes:
-        if version.startswith("candidate:"):
-            sha = revisions.candidate_weather(version.removeprefix("candidate:"))
-        else:
-            sha = weather_sha(version)
-        return revisions.blob(sha) if sha else adapter.weather()
-
-    def changed(body: PhysicsBody) -> dict[str, Any]:
-        try:
-            return physics.preview(pick(body.version), [c.model_dump() for c in body.changes], body.profile)
+            seen = physics.preview(snap.text, [c.model_dump() for c in body.changes], body.profile)
+            decision = model_workspace.score_of(snap, adapter)
+            return {**seen, "ends_calibration": seen["changed"] and decision["applies"] is True, "score_before": decision}
         except ValueError as exc:
             raise fail(422, "invalid", str(exc)) from exc
 
     @app.get("/api/model/physics", tags=["physics"])
-    def model_physics(version: str = Query("active", description="active, baseline, a version id or candidate:<id>")):
+    def model_physics(version: str = Query("active", description=VERSION)):
         """Every physics setting with its declared and effective value, what does not fit together, and answers to common questions."""
         try:
-            return physics.describe(pick(version), adapter.engine_version)
+            snap = pick(version)
+            return physics.describe(snap.text, adapter.engine_version, decision=model_workspace.score_of(snap, adapter))
         except ValueError as exc:
             raise fail(422, "invalid", str(exc)) from exc
 
@@ -112,13 +101,13 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_propos
     @app.post("/api/model/physics/preview", tags=["physics"], dependencies=[may_propose])
     def physics_preview(body: PhysicsBody):
         """The text difference and new findings of a change. Stores nothing."""
-        return {k: v for k, v in changed(body).items() if k != "idf"}
+        return {k: v for k, v in changed(body, pick(body.version)).items() if k != "idf"}
 
     @app.post("/api/model/physics/stage", tags=["physics"], status_code=201, dependencies=[may_propose])
     def physics_stage(body: PhysicsBody):
         """Store the change as a candidate. The active model stays; check and publish the candidate as usual."""
-        token = model_workspace.active_revision()["token"]  # read first: text and weather belong to this revision
-        seen = changed(body)
+        snap = pick(body.version)
+        seen = changed(body, snap)
         if body.expected_sha256 and body.expected_sha256 != seen["before_sha256"]:
             raise fail(412, "stale version", "the model is another one than in the preview; preview the change again")
         if not seen["changed"]:
@@ -126,13 +115,8 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_propos
         if seen["blocked"]:
             raise fail(422, "invalid", next(f["message"] for f in seen["findings"] if f["severity"] == "error"))
         words = ", ".join(f"{c['id']}={c['to']}" for c in seen["changes"])
-        candidate = model_workspace.stage(seen["idf"], (body.note or f"physics: {words}")[:500], token, weather(body.version) if own_weather(body.version) else None)
+        candidate = model_workspace.stage(seen["idf"], (body.note or f"physics: {words}")[:500], snap.token, snap.weather)
         return {**candidate, **{k: seen[k] for k in ("changes", "findings", "ends_calibration")}}
-
-    def own_weather(version: str) -> bool:
-        if version.startswith("candidate:"):
-            return bool(revisions.candidate_weather(version.removeprefix("candidate:")))
-        return bool(weather_sha(version))
 
     # --- background work -----------------------------------------------------------------------
     def submit(work: Any) -> dict[str, Any]:
@@ -148,21 +132,22 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_propos
     @app.post("/api/experiments", tags=["physics"], status_code=202, dependencies=[may_propose])
     def start_experiment(body: ExperimentBody):
         """Simulate variants of a model over the same period in the background. The active model and live runs are not touched."""
-        text = pick(body.version)
-        return submit(lambda: lab.start(text, weather(body.version), body.model_dump()))
+        snap = pick(body.version)
+        return submit(lambda: lab.start(snap.text, snap.weather_bytes(adapter), body.model_dump(), snap.identity()))
 
     @app.post("/api/calibration/identifiability", tags=["physics"], status_code=202, dependencies=[may_propose])
     def start_identifiability(body: IdentifyBody):
         """Move every parameter up and down for a simulated year and say which ones the measurements could determine."""
-        text, rows = pick(body.version), [p.model_dump() for p in body.parameters]
+        snap, rows = pick(body.version), [p.model_dump() for p in body.parameters]
+        text = snap.text
 
         def work():
-            data = weather(body.version)
+            data = snap.weather_bytes(adapter)
             schema = idf.schema(adapter.root)
             if schema is None:
                 raise ValueError("this EnergyPlus has no Energy+.schema.epJSON, which names the fields")
             identifiability.plan(text, schema, rows)  # refuse at once
-            doc = {"kind": "identifiability", "title": "", "model_sha256": model.sha256(text), "total": 1 + 2 * len(rows)}
+            doc = {"kind": "identifiability", "title": "", "model_sha256": snap.sha256, "weather_sha256": hashlib.sha256(data).hexdigest(), "source": snap.identity(), "total": 1 + 2 * len(rows)}
             return lab.submit(doc, lambda _doc, stop, progress: identifiability.run(text, data, adapter, rows, body.tier, body.energy_uncertainty, body.temperature_uncertainty_k, lab.workers, stop, progress))
         return submit(work)
 
@@ -197,7 +182,7 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_propos
 
     @app.post("/api/uncertainty/residuals", tags=["physics"], dependencies=[may_propose])
     def uncertainty_residuals(body: ResidualBody):
-        """Compare a measured with a simulated series. Says whether the difference is larger than its uncertainty, never which part is broken."""
+        """Compare measured with simulated values. Says whether the difference stayed larger than its uncertainty, whether the data suffice, and never which part is broken."""
         try:
             return uncertainty.residuals(body.measured, body.simulated, body.step_seconds, body.budget, body.sensor, body.clock_uncertainty_s, body.hold_s)
         except (ValueError, TypeError, KeyError) as exc:

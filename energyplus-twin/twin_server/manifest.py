@@ -11,7 +11,8 @@ from typing import Any, Iterable, Mapping
 from . import clock, model
 from .model_store import MANIFEST, digest, utc
 
-FORMAT = "twin-run-manifest/v1"
+FORMAT = "twin-run-manifest/v2"
+READABLE = (FORMAT, "twin-run-manifest/v1")  # v1 has no score, and its matches_calibrated compared only the text
 CONTROL_KEYS = ("clock_mode", "step_seconds", "duration_s", "speed", "steps_per_second")
 
 
@@ -19,10 +20,12 @@ def canonical(doc: Any) -> str:
     return json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
-def build(run: Mapping[str, Any], shas: Mapping[str, str], start_at: str, utc_offset_h: float, engine: Mapping[str, Any], server: str, profile: str) -> dict[str, Any]:
+def build(run: Mapping[str, Any], shas: Mapping[str, str], start_at: str, utc_offset_h: float, engine: Mapping[str, Any], server: str, profile: str, score: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "format": FORMAT, "run_id": run["run_id"], "created_at": utc(), "server_version": server, "engine": dict(engine),
-        "model": {"version_id": run["model_version_id"], "sha256": run["model_sha256"], "matches_calibrated": run["model_sha256"] == model.calibration()["model"]["idf_sha256"]},
+        "model": {"version_id": run["model_version_id"], "sha256": run["model_sha256"], "matches_calibrated": score["applies"] is True,
+                  "text_matches_reference": score["text_matches_reference"]},
+        "score": dict(score),
         "artifacts": dict(shas), "point_profile": profile,
         "time": {"start_at": start_at, "model_year": model.MODEL_YEAR, "utc_offset_h": utc_offset_h, "engine_step_s": 3600 // model.STEPS_PER_HOUR, **{k: run.get(k) for k in CONTROL_KEYS},
                  "convention": clock.CONVENTION},
@@ -31,7 +34,7 @@ def build(run: Mapping[str, Any], shas: Mapping[str, str], start_at: str, utc_of
 
 
 def check(doc: Mapping[str, Any], run: Mapping[str, Any]) -> None:
-    if doc.get("format") != FORMAT or doc.get("run_id") != run["run_id"]:
+    if doc.get("format") not in READABLE or doc.get("run_id") != run["run_id"]:
         raise ValueError("the manifest is not the one of this run")
 
 

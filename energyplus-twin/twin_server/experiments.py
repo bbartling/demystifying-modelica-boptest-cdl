@@ -5,6 +5,7 @@ The reference is another simulation. A small difference means that a choice hard
 from __future__ import annotations
 
 import os
+import hashlib
 import queue
 import threading
 import time
@@ -63,9 +64,9 @@ class Lab:
                 self.thread.start()
             return dict(row)
 
-    def start(self, text: str, weather: bytes, body: Mapping[str, Any]) -> dict[str, Any]:
+    def start(self, text: str, weather: bytes, body: Mapping[str, Any], source: Mapping[str, Any] | None = None) -> dict[str, Any]:
         cases = plan(text, body)
-        doc = {"kind": "sensitivity", "title": body.get("title") or "", "model_sha256": model.sha256(text), "period": {"start": list(body["start"]), "days": body["days"]}, "total": len(cases)}
+        doc = {"kind": "sensitivity", "title": body.get("title") or "", "model_sha256": model.sha256(text), "weather_sha256": hashlib.sha256(weather).hexdigest(), "source": source, "period": {"start": list(body["start"]), "days": body["days"]}, "total": len(cases)}
         return self.submit(doc, lambda _doc, stop, progress: self._compare(cases, weather, stop, progress))
 
     def _compare(self, cases: list[dict[str, Any]], weather: bytes, stop: threading.Event, progress: Callable[..., None]) -> dict[str, Any]:

@@ -237,13 +237,13 @@ class OwnWeatherTests(unittest.TestCase):
         self.assertEqual((answer["applied"], answer.get("weather_sha256")), (True, None))
 
     def test_a_publication_between_two_reads_can_not_mix_weather_and_revision(self):
-        real = model_workspace.active_weather
+        real = model_workspace.resolve
 
-        def slow():
-            seen = real()
+        def slow(selector):
+            seen = real(selector)
             model_workspace.apply_idf(TWO_ZONE + "\n! other\n", weather=None)
             return seen
-        with mock.patch.object(model_workspace, "active_weather", slow):
+        with mock.patch.object(model_workspace, "resolve", slow):
             self.assertEqual(self.c.post("/api/model/candidates", json={"idf": TWO_ZONE + "\n! mine\n"}).status_code, 412)
 
 

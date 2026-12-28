@@ -347,16 +347,16 @@ def validate_runtime(cfg: TwinProjectConfig) -> list[dict[str, str]]:
     return issues
 
 
-def _calibration_status() -> dict[str, Any]:
+def _calibration_status(snap: Any, adapter: Any) -> dict[str, Any]:
     from . import model_workspace
 
-    model_workspace.ensure_baseline()
-    on_disk = model.sha256(model_workspace.current_idf())
-    scored = model.calibration()["model"]["idf_sha256"]
+    decision = model_workspace.score_of(snap, adapter)
     return {
-        "matches_guideline14_baseline": on_disk == scored,
-        "active_sha256": on_disk,
-        "baseline_sha256": scored,
+        "matches_guideline14_baseline": decision["applies"] is True and decision["status"] == "reference",
+        "score": decision,
+        "active_sha256": snap.sha256,
+        "active_weather_sha256": snap.weather_sha256,
+        "baseline_sha256": model.calibration()["model"]["idf_sha256"],
         "applies_in_mode": "energyplus_only and mixed use this IDF; modelica_only does not score this EnergyPlus file.",
     }
 
@@ -454,7 +454,7 @@ def _algorithm_rows(cfg: TwinProjectConfig, active_controller: str | None) -> li
     return rows
 
 
-def public_bundle(active_controller: str | None = None) -> dict[str, Any]:
+def public_bundle(active_controller: str | None = None, adapter: Any = None) -> dict[str, Any]:
     from . import model_workspace
 
     model_workspace.ensure_baseline()
@@ -464,7 +464,7 @@ def public_bundle(active_controller: str | None = None) -> dict[str, Any]:
     issues = validate_runtime(cfg)
     mode_ok = _mode_implemented(cfg.simulation_mode, cfg)
     blocking = [i for i in issues if i["level"] == "error"]
-    model_revision = model.sha256(model_workspace.current_idf())
+    active = model_workspace.resolve("active")
     return {
         "schema": "energyplus-twin-config/v1",
         "config": cfg.model_dump(mode="json"),
@@ -480,10 +480,10 @@ def public_bundle(active_controller: str | None = None) -> dict[str, Any]:
             "implemented_in_image": mode_ok,
             "label": "Runs in this container" if mode_ok else "Not available in the default image",
         },
-        "calibration": _calibration_status(),
+        "calibration": _calibration_status(active, adapter),
         "validation": {"mode_configuration_ok": not blocking, "issues": issues},
         "algorithms": _algorithm_rows(cfg, active_controller),
-        "model_revision": model_revision,
+        "model_revision": active.sha256,
         "sources_index": "/api/sources",
         "json_schema": "/api/config/schema",
     }

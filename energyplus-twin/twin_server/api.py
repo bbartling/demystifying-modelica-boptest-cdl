@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field, model_validator
 
-from . import agent_catalog, api_models, api_physics, auth, calibration_metrics, checks, clock, heat_transfer, manifest, model, model_workspace, profiles, project_config, recovery, sources
+from . import agent_catalog, api_models, api_physics, auth, calibration_metrics, checks, clock, heat_transfer, manifest, model, model_workspace, profiles, project_config, recovery, score, snapshot, sources
 from .eplus_adapter import EnergyPlusAdapter
 from .guard import RequestGuard
 from . import workdir
@@ -90,7 +90,7 @@ class IdfBody(RequestBody):
 
 
 class RevertBody(RequestBody):
-    version_id: str = Field(min_length=1)
+    version_id: str = Field(min_length=1, max_length=80, description="A version id, 'baseline', or revision:<n> for the pair of model and weather of one publication")
 
 
 class ReproduceBody(RequestBody):
@@ -275,13 +275,13 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
     @app.get("/api/calibration/guideline14", tags=["models"])
     def guideline14():
         """The 365-day Lesson 0 result of the same model: monthly bills, model, NMBE and CV(RMSE)."""
-        on_disk = model.sha256(model_workspace.current_idf())
-        scored = model.calibration()["model"]["idf_sha256"]
-        base = model.calibration()
+        snap, base = model_workspace.resolve("active"), model.calibration()
+        decision = model_workspace.score_of(snap, adapter)
         return {
             "model_id": default["model_id"],
-            "same_model_as_live_twin": on_disk == scored and not revisions.active()[0].get("weather_sha256"),
-            "active_idf_sha256": on_disk,
+            "same_model_as_live_twin": decision["text_matches_reference"] and decision["inputs"].get("weather") != "changed",
+            "active_idf_sha256": snap.sha256,
+            "score_of_active": decision,
             "holdout": calibration_metrics.holdout_months(),
             **base,
         }
@@ -289,7 +289,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
     @app.get("/api/config", tags=["service"])
     def twin_config(active_controller: Optional[str] = Query(None, description="Viewer-reported controller_id for placement")):
         """Validated project config: simulation mode, site, weather mismatch, algorithm placement."""
-        return project_config.public_bundle(active_controller=active_controller)
+        return project_config.public_bundle(active_controller=active_controller, adapter=adapter)
 
     @app.get("/api/config/schema", tags=["service"])
     def twin_config_schema():
@@ -364,16 +364,16 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
                 if reset_runs and answer["applied"] else []
         return {**answer, **_stop_runs(before)}
 
-    def _verify(text: str, weather: str | None = None) -> None:
+    def _verify(snap: snapshot.Snapshot) -> None:
         """Static checks and a short simulation, outside the gate, so that runs can start in the meantime."""
-        model_workspace.validate_idf(text)
-        active, own = revisions.active()
-        if text != own or weather != active.get("weather_sha256"):
-            checks.ensure(text, adapter, revisions, weather)
+        model_workspace.validate_idf(snap.text)
+        now = model_workspace.resolve("active")
+        if (snap.sha256, snap.weather_sha256) != (now.sha256, now.weather_sha256):
+            checks.ensure(snap, adapter, revisions)
 
-    def kept_weather(body: IdfBody) -> str | None:
+    def edited(body: IdfBody) -> snapshot.Snapshot:
         """An edit of the text is no decision about the weather."""
-        return model_workspace.active_weather() if body.weather == "keep" else None
+        return snapshot.edited(body.idf, model_workspace.resolve("active") if body.weather == "keep" else None)
 
     @app.post("/api/model/apply", tags=["models"], dependencies=[may_publish])
     def model_apply(body: IdfBody, reset_runs: bool = Query(True), version: Optional[str] = token_header):
@@ -381,13 +381,13 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         edit leaves them alone and answers with the report."""
         try:
             revisions.require_token(version)
-            weather = kept_weather(body)
-            _verify(body.idf, weather)
+            snap = edited(body)
+            _verify(snap)
 
             def store() -> dict:
-                if kept_weather(body) != weather:
+                if body.weather == "keep" and model_workspace.active_weather() != snap.weather_sha256:
                     raise StaleRevision("a model with another weather file was published during the check; look at it and try again")
-                return model_workspace.apply_idf(body.idf, body.note or "api", version, weather)
+                return model_workspace.apply_idf(snap.text, body.note or "api", version, snap.weather_sha256)
             return _publish(store, reset_runs)
         except ValueError as exc:
             raise api_models.refusal(fail, exc) from exc
@@ -397,9 +397,9 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         """Make an earlier version active again, with the weather file it had. Its stored check is used when there is one."""
         try:
             revisions.require_token(version)
-            text = model_workspace.version_text(body.version_id)
-            _verify(text, model_workspace.weather_of(body.version_id))
-            return _publish(lambda: model_workspace.revert(body.version_id, version), reset_runs)
+            snap = model_workspace.resolve(body.version_id)
+            _verify(snap)
+            return _publish(lambda: model_workspace.revert(snap, version), reset_runs)
         except KeyError as exc:
             raise fail(404, "not found", str(exc).strip("'\"")) from exc
         except ValueError as exc:
@@ -413,9 +413,10 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
     def model_stage(body: IdfBody, version: Optional[str] = token_header):
         """Store a candidate next to the active model without using it."""
         try:
-            token = model_workspace.active_revision()["token"] if version is None else version  # read first: the weather belongs to this revision
-            weather = kept_weather(body)
-            return model_workspace.stage(body.idf, body.note, token, revisions.blob(weather) if weather else None)
+            snap = edited(body)
+            if version is not None and snap.token is not None and version != snap.token:
+                raise StaleRevision(f"the active model is now {snap.token}, not {version}; read it again (active_token in the history)")
+            return model_workspace.stage(snap.text, body.note, snap.token or version, snap.weather)
         except ValueError as exc:
             raise fail(422, "invalid", str(exc)) from exc
 
@@ -434,7 +435,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
             if staged is None:
                 raise KeyError(candidate_id)
             revisions.require_token(staged["base_token"])
-            _verify(revisions.candidate_text(str(candidate_id)), staged.get("weather_sha256"))
+            _verify(model_workspace.resolve(f"candidate:{candidate_id}"))
             return _publish(lambda: model_workspace.publish_candidate(str(candidate_id)), reset_runs)
         except KeyError as exc:
             raise fail(404, "not found", "no such candidate") from exc
@@ -538,7 +539,8 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         """Store the inputs and the manifest of a run, then start it. The caller has pinned its model and releases it on an error."""
         doc = {**doc, "model_start": start_at, "point_profile": table.profile}
         shas = revisions.add_run_inputs(doc["run_id"], files)
-        record = manifest.canonical(manifest.build(doc, shas, start_at, offset, adapter.build(), VERSION, table.profile)).encode("utf-8")
+        decision = score.for_inputs(doc["model_sha256"], files["weather.epw"], adapter.build(), revisions)  # written down now; later claims do not change it
+        record = manifest.canonical(manifest.build(doc, shas, start_at, offset, adapter.build(), VERSION, table.profile, decision)).encode("utf-8")
         doc["manifest_sha256"] = revisions.add_run_inputs(doc["run_id"], {MANIFEST: record})[MANIFEST]
         return runner.create(doc, "sha256:" + doc["model_sha256"], once, commands, files, table)
 
@@ -555,7 +557,12 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
     @app.get("/api/runs/{run_id}/manifest", tags=["runs"])
     def run_manifest(run: dict = Depends(get_run)):
         """Everything the run depended on, by SHA-256. It was written before the engine started and does not change."""
-        return {**read_manifest(run), "manifest_sha256": run["manifest_sha256"]}
+        doc = read_manifest(run)
+        if "score" not in doc:  # written by an older version, which compared only the text
+            decision = score.for_inputs(doc["model"]["sha256"], revisions.blob(doc["artifacts"]["weather.epw"]), doc["engine"])
+            doc |= {"score": {**decision, "decided": "when read, because the manifest is older than this decision"},
+                    "model": {**doc["model"], "matches_calibrated": decision["applies"] is True, "text_matches_reference": decision["text_matches_reference"]}}
+        return {**doc, "manifest_sha256": run["manifest_sha256"]}
 
     @app.post("/api/runs/{run_id}/reproduce", tags=["runs"], status_code=202, dependencies=[may_run])
     def reproduce(body: Optional[ReproduceBody] = None, run: dict = Depends(get_run), key: Optional[str] = key_header):

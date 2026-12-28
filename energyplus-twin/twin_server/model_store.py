@@ -28,6 +28,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
+from . import snapshot
+
 APPLICATION_ID = 0x0B7D5EED
 FORMAT = 3
 READABLE = (2, 3)  # an older store is upgraded in one transaction, after a backup of it (model_workspace.upgrade_store)
@@ -340,6 +342,40 @@ class ModelStore:
             active = self._active(db)
             return active, self._content(db, active["sha256"])
 
+    def snapshot(self, selector: str) -> snapshot.Snapshot:
+        """Text and weather file of 'active', a version id, revision:<n>, candidate:<id> or run:<id>, from one transaction."""
+        kind, _, key = selector.partition(":")
+        with self._open() as db:
+            token = self._active(db)["token"]
+
+            def build(kind: str, sha: str, weather: str | None, rule: str, revision: int | None = None, others: tuple = ()) -> snapshot.Snapshot:
+                return snapshot.of(selector, kind, self._content(db, sha), weather=self._bytes(db, weather) if weather else None, weather_sha256=weather, weather_rule=rule, token=token,
+                                   revision=revision, other_weather=others)
+
+            weather_at = lambda revision: self._inputs(db, "publication_inputs", "revision", revision).get(WEATHER)
+            if selector == "active":
+                now = self._active(db)
+                return build("active", now["sha256"], now.get("weather_sha256"), "publication", now["revision"])
+            if kind == "candidate" and key:
+                return build("candidate", self._candidate(db, key)[0], self._inputs(db, "candidate_inputs", "candidate_id", key).get(WEATHER), "candidate")
+            if kind == "run" and key:
+                row = db.execute("SELECT sha256 FROM pins WHERE run_id = ?", (key,)).fetchone()
+                if row is None:
+                    raise KeyError(f"no stored model for run {key}")
+                weather = self._inputs(db, "run_inputs", "run_id", key).get(WEATHER)
+                return build("run", row[0], weather, "run" if weather else "unrecorded")
+            if kind == "revision" and key:
+                row = db.execute("SELECT revision, sha256 FROM publications WHERE revision = ?", (int(key),)).fetchone() if key.isdecimal() and len(key) < 16 else None
+                if row is None:
+                    raise KeyError(f"no such revision {key}")
+                return build("revision", row[1], weather_at(row[0]), "publication", row[0])
+            sha = self._version(db, selector)["sha256"]
+            log = [(r, weather_at(r)) for (r,) in db.execute("SELECT revision FROM publications WHERE sha256 = ? ORDER BY revision", (sha,)).fetchall()]
+            if not log:
+                return build("version", sha, None, "never_published")
+            last, weather = log[-1]
+            return build("version", sha, weather, "last_publication", last, tuple(sorted({w for _, w in log} - {weather}, key=str)))
+
     def content(self, sha: str) -> str:
         with self._open() as db:
             return self._content(db, sha)
@@ -347,12 +383,6 @@ class ModelStore:
     def blob(self, sha: str) -> bytes:
         with self._open() as db:
             return self._bytes(db, sha)
-
-    def last_weather(self, sha: str) -> str | None:
-        """The weather file with which this model was last published; None means the one of the house."""
-        with self._open() as db:
-            row = db.execute("SELECT max(revision) FROM publications WHERE sha256 = ?", (sha,)).fetchone()
-            return self._inputs(db, "publication_inputs", "revision", row[0]).get(WEATHER)
 
     def version(self, version_id: str) -> tuple[dict[str, Any], str]:
         with self._open() as db:
@@ -428,12 +458,12 @@ class ModelStore:
         with self._open(write=True) as db:
             return self._switch(db, text, "apply", note, source, expected, weather)
 
-    def revert(self, version_id: str, expected: str | None = None, house_weather: bool = False) -> dict[str, Any]:
+    def revert(self, snap: snapshot.Snapshot, expected: str | None = None) -> dict[str, Any]:
+        """Make exactly this pair active again, the one that was checked. Later publications of the same text do not change it."""
         with self._open(write=True) as db:
-            sha = self._version(db, version_id)["sha256"]
-            row = db.execute("SELECT max(revision) FROM publications WHERE sha256 = ?", (sha,)).fetchone()
-            weather = None if house_weather else self._inputs(db, "publication_inputs", "revision", row[0]).get(WEATHER)
-            return self._switch(db, self._content(db, sha), "revert", f"revert to {version_id}", "api", expected, weather)
+            if snap.weather is not None:
+                self._put_object(db, snap.weather)
+            return self._switch(db, snap.text, "revert", f"revert to {snap.selector}", "api", expected, snap.weather_sha256)
 
     def import_versions(self, versions: Iterable[dict[str, Any]], active: str) -> None:
         """Add older revisions to a store that holds only the scored original."""

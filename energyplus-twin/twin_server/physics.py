@@ -264,7 +264,8 @@ def _instance_name(s: Mapping[str, Any], item: idf.Item) -> str:
     return (item.get(1) if s["object"] == "RoomAirModelType" else item.get(0)) or item.kind
 
 
-def describe(text: str, engine_version: str = "26.1", sch: Any = None) -> dict[str, Any]:
+def describe(text: str, engine_version: str = "26.1", sch: Any = None, decision: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """decision: from score.py. Without it nothing is said about a calibration, because the text alone does not decide it."""
     r = Reading(idf.Model(text, sch))
     findings, rows = compatibility(r), []
     for s in catalog()["settings"]:
@@ -286,9 +287,9 @@ def describe(text: str, engine_version: str = "26.1", sch: Any = None) -> dict[s
         rows.append(row)
     base = catalog()
     sections = [{**sec, "settings": [x for x in rows if x["section"] == sec["id"]], "findings": [f for f in findings if f["section"] == sec["id"]]} for sec in base["sections"]]
-    scored = model.sha256(text) == model.calibration()["model"]["idf_sha256"]
-    return {"schema": "twin-physics/v1", "model_sha256": model.sha256(text), "engine_version": engine_version, "matches_calibrated": scored, "live_step_seconds": 3600 // model.STEPS_PER_HOUR,
-            "sections": sections, "findings": findings, "overrides": r.conduction(), "room_air": _room_air(r), "airflow": _airflow(r), "facts": facts(r, findings, scored),
+    scored = decision["applies"] is True if decision else None
+    return {"schema": "twin-physics/v1", "model_sha256": model.sha256(text), "engine_version": engine_version, "matches_calibrated": scored, "score": decision, "live_step_seconds": 3600 // model.STEPS_PER_HOUR,
+            "sections": sections, "findings": findings, "overrides": r.conduction(), "room_air": _room_air(r), "airflow": _airflow(r), "facts": facts(r, findings, decision),
             "weather_inputs": base["weather_inputs"], "clocks": base["clocks"], "profiles": [profile_state(p, r) for p in base["profiles"]]}
 
 
@@ -306,7 +307,7 @@ def _airflow(r: Reading) -> dict[str, Any]:
             "terms": {"infiltration": "Outdoor air that leaks in without intent.", "ventilation": "Outdoor air that a window, fan or air handler brings in on purpose.", "mixing": "Air between zones. It brings no outdoor air."}}
 
 
-def facts(r: Reading, findings: list[dict[str, str]], scored: bool) -> list[dict[str, Any]]:
+def facts(r: Reading, findings: list[dict[str, str]], decision: Mapping[str, Any] | None) -> list[dict[str, Any]]:
     """Answers to questions an agent asks first. Each has its evidence, and none needs a language model."""
     codes = {f["code"] for f in findings}
     mixing = [x["zone"] for x in _room_air(r) if x["model"] == "Mixing"]
@@ -323,7 +324,7 @@ def facts(r: Reading, findings: list[dict[str, str]], scored: bool) -> list[dict
         ask("sensor", "Is a simulated zone temperature the same as a wall thermostat?", "No. It is the mean of the zone air. A wall sensor also feels the wall, has a height and answers slowly." if mixing else "Compare with the layer that holds the sensor.",
             "RoomAirModelType; sensor models are under /api/uncertainty"),
         ask("timestep", "Which timestep does EnergyPlus really use?", {"declared_per_hour": steps, "yearly_study_per_hour": raised, "live_per_hour": model.STEPS_PER_HOUR}, "Timestep, and the 20 per hour to which EnergyPlus raises it for finite differences"),
-        ask("calibration", "Which changes end the calibration?", "Every change of a physics setting. The score belongs to the exact model text." if scored else "This model has no score of this server unless its import was verified.", "data/guideline14.json holds the SHA-256 of the scored text"),
+        ask("calibration", "Which changes end the calibration?", "Every change of the text, the weather file or EnergyPlus. " + (f"Now: {decision['label']}, {decision['reason']}." if decision else "Whether a score applies now was not asked here."), "GET /api/model/score"),
         ask("next", "Which experiment comes next?", _next(codes, raised), "findings of this answer"),
         ask("measure", "Which measurement would help most?", ["air temperature at two heights in one zone, for layers and sensor position", "supply air temperature and air flow of the unit, for the load of the zone", "surface temperature inside an outer wall, for convection and mass", "air leakage by a blower door test, for infiltration",
                                                                "sun on the site, for windows"], "each one separates two settings that look alike in a room temperature"),
@@ -420,6 +421,5 @@ def preview(text: str, changes: Iterable[Mapping[str, Any]], profile: str | None
     findings += [{**finding("warning", "change-without-effect", setting(d["id"])["section"], f"{d['id']}{' of ' + d['name'] if d['name'] else ''} is {d['no_effect']}", "Change the choice that makes it count as well, or leave it.", setting(d["id"])["source"]), "new": True}
                  for d in done if d["no_effect"]]
     diff = list(difflib.unified_diff(text.splitlines(), new.splitlines(), "before", "after", lineterm="", n=2))
-    scored = model.calibration()["model"]["idf_sha256"]
     return {"changed": bool(done), "changes": done, "diff": diff[:2000], "before_sha256": model.sha256(text), "after_sha256": model.sha256(new), "findings": findings,
-            "blocked": any(f["severity"] == "error" for f in findings), "ends_calibration": model.sha256(text) == scored and model.sha256(new) != scored, "restart": bool(done), "idf": new}
+            "blocked": any(f["severity"] == "error" for f in findings), "restart": bool(done), "idf": new}

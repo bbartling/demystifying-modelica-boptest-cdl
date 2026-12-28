@@ -9,8 +9,9 @@ from fastapi import FastAPI, Query
 from fastapi.responses import Response
 from pydantic import Field
 
-from . import checks, graph, idf, imports, model, model_workspace, profiles
+from . import checks, drawing, graph, idf, imports, model, model_workspace, profiles
 from .body import RequestBody
+from .snapshot import RULES, Snapshot
 
 
 class FileBody(RequestBody):
@@ -49,30 +50,29 @@ def refusal(fail: Any, exc: Exception):
     return answer
 
 
+def resolver(fail: Any) -> Any:
+    """The one way of the routes to a model: text and weather file from one transaction, or 404."""
+    def pick(version: str) -> Snapshot:
+        try:
+            return model_workspace.resolve(version)
+        except KeyError as exc:
+            raise fail(404, "not found", str(exc).strip("'\"")) from exc
+    return pick
+
+
+VERSION = "active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>"
+
+
 def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_run: Any, may_propose: Any) -> None:
     able = hasattr(adapter, "prepare")
 
-    def pick(version: str) -> str:
-        """Text of the active model, a version id, 'baseline' or a candidate."""
-        try:
-            if version.startswith("candidate:"):
-                return revisions.candidate_text(version.removeprefix("candidate:"))
-            return model_workspace.version_text(version)
-        except KeyError as exc:
-            raise fail(404, "not found", str(exc).strip("'\"")) from exc
-
-    def weather_of(version: str) -> str | None:
-        if version == "active":
-            return revisions.active()[0].get("weather_sha256")
-        if version.startswith("candidate:"):
-            return revisions.candidate_weather(version.removeprefix("candidate:"))
-        return revisions.last_weather(model.sha256(model_workspace.version_text(version)))
+    pick = resolver(fail)
 
     # --- description ---------------------------------------------------------------------------
     @app.get("/api/model/graph", tags=["models"])
-    def model_graph(version: str = Query("active", description="active, baseline, a version id or candidate:<id>")):
+    def model_graph(version: str = Query("active", description=VERSION)):
         """Zones, equipment, air and water connections and points of a model, found in its text. The ids stay the same when names do."""
-        text = pick(version)
+        text = pick(version).text
         if not able:
             raise fail(501, "not supported", "this engine does not read EnergyPlus models")
         try:
@@ -88,10 +88,10 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_run: A
         return checks.verify(body.idf, adapter, None, body.simulate)
 
     @app.get("/api/model/report", tags=["models"])
-    def model_report(version: str = Query("active")):
+    def model_report(version: str = Query("active", description=VERSION)):
         """The stored check of a model with its weather and this EnergyPlus. 404 when it was never checked."""
-        text = pick(version)
-        report = checks.lookup(text, adapter, revisions, weather_of(version))
+        snap = pick(version)
+        report = checks.lookup(snap, adapter, revisions)
         if report is None:
             raise fail(404, "not found", "no check is stored for this model, weather file and EnergyPlus version")
         return report
@@ -99,8 +99,7 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_run: A
     @app.post("/api/model/candidates/{candidate_id}/check", tags=["models"], dependencies=[may_propose])
     def candidate_check(candidate_id: uuid.UUID):
         """Check and simulate a candidate with its own weather file. The report is stored, so publishing does not repeat it."""
-        version = f"candidate:{candidate_id}"
-        return checks.run_and_store(pick(version), adapter, revisions, weather_of(version))
+        return checks.run_and_store(pick(f"candidate:{candidate_id}"), adapter, revisions)
 
     # --- imports -------------------------------------------------------------------------------
     def find(import_id: uuid.UUID) -> dict:
@@ -163,14 +162,31 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_run: A
 
     # --- portable copy -------------------------------------------------------------------------
     @app.get("/api/model/export", tags=["models"])
-    def model_export(version: str = Query("active")):
-        """Model, weather file, report and points of one version in one document. Import its files on another server."""
-        text, weather = pick(version), weather_of(version)
-        sha = model.sha256(text)
-        doc = {"format": "twin-model-export/v1", "version_id": sha[:12], "sha256": sha, "matches_calibrated": sha == model.calibration()["model"]["idf_sha256"],
-               "model": {"name": f"{sha[:12]}.idf", "text": text}, "weather": None, "report": checks.lookup(text, adapter, revisions, weather)}
-        if weather:
-            doc["weather"] = {"name": "weather.epw", "sha256": weather, "base64": base64.b64encode(revisions.blob(weather)).decode("ascii")}
-        elif able:
-            doc["weather_note"] = f"uses {model.calibration()['model']['weather_file']} of the EnergyPlus installation"
-        return doc
+    def model_export(version: str = Query("active", description=VERSION)):
+        """Model, weather file and report of one version in one document. `source` says which publication it was. Import its files on another server."""
+        return export(pick(version), adapter, revisions)
+
+    @app.get("/api/model/identity", tags=["models"])
+    def model_identity(version: str = Query("active", description=VERSION)):
+        """Which building this is: text, weather file, score, zones, and whether the drawings of the viewer show it. Ask with run:<id> for the building of a run."""
+        snap = pick(version)
+        return {**snap.identity(), "token": snap.token, "drawing": drawing.of(snap.text), "score": model_workspace.score_of(snap, adapter)}
+
+    @app.get("/api/model/score", tags=["models"])
+    def model_score(version: str = Query("active", description=VERSION)):
+        """Whether a calibration score applies to this model with its weather file and this EnergyPlus, and which input decides."""
+        snap = pick(version)
+        return {**snap.identity(), "score": model_workspace.score_of(snap, adapter)}
+
+
+def export(snap: Snapshot, adapter: Any, store: Any) -> dict[str, Any]:
+    decision = model_workspace.score_of(snap, adapter)
+    doc = {"format": "twin-model-export/v1", "version_id": snap.version_id, "sha256": snap.sha256, "source": snap.identity(), "matches_calibrated": decision["applies"] is True, "score": decision,
+           "model": {"name": f"{snap.version_id}.idf", "text": snap.text}, "weather": None, "report": checks.lookup(snap, adapter, store) if snap.weather_known else None}
+    if snap.weather is not None:
+        doc["weather"] = {"name": "weather.epw", "sha256": snap.weather_sha256, "base64": base64.b64encode(snap.weather).decode("ascii")}
+    elif not snap.weather_known:
+        doc["weather_note"] = RULES[snap.weather_rule]
+    elif hasattr(adapter, "prepare"):
+        doc["weather_note"] = f"uses {model.calibration()['model']['weather_file']} of the EnergyPlus installation"
+    return doc

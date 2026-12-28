@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from . import idf as idf_text
-from . import model
+from . import model, score, snapshot
 from .model_store import FORMAT, ModelStore, StaleRevision, StoreError, digest
 from . import recovery
 from .store import RunLinks, check_run_db, read_run_links
@@ -324,13 +324,16 @@ def active_version_id() -> str | None:
     return active_revision()["version_id"]
 
 
-def version_text(version_id: str) -> str:
+def resolve(selector: str) -> snapshot.Snapshot:
+    """Text and weather of 'active', 'baseline', a version id, revision:<n>, candidate:<id> or run:<id>, as they belong together. KeyError: there is none."""
     store = ensure_baseline()
-    if version_id == "active":
-        return store.active()[1]
-    if version_id in ALIASES:
-        return model.calibrated_idf()
-    return store.version(version_id)[1]
+    if selector in ORIGINAL:
+        return snapshot.of(selector, "original", model.calibrated_idf(), weather_rule="original", token=store.active()[0]["token"])
+    return store.snapshot(selector)
+
+
+def version_text(version_id: str) -> str:
+    return resolve(version_id).text
 
 
 def compare_versions(a: str, b: str) -> dict[str, Any]:
@@ -363,10 +366,13 @@ def apply_idf(text: str, note: str = "", expected: str | None = None, weather: s
     return _answer(ensure_baseline().publish(text, note or "apply", expected=expected, weather=weather))
 
 
-def revert(version_id: str, expected: str | None = None) -> dict[str, Any]:
-    validate_idf(version_text(version_id))
-    target = model.sha256(version_text(version_id))[:12] if version_id in ALIASES else version_id
-    return {**_answer(ensure_baseline().revert(target, expected, version_id in ORIGINAL)), "reverted_from": version_id}
+def revert(version: str | snapshot.Snapshot, expected: str | None = None) -> dict[str, Any]:
+    """Make an earlier model active again. A snapshot that was checked before is used as it is."""
+    snap = resolve(version) if isinstance(version, str) else version
+    if snap.kind not in ("active", "original", "version", "revision"):
+        raise ValueError("revert goes to a published version; publish a candidate instead")
+    validate_idf(snap.text)
+    return {**_answer(ensure_baseline().revert(snap, expected)), "reverted_from": snap.selector}
 
 
 def reset_to_baseline() -> dict[str, Any]:
@@ -378,11 +384,9 @@ def active_weather() -> str | None:
     return active_revision().get("weather_sha256")
 
 
-def weather_of(version_id: str) -> str | None:
-    """The weather file that belongs to a version when it becomes active."""
-    if version_id in ORIGINAL:
-        return None
-    return active_weather() if version_id == "active" else ensure_baseline().last_weather(model.sha256(version_text(version_id)))
+def score_of(snap: snapshot.Snapshot, adapter: Any) -> dict[str, Any]:
+    """Whether a calibration score applies to this model, weather and engine."""
+    return score.of(snap, adapter, ensure_baseline())
 
 
 def stage(text: str, note: str = "", expected: str | None = None, weather: bytes | None = None) -> dict[str, Any]:
