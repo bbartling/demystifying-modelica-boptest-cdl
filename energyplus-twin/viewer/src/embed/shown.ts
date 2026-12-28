@@ -21,6 +21,7 @@ const names = (of: ModelName, model: ModelOfSignals) => of.version_id === model.
 const same = (a: ModelOfSignals, b: ModelOfSignals) => a.version_id === b.version_id && (a.revision ?? null) === (b.revision ?? null) && a.drawing.kind === b.drawing.kind;
 
 export function withModel<S>(r: Readings<S>, model: ModelOfSignals | null): Readings<S> {
+  model = model && { version_id: model.version_id, revision: model.revision, drawing: { ...model.drawing } }; // the page may change its object later
   if (model && r.model && same(model, r.model)) return { ...r, model };
   const past = r.model ? [...r.past.filter((m) => !same(m, r.model!)), r.model] : r.past;
   const arrived = !!model && !!r.held && names(r.held.of, model);

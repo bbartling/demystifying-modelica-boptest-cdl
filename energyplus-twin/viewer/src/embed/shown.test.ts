@@ -86,6 +86,13 @@ const later = () => {
   const promise = new Promise<string>((a, b) => { resolve = a; reject = b; });
   return { promise, resolve, reject };
 };
+it('notices when the page changes its own model object', () => {
+  const mine = { version_id: 'a', revision: 1, drawing: { kind: 'bundled_house' as const } };
+  const before = withSignals(withModel(noReadings<number>(), mine), 35);
+  mine.version_id = 'b';
+  expect(withModel(before, mine).signals).toBeNull();
+});
+
 const collect = () => {
   const got: string[] = [];
   return { got, done: (v: string) => got.push(v), failed: (why: string) => got.push(`failed: ${why}`) };

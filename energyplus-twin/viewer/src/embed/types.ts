@@ -27,6 +27,7 @@ export type HouseViewer = {
   /**
    * Live EnergyPlus sample values for wall heat colouring. Pass idle signals when stopped.
    * `of` names the model they belong to: they are shown only while that model is set, or held until it is set.
+   * Readings that name a model which was set before, and is not now, came too late and are dropped.
    * Without `of` they belong to the model that is set now.
    */
   setSignals(signals: TwinSignals, of?: ModelName | null): void;
