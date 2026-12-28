@@ -24,6 +24,8 @@ tags:
   - name: runs
   - name: physics
   - name: forecast
+  - name: storage
+  - name: calibration
   - name: workers
     description: For a server with several engines. twin_server does not have these paths
   - name: service
@@ -358,6 +360,17 @@ paths:
       responses:
         '200': {description: Text, weather file, zones, drawing and score of one snapshot, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '404': {$ref: '#/components/responses/NotFound'}
+  /api/model/geometry:
+    get:
+      tags: [models]
+      operationId: getModelGeometry
+      summary: Zones, surfaces, windows and shading of a model as they stand in its text, in metres
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+      responses:
+        '200': {description: 'Shapes, and what could not be read and why', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
   /api/model/score:
     get:
       tags: [models]
@@ -679,6 +692,172 @@ paths:
         '202': {description: 'Accepted', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '501': {description: This engine does not read EnergyPlus models}
+  /api/calibration/start:
+    get:
+      tags: [calibration]
+      operationId: startCalibration
+      summary: Which path applies to a model, and the next call, from stored facts
+      parameters:
+        - {name: version, in: query, schema: {type: string, default: active}}
+      responses:
+        '200': {description: 'Path, facts and next call', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/calibration/bills:
+    get:
+      tags: [calibration]
+      operationId: listBills
+      summary: Stored sets of bills
+      responses:
+        '200': {description: 'Sets of bills', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+    post:
+      tags: [calibration]
+      operationId: addBills
+      summary: Keep bills for good, in kWh, with findings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [tz, origin, evidence, records, weather], properties: {title: {type: string}, tz: {type: string}, origin: {type: string, enum: [synthetic, measured]}, evidence: {type: string}, records: {type: array, minItems: 1, items: {type: object, required: [meter, fuel, start, end, value, unit], properties: {meter: {type: string}, fuel: {type: string, enum: [electricity, natural_gas]}, start: {type: string, format: date}, end: {type: string, format: date, description: Not part of the bill}, value: {type: number}, unit: {type: string, enum: [kWh, MWh, therm, ccf, MMBtu, GJ, m3]}, estimated: {type: boolean}, heating_value: {type: object, required: [value, unit, basis], properties: {value: {type: number}, unit: {type: string, enum: [kWh/m3, MJ/m3, Btu/ft3]}, basis: {type: string, enum: [higher, lower]}}}}}}, weather: {anyOf: [{type: object, required: [kind], properties: {import_id: {type: string, format: uuid}, version: {type: string}, kind: {type: string, enum: [actual, typical]}, years: {type: array, items: {type: integer}}}}, {type: array, items: {type: object, required: [kind], properties: {import_id: {type: string, format: uuid}, version: {type: string}, kind: {type: string, enum: [actual, typical]}, years: {type: array, items: {type: integer}}}}}]}, heating_value: {type: object, required: [value, unit, basis], properties: {value: {type: number}, unit: {type: string, enum: [kWh/m3, MJ/m3, Btu/ft3]}, basis: {type: string, enum: [higher, lower]}}}, add_meters: {type: boolean, default: false}, join_estimated: {type: boolean, default: false}}}
+      responses:
+        '201': {description: 'Records, observations and findings', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '507': {description: Too many bills or plans are stored}
+  /api/calibration/bills/{bills_id}:
+    get:
+      tags: [calibration]
+      operationId: getBills
+      summary: One set of bills
+      parameters:
+        - {name: bills_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Records, observations and findings', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/calibration/plans:
+    get:
+      tags: [calibration]
+      operationId: listPlans
+      summary: Calibration plans
+      responses:
+        '200': {description: 'Plans', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+    post:
+      tags: [calibration]
+      operationId: addPlan
+      summary: Name the holdout and ask which parameters the other bills determine
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [bills_id, holdout, schedules_known], properties: {bills_id: {type: string, format: uuid}, version: {type: string, default: active}, holdout: {type: object, properties: {start: {type: string, format: date}, observations: {type: array, items: {type: string}}}}, schedules_known: {type: boolean}, parameters: {type: array, items: {type: object, required: [id], properties: {id: {type: string}, low: {type: number}, high: {type: number}, prior: {type: number}, prior_sd: {type: number}, known: {type: boolean}, evidence: {type: string}}}}, exclude: {type: array, items: {type: object, required: [start, end, reason], properties: {start: {type: string, format: date}, end: {type: string, format: date}, reason: {type: string}, fuel: {type: string, enum: [electricity, natural_gas]}}}}, bill_uncertainty: {type: number, default: 0.05}, steps_per_hour: {type: integer, minimum: 4, maximum: 60}}}
+      responses:
+        '202': {description: 'Plan with the use of every bill', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '429': {description: Too many experiments wait. The job is stored and can be resumed}
+        '501': {description: This engine does not read EnergyPlus models}
+        '507': {description: Too many bills or plans are stored}
+  /api/calibration/plans/{plan_id}:
+    get:
+      tags: [calibration]
+      operationId: getPlan
+      summary: Plan, state and answer
+      parameters:
+        - {name: plan_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Plan', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [calibration]
+      operationId: cancelPlan
+      summary: Stop the computation of a plan
+      parameters:
+        - {name: plan_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Plan', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/calibration/plans/{plan_id}/resume:
+    post:
+      tags: [calibration]
+      operationId: resumePlan
+      summary: Go on after a stop
+      parameters:
+        - {name: plan_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '202': {description: 'Plan', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {description: Too many experiments wait. The job is stored and can be resumed}
+  /api/calibration/plans/{plan_id}/fit:
+    post:
+      tags: [calibration]
+      operationId: startFit
+      summary: Fit what the plan allows and score the holdout once
+      parameters:
+        - {name: plan_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '202': {description: 'Fit', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '429': {description: Too many experiments wait. The job is stored and can be resumed}
+        '501': {description: This engine does not read EnergyPlus models}
+  /api/calibration/fits:
+    get:
+      tags: [calibration]
+      operationId: listFits
+      summary: Fits
+      responses:
+        '200': {description: 'Fits', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/calibration/fits/{fit_id}:
+    get:
+      tags: [calibration]
+      operationId: getFit
+      summary: Values, uncertainty, scores and warnings
+      parameters:
+        - {name: fit_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Fit', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [calibration]
+      operationId: cancelFit
+      summary: Stop a fit
+      parameters:
+        - {name: fit_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Fit', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/calibration/fits/{fit_id}/resume:
+    post:
+      tags: [calibration]
+      operationId: resumeFit
+      summary: The same fit again after a stop
+      parameters:
+        - {name: fit_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '202': {description: 'Fit', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {description: Too many experiments wait. The job is stored and can be resumed}
+  /api/calibration/fits/{fit_id}/candidate:
+    post:
+      tags: [calibration]
+      operationId: stageFit
+      summary: Make a candidate with the fitted values; nothing is published
+      parameters:
+        - {name: fit_id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object, properties: {note: {type: string}, on_current: {type: boolean, default: false}}}
+      responses:
+        '201': {description: 'Candidate with its provenance', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {description: The active model is another one than when the plan was made}
         '422': {$ref: '#/components/responses/Invalid'}
         '501': {description: This engine does not read EnergyPlus models}
   /api/calibration/tiers:
@@ -1215,6 +1394,175 @@ paths:
       responses:
         '200': {description: 'Heat balances of coils, fans and terminals in the newest minute, and what each terminal does', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '404': {$ref: '#/components/responses/NotFound'}
+  /api/diagnosis/references:
+    get:
+      tags: [diagnosis]
+      operationId: listReferences
+      summary: The sets of healthy days that were named
+      responses:
+        '200': {description: 'The sets of healthy days that were named', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+    post:
+      tags: [diagnosis]
+      operationId: addReference
+      summary: Name finished forecasts as healthy days and learn their limits
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [title, forecast_ids, checked_by_note], additionalProperties: false, properties: {title: {type: string, minLength: 1, maxLength: 200}, forecast_ids: {type: array, minItems: 2, maxItems: 30, items: {type: string, format: uuid}}, checked_by_note: {type: string, minLength: 3, maxLength: 2000}}}
+      responses:
+        '201': {description: 'Name finished forecasts as healthy days and learn their limits', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '507': {description: No room for another one}
+  /api/diagnosis/references/{reference_id}:
+    get:
+      tags: [diagnosis]
+      operationId: getReference
+      summary: A reference with its learned limits and hashes
+      parameters:
+        - {name: reference_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'A reference with its learned limits and hashes', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/forecasts/{forecast_id}/events:
+    get:
+      tags: [diagnosis]
+      operationId: getForecastEvents
+      summary: Deviations from the healthy days, each with its readings; no proof of a fault
+      parameters:
+        - {name: forecast_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: reference, in: query, required: true, schema: {type: string, format: uuid}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+        - {name: cursor, in: query, description: 'next_cursor of the page before', schema: {type: string}}
+      responses:
+        '200': {description: 'Deviations from the healthy days, each with its readings; no proof of a fault', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/forecasts/{forecast_id}/diagnosis:
+    get:
+      tags: [diagnosis]
+      operationId: getForecastDiagnosis
+      summary: A retrospective review of the stored minutes; a cause only with independent support
+      parameters:
+        - {name: forecast_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: reference, in: query, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'A retrospective review of the stored minutes; a cause only with independent support', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/forecasts/{forecast_id}/equipment/{equipment_id}:
+    get:
+      tags: [diagnosis]
+      operationId: getForecastEquipment
+      summary: Neighbours, values with their source and commands of one stored minute
+      parameters:
+        - {name: forecast_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: equipment_id, in: path, required: true, description: 'An equipment or zone id of the graph', schema: {type: string}}
+        - {name: k, in: query, schema: {type: integer, minimum: 0}}
+      responses:
+        '200': {description: 'Neighbours, values with their source and commands of one stored minute', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/runs/{run_id}/equipment/{equipment_id}:
+    get:
+      tags: [diagnosis]
+      operationId: getRunEquipment
+      summary: Neighbours, values with their source and commands of the newest step of a run
+      parameters:
+        - {$ref: '#/components/parameters/RunId'}
+        - {name: equipment_id, in: path, required: true, description: 'An equipment or zone id of the graph', schema: {type: string}}
+      responses:
+        '200': {description: 'Neighbours, values with their source and commands of the newest step of a run', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '501': {description: This engine does not read EnergyPlus models}
+  /api/storage:
+    get:
+      tags: [storage]
+      operationId: getStorage
+      summary: Bytes and rows per kind, limit, free disk, measured growth and the day on which the limit is reached
+      responses:
+        '200': {description: 'Bytes and rows per kind, limit, free disk, measured growth and the day on which the limit is reached', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/storage/policy:
+    get:
+      tags: [storage]
+      operationId: getStoragePolicy
+      summary: What a cleanup plan may list; the default keeps everything
+      responses:
+        '200': {description: 'What a cleanup plan may list; the default keeps everything', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+    put:
+      tags: [storage]
+      operationId: setStoragePolicy
+      summary: Store a new version of the policy; it deletes nothing itself
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [expected_version, keep], properties: {expected_version: {type: integer, minimum: 0}, keep: {type: string, enum: [everything, recent]}, older_than_days: {type: integer, minimum: 1, maximum: 36500}, keep_newest: {type: integer, minimum: 0, default: 0}}}
+      responses:
+        '200': {description: 'Store a new version of the policy; it deletes nothing itself', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/storage/export:
+    post:
+      tags: [storage]
+      operationId: exportForecasts
+      summary: Write forecasts with all they came from to a checked archive; nothing is deleted
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [forecast_ids], properties: {forecast_ids: {type: array, minItems: 1, maxItems: 200, items: {type: string, format: uuid}}}}
+      responses:
+        '201': {description: 'Write forecasts with all they came from to a checked archive; nothing is deleted', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '507': {description: No room for the archive}
+  /api/storage/archives:
+    get:
+      tags: [storage]
+      operationId: listArchives
+      summary: Archives, whether their files are there, and what was removed after it was archived
+      responses:
+        '200': {description: 'Archives, whether their files are there, and what was removed after it was archived', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/storage/archives/{archive_id}/verify:
+    post:
+      tags: [storage]
+      operationId: verifyArchive
+      summary: Read an archive again and check every hash and chain
+      parameters:
+        - {name: archive_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Read an archive again and check every hash and chain', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/storage/cleanup/plan:
+    post:
+      tags: [storage]
+      operationId: planCleanup
+      summary: A dry run of a cleanup, what stays and why, and the hash of all that
+      responses:
+        '200': {description: 'A dry run of a cleanup, what stays and why, and the hash of all that', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/storage/cleanup/apply:
+    post:
+      tags: [storage]
+      operationId: applyCleanup
+      summary: Delete what the plan with this hash lists; links then answer 410 and name the archive
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [plan_hash, confirm], properties: {plan_hash: {type: string, pattern: '^[0-9a-f]{64}$'}, confirm: {type: string, maxLength: 100}}}
+      responses:
+        '200': {description: 'Delete what the plan with this hash lists; links then answer 410 and name the archive', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '507': {description: 'It ended early; what was removed has its tombstone, the rest is as it was'}
 components:
   securitySchemes:
     bearerToken: {type: http, scheme: bearer, description: Needed only when the server has TWIN_API_KEY or TWIN_TOKENS_FILE}

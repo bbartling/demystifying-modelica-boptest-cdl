@@ -95,3 +95,65 @@ In this fixture, convection choices moved hourly temperatures more than the zone
 3. Estimate short-lived state corrections separately from slow physical parameters. Do not overwrite a prediction with the target and then score it. Retain a frozen comparison model. Suppress tuning on poor data, overrides, zero-flow coil conditions or suspected faults. A recurring residual triggers an investigation before a parameter update.
 4. Periodically fit a small, bounded candidate using historical windows. Replay on untouched days across modes and verify that other zones and fuel balances do not regress. Keep the old revision available. Promotion and physical write permissions are separate engineering decisions. See [time-series subcalibration research](https://docs.nlr.gov/docs/fy19osti/70865.pdf).
 5. For the [two-zone fixture](examples/two_zone/README.md), compare each terminal's mass flow and its zone response while sharing the same upstream SAT. The viewer is a static one-day simulation replay. Live weather ingestion, full VAV actuation and automatic online adaptation remain future work.
+
+## The workbench: real bills on the server
+
+The same rules as a service. `GET /api/calibration/start?version=` says from stored facts which of two paths applies and gives the next call.
+
+- **An imported model that is said to be calibrated.** First repeat the claim with `POST /api/model/imports/{import_id}/verify-calibration`.
+- **A fresh model.** Begin with the bills.
+
+| Call | What it does |
+| --- | --- |
+| `POST /api/calibration/bills` | Keeps the bills for good, with a content hash. Units: kWh, MWh, GJ, MMBtu, therm (U.S.). ccf and m³ need the heating value of the supplier; none is assumed. |
+| `POST /api/calibration/plans` | Names the holdout first. Then it moves each parameter up and down and says which ones the other bills determine. It simulates only the years of the fit bills. |
+| `POST /api/calibration/plans/{plan_id}/fit` | Bounded, damped Gauss-Newton from three starts, on the fit bills only. The holdout is scored once, after the values are final. |
+| `POST /api/calibration/fits/{fit_id}/candidate` | Makes a candidate with the plan, the hash of the bills and the scores in its note. Check and publish it as usual. |
+
+A plan and a fit are background jobs. `DELETE` stops one and `/resume` goes on; finished simulations are read from the store.
+
+### What happens to odd bills
+
+A record is never repaired. One that can not be used stays in the store with its reason and is left out of the fit and of the score.
+
+| In the bills | What happens |
+| --- | --- |
+| Estimated reading | Left out, and the next bill too, because it takes the error back. With `join_estimated` both count as one longer bill. |
+| Overlap, or two values for the same days | All of them are left out. |
+| The same bill twice, or the same meter under two names | Counted once. |
+| Gap | Reported. The days are not filled. |
+| Below zero; zero electricity | Left out. Zero gas is used. |
+| Several meters of one fuel | Refused, unless `add_meters` says that they add up to the building. Then only periods that every meter has are used. |
+| Change of the clock, 29 February | The simulated hours follow the clock of the building. A bill with 29 February is left out when the weather file has no such day. |
+| A known fault | Give the interval and the reason under `exclude`. The model stays a model of the healthy building. |
+
+The simulated energy is the sum of the hours between two readings, in the calendar year of the bill with its own weekdays. A weather file that joins several years can not be declared as actual. With measured bills and typical weather, infiltration stays locked.
+
+### What may be fitted
+
+Bills are tier 0: at most two numbers, and five usable bills for each. One is a constant electric load, the other infiltration. Occupancy, operating hours and the efficiency of the heating are listed with a reason why they stay locked. The timestep, the solver and other physics settings are not in the list. `steps_per_hour` only saves time: every case of the plan uses it alike, and `timestep_check` says what it changes.
+
+### How to read the result
+
+- `scores` has NMBE and CV(RMSE) before and after, for fit and holdout and for each fuel, with n and p. `improves_holdout` compares CV(RMSE) on the holdout. This is no statement of compliance.
+- `interval_95` holds only the scatter of the bills. `interval_95_with_locked` adds the doubt about the values that stayed locked, and it is often much wider.
+- `expectation` shows what the answer would be if your expectation counted as a measurement. It does not count in the fit.
+- `holdout_seen_before` names earlier plans that already scored or used these bills. Such a holdout is no longer an independent test.
+
+Bills, plans and fits are in the database of the runs. Without `TWIN_DB` they end with the server.
+
+### Tried on made bills
+
+The two-zone model with gas heating, 12 + 12 fit bills of 2025 and 12 + 12 holdout bills of 2026, read on odd days, with 1 % scatter. The true values are 0.44 air changes per hour and 28 W/m² of plug load. The model begins at 0.3 and 25.
+
+| Case | Infiltration found | Load found | Holdout CV(RMSE), electricity / gas | What the answer says |
+| --- | ---: | ---: | ---: | --- |
+| Only these two are wrong | 0.439 | 28.1 | 1.5 % / 1.3 % | |
+| The burner has 0.72 and the model 0.80 | **0.498** | 28.2 | 1.6 % / 1.9 % | Scores are good and the leakage is wrong. Only `interval_95_with_locked`, 0.41 to 0.59, holds the truth. |
+| Lighting, burner and cooling a little wrong too | 0.437 | **28.7** | 1.5 % / 1.5 % | The plug load carries the missing lighting. |
+| Upper bound of infiltration 0.36, below the truth | **0.36** | **24.7** | 9.6 % / 10.8 % | The bound is named, and electricity is not better on the holdout. |
+| Plug load given a small spread, so lighting is fitted | **0.470** | lighting **10.7** instead of 8 | 1.8 % / 4.0 % | The bills see one sum of both loads. The spreads that you give decide which one takes it. |
+| An estimated bill that is marked | 0.439 | 28.1 | 1.4 % / 1.3 % | It and the next bill are left out. |
+| The same estimate, not marked | 0.437 | 28.0 | 1.2 % / 1.3 % | The two errors cancel here. The misfit is 4.4 times what was assumed, and a warning says so. |
+
+A good score on the holdout shows that the energy is right. It does not show that a value is the true one.

@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from . import auth, catalog, model
+from . import api_diagnosis, api_storage, auth, catalog, model
 
 
 def permissions(routes) -> list[dict]:
@@ -39,9 +39,9 @@ WORKFLOW = [
 ]
 
 
-def steps(routes) -> list[dict]:
+def steps(routes, workflow=None) -> list[dict]:
     need = {p["call"]: p for p in permissions(routes)} if routes else {}
-    return [{**s, **{k: need[s["call"]][k] for k in ("permission", "roles") if s["call"] in need}} for s in WORKFLOW]
+    return [{**s, **{k: need[s["call"]][k] for k in ("permission", "roles") if s["call"] in need}} for s in (WORKFLOW if workflow is None else workflow)]
 
 
 def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: bool = True, routes=()) -> dict:
@@ -92,12 +92,23 @@ def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: b
             "physics_sensor": "/api/model/physics/sensor?zone=&location=",
             "score": "/api/model/score",
             "identity": "/api/model/identity",
+            "geometry": "/api/model/geometry",
             "physics_catalog": "/api/physics/catalog",
             "physics_preview": "POST /api/model/physics/preview",
             "physics_stage": "POST /api/model/physics/stage",
             "experiments": "/api/experiments",
             "identifiability": "POST /api/calibration/identifiability",
             "calibration_tiers": "/api/calibration/tiers",
+            "calibration_start": "/api/calibration/start?version=",
+            "calibration_bills": "/api/calibration/bills",
+            "calibration_bills_add": "POST /api/calibration/bills",
+            "calibration_plans": "/api/calibration/plans",
+            "calibration_plan_add": "POST /api/calibration/plans",
+            "calibration_plan": "/api/calibration/plans/{plan_id}",
+            "calibration_fit_start": "POST /api/calibration/plans/{plan_id}/fit",
+            "calibration_fits": "/api/calibration/fits",
+            "calibration_fit": "/api/calibration/fits/{fit_id}",
+            "calibration_candidate": "POST /api/calibration/fits/{fit_id}/candidate",
             "uncertainty": "/api/uncertainty",
             "residuals": "POST /api/uncertainty/residuals",
             "run_manifest": "/api/runs/{run_id}/manifest",
@@ -116,6 +127,20 @@ def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: b
             "forecast_step": "/api/forecasts/{forecast_id}/steps/{k}",
             "forecast_graph": "/api/forecasts/{forecast_id}/graph",
             "forecast_resume": "POST /api/forecasts/{forecast_id}/resume",
+            "diagnosis_references": "/api/diagnosis/references",
+            "diagnosis_reference_add": "POST /api/diagnosis/references",
+            "diagnosis_reference": "/api/diagnosis/references/{reference_id}",
+            "forecast_events": "/api/forecasts/{forecast_id}/events?reference=&limit=&cursor=",
+            "forecast_diagnosis": "/api/forecasts/{forecast_id}/diagnosis?reference=",
+            "forecast_equipment": "/api/forecasts/{forecast_id}/equipment/{equipment_id}?k=",
+            "run_equipment": "/api/runs/{run_id}/equipment/{equipment_id}",
+            "storage": "/api/storage",
+            "storage_policy": "/api/storage/policy",
+            "storage_export": "POST /api/storage/export",
+            "storage_archives": "/api/storage/archives",
+            "storage_archive_verify": "POST /api/storage/archives/{archive_id}/verify",
+            "storage_cleanup_plan": "POST /api/storage/cleanup/plan",
+            "storage_cleanup_apply": "POST /api/storage/cleanup/apply",
             "runs_reset": "POST /api/runs/reset",
             "config": "/api/config",
             "sources": "/api/sources",
@@ -124,6 +149,9 @@ def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: b
         "workflow_reading": "Replace {name} in call, query and body with a value that you bring (idf_text, changes) or that take names in an earlier answer. A path in take is a field of the answer; in a list, the row with that id.",
         "sensitivity": "GET /api/model/physics/answers gives ready bodies under experiments; send one to POST /api/experiments and read GET /api/experiments/{experiment_id}. Differences there are between simulations, not measurements.",
         "forecast": "Send a recording to POST /api/traces, look at bindings in GET /api/traces/{trace_id}, then POST /api/forecasts. Only claim causal is a forecast; retrospective used weather that was not known yet, conditional assumed weather. origin says whether the data is synthetic.",
+        "diagnosis": {"reading": api_diagnosis.READING, "steps": steps(routes, api_diagnosis.STEPS)},
+        "calibration_workbench": "GET /api/calibration/start says whether a claimed calibration has to be verified first, and the next call. Then POST /api/calibration/bills, POST /api/calibration/plans with a holdout, POST /api/calibration/plans/{plan_id}/fit and, after reading improves_holdout and the warnings, POST /api/calibration/fits/{fit_id}/candidate. Bills support at most two numbers. A plan never changes, and a holdout that was looked at before is named in the next plan.",
+        "storage": {"reading": api_storage.READING, "cli": "python -m twin_server.retention report|export|verify|read|plan|apply"},
         "permissions": permissions(routes),
         "roles": {role: list(scopes) for role, scopes in auth.ROLES.items()},
         "rules": ["Never change the active model without a candidate and its check.", "A solver or a timestep is never fitted to measurements.", "Say that something is unknown when the answer says so; do not fill it in.", "A solver that agrees with another solver is not proven right.", "Ask /api/calibration/identifiability before fitting parameters.",

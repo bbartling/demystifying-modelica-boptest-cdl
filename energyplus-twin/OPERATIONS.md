@@ -55,6 +55,8 @@ It prints the token once, and an entry with its hash for the tokens file. `X-Con
 | `TWIN_IDLE_STOP_S` | 1800 | An external run without a client ends after this time |
 | `TWIN_INPUT_STALE_S` | 3 steps | A client that stops writing loses control after this time |
 | `TWIN_STEP_SECONDS` | 60 | Default communication interval |
+| `TWIN_ARCHIVE_DIR` | `archives` beside `TWIN_DB` | Folder for exported forecasts |
+| `TWIN_INBOX` | none | Files with readings of live sources, separated like the folders in `PATH`. Storage reports and paired backups include them |
 | `TWIN_DB`, `TWIN_MODEL_DB` | `/data` in the container | Run database and model store. Only one server may own them |
 
 ## Time
@@ -81,5 +83,30 @@ An imported model can bring its own EPW. Later edits keep it. `"weather": "bundl
 | Candidates | published or discarded |
 | Imports with evidence | `DELETE /api/model/imports/{id}`. There is no limit on their number yet |
 | Experiments | the server ends, at most twenty |
+| Traces and forecasts | you remove them, see below. At 2 GB new ones are refused |
 
 Take a paired backup before any repair. `503` with `"error": "model store"` means damaged, missing or exchanged data; see [Model revisions and recovery](README.md#model-revisions-and-recovery).
+
+## Room for traces and forecasts
+
+Stored predictions are evidence, so nothing removes them by itself. `GET /api/storage`, or `python -m twin_server.retention report`, shows bytes and rows of each kind, the free disk, and the day on which the limit is reached. The growth is measured from the rows of the last 28 days. With less than three days of history the answer is "not known".
+
+To make room:
+
+1. **Allow it.** `PUT /api/storage/policy` with `{"expected_version": 0, "keep": "recent", "older_than_days": 90, "keep_newest": 10}`. The default keeps everything. A policy only says what a plan may list.
+2. **Export.** `POST /api/storage/export` with `{"forecast_ids": [...]}`. The archive holds each forecast with its recording, model, weather, minutes, attempts, idempotency keys and the diagnosis references that were learned from it. It is read again before it counts. **Copy it to another disk.** A paired backup does not contain the archives.
+3. **Look.** `POST /api/storage/cleanup/plan` lists what would go, the bytes, and what stays and why.
+4. **Apply.** `POST /api/storage/cleanup/apply` with the `plan_hash` and the `confirm` text of the plan. It needs the permission `reset`.
+
+A forecast stays when it waits or runs, is a reference for diagnosis, has the model of an open candidate, is named by anything else in the databases, is newer than the policy allows, or is not in a checked archive exactly as it is now. A recording stays while a forecast uses it, and also when none does, because no archive holds it then. Apply is refused when anything differs from the plan. If it stops half way, each forecast is either there or has a tombstone.
+
+After that, links to the forecast answer `410` with the name of the archive. The same `Idempotency-Key` would start a new forecast. The database file does not become smaller; SQLite uses the space again.
+
+~~~bash
+python -m twin_server.retention verify /data/archives/forecasts-20260715-1a2b3c4d.zip
+python -m twin_server.retention read /data/archives/forecasts-20260715-1a2b3c4d.zip --into /tmp/look/twin.db
+~~~
+
+`verify` checks every byte and every chain. `read` makes a new run database; start a second server with `TWIN_DB` on it and `TWIN_MODEL_DB` on a new file to see the same series. On the command line, `apply --yes-delete <plan hash>` needs the server stopped.
+
+**Backup.** A paired backup (`model-backup --with-runs`) holds traces, forecasts, attempts, minutes, references, policy and tombstones, and the files in `TWIN_INBOX`. After a restore, a forecast that was running is `interrupted` and does not start again by itself. An inbox that is still there is never replaced: it stays when it goes on from the one in the backup, and otherwise the restore is refused.

@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-from .model_store import ModelStore, StoreError, copy_database, sync_dir, sync_file
+from .model_store import ModelStore, StoreError, _place_new, copy_database, sync_dir, sync_file
 from .store import RunLinks, check_run_db
 
 SIDE_FILES = ("-journal", "-wal", "-shm")
@@ -110,6 +110,87 @@ def require_agreement(links: RunLinks, store_id: str, available: set[str], path:
                          "paired backup with 'model-restore', or accept the loss with 'model-restore <backup> --replace --accept-loss'")
 
 
+# --- readings of live sources ----------------------------------------------------------------------
+def inbox_files() -> list[Path]:
+    """The files of inbox.Inbox that belong to this server: TWIN_INBOX, separated like the folders in PATH."""
+    out = [Path(p.strip()).resolve() for p in os.environ.get("TWIN_INBOX", "").split(os.pathsep) if p.strip()]
+    if len({p.name.lower() for p in out}) != len(out):
+        raise StoreError("two files in TWIN_INBOX have the same name; a backup needs a name for each")
+    return out
+
+
+def _inbox_state(path: Path, head: tuple[int, str] | None = None) -> dict[str, Any]:
+    from . import inbox
+    try:
+        with inbox.Inbox(path, readonly=True) as box:
+            return box.verify(head)
+    except (RuntimeError, ValueError, TypeError, AttributeError, sqlite3.Error) as exc:
+        raise StoreError(f"the inbox {path}: {exc}") from exc
+
+
+def _backup_inboxes(folder: Path) -> list[dict[str, Any]]:
+    out = []
+    for path in inbox_files():
+        if not path.is_file():
+            raise StoreError(f"TWIN_INBOX names {path}, which does not exist")
+        (folder / "inbox").mkdir(exist_ok=True)
+        copy = folder / "inbox" / path.name
+        copy_database(path, copy)
+        out.append({"name": path.name, **_inbox_state(copy), "sha256": _file_sha(copy)})
+        sync_file(copy)
+    if out:
+        sync_dir(folder / "inbox")
+    return out
+
+
+def _plan_inboxes(source: Path, manifest: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Where each inbox of a backup goes. An inbox is only added to, so one that is here is never replaced: it stays when it holds
+    everything of the backup, and otherwise the restore is refused."""
+    out, here = [], {p.name: p for p in inbox_files()}
+    for row in (manifest or {}).get("inboxes", []):
+        target = here.get(row["name"])
+        if target is None:
+            raise StoreError(f"the backup holds the inbox {row['name']}; set TWIN_INBOX to the path where it belongs")
+        copy = source / "inbox" / row["name"]
+        if _inbox_state(copy) != {"entries": row["entries"], "head": row["head"]}:
+            raise StoreError(f"{source} is damaged: the inbox {row['name']} is not the one in the manifest")
+        if target.exists():
+            try:
+                _inbox_state(target, (row["entries"], row["head"]))
+            except StoreError as exc:
+                raise StoreError(f"{exc}. It does not go on from the one in the backup; move it to another folder first, then restore again") from exc
+        elif left := [p for p in (Path(f"{target}{s}") for s in SIDE_FILES) if p.exists()]:
+            raise StoreError(f"{left[0]} is left over from a lost inbox; move it to another folder first")
+        out.append({"name": row["name"], "from": str(copy), "to": str(target), "action": "kept, it holds everything of the backup" if target.exists() else "restored"})
+    return out
+
+
+@contextlib.contextmanager
+def _with_inboxes(plan: list[dict[str, Any]], store: Path) -> Iterator[None]:
+    """Missing inboxes go in place first; they disappear again when the restore of the databases was not decided."""
+    made = []
+    try:
+        for row in plan:
+            if row["action"] == "restored":
+                target = Path(row["to"])
+                target.parent.mkdir(parents=True, exist_ok=True)
+                draft = Path(f"{target}.incoming-{_stamp()}")
+                try:
+                    shutil.copyfile(row["from"], draft)
+                    give_to_owner(draft, target.parent)
+                    sync_file(draft)
+                    _place_new(draft, target)
+                finally:
+                    draft.unlink(missing_ok=True)
+                made.append(target)
+        yield
+    except BaseException:
+        if not _intent(store).exists():
+            for path in made:
+                path.unlink(missing_ok=True)
+        raise
+
+
 # --- backup ----------------------------------------------------------------------------------------
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -136,8 +217,10 @@ def backup_pair(store: ModelStore, run_db: Path, out: Path) -> dict[str, Any]:
         if links.store_id is None:  # written by an older version and not yet used by this one
             _adjust_runs(temp / PAIR["runs"], info["store_id"])
         require_agreement(links, info["store_id"], ModelStore(temp / PAIR["models"], backup=True).available(), temp)
+        inboxes = _backup_inboxes(temp)
         manifest = {"format": 1, "created_at": taken.isoformat(), "store_id": info["store_id"], "active": info["active"],
-                    "runs": len(links.models) + len(links.unrecorded), "sha256": {name: _file_sha(temp / name) for name in PAIR.values()}}
+                    "runs": len(links.models) + len(links.unrecorded), "sha256": {name: _file_sha(temp / name) for name in PAIR.values()},
+                    **({"inboxes": inboxes} if inboxes else {})}
         (temp / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         for name in (*PAIR.values(), "manifest.json"):
             sync_file(temp / name)
@@ -153,6 +236,11 @@ def _read_pair(folder: Path) -> dict[str, Any]:
     try:
         manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
         wrong = [name for name in PAIR.values() if _file_sha(folder / name) != manifest["sha256"][name]]
+        for row in manifest.get("inboxes", []):  # a backup of an older version has none
+            if Path(row["name"]).name != row["name"]:
+                raise ValueError("an inbox is not a plain file name")
+            if _file_sha(folder / "inbox" / row["name"]) != row["sha256"]:
+                wrong.append(row["name"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise StoreError(f"{folder} is not a complete paired backup ({type(exc).__name__}: {exc})") from exc
     if wrong:
@@ -623,8 +711,9 @@ def restore(source: Path, store: Path, run_db: Path | None, replace: bool = Fals
         found = conflicts(links, info["store_id"], origin.available(mode="ro")) if links else []
         found_again = links.accepted & set(links.with_model(origin.available(mode="ro"))) if links else set()
         existing = [str(p) for p in ((store, run_db) if pair else (store,)) if p.exists()]
+        inboxes = _plan_inboxes(source, manifest)
         out = {"dry_run": dry_run, "from": str(source), "to": str(store), "paired": pair, "replaces": existing, "conflicts": found,
-               "runs": len(links.run_ids()) if links else None if run_db is None else 0, "runs_without_model_record": len(links.unrecorded) if links else 0, "backup": info}
+               "runs": len(links.run_ids()) if links else None if run_db is None else 0, "runs_without_model_record": len(links.unrecorded) if links else 0, "backup": info, **({"inboxes": inboxes} if inboxes else {})}
         if pair and found:
             raise StoreError("the two files of this backup do not belong together: " + "; ".join(found[:5]))
         if dry_run:
@@ -633,11 +722,13 @@ def restore(source: Path, store: Path, run_db: Path | None, replace: bool = Fals
             require_agreement(links, info["store_id"], origin.available(mode="ro"), source)
         if set_aside:
             folders = _set_aside(store, run_db)
-            _replace(origin, runs_file, store, run_db, links, named, folders)
+            with _with_inboxes(inboxes, store):
+                _replace(origin, runs_file, store, run_db, links, named, folders)
             return {**out, "ok": True, "set_aside": folders, "store": ModelStore(store).verify()}
         if existing and not replace:
             raise StoreError(f"{' and '.join(existing)} already exist; use --replace to keep the present files aside and restore the backup")
-        kept = _replace(origin, runs_file if pair else run_db if found or found_again else None, store, run_db, links, named)
+        with _with_inboxes(inboxes, store):
+            kept = _replace(origin, runs_file if pair else run_db if found or found_again else None, store, run_db, links, named)
         return {**out, "ok": True, "previous_kept_as": kept, "store": ModelStore(store).verify()}
 
 
