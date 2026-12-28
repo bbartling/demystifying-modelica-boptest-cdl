@@ -556,6 +556,19 @@ class ModelStore:
             db.execute("UPDATE imports SET doc = ? WHERE id = ?", (json.dumps(doc), import_id))
             return doc
 
+    def add_receipt(self, import_id: str, receipt: Mapping[str, Any], verified: Mapping[str, Any], note: str, files: Mapping[str, bytes]) -> dict[str, Any]:
+        """Add the result of a check. Earlier receipts stay as they are. `files`: what was simulated and is not an original of the import."""
+        with self._open(write=True) as db:
+            doc = self._import(db, import_id)
+            cal = doc["calibration"]
+            for name, data in files.items():
+                row = {"sha256": self._put_object(db, data), "bytes": len(data)}
+                doc["check_files"] = {**doc.get("check_files", {}), name: row}
+                db.execute("INSERT OR IGNORE INTO import_files VALUES (?, ?, ?)", (import_id, name, row["sha256"]))
+            doc["calibration"] = {**cal, "status": "verified" if receipt["result"]["pass"] else "not_reproduced", "verified": dict(verified), "receipts": [*cal.get("receipts", ()), dict(receipt)], "note": note}
+            db.execute("UPDATE imports SET doc = ? WHERE id = ?", (json.dumps(doc), import_id))
+            return doc
+
     @staticmethod
     def _import(db: sqlite3.Connection, import_id: str) -> dict[str, Any]:
         row = db.execute("SELECT doc FROM imports WHERE id = ?", (import_id,)).fetchone()

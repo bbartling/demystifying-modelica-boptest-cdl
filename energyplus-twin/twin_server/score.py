@@ -5,10 +5,10 @@ combination. The fitted parameters may still be useful with other weather; that 
 """
 from __future__ import annotations
 
-import hashlib
 from typing import Any, Iterable, Mapping
 
-from . import model
+from . import model, receipts, study
+from .receipts import weather_identity  # noqa: F401 - part of this module for its users
 
 FORMAT = "twin-score/v1"
 LABELS = {
@@ -16,11 +16,6 @@ LABELS = {
     "changed": "Inputs changed since the score", "unknown": "Score can not be decided", "none": "No score for this model",
 }
 SCOPE = "The score describes the simulated year with exactly these inputs. Fitted parameters may still be used with other weather, for example in a forecast, but the score does not measure how good that is."
-
-
-def weather_identity(data: bytes) -> str:
-    """The same file on Windows and Linux has other line ends and the same weather."""
-    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
 
 
 def engine_of(adapter: Any) -> dict[str, Any]:
@@ -72,23 +67,63 @@ def judge(sha: str, weather: bytes | None, weather_known: bool, engine: Mapping[
     found = []
     for doc in claims:
         cal, own = doc["calibration"], doc.get("weather_file")
-        then = weather_identity(read(doc, own)) if own else None  # without a file the supplier's weather is not known
-        verified = cal.get("verified")
-        if verified and not own:
-            then = ref.get("weather_identity")  # it was repeated with the weather of the house
-        inputs = {"text": "same", "weather": compare(then), "engine": _engine(engine, verified["engine"]) if verified else "unknown"}
-        evidence = {"kind": "import", "import_id": doc["id"], "declared": cal.get("declared"), "verified": {k: verified[k] for k in ("nmbe_pct", "cvrmse_pct", "pass", "fuel", "checked_at", "caveats")} if verified else None}
+        about = {"kind": "import", "import_id": doc["id"], "declared": cal.get("declared"), "verified": None, "receipts": []}
+        checks = _checks(doc, weather, weather_known, read)
+        if not checks:
+            inputs = {"text": "same", "weather": compare(weather_identity(read(doc, own)) if own else None), "engine": "unknown"}  # without a file the supplier's weather is not known
+            if "changed" in inputs.values():
+                found.append((4, answer("changed", False, inputs, "the import was scored with another weather", about)))
+            elif cal["status"] in ("verified", "not_reproduced"):
+                found.append((2, answer("unknown", None, inputs, "a check is recorded, but its receipt is missing or damaged", about)))
+            else:
+                found.append((3, answer("claimed", None, inputs, "the supplier states a score; this server has not repeated it", about)))
+            continue
+        judged = [(c, {"text": "same", "weather": c["same_weather"] if "same_weather" in c else compare(c["identity"]), "engine": _engine(engine, c["engine"])}) for c in checks]
+        fits = {c["fuel"]: (c, i) for c, i in judged if all(v == "same" for v in i.values())}  # the newest check of each fuel counts
+        if fits:
+            shown = next((c for c, _ in fits.values() if not c["pass"]), next(iter(reversed(fits.values())))[0])
+            evidence = {**about, "verified": shown["summary"], "receipts": [c["receipt"] for c, _ in judged if c["receipt"]], "fuels": {f: c["pass"] for f, (c, _) in fits.items()}}
+            if all(c["pass"] for c, _ in fits.values()):
+                found.append((0, answer("verified", True, fits[shown["fuel"]][1], "this server repeated the year and compared it with the bills it was given", evidence)))
+            else:
+                bad = " and ".join(sorted(f for f, (c, _) in fits.items() if not c["pass"]))
+                found.append((1, answer("not_reproduced", False, fits[shown["fuel"]][1], f"this server repeated the year, and {bad} did not meet the limits", evidence)))
+            continue
+        # No check used exactly these inputs. One that may have is unknown; only when all are certainly different the answer is changed.
+        shown, inputs = next(((c, i) for c, i in reversed(judged) if "changed" not in i.values()), judged[-1])
+        evidence = {**about, "verified": shown["summary"], "receipts": [c["receipt"] for c, _ in judged if c["receipt"]]}
         if "changed" in inputs.values():
-            found.append((3, answer("changed", False, inputs, f"the import was scored with another {' and '.join(k for k, v in inputs.items() if v == 'changed')}", evidence)))
-        elif cal["status"] == "verified" and "unknown" not in inputs.values():
-            found.append((0, answer("verified", True, inputs, "this server repeated the year and compared it with the bills it was given", evidence)))
-        elif cal["status"] == "not_reproduced":
-            found.append((1, answer("not_reproduced", False, inputs, "this server repeated the year, and it did not meet the limits", evidence)))
+            found.append((4, answer("changed", False, inputs, f"the import was scored with another {' and '.join(k for k, v in inputs.items() if v == 'changed')}", evidence)))
         else:
-            found.append((2, answer("claimed", None, inputs, "the supplier states a score; this server has not repeated it", evidence)))
+            missing = " and ".join(k for k, v in inputs.items() if v == "unknown")
+            found.append((2, answer("unknown", None, inputs, f"a check is recorded, but it can not be proved that it used this {missing}. Verify again to decide.", evidence)))
     if found:
         return min(found, key=lambda x: x[0])[1]
     return reference or answer("none", False, {"text": text}, "no score is known for this text")
+
+
+def _checks(doc: Mapping[str, Any], weather: bytes | None, weather_known: bool, read: Any) -> list[dict[str, Any]]:
+    """The checks of an import, oldest first, each with what is proved about its inputs."""
+    cal, own = doc["calibration"], doc.get("weather_file")
+    summary = lambda v: {k: v.get(k) for k in ("nmbe_pct", "cvrmse_pct", "pass", "fuel", "checked_at", "caveats")}
+    if "receipts" in cal:
+        latest = cal.get("verified") or {}
+        return [{"fuel": r["bills"]["fuel"], "pass": r["result"]["pass"], "engine": r["engine"], "identity": r["weather"]["identity"], "receipt": r["id"],
+                 "summary": {**r["result"], "fuel": r["bills"]["fuel"], "checked_at": r["checked_at"], "weather": r["weather"], "caveats": latest.get("caveats", []) if latest.get("checked_at") == r["checked_at"] else []}}
+                for r in cal["receipts"] if receipts.intact(r) and r["model_sha256"] == doc["sha256"] and r["import_id"] == doc["id"]]
+    old = cal.get("verified")
+    if not old:
+        return []
+    row = {"fuel": old["fuel"], "pass": old["pass"], "engine": old["engine"], "identity": None, "receipt": None, "summary": summary(old)}
+    if own:  # the files of an import never change, so this one was simulated
+        return [{**row, "identity": weather_identity(read(doc, own))}]
+    # Written before receipts existed. The digest of the case contains the bytes of the weather: a match is proof, anything else is not.
+    if weather is None or not weather_known or not old.get("case_sha256"):
+        return [row]
+    lf = weather.replace(b"\r\n", b"\n")
+    text = study.period_text(read(doc, doc.get("converted_file") or doc["model_file"]).decode("utf-8"))
+    proved = any(study.case_key(text, w, old["engine"]) == old["case_sha256"] for w in (weather, lf, lf.replace(b"\n", b"\r\n")))
+    return [{**row, "same_weather": "same" if proved else "unknown"}]
 
 
 def of(snap: Any, adapter: Any, store: Any = None) -> dict[str, Any]:

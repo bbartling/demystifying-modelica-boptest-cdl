@@ -4,10 +4,11 @@ import type { TwinServer } from '../../lib/twinServer';
 import { Findings, Problem, useDoc, useJob, when } from './parts';
 import { type Candidate, PublishSteps } from './PublishSteps';
 
+type Receipt = { id: string; checked_at: string; bills: { fuel: string }; result: { pass: boolean; nmbe_pct: number; cvrmse_pct: number }; weather: { name: string; source: string; identity: string } };
 type Doc = {
   id: string; created_at: string; kind: 'calibrated' | 'fresh'; title: string; source: string; model_file: string; weather_file: string | null; format: string; changes: string[]; sha256: string | null; readiness: string;
   errors: number; warnings: number; findings?: Finding[]; summary: Record<string, unknown> | null; weather: Record<string, unknown> | null; candidate_id: string | null;
-  calibration: { status: string; declared: Record<string, unknown> | null; verified: Record<string, unknown> | null; note: string };
+  calibration: { status: string; declared: Record<string, unknown> | null; verified: Record<string, unknown> | null; note: string; receipts?: Receipt[] };
 };
 
 async function fileBody(file: File) {
@@ -83,6 +84,10 @@ export function ModelImport({ server }: { server: TwinServer }) {
             <div><dt>weather</dt><dd>{doc.weather_file ?? 'the file of this server'}</dd></div>
             <div><dt>calibration</dt><dd>{doc.calibration.status}</dd></div>
           </dl>
+          {!!doc.calibration.receipts?.length && <div className="wb-scroll"><table data-testid="import-receipts">
+            <caption>Checks of the calibration. Each counts only for the weather and EnergyPlus it used.</caption>
+            <thead><tr><th>checked</th><th>fuel</th><th>within limits</th><th>NMBE</th><th>CV(RMSE)</th><th>weather used</th></tr></thead>
+            <tbody>{doc.calibration.receipts.map((r) => <tr key={r.id}><th>{when(r.checked_at)}</th><td>{r.bills.fuel.replaceAll('_', ' ')}</td><td>{r.result.pass ? 'yes' : 'no'}</td><td>{r.result.nmbe_pct} %</td><td>{r.result.cvrmse_pct} %</td><td>{r.weather.source === 'import' ? r.weather.name : 'file of this server'} <code>{short(r.weather.identity)}</code></td></tr>)}</tbody></table></div>}
           {doc.changes.length > 0 && <p className="wb-warn">Converted on arrival: {doc.changes.join('; ')}. The original file is kept.</p>}
           {doc.errors === 0 && waiting && staged !== doc.id && !waiting.candidates.some((c) => c.id === doc.candidate_id) && <button type="button" data-testid="import-stage" disabled={!!busy} onClick={() => void run('stage', async () => {
             await server.request<Candidate>(`/api/model/imports/${doc.id}/candidate`, { body: {}, timeoutMs: 60000 });
