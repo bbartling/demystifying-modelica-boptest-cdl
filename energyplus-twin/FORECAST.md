@@ -86,7 +86,7 @@ Tests change later measurements, later weather and later commands, and every ear
 
 - The noise of the sensors alone is 0.05 K. In quiet hours most of the gain comes from averaging noise, and for zone B in summer a plain mean of five readings was slightly better than the forecast.
 - The physics helps after a change of setpoint.
-- In the minute in which a reheat coil starts, its outlet temperature was wrong by up to 78 K and its power by up to 2.7 kW.
+- In the minute in which a reheat coil starts, its outlet temperature was wrong by up to 78 K and its power by up to 2.7 kW. The example terminal has no limit for this temperature, and the two coils switch off a minute apart. [REHEAT.md](examples/forecast/REHEAT.md) shows each minute.
 - EnergyPlus alone, without the correction, had an error of up to 1.1 K at night, by the same measure as the table. In summer and mild weather it was slightly better alone for the supply air of the air handler and of zone B, and in winter much worse.
 
 The days ran much faster than the clock. How the server behaves over weeks is not known.
