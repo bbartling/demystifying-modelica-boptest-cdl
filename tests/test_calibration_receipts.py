@@ -13,7 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import isolated_twin  # noqa: E402,F401
 import test_provenance as base  # noqa: E402
-from twin_server import imports, model, model_workspace, receipts, score, study  # noqa: E402
+from twin_server import imports, model, model_workspace, receipts, score, snapshot, study  # noqa: E402
 from twin_server.model_store import ModelStore  # noqa: E402
 
 BILLS = [100.0 + 10 * m for m in range(12)]
@@ -136,6 +136,38 @@ class ReceiptTests(Case):
         self.store.update_import(key, calibration=cal)
         self.assertEqual([self.ask(base.epw(o))["status"] for o in (0, 2)], ["unknown", "unknown"])
 
+    def test_a_run_keeps_the_engine_it_was_made_with(self):
+        self.verify(self.bring_in())
+        for run, build in (("r1", "test"), ("r2", "newer")):
+            record = json.dumps({"engine": {**self.adapter.build(), "build": build}}).encode()
+            self.store.add_run_inputs(run, {"weather.epw": base.epw(2), "manifest.json": record})
+        of = lambda run: model_workspace.score_of(snapshot.of(f"run:{run}", "run", TEXT, weather=base.epw(2), weather_rule="run"), self.adapter)
+        for installed in ("test", "newer"):
+            self.adapter.version = installed
+            self.assertEqual([of(r)["status"] for r in ("r1", "r2", "r3")], ["verified", "changed", "unknown"], installed)
+
+    def test_a_failed_check_of_another_import_with_the_same_inputs_counts(self):
+        bad = self.bring_in()
+        self.verify(bad, factor=1.5)
+        self.verify(self.bring_in(), fuel="natural_gas")
+        now = self.ask(base.epw(2))
+        self.assertEqual((now["status"], now["evidence"]["import_id"], now["evidence"]["fuels"]), ("not_reproduced", bad, {"electricity": False, "natural_gas": True}))
+        self.assertEqual(len(now["evidence"]["receipts"]), 2)
+
+    def test_a_damaged_failure_does_not_become_a_success(self):
+        key = self.bring_in()
+        self.verify(key)
+        cal = json.loads(json.dumps(self.verify(key, factor=1.5)["calibration"]))
+        self.assertEqual(self.ask(base.epw(2))["status"], "not_reproduced")
+        cal["receipts"][1]["result"]["pass"] = True
+        self.store.update_import(key, calibration=cal)
+        self.assertEqual((self.ask(base.epw(2))["status"], self.ask(base.epw(2))["applies"]), ("unknown", None))
+
+    def test_an_import_that_is_deleted_while_the_question_is_answered(self):
+        self.bring_in(base.epw(2))
+        with mock.patch.object(self.store, "import_file", side_effect=KeyError("gone")):
+            self.assertEqual(self.ask(base.epw(2))["status"], "none")
+
     def test_nothing_is_stored_when_the_engine_changed_during_the_run(self):
         key = self.bring_in()
         builds = iter([{"name": "energyplus", "version": "26.1.0", "build": b, "schema_sha256": None} for b in ("test", "test", "new")])
@@ -164,6 +196,23 @@ class LegacyTests(Case):
             self.assertEqual((now["status"], now["applies"], now["unknown_inputs"]), ("unknown", None, ["weather"]))
         self.old(False, case_sha256=None)
         self.assertEqual(self.ask(base.epw())["status"], "unknown")
+
+    def test_the_first_receipt_does_not_erase_the_older_result(self):
+        self.adapter.file = base.epw(2)
+        key = self.old(False, **{"pass": False})
+        self.assertEqual(self.ask(base.epw(2))["status"], "not_reproduced")
+        self.verify(key, fuel="natural_gas")
+        self.verify(key, fuel="natural_gas")
+        now = self.ask(base.epw(2))
+        self.assertEqual((now["status"], now["evidence"]["fuels"]), ("not_reproduced", {"electricity": False, "natural_gas": True}))
+        self.assertEqual(len(self.store.imported(key)["calibration"]["without_receipt"]), 1)
+
+    def test_a_newer_result_of_an_older_version_counts(self):
+        key = self.bring_in()
+        cal = self.verify(key)["calibration"]
+        later = {**cal["verified"], "pass": False, "checked_at": cal["verified"]["checked_at"].replace("20", "21", 1)}
+        self.store.update_import(key, calibration={**cal, "status": "not_reproduced", "verified": later})  # what a version without receipts writes
+        self.assertEqual(self.ask(base.epw(2))["status"], "not_reproduced")
 
     def test_an_own_weather_file_of_the_import_is_still_there(self):
         self.old(True, case_sha256=None)

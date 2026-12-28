@@ -82,7 +82,7 @@ export function ModelImport({ server }: { server: TwinServer }) {
           <dl className="wb-pairs">
             {Object.entries(doc.summary ?? {}).map(([k, v]) => <div key={k}><dt>{k.replaceAll('_', ' ')}</dt><dd>{show(v)}</dd></div>)}
             <div><dt>weather</dt><dd>{doc.weather_file ?? 'the file of this server'}</dd></div>
-            <div><dt>calibration</dt><dd>{doc.calibration.status}</dd></div>
+            <div><dt>last calibration check</dt><dd>{doc.calibration.status}</dd></div>
           </dl>
           {!!doc.calibration.receipts?.length && <div className="wb-scroll"><table data-testid="import-receipts">
             <caption>Checks of the calibration. Each counts only for the weather and EnergyPlus it used.</caption>

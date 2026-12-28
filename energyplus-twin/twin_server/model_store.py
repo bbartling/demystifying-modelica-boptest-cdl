@@ -561,11 +561,13 @@ class ModelStore:
         with self._open(write=True) as db:
             doc = self._import(db, import_id)
             cal = doc["calibration"]
+            old = cal.get("verified")  # one without a receipt, from an older version, would be lost
+            bare = [dict(old)] if old and (old.get("checked_at"), old.get("case_sha256")) not in {(r["checked_at"], r["case_sha256"]) for r in cal.get("receipts", ())} else []
             for name, data in files.items():
                 row = {"sha256": self._put_object(db, data), "bytes": len(data)}
                 doc["check_files"] = {**doc.get("check_files", {}), name: row}
                 db.execute("INSERT OR IGNORE INTO import_files VALUES (?, ?, ?)", (import_id, name, row["sha256"]))
-            doc["calibration"] = {**cal, "status": "verified" if receipt["result"]["pass"] else "not_reproduced", "verified": dict(verified), "receipts": [*cal.get("receipts", ()), dict(receipt)], "note": note}
+            doc["calibration"] = {**cal, "status": "verified" if receipt["result"]["pass"] else "not_reproduced", "verified": dict(verified), "receipts": [*cal.get("receipts", ()), dict(receipt)], "without_receipt": [*cal.get("without_receipt", ()), *bare], "note": note}
             db.execute("UPDATE imports SET doc = ? WHERE id = ?", (json.dumps(doc), import_id))
             return doc
 

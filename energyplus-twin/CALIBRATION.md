@@ -97,6 +97,6 @@ In this fixture, convection choices moved hourly temperatures more than the zone
 `POST /api/model/imports/{id}/verify-calibration` simulates one year and compares it with 12 monthly values. The server then stores a receipt. It names the model text, the EnergyPlus build, the bills and the weather by the bytes that were simulated. A receipt is never changed. A second check adds another one.
 
 - The score counts only for the inputs of a receipt. After a change of the installed weather file it no longer applies.
-- For each fuel the newest check with the same inputs counts. One fuel outside the limits is enough for `not_reproduced`.
+- For each fuel the newest check with the same inputs counts. One fuel outside the limits is enough for `not_reproduced`. Checks of every import with the same text count together. A damaged receipt makes a good answer `unknown`. For a run, the EnergyPlus of its manifest counts and not the one installed now.
 - A check from before receipts existed is `unknown`, unless its stored digest proves which weather it used.
 - The fitted parameters may still be useful with other weather. The score does not say how good they are there.
