@@ -113,6 +113,8 @@ The days ran much faster than the clock. How the server behaves over weeks is no
 
 Three base days are too few for a rate. The table shows that the rules work on such days, and no more.
 
+**A blind test gave much lower numbers.** Somebody who had not seen the rules made 112 days from 14 independent base days in winter, summer and the time between, with small and large faults. The rules and their limits were fixed before the labels were opened. They noticed 40 of 69 faults that the recorded values show (58 %, 95 % interval 47 to 70 %), named the right cause for 7 of 69 and a wrong one for 1. On 14 healthy days there were 23 false alarms, all on three of them. Take these numbers and not those of the first tables as what to expect, and even they come from a made building. The test itself follows in a later change.
+
 These limits matter:
 
 - The made faults of the first table are large. With [smaller ones](examples/diagnosis/RESULTS_HARD.md) every sensor error was noticed, but the cause of the two smallest (0.1 K) was not named, and a coil that had lost 15 % of its capacity went unnoticed, because the measured values stayed as they were.
