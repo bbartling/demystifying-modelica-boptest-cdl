@@ -1163,7 +1163,7 @@ paths:
     get:
       tags: [forecast]
       operationId: getForecastSeries
-      summary: One point: predicted, measured afterwards, and the usual error known at each decision time
+      summary: "One point: predicted, measured afterwards, and the usual error known at each decision time"
       parameters:
         - {name: forecast_id, in: path, required: true, schema: {type: string, format: uuid}}
         - {name: point, in: query, required: true, schema: {type: string}}
@@ -1175,7 +1175,7 @@ paths:
     get:
       tags: [forecast]
       operationId: getForecastCommands
-      summary: Each change of a command: asked for, used, and held by the actuator
+      summary: "Each change of a command: asked for, used, and held by the actuator"
       parameters:
         - {name: forecast_id, in: path, required: true, schema: {type: string, format: uuid}}
       responses:
