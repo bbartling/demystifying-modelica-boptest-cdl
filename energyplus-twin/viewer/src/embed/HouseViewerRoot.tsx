@@ -1,45 +1,56 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { HouseScene } from '../components/HouseScene';
 import { loadGeometry, type GeometryJson } from '../lib/geometry';
 import type { TwinSignals } from '../lib/liveTypes';
 import { applyTheme, type ThemeMode } from '../lib/theme';
 import type { UnitMode } from '../lib/units';
 import { emptySignals } from '../lib/liveTypes';
-import type { ModelOfSignals } from './types';
+import { loadLatest, shownOf, type Readings } from './shown';
 
 type Props = {
-  model?: ModelOfSignals | null;
   geometryUrl?: string;
-  signals: TwinSignals;
+  readings: Readings<TwinSignals>;
   unit: UnitMode;
   theme: ThemeMode;
   onGeometry: (g: GeometryJson) => void;
   onReady?: () => void;
 };
 
-export function HouseViewerRoot({ model, geometryUrl, signals, unit, theme, onGeometry, onReady }: Props) {
-  const [geo, setGeo] = useState<GeometryJson | null>(null);
+export function HouseViewerRoot({ geometryUrl, readings, unit, theme, onGeometry, onReady }: Props) {
+  const url = geometryUrl ?? 'streaming/';
+  const [loaded, setLoaded] = useState<{ url: string; geo?: GeometryJson; failed?: string } | null>(null);
+  // In a ref, so that new callbacks of the host do not load the drawing again.
+  const host = useRef({ onGeometry, onReady });
+  useEffect(() => {
+    host.current = { onGeometry, onReady };
+  });
   useEffect(() => {
     applyTheme(theme);
   }, [theme]);
-  useEffect(() => {
-    void loadGeometry(geometryUrl ?? 'streaming/').then((g) => {
-      setGeo(g);
-      onGeometry(g);
-      onReady?.();
-    });
-  }, [geometryUrl, onGeometry, onReady]);
-  if (!geo) return null;
-  const own = Boolean(geometryUrl); // the host page brought its own drawing and answers for it
-  const foreign = !own && !!model && model.drawing.kind !== 'bundled_house';
-  const note = own ? '' : foreign ? `Example drawing. The model ${model.version_id} is another building, so its values are not shown here.` : model ? '' : 'Drawing: Lesson 1 house. This page did not say which model the values belong to.';
+  useEffect(() => loadLatest(
+    async () => {
+      const geo = await loadGeometry(url);
+      if (!Array.isArray(geo?.zones)) throw new Error('geometry.json has no zones');
+      return geo;
+    },
+    (geo) => {
+      setLoaded({ url, geo });
+      host.current.onGeometry(geo);
+      host.current.onReady?.();
+    },
+    (failed) => setLoaded({ url, failed }),
+  ), [url]);
+  if (!loaded || loaded.url !== url) return null;
+  if (!loaded.geo) return <p role="alert" style={{ margin: 0, padding: 8, fontSize: 13, background: 'var(--error-bg)', color: 'var(--text)' }}>The drawing could not be loaded from {url}geometry.json: {loaded.failed}</p>;
+  const { signals, note } = shownOf(readings, Boolean(geometryUrl));
   return (
     <>
     {note && <p role="status" style={{ position: 'absolute', zIndex: 5, left: 8, bottom: 8, margin: 0, padding: '4px 8px', fontSize: 12, background: 'var(--float-bg)', color: 'var(--text)', borderRadius: 6 }}>{note}</p>}
     <HouseScene
-      geometry={geo}
+      key={readings.picture}
+      geometry={loaded.geo}
       ep={null}
-      signals={foreign ? emptySignals('idle') : signals}
+      signals={signals ?? emptySignals('idle')}
       unit={unit}
       focus="overview"
       resets={0}

@@ -95,3 +95,12 @@ In this fixture, convection choices moved hourly temperatures more than the zone
 3. Estimate short-lived state corrections separately from slow physical parameters. Do not overwrite a prediction with the target and then score it. Retain a frozen comparison model. Suppress tuning on poor data, overrides, zero-flow coil conditions or suspected faults. A recurring residual triggers an investigation before a parameter update.
 4. Periodically fit a small, bounded candidate using historical windows. Replay on untouched days across modes and verify that other zones and fuel balances do not regress. Keep the old revision available. Promotion and physical write permissions are separate engineering decisions. See [time-series subcalibration research](https://docs.nlr.gov/docs/fy19osti/70865.pdf).
 5. For the [two-zone fixture](examples/two_zone/README.md), compare each terminal's mass flow and its zone response while sharing the same upstream SAT. The viewer is a static one-day simulation replay. Live weather ingestion, full VAV actuation and automatic online adaptation remain future work.
+
+## What a verified score is tied to
+
+`POST /api/model/imports/{id}/verify-calibration` simulates one year and compares it with 12 monthly values. The server then stores a receipt. It names the model text, the EnergyPlus build, the bills and the weather by the bytes that were simulated. A receipt is never changed. A second check adds another one.
+
+- The score counts only for the inputs of a receipt. After a change of the installed weather file it no longer applies.
+- For each fuel the newest check with the same inputs counts. One fuel outside the limits is enough for `not_reproduced`. Checks of every import with the same text count together. A damaged receipt makes a good answer `unknown`. For a run, the EnergyPlus of its manifest counts and not the one installed now.
+- A check from before receipts existed is `unknown`, unless its stored digest proves which weather it used.
+- The fitted parameters may still be useful with other weather. The score does not say how good they are there.

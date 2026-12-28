@@ -17,7 +17,7 @@ from typing import Any
 
 from . import idf as idf_text
 from . import model, score, snapshot
-from .model_store import FORMAT, ModelStore, StaleRevision, StoreError, digest
+from .model_store import FORMAT, MANIFEST, ModelStore, StaleRevision, StoreError, digest
 from . import recovery
 from .store import RunLinks, check_run_db, read_run_links
 
@@ -385,8 +385,17 @@ def active_weather() -> str | None:
 
 
 def score_of(snap: snapshot.Snapshot, adapter: Any) -> dict[str, Any]:
-    """Whether a calibration score applies to this model, weather and engine."""
-    return score.of(snap, adapter, ensure_baseline())
+    """Whether a calibration score applies to this model, weather and engine. For a run that is the engine the run used, not the one installed now."""
+    store = ensure_baseline()
+    return score.of(snap, adapter, store, engine_of_run(snap.selector.removeprefix("run:"), store) if snap.kind == "run" else None)
+
+
+def engine_of_run(run_id: str, store: Any) -> dict[str, Any]:
+    """From the manifest. {} when the run has none, and then the engine is unknown."""
+    try:
+        return json.loads(store.blob(store.run_inputs(run_id)[MANIFEST])).get("engine") or {}
+    except (KeyError, ValueError):
+        return {}
 
 
 def stage(text: str, note: str = "", expected: str | None = None, weather: bytes | None = None) -> dict[str, Any]:
