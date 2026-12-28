@@ -18,7 +18,7 @@ import hashlib, os, tarfile, urllib.request
 urllib.request.urlretrieve(os.environ["EP_URL"], "/tmp/ep.tgz")
 got = hashlib.sha256(open("/tmp/ep.tgz", "rb").read()).hexdigest()
 assert got == os.environ["EP_SHA256"], f"EnergyPlus download has SHA-256 {got}"
-keep = ("pyenergyplus/", "libenergyplusapi.so", "libpython3.12.so", "Energy+.idd", "LICENSE.txt", "PythonLicense.txt",
+keep = ("pyenergyplus/", "libenergyplusapi.so", "libpython3.12.so", "Energy+.idd", "Energy+.schema.epJSON", "LICENSE.txt", "PythonLicense.txt",
         "WeatherData/USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw")
 with tarfile.open("/tmp/ep.tgz") as tar:
     for m in tar:

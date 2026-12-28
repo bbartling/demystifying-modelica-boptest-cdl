@@ -1,80 +1,44 @@
 """One EnergyPlus run in its own process. A crash or a kill here never touches the API process.
 
 EnergyPlus drives itself and calls back; the callbacks below hold it still between steps. The parent sends
-("step", commands) and gets ("sample", values) back, or sends ("stop",).
+("step", actuator values) and gets ("sample", values, applied) back, or sends ("stop",). Which variables and actuators those are comes
+from the point table of the model (profiles.py); applied is what the actuators hold, None where the model itself decides.
 """
 from __future__ import annotations
 
 import os
 import sys
 from pathlib import Path
-
-ZONE = "ZONE ONE"
-UNIT = "LittleHousePTHP"
-SUPPLY_NODE = "LittleHousePTHPSupplyOutletNode"
-# point name -> (EnergyPlus output variable, key)
-VARIABLES = {
-    "zone_temp_c": ("Zone Mean Air Temperature", ZONE),
-    "outdoor_temp_c": ("Site Outdoor Air Drybulb Temperature", "Environment"),
-    "supply_air_temp_c": ("System Node Temperature", SUPPLY_NODE),
-    "supply_air_flow_kg_s": ("System Node Mass Flow Rate", SUPPLY_NODE),
-    "compressor_heating_w": ("Heating Coil Electricity Rate", UNIT + "DXHeatCoil"),
-    "backup_heating_w": ("Heating Coil Electricity Rate", UNIT + "SuppHeatCoil"),
-    "cooling_power_w": ("Cooling Coil Electricity Rate", UNIT + "CoolCoil"),
-    "fan_power_w": ("Fan Electricity Rate", UNIT + "SupplyFan"),
-    "building_power_w": ("Facility Total Electricity Demand Rate", "Whole Building"),
-    "south_wall_in_c": ("Surface Inside Face Temperature", "SouthWall"),
-    "south_wall_out_c": ("Surface Outside Face Temperature", "SouthWall"),
-    "north_wall_in_c": ("Surface Inside Face Temperature", "NorthWall"),
-    "north_wall_out_c": ("Surface Outside Face Temperature", "NorthWall"),
-    "east_wall_in_c": ("Surface Inside Face Temperature", "EastWall"),
-    "east_wall_out_c": ("Surface Outside Face Temperature", "EastWall"),
-    "west_wall_in_c": ("Surface Inside Face Temperature", "WestWall"),
-    "west_wall_out_c": ("Surface Outside Face Temperature", "WestWall"),
-    "roof_in_c": ("Surface Inside Face Temperature", "Roof"),
-    "roof_out_c": ("Surface Outside Face Temperature", "Roof"),
-    "floor_in_c": ("Surface Inside Face Temperature", "Floor"),
-}
-ACTUATORS = {
-    "heat_sp": ("Zone Temperature Control", "Heating Setpoint", ZONE),
-    "cool_sp": ("Zone Temperature Control", "Cooling Setpoint", ZONE),
-    "avail": ("Schedule:Constant", "Schedule Value", "CDLHeatPumpAvail"),
-}
-CIRCULATE_SP = (5.0, 45.0)  # fan forced on without a heating or cooling request: no coil may start
-
-
-def targets(commands: dict) -> dict[str, float | None]:
-    """Writable points -> actuator values. None gives the actuator back to the model."""
-    enable, fan = commands.get("unit_enable"), commands.get("fan_override")
-    out = {"heat_sp": commands.get("heating_setpoint_c"), "cool_sp": commands.get("cooling_setpoint_c"),
-           "avail": None if enable is None else float(enable)}
-    if fan is not None:
-        if fan and enable is not None and not enable:
-            out["heat_sp"], out["cool_sp"] = CIRCULATE_SP
-        out["avail"] = 1.0 if fan else 0.0
-    return out
+from typing import Any
 
 
 class Session:
-    def __init__(self, api, conn, skip_steps: int, commands: dict):
-        self.api, self.conn, self.skip, self.commands = api, conn, skip_steps, commands
+    def __init__(self, api, conn, skip_steps: int, spec: dict[str, Any]):
+        self.api, self.conn, self.skip, self.spec = api, conn, skip_steps, spec
+        self.commands: dict[str, float | None] = {}
         self.sensors: dict[str, int] = {}
         self.actuators: dict[str, int] = {}
         self.warm = self.stopping = False
         self.error = ""
+        self.missing: list[str] = []
 
     def handles(self, state) -> None:
         ex = self.api.exchange
-        self.sensors = {n: ex.get_variable_handle(state, *spec) for n, spec in VARIABLES.items()}
-        self.actuators = {n: ex.get_actuator_handle(state, *spec) for n, spec in ACTUATORS.items()}
-        missing = [n for n, h in {**self.sensors, **self.actuators}.items() if h < 0]
-        if missing:
-            raise RuntimeError("EnergyPlus has no " + ", ".join(missing))
+        sensors = {n: ex.get_variable_handle(state, *key) for n, key in self.spec["outputs"].items()}
+        actuators = {n: ex.get_actuator_handle(state, *key) for n, key in self.spec["actuators"].items()}
+        missing = [n for n, h in {**sensors, **actuators}.items() if h < 0]
+        if needed := [n for n in missing if n in self.spec["required"]]:
+            raise RuntimeError("EnergyPlus has no " + ", ".join(needed))
+        self.sensors, self.actuators = ({n: h for n, h in d.items() if h >= 0} for d in (sensors, actuators))
+        self.missing = missing
 
-    def sample(self, state) -> dict[str, float]:
-        v = {n: self.api.exchange.get_variable_value(state, h) for n, h in self.sensors.items()}
-        v["heating_power_w"] = v["compressor_heating_w"] + v["backup_heating_w"]
-        return {n: round(x, 4) for n, x in v.items()}
+    def sample(self, state) -> tuple[dict[str, float], dict[str, float | None]]:
+        ex = self.api.exchange
+        v = {n: ex.get_variable_value(state, h) for n, h in self.sensors.items()}
+        for name, parts in self.spec["sums"].items():
+            v[name] = sum(v[p] for p in parts)
+        applied = {n: None if self.commands.get(n) is None else ex.get_actuator_value(state, h) for n, h in self.actuators.items()}
+        return {n: round(x, 6 if n.endswith("_ratio") else 4) for n, x in v.items()}, applied
 
     def guard(self, state, job) -> None:
         if self.stopping:
@@ -110,11 +74,12 @@ class Session:
             return
         if not self.sensors:
             self.handles(state)
-        for name, value in targets(self.commands).items():
+        for name, handle in self.actuators.items():
+            value = self.commands.get(name)
             if value is None:
-                ex.reset_actuator(state, self.actuators[name])
+                ex.reset_actuator(state, handle)
             else:
-                ex.set_actuator_value(state, self.actuators[name], value)
+                ex.set_actuator_value(state, handle, value)
 
     def on_end(self, state) -> None:
         if self.api.exchange.warmup_flag(state) or not self.sensors:
@@ -122,11 +87,11 @@ class Session:
         if self.skip > 1:
             self.skip -= 1
             return
-        self.conn.send(("sample", self.sample(state)))
+        self.conn.send(("sample", *self.sample(state), self.missing))
         self.wait(state)
 
 
-def main(conn, energyplus: str, idf: str, epw: str, out: str, skip_steps: int, commands: dict) -> None:
+def main(conn, energyplus: str, idf: str, epw: str, out: str, skip_steps: int, spec: dict[str, Any]) -> None:
     for name in [n for n in os.environ if n.startswith("TWIN_")]:  # keys and paths of the server are not for the engine
         del os.environ[name]
     sys.path.insert(0, energyplus)
@@ -135,8 +100,8 @@ def main(conn, energyplus: str, idf: str, epw: str, out: str, skip_steps: int, c
     api = EnergyPlusAPI()
     state = api.state_manager.new_state()
     api.runtime.set_console_output_status(state, False)
-    session = Session(api, conn, skip_steps, commands)
-    for variable, key in VARIABLES.values():
+    session = Session(api, conn, skip_steps, spec)
+    for variable, key in spec["outputs"].values():
         api.exchange.request_variable(state, variable, key)
     api.runtime.callback_begin_zone_timestep_before_set_current_weather(state, lambda s: session.guard(s, session.on_begin))
     api.runtime.callback_end_zone_timestep_after_zone_reporting(state, lambda s: session.guard(s, session.on_end))

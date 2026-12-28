@@ -39,6 +39,7 @@ class RunConfig:
     step_seconds: int
     clock_mode: str = "external"  # "external", "realtime" or "batch"
     config: Mapping[str, Any] = field(default_factory=dict)
+    artifacts: Mapping[str, bytes] = field(default_factory=dict)  # frozen inputs by name; empty: the adapter prepares its own
 
 
 @dataclass

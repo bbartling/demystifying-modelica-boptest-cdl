@@ -67,10 +67,10 @@
     "outdoor_temp_c": { "variable": "Site Outdoor Air Drybulb Temperature", "key": "Environment", "unit": "degC" },
     "supply_air_temp_c": { "variable": "System Node Temperature", "key": "LittleHousePTHPSupplyOutletNode", "unit": "degC" },
     "supply_air_flow_kg_s": { "variable": "System Node Mass Flow Rate", "key": "LittleHousePTHPSupplyOutletNode", "unit": "kg/s" },
-    "compressor_heating_w": { "variable": "Heating Coil Electricity Rate", "key": "LittleHousePTHP DXHeatCoil", "unit": "W" },
-    "backup_heating_w": { "variable": "Heating Coil Electricity Rate", "key": "LittleHousePTHP SuppHeatCoil", "unit": "W" },
-    "cooling_power_w": { "variable": "Cooling Coil Electricity Rate", "key": "LittleHousePTHP CoolCoil", "unit": "W" },
-    "fan_power_w": { "variable": "Fan Electricity Rate", "key": "LittleHousePTHP SupplyFan", "unit": "W" },
+    "compressor_heating_w": { "variable": "Heating Coil Electricity Rate", "key": "LittleHousePTHPDXHeatCoil", "unit": "W" },
+    "backup_heating_w": { "variable": "Heating Coil Electricity Rate", "key": "LittleHousePTHPSuppHeatCoil", "unit": "W" },
+    "cooling_power_w": { "variable": "Cooling Coil Electricity Rate", "key": "LittleHousePTHPCoolCoil", "unit": "W" },
+    "fan_power_w": { "variable": "Fan Electricity Rate", "key": "LittleHousePTHPSupplyFan", "unit": "W" },
     "building_power_w": { "variable": "Facility Total Electricity Demand Rate", "key": "Whole Building", "unit": "W" },
     "south_wall_in_c": { "variable": "Surface Inside Face Temperature", "key": "SouthWall", "unit": "degC" },
     "south_wall_out_c": { "variable": "Surface Outside Face Temperature", "key": "SouthWall", "unit": "degC" },
@@ -81,6 +81,7 @@
     "west_wall_in_c": { "variable": "Surface Inside Face Temperature", "key": "WestWall", "unit": "degC" },
     "west_wall_out_c": { "variable": "Surface Outside Face Temperature", "key": "WestWall", "unit": "degC" },
     "roof_in_c": { "variable": "Surface Inside Face Temperature", "key": "Roof", "unit": "degC" },
+    "roof_out_c": { "variable": "Surface Outside Face Temperature", "key": "Roof", "unit": "degC" },
     "floor_in_c": { "variable": "Surface Inside Face Temperature", "key": "Floor", "unit": "degC" }
   }
 }

@@ -23,9 +23,10 @@ def writable_keys(adapter: Any | None = None) -> frozenset[str]:
     return WRITE_KEYS | adapter_writable_names(adapter)
 
 
-def split_inputs(_controller_id: str, inputs: Mapping[str, Any], adapter: Any | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+def split_inputs(_controller_id: str, inputs: Mapping[str, Any], adapter: Any | None = None,
+                 names: Any = None) -> tuple[dict[str, Any], dict[str, Any]]:
     """Writable API / adapter points are actuator overrides; other keys are stored as comfort metadata."""
-    keys = writable_keys(adapter)
+    keys = writable_keys(adapter) if names is None else names
     comfort: dict[str, Any] = {}
     actuator: dict[str, Any] = {}
     for name, value in inputs.items():

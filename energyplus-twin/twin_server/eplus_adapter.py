@@ -1,13 +1,16 @@
 """EnergyPlus behind the Lesson 14 EngineAdapter contract."""
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
+import json
 import multiprocessing
+import re
 import sys
 from pathlib import Path
-from typing import Mapping
+from typing import Any, Mapping
 
-from . import control_run, eplus_worker, model, model_workspace
+from . import eplus_worker, idf, model, model_workspace, profiles, validate
 from .workdir import WorkDir
 
 sys.path.insert(0, str(model.LAB))
@@ -15,17 +18,7 @@ from adapter_contract import AdapterState, Health, PointSpec, PointValue, RunCon
 
 START_TIMEOUT_S = 120.0
 STEP_TIMEOUT_S = 30.0
-UNITS = {"c": "degC", "w": "W", "s": "kg/s"}
-# name -> (value type, unit, lowest, highest)
-INPUTS = {
-    "heating_setpoint_c": ("number", "degC", 5.0, 35.0),
-    "cooling_setpoint_c": ("number", "degC", 10.0, 45.0),
-    "unit_enable": ("integer", None, 0, 1),
-    "fan_override": ("integer", None, 0, 1),
-    "heat_call": ("integer", None, 0, 1),
-    "cool_call": ("integer", None, 0, 1),
-}
-MIN_GAP_K = 0.5
+MIN_GAP_K = profiles.MIN_GAP_K
 
 
 class EnergyPlusAdapter:
@@ -34,29 +27,60 @@ class EnergyPlusAdapter:
 
     def __init__(self, energyplus: Path | None = None):
         self.root = Path(energyplus or model.energyplus_dir())
+        self.house = profiles.Table({"profile": profiles.HOUSE, "points": profiles.house_points()})
+
+    # --- frozen inputs -------------------------------------------------------------------------
+    def build(self) -> dict[str, str | None]:
+        """Version and build of the installed EnergyPlus, from the first lines of its dictionary."""
+        out: dict[str, str | None] = {"name": self.engine, "version": self.engine_version, "build": None, "schema_sha256": None}
+        with contextlib.suppress(OSError), (self.root / "Energy+.idd").open(encoding="utf-8", errors="replace") as handle:
+            head = handle.read(200)
+            for key, word in (("version", "IDD_Version"), ("build", "IDD_BUILD")):
+                if found := re.search(rf"!{word}\s+(\S+)", head):
+                    out[key] = found.group(1)
+        if (sch := idf.schema(self.root)) is not None:
+            out["schema_sha256"] = sch.sha256
+        return out
+
+    def weather(self) -> bytes:
+        """The weather file of the house, for models that came without one."""
+        return model.weather_file(self.root).read_bytes()
+
+    def prepare(self, text: str, weather: bytes | None, config: Mapping[str, Any]) -> dict[str, Any]:
+        """Everything a run needs, fixed before it starts. The same artifacts give the same run."""
+        weather = weather if weather is not None else self.weather()
+        offset = model.location(weather)[2]
+        begin = model.parse_start(config.get("start_at"), offset)
+        validate.require_safe(text)
+        table = profiles.for_model(text, self.root)
+        return {"start_at": begin.strftime("%m-%dT%H:%M"), "utc_offset_h": offset, "table": profiles.Table(table), "artifacts": {
+            "model.idf": text.encode("utf-8"), "effective.idf": model.live_idf(text, begin.date()).encode("utf-8"), "weather.epw": weather,
+            "points.json": (json.dumps(table, indent=1) + "\n").encode("utf-8")}}
 
     # --- contract ------------------------------------------------------------------------------
     def start(self, run_config: RunConfig) -> AdapterState:
         if run_config.step_seconds <= 0 or run_config.step_seconds % 60:
             raise ValueError("step_seconds must be a positive multiple of 60")
-        epw = model.weather_file(self.root)
-        begin = model.parse_start(run_config.config.get("start_at"), model.location(epw)[2])
-        text = model.live_idf(model_workspace.run_idf(run_config.model_uri), begin.date())  # may refuse; nothing to clean up yet
+        files = run_config.artifacts or self.prepare(model_workspace.run_idf(run_config.model_uri), None, run_config.config)["artifacts"]  # may refuse; nothing to clean up yet
+        table = profiles.Table(json.loads(files["points.json"]))
+        offset = model.location(files["weather.epw"])[2]
+        begin = model.parse_start(run_config.config.get("start_at"), offset)
         folder = WorkDir("run")
         work = folder.path
-        idf = work / "house.idf"
-        idf.write_text(text, encoding="utf-8", newline="\n")
+        idf_path, epw = work / "model.idf", work / "weather.epw"
+        idf_path.write_bytes(files["effective.idf"])
+        epw.write_bytes(files["weather.epw"])
         context = multiprocessing.get_context("spawn")
         ours, theirs = context.Pipe()
         # The first sample is the end of the first minute, so the run starts there.
         skip = begin.hour * 60 + begin.minute
         process = context.Process(target=eplus_worker.main, daemon=True,
-                                  args=(theirs, str(self.root), str(idf), str(epw), str(work / "out"), max(skip, 1), {}))
+                                  args=(theirs, str(self.root), str(idf_path), str(epw), str(work / "out"), max(skip, 1), table.spec()))
         process.start()
         theirs.close()
         state = AdapterState(run_id=run_config.run_id, data={
-            "process": process, "conn": ours, "folder": folder, "commands": {}, "overrides": {}, "sample": {},
-            "start": begin.replace(hour=0, minute=0) + dt.timedelta(minutes=max(skip, 1)), "utc_offset_h": model.location(epw)[2]})
+            "process": process, "conn": ours, "folder": folder, "table": table, "commands": {}, "overrides": {}, "sample": {}, "applied": {}, "missing": [], "log": "",
+            "start": begin.replace(hour=0, minute=0) + dt.timedelta(minutes=max(skip, 1)), "utc_offset_h": offset})
         try:
             state.data["sample"] = self._receive(state, START_TIMEOUT_S)
         except Exception:
@@ -72,11 +96,12 @@ class EnergyPlusAdapter:
         d = state.data
         commands = dict(d["commands"])
         self._merge(commands, inputs)
-        self._check({**commands, **d["overrides"]}, inputs)
+        self._check(state, {**commands, **d["overrides"]}, inputs)
         self._merge(d["commands"], inputs)
         for _ in range(int(dt // 60)):
             try:
-                d["conn"].send(("step", self._effective(state)))
+                table = self.table(state)
+                d["conn"].send(("step", {n: v for n, v in table.targets(self._effective(state)).items() if v is not None}))
                 d["sample"] = self._receive(state, STEP_TIMEOUT_S)
             except (OSError, EOFError) as exc:
                 raise RuntimeError(f"EnergyPlus ended: {exc or 'process closed'}") from exc
@@ -86,12 +111,20 @@ class EnergyPlusAdapter:
 
     def read_points(self, state: AdapterState) -> Mapping[str, PointValue]:
         effective = self._effective(state)
-        return {**state.data["sample"], **{n: effective.get(n) for n in INPUTS}}
+        absent = state.data.get("missing", ())
+        return {**state.data["sample"], **{n: effective.get(n) for n in self.table(state).inputs if n not in absent}}
+
+    def table(self, state: AdapterState) -> profiles.Table:
+        return state.data.get("table") or self.house
+
+    def applied(self, state: AdapterState) -> Mapping[str, PointValue]:
+        """What the actuators of EnergyPlus held in the last step. None: the model itself decided."""
+        return state.data.get("applied") or {}
 
     def write_points(self, state: AdapterState, overrides: Mapping[str, PointValue]) -> None:
         candidate = dict(state.data["overrides"])
         self._merge(candidate, overrides)
-        self._check({**state.data["commands"], **candidate}, overrides)
+        self._check(state, {**state.data["commands"], **candidate}, overrides)
         self._merge(state.data["overrides"], overrides)
 
     def stop(self, state: AdapterState) -> None:
@@ -108,6 +141,8 @@ class EnergyPlusAdapter:
             process.kill()
             process.join(5)
         conn.close()
+        with contextlib.suppress(OSError):
+            state.data["log"] = (state.data["folder"].path / "out" / "eplusout.err").read_text(encoding="utf-8", errors="replace")[:500_000]
         state.data["folder"].close()
 
     def health(self) -> Health:
@@ -117,33 +152,20 @@ class EnergyPlusAdapter:
         return Health(True, f"EnergyPlus {self.engine_version}")
 
     def points(self) -> list[PointSpec]:
-        outputs = [PointSpec(n, "output", UNITS[n.rsplit("_", 1)[1]]) for n in [*eplus_worker.VARIABLES, "heating_power_w"]]
-        return [PointSpec(n, "input", unit, kind, True) for n, (kind, unit, _, _) in INPUTS.items()] + outputs
+        return [PointSpec(p["name"], p["direction"], p["unit"], p["value_type"], p["writable"]) for p in self.house.points.values()]
 
     # --- helpers -------------------------------------------------------------------------------
     @staticmethod
     def check_inputs(values: Mapping[str, PointValue]) -> None:
-        """Refuse an unknown point or a value outside its limits, before anything is applied."""
-        if values.get("heat_call") == 1 and values.get("cool_call") == 1:
-            raise ValueError("heat_call and cool_call cannot both be 1")
-        for name, value in values.items():
-            if name not in INPUTS:
-                raise KeyError(f"point is not writable: {name}")
-            if value is None:
-                continue
-            kind, _, low, high = INPUTS[name]
-            if isinstance(value, str) or not low <= float(value) <= high or (kind == "integer" and float(value) != int(value)):
-                raise ValueError(f"{name} must be {'0 or 1' if kind == 'integer' else f'from {low:g} to {high:g}'}")
+        """For the house. A run of another model is checked with its own table."""
+        profiles.Table({"profile": profiles.HOUSE, "points": profiles.house_points()}).check(values)
 
-    def _check(self, merged: Mapping[str, PointValue], changed: Mapping[str, PointValue]) -> None:
-        self.check_inputs(changed)
-        merged = self._expand(merged)
-        heat = merged.get("heating_setpoint_c")
-        cool = merged.get("cooling_setpoint_c")
-        heat = float(heat if heat is not None else model.calibration()["model"]["heating_setpoint_c"])
-        cool = float(cool if cool is not None else model.calibration()["model"]["cooling_setpoint_c"])
-        if heat > cool - MIN_GAP_K:
-            raise ValueError(f"heating setpoint {heat:g} must be at least {MIN_GAP_K:g} K below cooling setpoint {cool:g}")
+    def _check(self, state: AdapterState, merged: Mapping[str, PointValue], changed: Mapping[str, PointValue]) -> None:
+        table = self.table(state)
+        table.check(changed)
+        if absent := [n for n in changed if n in state.data.get("missing", ())]:
+            raise KeyError(f"EnergyPlus has no actuator for {', '.join(absent)}")
+        table.check_together(merged, state.data["sample"])
 
     @staticmethod
     def _merge(target: dict, values: Mapping[str, PointValue]) -> None:
@@ -153,21 +175,16 @@ class EnergyPlusAdapter:
             else:
                 target[name] = value
 
-    @staticmethod
-    def _effective(state: AdapterState) -> dict:
-        raw = {**state.data["commands"], **state.data["overrides"]}
-        return {**EnergyPlusAdapter._expand(raw), **{k: v for k, v in raw.items() if k in control_run.EQUIPMENT_KEYS}}
-
-    @staticmethod
-    def _expand(raw: Mapping[str, PointValue]) -> dict:
-        return control_run.expand_equipment_calls(raw, model.calibration()["model"])
+    def _effective(self, state: AdapterState) -> dict:
+        return self.table(state).effective({**state.data["commands"], **state.data["overrides"]})
 
     @staticmethod
     def _receive(state: AdapterState, timeout: float) -> dict:
         conn, process = state.data["conn"], state.data["process"]
         if not conn.poll(timeout):
             raise RuntimeError("EnergyPlus did not answer" + ("" if process.is_alive() else " (process ended)"))
-        kind, value = conn.recv()
+        kind, value, *rest = conn.recv()
         if kind != "sample":
             raise RuntimeError(value or "EnergyPlus reached the end of its run period")
+        state.data["applied"], state.data["missing"] = rest
         return value
