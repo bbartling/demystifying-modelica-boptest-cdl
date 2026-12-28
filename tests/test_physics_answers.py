@@ -212,6 +212,17 @@ class LayerChoiceTests(unittest.TestCase):
         mixed = self.ask(1.7, name="Zone B")
         self.assertEqual((mixed["variable"], mixed["key"], mixed["selection"]["kind"]), ("Zone Mean Air Temperature", "Zone B", "fixed"))
 
+    def test_numbers_as_text_and_the_edge_of_the_tolerance(self):
+        fixed = advice._selection("fixed", 1.0, [advice._output("T", "Z")])
+        self.assertEqual([advice.choose(fixed, {"T": v})["value"] for v in ("21", 21, "warm", None, float("nan"))], [21.0, 21.0, None, None, None])
+        room = {"valid": True, "basis": "rule", "effective": advice.LAYERED[0], "missing": [], "thermostat_height_m": 1.1}
+        b = advice.Building(fixtures.TWO_ZONE)
+        kind = lambda h: b.sensor("Zone A", "wall", {"height_m": h}, room)["selection"]["kind"]
+        self.assertEqual([kind(h) for h in (1.05, 1.15, 1.04, 1.16)], ["fixed", "fixed", "by_transition_height", "by_transition_height"])
+        for h in (float("nan"), float("inf"), -1, "high"):
+            a = b.sensor("Zone A", "wall", {"height_m": h}, room)
+            self.assertEqual((a["selection"]["kind"], a["comparable"], "height_m" in a["missing"]), ("unknown", "unknown", True), h)
+
     def test_an_unknown_height_picks_nothing(self):
         got = self.ask(None)
         self.assertEqual((got["variable"], got["comparable"], got["selection"]["kind"]), (None, "unknown", "unknown"))

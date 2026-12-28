@@ -20,7 +20,7 @@ STEPS = (1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60)  # Timestep, "Allowable value
 HEAVY = 150.0  # kJ/(m2 K). A limit of this service for calling a surface heavy, not one of EnergyPlus
 DAY = 86400.0
 LAYERED = ("ThreeNodeDisplacementVentilation", "UnderFloorAirDistributionInterior", "UnderFloorAirDistributionExterior")
-THERMOSTAT_HEIGHT = {"RoomAirSettings:ThreeNodeDisplacementVentilation": 3, "RoomAirSettings:UnderFloorAirDistributionInterior": 5, "RoomAirSettings:UnderFloorAirDistributionExterior": 5}
+THERMOSTAT_HEIGHT = {"RoomAirSettings:ThreeNodeDisplacementVentilation": (3, 1.1), "RoomAirSettings:UnderFloorAirDistributionInterior": (5, 1.2), "RoomAirSettings:UnderFloorAirDistributionExterior": (5, 1.2)}  # field and the default of a blank one, m
 BORDER, MIXED = "Room Air Zone Transition Height", "Room Air Zone Is Mixed Status"
 SUBZONE = {layer: f"Room Air Zone {layer.title()} Subzone Temperature" for layer in ("floor", "occupied", "mixed")}
 FLOOR_TOP = 0.2  # m, the fixed thickness of the floor subzone. Engineering Reference 26.1, section 13.3.3
@@ -69,8 +69,11 @@ def choose(selection: Mapping[str, Any], values: Mapping[str, float]) -> dict[st
         return {"value": None, "variable": None, "key": None, "reason": reason}
 
     def read(name: str) -> float | None:
-        v = values.get(name)
-        return float(v) if v is not None and math.isfinite(v) else None
+        try:
+            v = float(values[name])
+        except (KeyError, TypeError, ValueError):
+            return None
+        return v if math.isfinite(v) else None
 
     def take(row: Mapping[str, Any], reason: str) -> dict[str, Any]:
         v = read(row["variable"])
@@ -230,7 +233,10 @@ class Building:
         seen = REPORTED.get(seen.casefold(), seen) if seen else None
         settings = kind["settings_object"] if kind else None
         own = next((i for i in self.m.all(settings) if zone.casefold() in (i.get(0).casefold(), i.get(1).casefold())), None) if settings else None
-        height = _number(own.get(THERMOSTAT_HEIGHT[settings])) if own and settings in THERMOSTAT_HEIGHT else None
+        height = None
+        if own and settings in THERMOSTAT_HEIGHT:
+            field, default = THERMOSTAT_HEIGHT[settings]
+            height = _number(own.get(field)) if own.get(field).strip() else default
         return {"declared": named if item else None, "from": "zone" if item else "default", "valid": not wrong, "missing": wrong, "effective": seen or (None if wrong else kind["model"]), "basis": "engine" if seen else "rule",
                 "layers": kind["temperatures"] if kind and not wrong else [], "thermostat_height_m": height, "unknown": ["no room air model is effective: EnergyPlus refuses this model"] if wrong and not seen else [],
                 "proof": [_proof(item, missing="RoomAirModelType"), *([_proof(own)] if own else [])], "source": kind["source"] if kind else None}
@@ -278,6 +284,8 @@ class Building:
         nodes = nodes or self.zone_nodes(zone)
         need = {"wall": ("point", "height_m", "time_constant_s", "delay_s", "radiation"), "pole": ("point", "height_m", "time_constant_s", "delay_s", "radiation"),
                 "surface": ("point", "surface", "time_constant_s", "delay_s", "radiation")}.get(where, ("point", "node", "mixing", "time_constant_s", "delay_s"))
+        height = _number(str(told.get("height_m") if told.get("height_m") is not None else ""))
+        told = {**told, "height_m": height if height is not None and height >= 0 else None}
         missing = [k for k in need if told.get(k) in (None, "")]
         out: dict[str, Any] = {"location": where, "variable": None, "key": None, "comparable": "unknown", "why": "", "missing": missing, "errors_to_expect": [], "source": f"{REFERENCE}, eplusout.rdd and room air models",
                                "selection": _selection("unknown", told.get("height_m"))}
@@ -294,7 +302,7 @@ class Building:
                 layers = {layer: _output(SUBZONE[layer], zone, layer) for layer in (("floor", "occupied", "mixed") if kind == LAYERED[0] else ("occupied", "mixed"))}
                 if height is None:
                     out |= {"why": "This zone has layers. Without the height of the sensor it is not known which layer it is in.", "selection": _selection("unknown", candidates=layers.values())}
-                elif fixed is not None and abs(height - fixed) <= 0.05:
+                elif fixed is not None and abs(height - fixed) <= 0.05 + 1e-9:
                     out |= {"variable": "Room Air Zone Thermostat Temperature", "key": zone, "why": f"The model has its control point at {fixed} m, the height of the sensor."}
                 elif height <= FLOOR_TOP and "floor" in layers:
                     out |= {"variable": SUBZONE["floor"], "key": zone, "why": f"The lowest {FLOOR_TOP} m are a layer of their own."}
