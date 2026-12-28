@@ -71,8 +71,22 @@ Twelve bills never allow more than two parameters here. In the house, lighting a
 
 1. It turns the simulated value into what the sensor would report: time constant, delay, known offset, rounding.
 2. It adds the standard uncertainties of accuracy, resolution, drift, calibration, location, weather, parameters, equipment, occupancy, schedule and solver as squares, and the effect of a clock error where the value changes quickly.
-3. It reports a difference only when it is larger than twice that uncertainty for the holding time.
+3. It counts how long the difference stays larger than twice that uncertainty, in the same direction. Every interval needs a good reading: a missing, late or bad one ends the count, and an older value that stands in is no evidence.
 4. It lists possible causes, each with a test that would decide. `attribution` is always `null`: the data of one residual can not prove a cause.
+
+The answer is one of these:
+
+| Verdict | Meaning |
+| --- | --- |
+| `sustained exceedance` | Larger than the uncertainty for the holding time (15 minutes unless you say otherwise) |
+| `pending exceedance` | Larger now, and not long enough yet |
+| `brief exceedance` | It was larger and went back, or the data ended the count |
+| `within uncertainty` | No difference can be seen. A large uncertainty hides small faults |
+| `insufficient data` | Too few good readings in a row. This is not agreement |
+
+Send readings with times: `{ts, value, quality, arrival}` with `start` and `count`. A time needs its UTC offset, or send `tz` for the clock of the building; the hour that it shows twice needs `fold`. With `known_at` the answer uses only what had arrived by then, also for the simulated values. Lists of plain numbers are accepted with `"contiguous": true`, which states that no interval was left out; put `null` into every gap. Never close a gap by leaving it out: 8 minutes and 7 minutes with an hour between them are not 15 minutes.
+
+The model of the sensor needs three time constants and its delay before it counts, at the start and after a gap in the simulation. Missing readings do not disturb it.
 
 A simulated zone temperature is the mean of the zone air. A wall sensor feels the wall and has a height. Give that as `location`, or compare with a room air model that has layers.
 

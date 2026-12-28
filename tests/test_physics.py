@@ -222,14 +222,14 @@ class UncertaintyTests(unittest.TestCase):
         seen = [round(v + rng.gauss(0, 0.03), 1) for v in uncertainty.observe(room, 60, {"time_constant_s": 300})]
         budget = {"accuracy": 0.3, "resolution": 0.1}
         naive = uncertainty.residuals(seen, room, 60, budget)
-        self.assertEqual(naive["verdict"], "unexplained difference")
+        self.assertEqual(naive["verdict"], "sustained exceedance")
         self.assertGreater(naive["shift"]["seconds"], 0)
         self.assertIn("sensor response or transport delay", [c["cause"] for c in naive["possible_causes"]])
         self.assertEqual(uncertainty.residuals(seen, room, 60, budget, {"time_constant_s": 300})["verdict"], "within uncertainty")
 
     def test_no_fault_is_ever_named(self):
         doc = uncertainty.residuals([25.0] * 60, [20.0] * 60, 60, {"accuracy": 0.5})
-        self.assertEqual((doc["verdict"], doc["attribution"]), ("unexplained difference", None))
+        self.assertEqual((doc["verdict"], doc["attribution"]), ("sustained exceedance", None))
         self.assertGreater(len(doc["possible_causes"]), 1)
         self.assertTrue(all(c["test"] for c in doc["possible_causes"]))
 
@@ -240,7 +240,7 @@ class UncertaintyTests(unittest.TestCase):
     def test_a_short_difference_does_not_count(self):
         room = [20.0] * 100
         seen = [22.0 if 40 <= i < 50 else 20.0 for i in range(100)]
-        self.assertEqual(uncertainty.residuals(seen, room, 60, {"accuracy": 0.5}, hold_s=900)["verdict"], "within uncertainty")
+        self.assertEqual(uncertainty.residuals(seen, room, 60, {"accuracy": 0.5}, hold_s=900)["verdict"], "brief exceedance")
         self.assertEqual(uncertainty.residuals(seen, room, 60, {"accuracy": 0.5}, hold_s=600)["spans"][0]["duration_s"], 600)
 
 
@@ -377,9 +377,9 @@ class RouteTests(unittest.TestCase):
     def test_measurement_routes(self):
         self.assertEqual(len(self.c.get("/api/calibration/tiers").json()["tiers"]), 6)
         self.assertIn("accuracy", [s["id"] for s in self.c.get("/api/uncertainty").json()["sources"]])
-        r = self.c.post("/api/uncertainty/residuals", json={"measured": [1, 1, 1], "simulated": [1, 1, 1], "budget": {"accuracy": 0.1}})
+        r = self.c.post("/api/uncertainty/residuals", json={"measured": [1] * 15, "simulated": [1] * 15, "budget": {"accuracy": 0.1}, "contiguous": True})
         self.assertEqual(r.json()["verdict"], "within uncertainty")
-        self.assertEqual(self.c.post("/api/uncertainty/residuals", json={"measured": [1, 1, 1], "simulated": [1, 1], "budget": {}}).status_code, 422)
+        self.assertEqual(self.c.post("/api/uncertainty/residuals", json={"measured": [1, 1, 1], "simulated": [1, 1], "budget": {}, "contiguous": True}).status_code, 422)
 
     def test_the_agent_document_names_real_routes(self):
         doc = self.c.get("/agent.json")

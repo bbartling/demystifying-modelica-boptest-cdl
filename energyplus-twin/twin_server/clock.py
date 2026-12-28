@@ -14,6 +14,7 @@ one zone timestep, so sample 0 of a run that starts at midnight is 00:01 and is 
 from __future__ import annotations
 
 import datetime as dt
+import math
 from typing import Any, Iterable, Mapping
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -73,9 +74,10 @@ def align(readings: Iterable[Mapping[str, Any]], start: dt.datetime, step_s: int
 
     The newest event in an interval represents its end. Order of arrival does not matter. Of two readings with the same event time the
     later arrival counts as a correction. known_at hides readings that had not arrived yet, so that a forecast can not see them. An
-    interval without a reading is missing; with max_age_s an older reading may stand in, and says so.
+    interval without a reading is missing; with max_age_s an older reading may stand in, and says so. A reading may carry its own quality;
+    anything but 'good' makes the interval invalid, and so does a value that is no finite number. An earlier good one is not taken instead.
     """
-    events: dict[dt.datetime, list[tuple[dt.datetime, Any]]] = {}
+    events: dict[dt.datetime, list[tuple[dt.datetime, Any, bool]]] = {}
     late = set()
     for row in readings:
         ts = parse_utc(row["ts"])
@@ -83,7 +85,9 @@ def align(readings: Iterable[Mapping[str, Any]], start: dt.datetime, step_s: int
         if known_at is not None and arrival > known_at:
             late.add(ts)
             continue
-        events.setdefault(ts, []).append((arrival, row["value"]))
+        value = row["value"]
+        good = row.get("quality") in (None, "good") and isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+        events.setdefault(ts, []).append((arrival, value, good))
     ordered = sorted(events)
     out, i, last = [], 0, None
     for begin, end in intervals(start.astimezone(UTC), step_s, count):
@@ -95,9 +99,10 @@ def align(readings: Iterable[Mapping[str, Any]], start: dt.datetime, step_s: int
             i += 1
         used = inside[-1] if inside else last if last is not None and (end - last).total_seconds() <= max_age_s else None
         same = events[used] if used else []
+        _, value, good = max(same, key=lambda e: e[0]) if same else (None, None, True)
         out.append({
-            "end": end.isoformat(), "value": max(same, key=lambda e: e[0])[1] if same else None,
-            "quality": "missing" if used is None else "held" if not inside else "ok",
+            "end": end.isoformat(), "value": value if good else None,
+            "quality": "missing" if used is None else "invalid" if not good else "held" if not inside else "ok",
             "age_s": (end - used).total_seconds() if used else None, "readings": sum(len(events[t]) for t in inside),
             "duplicates": sum(len(events[t]) - 1 for t in inside), "not_yet_arrived": sum(begin < t <= end for t in late),
         })

@@ -8,7 +8,7 @@ from typing import Any, Literal, Optional, Union
 from fastapi import FastAPI, Query
 from pydantic import Field
 
-from . import experiments, identifiability, idf, model_workspace, physics, uncertainty
+from . import clock, experiments, identifiability, idf, model_workspace, physics, uncertainty
 from .api_models import VERSION, resolver
 from .body import RequestBody
 from .snapshot import Snapshot
@@ -60,14 +60,52 @@ class IdentifyBody(RequestBody):
     temperature_uncertainty_k: float = Field(0.5, gt=0, le=10)
 
 
+class Reading(RequestBody):
+    ts: str = Field(max_length=40, description="When it was measured. With a UTC offset, or as the clock of the building together with tz")
+    value: Optional[float] = None
+    arrival: Optional[str] = Field(None, max_length=40, description="When it was received, with a UTC offset. Left out: at ts")
+    quality: Literal["good", "uncertain", "bad"] = Field("good", description="Only good readings are evidence")
+    fold: Optional[Literal[0, 1]] = Field(None, description="Only for the hour that a building's clock shows twice: 0 first, 1 second")
+
+
 class ResidualBody(RequestBody):
-    measured: list[float] = Field(min_length=3, max_length=100_000)
-    simulated: list[float] = Field(min_length=3, max_length=100_000)
+    measured: Union[list[Reading], list[Optional[float]]] = Field(min_length=1, max_length=100_000, description="Readings with times. Or, with contiguous, one number or null for every interval")
+    simulated: Union[list[Reading], list[Optional[float]]] = Field(min_length=1, max_length=100_000, description="In the same form. A simulated value belongs to the end of its interval")
+    start: Optional[str] = Field(None, max_length=40, description="Begin of the first interval, with a UTC offset. Needed for readings with times")
+    count: Optional[int] = Field(None, ge=3, le=100_000, description="Number of intervals. Needed for readings with times")
+    known_at: Optional[str] = Field(None, max_length=40, description="Decide with what had arrived by then. Left out: with everything, afterwards")
+    tz: Optional[str] = Field(None, max_length=60, description="IANA name of the building's clock, for times without an offset")
+    max_age_s: float = Field(0, ge=0, description="An older reading may be shown for an empty interval. It never counts as evidence")
+    contiguous: bool = Field(False, description="Needed for lists of numbers: you state that no interval was left out, and that null marks every gap")
     step_seconds: float = Field(60, gt=0)
     budget: dict[str, Any] = Field(description="Sources of GET /api/uncertainty, each a number or {value, given_as}")
     sensor: Optional[dict[str, float]] = Field(None, description="time_constant_s, delay_s, offset, resolution")
     clock_uncertainty_s: float = Field(0, ge=0, description="Largest plausible clock error, plus or minus. It counts as evenly spread, so it is divided by the root of 3")
-    hold_s: float = Field(900, ge=0, description="A difference counts only when it lasts this long")
+    hold_s: float = Field(900, ge=0, description="A difference counts only when it lasts this long without a gap")
+
+
+def compare_series(body: ResidualBody) -> dict[str, Any]:
+    timed = [bool(rows) and isinstance(rows[0], Reading) for rows in (body.measured, body.simulated)]
+    more = {"budget": body.budget, "sensor": body.sensor, "clock_s": body.clock_uncertainty_s, "hold_s": body.hold_s}
+    if not any(timed):
+        if not body.contiguous:
+            raise ValueError("lists of numbers have no times, so a gap can not be seen. Send readings {ts, value} with start and count, or set contiguous to true and put null into every interval without a value")
+        if body.known_at or body.start:
+            raise ValueError("start and known_at need readings with times")
+        return uncertainty.residuals(body.measured, body.simulated, body.step_seconds, **more)
+    if not all(timed) or body.start is None or body.count is None:
+        raise ValueError("readings with times need them in both series, and start and count")
+    if body.step_seconds != int(body.step_seconds):
+        raise ValueError("readings with times need a step of whole seconds")
+
+    def rows(series: list[Any]) -> list[dict[str, Any]]:
+        out = []
+        for r in series:
+            ts = clock.from_site_time(r.ts, body.tz, r.fold).isoformat() if body.tz else r.ts
+            out.append({"ts": ts, "value": r.value, "quality": r.quality, "arrival": r.arrival})
+        return out
+    return uncertainty.residuals_at(rows(body.measured), rows(body.simulated), clock.parse_utc(body.start), int(body.step_seconds), body.count, known_at=clock.parse_utc(body.known_at) if body.known_at else None,
+                                    max_age_s=body.max_age_s, **more)
 
 
 def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_propose: Any) -> experiments.Lab:
@@ -184,7 +222,7 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_propos
     def uncertainty_residuals(body: ResidualBody):
         """Compare measured with simulated values. Says whether the difference stayed larger than its uncertainty, whether the data suffice, and never which part is broken."""
         try:
-            return uncertainty.residuals(body.measured, body.simulated, body.step_seconds, body.budget, body.sensor, body.clock_uncertainty_s, body.hold_s)
+            return compare_series(body)
         except (ValueError, TypeError, KeyError) as exc:
             raise fail(422, "invalid", str(exc)) from exc
 
