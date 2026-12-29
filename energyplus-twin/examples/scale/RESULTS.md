@@ -14,7 +14,7 @@ Machine: Windows 11, 8 logical processors, Python 3.14.11. Other work ran on it;
 | First read after a restart | Series and equipment of a forecast 1.0 to 2.3 s, afterwards 0.01 to 0.3 s |
 | Recording size | One day of the hospital at one minute is 11.4 MB. Two days are over the 16 MB body limit (`TWIN_MAX_BODY_MB`) |
 | Refusal that a client does not see | The server answers 413 from the headers, but a client that is still sending (Python urllib on Windows) gets `WinError 10053`, not the message |
-| Cancel during engine start | After 30 forecasts that were started and cancelled at once, an engine process was still there and the tree used 596 MB (office) and 990 MB (hospital). `Forecaster.run` looks at the stop signal only between steps, so this is read as an engine still starting |
+| Cancel during engine start | After 30 forecasts that were started and cancelled at once, an engine process was still there and the tree used 596 MB (office) and 990 MB (hospital). `Forecaster.run` looks at the stop signal only between steps, so this is read as an engine still starting. Changed since: a cancel now ends an engine that is still starting. This row was not measured again |
 | Schematic | There is no schematic route for a model. `GET /api/model/identity` says no drawing fits these buildings; the graph is what exists |
 | Forecast errors, events | Not judged: the recording is the model itself. The two made reference periods gave no event |
 

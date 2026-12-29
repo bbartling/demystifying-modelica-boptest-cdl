@@ -316,7 +316,7 @@ class Forecaster:
                 self.offsets[name] = (old[0] + gain * (error - old[0]), row["event"])
 
     # --- the loop ------------------------------------------------------------------------------
-    def start(self) -> Any:
+    def start(self, stop: Any = None) -> Any:
         self.known.accept(self.source.poll(self.begin))
         if self.cfg["weather"] == "retrospective":
             self.oracle = Known(self.source.header, self.known.units)
@@ -333,7 +333,7 @@ class Forecaster:
         local = self.begin.astimezone(dt.timezone(dt.timedelta(hours=self.plan["utc_offset_h"])))
         doc = self.plan["table"]
         self.artifacts = {"model.idf": self.text.encode(), "effective.idf": model.live_idf(self.text, local.date()).encode(), "weather.epw": weather, "points.json": (json.dumps(doc, indent=1) + "\n").encode()}
-        return self.adapter.start(RunConfig(str(uuid.uuid4()), "forecast", self.adapter.engine, self.adapter.engine_version, 60, config={"start_at": local.strftime("%m-%dT%H:%M")}, artifacts=self.artifacts))
+        return self.adapter.start(RunConfig(str(uuid.uuid4()), "forecast", self.adapter.engine, self.adapter.engine_version, 60, config={"start_at": local.strftime("%m-%dT%H:%M")}, artifacts=self.artifacts), **({"stop": stop} if getattr(self.adapter, "start_can_stop", False) else {}))
 
     def note(self, values: Mapping[str, Any]) -> None:
         for name in self.plan["targets"]:
@@ -344,7 +344,13 @@ class Forecaster:
         if any(s.get("format") != FORMAT for s in stored.values()):
             raise RuntimeError("these steps were stored by an earlier version, which did not keep where each command and reading came from, so they can not be continued; start the forecast again")
         counts, read = {"lead-in": 0, "issued": 0, "withheld": 0}, {}
-        state, total, began = self.start(), self.lead_in + self.cfg["intervals"], time.perf_counter()
+        try:
+            state = self.start(stop)
+        except RuntimeError:
+            if stop is not None and stop.is_set():
+                raise Interrupted from None
+            raise
+        total, began = self.lead_in + self.cfg["intervals"], time.perf_counter()
         repeated, largest = 0, 0.0
         try:
             sample = dict(self.adapter.read_points(state))

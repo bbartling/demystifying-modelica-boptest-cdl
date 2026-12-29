@@ -4,6 +4,7 @@ from __future__ import annotations
 import concurrent.futures
 import datetime as dt
 import json
+import multiprocessing
 import os
 import subprocess
 import sys
@@ -23,7 +24,7 @@ sys.path[:0] = [str(APP), str(APP / "examples" / "forecast")]
 
 import synthetic  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from twin_server import experiments, forecast, telemetry  # noqa: E402
+from twin_server import eplus_worker, experiments, forecast, telemetry  # noqa: E402
 from twin_server.api import create_app  # noqa: E402
 from twin_server.eplus_adapter import EnergyPlusAdapter  # noqa: E402
 from twin_server.store import SqliteRepository  # noqa: E402
@@ -35,6 +36,11 @@ FAR = dt.datetime(2099, 1, 1, tzinfo=UTC)
 MODEL = synthetic.MODEL.read_text(encoding="utf-8")
 T0 = dt.datetime(2026, 7, 15, 12, 0, tzinfo=UTC)
 at = lambda minutes: T0 + dt.timedelta(minutes=minutes)
+
+
+def never_ready(*_):
+    """An engine whose start takes longer than anybody waits."""
+    time.sleep(120)
 
 
 class Box:
@@ -595,6 +601,21 @@ class ServiceTests(unittest.TestCase):
             doc = self.wait(c, key, "cancelled", "done")
             self.assertEqual(doc["state"], "cancelled")
             self.assertGreaterEqual(doc["steps_stored"], 5)
+
+    def test_cancel_ends_an_engine_that_is_still_starting(self):
+        with mock.patch.object(eplus_worker, "main", never_ready), self.client() as c:
+            key = c.post("/api/forecasts", json=self.ready(c)).json()["forecast_id"]
+            deadline = time.monotonic() + 30
+            while not (engines := [p for p in multiprocessing.active_children() if p.name.startswith("Spawn")]):
+                self.assertLess(time.monotonic(), deadline, "no engine was started")
+                time.sleep(0.01)
+            began = time.monotonic()
+            c.delete(f"/api/forecasts/{key}")
+            doc = self.wait(c, key, "cancelled", "failed", "done")
+            self.assertEqual((doc["state"], doc["steps_stored"]), ("cancelled", 0))
+            while any(p.is_alive() for p in engines) and time.monotonic() < began + 20:
+                time.sleep(0.05)
+            self.assertLess(time.monotonic() - began, 10, "the engine outlived the cancel")
 
     def test_bad_bodies_are_refused_with_a_reason(self):
         with self.client() as c:

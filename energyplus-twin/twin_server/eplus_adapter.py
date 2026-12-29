@@ -7,6 +7,7 @@ import json
 import multiprocessing
 import re
 import sys
+import time
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -58,7 +59,10 @@ class EnergyPlusAdapter:
             "points.json": (json.dumps(table, indent=1) + "\n").encode("utf-8")}}
 
     # --- contract ------------------------------------------------------------------------------
-    def start(self, run_config: RunConfig) -> AdapterState:
+    start_can_stop = True
+
+    def start(self, run_config: RunConfig, stop: Any = None) -> AdapterState:
+        """stop is an event. A large model starts for a minute, and whoever cancels then does not have to wait for it."""
         if run_config.step_seconds <= 0 or run_config.step_seconds % 60:
             raise ValueError("step_seconds must be a positive multiple of 60")
         files = run_config.artifacts or self.prepare(model_workspace.run_idf(run_config.model_uri), None, run_config.config)["artifacts"]  # may refuse; nothing to clean up yet
@@ -82,9 +86,9 @@ class EnergyPlusAdapter:
             "process": process, "conn": ours, "folder": folder, "table": table, "commands": {}, "overrides": {}, "sample": {}, "applied": {}, "missing": [], "log": "",
             "start": begin.replace(hour=0, minute=0) + dt.timedelta(minutes=max(skip, 1)), "utc_offset_h": offset})
         try:
-            state.data["sample"] = self._receive(state, START_TIMEOUT_S)
+            state.data["sample"] = self._receive(state, START_TIMEOUT_S, stop)
         except Exception:
-            self.stop(state)
+            self.stop(state, wait=0 if stop is not None and stop.is_set() else 5)
             raise
         return state
 
@@ -127,7 +131,7 @@ class EnergyPlusAdapter:
         self._check(state, {**state.data["commands"], **candidate}, overrides)
         self._merge(state.data["overrides"], overrides)
 
-    def stop(self, state: AdapterState) -> None:
+    def stop(self, state: AdapterState, wait: float = 5) -> None:
         if state.stopped:
             return
         state.stopped = True
@@ -136,7 +140,7 @@ class EnergyPlusAdapter:
             conn.send(("stop",))
         except OSError:
             pass
-        process.join(5)
+        process.join(wait)
         if process.is_alive():
             process.kill()
             process.join(5)
@@ -182,10 +186,16 @@ class EnergyPlusAdapter:
         return self.table(state).effective({**state.data["commands"], **state.data["overrides"]})
 
     @staticmethod
-    def _receive(state: AdapterState, timeout: float) -> dict:
+    def _receive(state: AdapterState, timeout: float, stop: Any = None) -> dict:
         conn, process = state.data["conn"], state.data["process"]
         try:
-            if not conn.poll(timeout):
+            end = time.monotonic() + timeout
+            while stop is not None and not conn.poll(0.2):
+                if stop.is_set():
+                    raise RuntimeError("the start of EnergyPlus was stopped")
+                if time.monotonic() > end:
+                    break
+            if not conn.poll(timeout if stop is None else 0):
                 raise RuntimeError("EnergyPlus did not answer" + ("" if process.is_alive() else " (process ended)"))
             kind, value, *rest = conn.recv()
         except (EOFError, OSError) as exc:  # it died without a word, for example with an access violation
