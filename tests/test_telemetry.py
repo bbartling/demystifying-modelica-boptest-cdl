@@ -173,6 +173,12 @@ class ArrivalTests(unittest.TestCase):
         self.assertEqual(source.per_point, {"T": [2, 1], "M": [1, 1]})
         self.assertEqual({(r["point"], r["value"]): r.get("receipt_assumed", False) for r in source.poll(at(9))}, {("T", 1): True, ("T", 2): False, ("M", 3): True})
 
+    def test_of_two_values_that_arrived_together_the_later_line_counts(self):
+        head = header({"point": "T", "kind": "observation", "unit": "degC"})
+        known = telemetry.Known(telemetry.Header(head), {"T": "degC"})
+        known.accept(telemetry.MemorySource(head, [row(1, 20), row(1, 21)]).poll(at(9)))
+        self.assertEqual(known.newest("T", at(9))["value"], 21)
+
     def test_an_expiry_that_is_no_length_of_time_is_refused(self):
         for bad in ("600", -1, 1e300, True):
             with self.subTest(bad), self.assertRaisesRegex(ValueError, "expires_s"):

@@ -261,8 +261,8 @@ class Known:
             same.append(row)
 
     def at(self, name: str, event: dt.datetime) -> dict[str, Any]:
-        """The version of one event that counts: highest revision, then latest arrival."""
-        return max(self.rows[name][event], key=lambda r: (r["revision"], r["receipt"]))
+        """The version of one event that counts: highest revision, then latest arrival, then the last one given."""
+        return max(reversed(self.rows[name][event]), key=lambda r: (r["revision"], r["receipt"]))
 
     def newest(self, name: str, until: dt.datetime, after: dt.datetime | None = None, max_age_s: float | None = None) -> dict[str, Any] | None:
         """The newest good reading with after < event <= until. Bad ones on the way are counted in `passed`."""
