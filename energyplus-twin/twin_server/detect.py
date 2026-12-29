@@ -75,10 +75,13 @@ def _starts(d: Day) -> list[int]:
 
 
 def _still(d: Day, name: str) -> list[int]:
-    """Readings since the value last changed. A missing one neither ends nor lengthens it, a jump in the time ends it."""
-    out, last, run, starts = [], None, 0, _starts(d)
+    """Readings since the value last changed. A few missing ones neither end nor lengthen it; WINDOW minutes without one and a jump in the time end it."""
+    out, last, run, silent, starts = [], None, 0, 0, _starts(d)
     for i, v in enumerate(d["points"][name]["measured"]):
         if starts[i] == i:
+            last, run, silent = None, 0, 0
+        silent = silent + 1 if v is None else 0
+        if silent >= WINDOW:
             last, run = None, 0
         if v is not None:
             run, last = (run + 1, last) if v == last else (0, v)
@@ -201,13 +204,19 @@ def detect(d: Day, normal: Mapping[str, Any]) -> dict[str, Any]:
                     open_ = None
         judged[name] = round(count / max(1, len(p["measured"])), 4)
         need = max(STILL, 3 * ref["longest_still"])
-        run, last, stuck, moved = 0, None, None, 0
+        run, last, stuck, moved, silent = 0, None, None, 0, 0
         for i, v in enumerate(p["measured"]):
             if starts[i] == i:
                 if stuck:
                     close(stuck, i, f"gap in the time before {d['targets'][i]}")
                     break
-                run, last, moved = 0, None, i
+                run, last, moved, silent = 0, None, i, 0
+            silent = silent + 1 if v is None else 0
+            if silent >= WINDOW:
+                if stuck:
+                    close(stuck, i, f"no reading for {WINDOW} minutes")
+                    break
+                run, last = 0, None
             if known(name, i) is None and not stuck:
                 run, last = 0, None  # healthy days say nothing about this minute
                 continue
