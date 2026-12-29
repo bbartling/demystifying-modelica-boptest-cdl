@@ -111,7 +111,13 @@ class OrderTests(Case):
         self.assertEqual(two, one + 1)
         self.c.delete(f"/api/model/imports/{first}")
         self.verify(second)
-        self.assertEqual(numbers(second), [one, one + 2])  # the number of the deleted one is not given again
+        self.assertEqual(numbers(second), [one + 2])  # the number of the deleted one is not given again; the same receipt again is the same receipt
+
+    def test_a_clock_that_went_back_can_not_put_the_checks_in_a_circle(self):
+        check = lambda key, number, second, ok: ({"import_id": key, "number": number, "checked_at": f"2026-12-29T12:00:{second}", "place": (1, 0), "pass": ok}, {})
+        a, b, old = check("a", 1, "10", True), check("b", 2, "05", False), check("c", None, "07", True)
+        self.assertEqual(score._newest([a, b]), [b])
+        self.assertEqual(score._newest([a, b, old]), [a, b, old])  # b after a by number, a after old and old after b by time
 
     def test_the_number_is_not_part_of_the_receipt(self):
         doc = self.verify(self.bring_in())["calibration"]

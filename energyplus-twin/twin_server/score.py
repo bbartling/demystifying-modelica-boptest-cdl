@@ -135,7 +135,7 @@ def _later(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
 
 def _newest(found: list[tuple[dict[str, Any], dict[str, str]]]) -> list[tuple[dict[str, Any], dict[str, str]]]:
     """The checks of which none is certainly older than another one. More than one only where the order was not recorded."""
-    return [x for x in found if not any(_later(y[0], x[0]) for y in found)]
+    return [x for x in found if not any(_later(y[0], x[0]) for y in found)] or found  # none: the clock went back, and times and numbers contradict each other
 
 
 def _checks(doc: Mapping[str, Any], weather: bytes | None, weather_known: bool, read: Any) -> tuple[list[dict[str, Any]], int]:
