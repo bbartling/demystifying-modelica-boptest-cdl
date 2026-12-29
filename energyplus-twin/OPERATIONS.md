@@ -107,6 +107,8 @@ python -m twin_server.retention verify /data/archives/forecasts-20260715-1a2b3c4
 python -m twin_server.retention read /data/archives/forecasts-20260715-1a2b3c4d.zip --into /tmp/look/twin.db
 ~~~
 
+Before a forecast is deleted, every stored byte of it is compared with the archive in the same transaction. `read` builds the database in a new folder beside the target and never replaces a file. After a killed `read` that hidden folder (`.twin.db.…`) can be deleted.
+
 `verify` checks every byte and every chain. `read` makes a new run database; start a second server with `TWIN_DB` on it and `TWIN_MODEL_DB` on a new file to see the same series. On the command line, `apply --yes-delete <plan hash>` needs the server stopped.
 
-**Backup.** A paired backup (`model-backup --with-runs`) holds traces, forecasts, attempts, minutes, references, policy and tombstones, and the files in `TWIN_INBOX`. After a restore, a forecast that was running is `interrupted` and does not start again by itself. An inbox that is still there is never replaced: it stays when it goes on from the one in the backup, and otherwise the restore is refused.
+**Backup.** A paired backup (`model-backup --with-runs`) holds traces, forecasts, attempts, minutes, references, policy and tombstones, and the files in `TWIN_INBOX`. After a restore, a forecast that was running is `interrupted` and does not start again by itself. An inbox that is still there is never replaced: it stays when it goes on from the one in the backup, and otherwise the restore is refused. A program that collects readings holds `<inbox>.lock` while it runs, and a restore that puts an inbox in place needs it alone: stop the collector first. If a restore fails after readings came in from a program that knows no lock, the inbox is kept with them, and the message says so.

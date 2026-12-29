@@ -88,6 +88,16 @@ class RuleTests(unittest.TestCase):
         self.assertIn("| Recall when unobservable faults count as missed | 0 of 1 (0 %) |", text)
         self.assertIn("| Recall: observable faults noticed | 0 of 0 |", text)
 
+    def test_a_cause_named_for_another_fault_does_not_count_for_an_unobservable_one(self):
+        hidden = fault(observable=False, visible={}, first_visible=None, cause="coil", affects=["U"])
+        for named, says in (((), "1 of 1 (100 %)"), ((cause("leak", ["b"], ["T"]),), "1 of 1 (100 %)"), ((cause("leak", ["b"], ["U"]),), "0 of 1 (0 %)"), ((cause("coil", ["b"], ["T"]),), "0 of 1 (0 %)")):
+            r = one(label(fault(), hidden), [event("a", "T", 340), event("b", "T", 700), event("c", "T", 800)], named)
+            text = grade.report([r], {"files": {}, "energyplus": BUILD, "reference": {}, "limits": {"points": {}}}, None, "graded")
+            self.assertIn(f"| Unobservable faults for which no cause was named, on days that have an observable fault as well | {says} |", text)
+            self.assertIn("| Unobservable faults for which no cause was named, on days without an observable fault | 0 of 0 |", text)
+            self.assertIn("| First events of a fault among all events (further events counted as well) | 1 of 3 (33 %) |", text)
+            self.assertIn("would have seen 3 events: 1 first events of a fault, 2 further", text)
+
     def test_a_late_event_is_a_detection_with_its_delay(self):
         r = one(label(fault()), [event("a", "T", 1400)])
         self.assertEqual((r["faults"][0]["detected"], r["faults"][0]["delay_min"], r["false"]), (True, 1100, []))
