@@ -160,7 +160,8 @@ class _Errors:
                 del self.errors[n]
             if good:
                 self.errors[n] = self.minutes[n][1] - held[max(good)]["value"]
-        return [self.errors[n] for n in self.order[:bisect.bisect_left(self.order, minute)][-BAND_WINDOW:]]
+        end = bisect.bisect_left(self.order, minute)
+        return [self.errors[n] for n in self.order[max(0, end - BAND_WINDOW):end]]
 
 
 def series(records: list[dict[str, Any]], known: telemetry.Known, name: str) -> list[dict[str, Any]]:

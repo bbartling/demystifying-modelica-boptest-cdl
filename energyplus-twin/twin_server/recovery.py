@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-from .model_store import ModelStore, StoreError, _place_new, copy_database, sync_dir, sync_file
+from .model_store import ModelStore, StoreError, _place_new, copy_database, file_id, sync_dir, sync_file
 from .store import RunLinks, check_run_db
 
 SIDE_FILES = ("-journal", "-wal", "-shm")
@@ -172,7 +172,7 @@ def _with_inboxes(plan: list[dict[str, Any]], store: Path) -> Iterator[None]:
     From before that until the end nobody else can open such an inbox for writing: a program that collects readings holds the same lock as long
     as it runs. A program of an older version does not, so an inbox that is not exactly the copy any more is never deleted.
     """
-    made: list[tuple[Path, str]] = []
+    made: list[tuple[Path, str, tuple[int, int] | None]] = []
     locks: list[StoreLock] = []
     try:
         for row in plan:
@@ -187,19 +187,20 @@ def _with_inboxes(plan: list[dict[str, Any]], store: Path) -> Iterator[None]:
                     give_to_owner(draft, target.parent)
                     sync_file(draft)
                     copied = _file_sha(draft)
+                    made.append((target, copied, file_id(draft)))  # before it has its name: an error can also come right after that
                     try:
                         _place_new(draft, target)
                     except FileExistsError as exc:
+                        made.pop()
                         raise StoreError(f"{target} was made while the restore began; try again") from exc
                 finally:
                     draft.unlink(missing_ok=True)
-                made.append((target, copied))
         yield
     except BaseException as exc:
         kept = []
         if not _intent(store).exists():
-            for path, copied in made:
-                if not _take_back(path, copied):
+            for path, copied, which in made:
+                if file_id(path) == which and not _take_back(path, copied):  # another file is not ours, and none was put in place
                     kept.append(str(path))
         if kept and isinstance(exc, Exception):
             raise StoreError(f"{exc}. The databases were not restored, but the inbox {' and '.join(kept)} got new readings meanwhile, so it was kept with all of them. "

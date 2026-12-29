@@ -17,6 +17,8 @@ Every restore starts a new generation, so a token from before it never fits agai
 from __future__ import annotations
 
 import contextlib
+import ctypes
+import errno
 import hashlib
 import json
 import os
@@ -26,7 +28,7 @@ import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import Any, Callable, Iterable, Iterator
 
 from . import snapshot
 
@@ -111,25 +113,57 @@ def sync_dir(folder: Path) -> None:
         os.close(fd)
 
 
+def _rename_new(temp: Path, target: Path) -> None:
+    """Rename in one step that fails if the target exists. For systems where os.rename replaces a file."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    source, place = os.fsencode(temp), os.fsencode(target)
+    if hasattr(libc, "renameat2"):  # Linux
+        failed = libc.renameat2(ctypes.c_int(-100), source, ctypes.c_int(-100), place, ctypes.c_uint(1))  # AT_FDCWD, RENAME_NOREPLACE
+    elif hasattr(libc, "renamex_np"):  # macOS
+        failed = libc.renamex_np(source, place, ctypes.c_uint(4))  # RENAME_EXCL
+    else:
+        raise OSError(errno.ENOSYS, os.strerror(errno.ENOSYS))
+    if failed:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), str(target))  # EEXIST becomes FileExistsError
+
+
 def _place_new(temp: Path, target: Path) -> None:
-    """Move a finished file to its name, but never over an existing file."""
+    """Give a finished file its name, never over an existing file and never by way of an empty or half file under that name.
+
+    Each way is one step of the system. Where the disk offers none, this refuses and the target stays as it is. A check before an ordinary
+    rename, or an empty file that reserves the name, is not enough: another program can write between two steps.
+    An error after the file has its name leaves it there, complete. Somebody may use it already, so only a caller that knows better removes it.
+    """
     if os.name == "nt":
         os.rename(temp, target)  # refuses an existing target on Windows
-    else:
+        return
+    try:
+        os.link(temp, target)
+    except FileExistsError:
+        raise
+    except OSError as link:  # a disk without hard links, such as a USB stick
         try:
-            os.link(temp, target)
+            _rename_new(temp, target)
         except FileExistsError:
             raise
-        except OSError:  # a file system without hard links, such as a USB stick
-            os.close(os.open(target, os.O_CREAT | os.O_EXCL, 0o600))  # the name is ours, or this raises FileExistsError
-            try:
-                os.replace(temp, target)
-            except BaseException:  # a kill right here leaves the empty file
-                if target.stat().st_size == 0:
-                    target.unlink()
+        except OSError as exc:
+            if exc.errno not in (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
                 raise
-        temp.unlink(missing_ok=True)
-        sync_dir(target.parent)
+            raise OSError(link.errno or errno.ENOTSUP, f"this disk can not name a new file without the risk of replacing another one ({link.strerror or link}); nothing was put there, use a folder on another disk") from exc
+    else:
+        with contextlib.suppress(OSError):  # a second name of the same file; every caller removes its own temporary names
+            temp.unlink()
+    sync_dir(target.parent)
+
+
+def file_id(path: Path) -> tuple[int, int] | None:
+    """Which file has this name now. It stays the same when a file gets another name on the same disk."""
+    try:
+        found = os.stat(path)
+    except OSError:
+        return None
+    return found.st_dev, found.st_ino
 
 
 class ModelStore:
@@ -222,7 +256,10 @@ class ModelStore:
 
     def backup(self, out: Path | str) -> dict[str, Any]:
         """Consistent copy of a store that may be in use. Refuses an existing file."""
-        out = Path(out)
+        return self._backup(Path(out), lambda copy: {})
+
+    def _backup(self, out: Path, change: Callable[["ModelStore"], dict[str, Any]]) -> dict[str, Any]:
+        """change: what is done to the copy before it gets its name. From then on it belongs to everybody and is not touched."""
         if out.exists():
             raise FileExistsError(f"{out} already exists")
         temp = out.with_name(f".{out.name}.{uuid.uuid4().hex}")
@@ -233,11 +270,12 @@ class ModelStore:
             copy = ModelStore(temp, backup=True)
             with copy._open(write=True) as db:
                 db.execute("UPDATE meta SET value = 'backup' WHERE key = 'kind'")
+            more = change(copy)
             info = copy.verify()
             _place_new(temp, out)
         finally:
             temp.unlink(missing_ok=True)
-        return {**info, "path": str(out)}
+        return {**info, "path": str(out), **more}
 
     def copy_to(self, target: Path) -> None:
         with self._open(mode="ro"):
@@ -275,11 +313,9 @@ class ModelStore:
 
     def downgrade_copy(self, out: Path | str) -> dict[str, Any]:
         """A backup of this store that a server of format 2 can restore. Says what that server can not know."""
-        self.backup(out)
-        copy = ModelStore(out, backup=True)
-        if copy.format() == 2:
-            return {**copy.verify(), "left_out": {}}
-        try:
+        def older(copy: ModelStore) -> dict[str, Any]:
+            if copy.format() == 2:
+                return {"left_out": {}}
             with copy._open(write=True) as db:
                 count = lambda table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
                 lost = {table: count(table) for table in TABLES_3}
@@ -289,10 +325,8 @@ class ModelStore:
                     db.execute(f"DROP TABLE {table}")
                 db.execute("PRAGMA user_version=2")
                 self._drop_unused_objects(db)
-            return {**copy.verify(), "left_out": {k: v for k, v in lost.items() if v}}
-        except BaseException:
-            Path(out).unlink(missing_ok=True)
-            raise
+            return {"left_out": {k: v for k, v in lost.items() if v}}
+        return self._backup(Path(out), older)
 
     # --- read ----------------------------------------------------------------------------------
     @staticmethod

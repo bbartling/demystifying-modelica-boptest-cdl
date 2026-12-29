@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from . import forecast, model_workspace, recovery
-from .model_store import ModelStore, StoreError, _place_new, sync_file
+from .model_store import ModelStore, StoreError, _place_new, file_id, sync_file
 from .store import SqliteRepository, utc_now
 
 FORMAT = "twin-archive/v1"
@@ -513,7 +513,7 @@ class Keeper:
                 raise forecast.Overfull(f"the archive may need {need} bytes, and {SPARE_BYTES} must stay free; the disk has {free}")
             began, archive_id, created = time.perf_counter(), str(uuid.uuid4()), (now or dt.datetime.now(dt.timezone.utc)).isoformat()
             name = f"forecasts-{created[:10].replace('-', '')}-{archive_id[:8]}.zip"
-            draft, final, listed = folder / f".{name}.part", folder / name, False
+            draft, final, listed, ours = folder / f".{name}.part", folder / name, False, None
             try:
                 out = _Writer(draft)
                 try:
@@ -529,6 +529,7 @@ class Keeper:
                 if [f["signature"] for f in seen["forecasts"]] != [self._parts(key)["signature"] for key in keys]:
                     raise Refused("a forecast changed while it was exported; nothing was kept")
                 self.fault("verified")
+                ours = file_id(draft)
                 _place_new(draft, final)
                 doc = {"archive_id": archive_id, "name": name, "sha256": seen["sha256"], "bytes": seen["bytes"], "format": FORMAT, "created_at": created, "verified_at": utc_now(), "forecasts": seen["forecasts"],
                        "write_s": round(wrote, 3), "verify_s": round(time.perf_counter() - began, 3)}
@@ -538,7 +539,7 @@ class Keeper:
                 raise forecast.Overfull(f"the archive could not be written ({_plain(exc)}); nothing was kept of it and nothing was deleted") from exc
             finally:
                 draft.unlink(missing_ok=True)
-                if not listed:
+                if not listed and ours and file_id(final) == ours:  # a file of somebody else under this name stays
                     final.unlink(missing_ok=True)
         return doc
 

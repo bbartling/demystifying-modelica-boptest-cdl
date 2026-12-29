@@ -51,6 +51,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-29 | this change | Lesson 14: a new file gets its name in one step that never replaces one, or the command refuses (`_place_new`, tested by `test_publication.py` on Windows and Linux); a failed export or downgrade never deletes a file of somebody else. |
 | 2026-12-29 | this change | Lesson 14: an archive is read back in a folder of its own and never over a file that appears meanwhile; a restore locks its inboxes against every writer; a cleanup compares every stored byte with the archive; the benchmark report counts repeated events. |
 | 2026-12-29 | this change | Lesson 14: a corrected or withdrawn reading is taken out of the next forecasts, and changes no earlier uncertainty band. |
 | 2026-12-29 | this change | Lesson 14: receipts are numbered in the transaction that stores them, so the last check of one second counts; older receipts whose order is not known give `unknown`. |

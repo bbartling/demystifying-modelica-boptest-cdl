@@ -182,6 +182,14 @@ class CausalTests(unittest.TestCase):
         gone = self.bands(plain + [r("T", 1, 21.0, late=29, revision=1, quality="bad")])  # at minute 30, when 30 errors would be there
         self.assertEqual((gone[29], gone[30], gone[31]), (None, None, 2.0))
 
+    def test_the_window_of_the_band_is_the_last_240_errors(self):
+        rng = random.Random(3)
+        value = {i: 20 + rng.random() * 9 for i in range(1, 601) if i % 13}
+        got = self.bands([r("T", i, v) for i, v in value.items()], 600)
+        for k in range(600):
+            last = [value[i] - 20 for i in range(1, k + 1) if i in value][-api_forecast.BAND_WINDOW:]
+            self.assertEqual(got[k], round(2 * (sum(e * e for e in last) / len(last)) ** 0.5, 4) if len(last) >= api_forecast.BAND_LEAST else None, k)
+
     def test_a_reading_with_a_clock_ahead_does_not_judge_its_own_minute(self):
         plain = [r("T", i, 21.0) for i in range(1, 36)]
         early = {"point": "T", "event": (at(35) + dt.timedelta(seconds=1)).isoformat(), "receipt": (at(35) - dt.timedelta(seconds=0.5)).isoformat(), "value": 29.0}
