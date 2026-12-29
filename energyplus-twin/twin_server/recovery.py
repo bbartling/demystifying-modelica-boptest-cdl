@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-from .model_store import ModelStore, StoreError, copy_database, sync_dir, sync_file
+from .model_store import ModelStore, StoreError, _place_new_folder, copy_database, sync_dir, sync_file
 from .store import RunLinks, check_run_db
 
 SIDE_FILES = ("-journal", "-wal", "-shm")
@@ -142,8 +142,7 @@ def backup_pair(store: ModelStore, run_db: Path, out: Path) -> dict[str, Any]:
         for name in (*PAIR.values(), "manifest.json"):
             sync_file(temp / name)
         sync_dir(temp)
-        os.rename(temp, out)
-        sync_dir(out.parent)
+        _place_new_folder(temp, out)
     finally:
         shutil.rmtree(temp, ignore_errors=True)
     return {**manifest, "path": str(out)}

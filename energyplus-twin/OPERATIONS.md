@@ -82,4 +82,6 @@ An imported model can bring its own EPW. Later edits keep it. `"weather": "bundl
 | Imports with evidence | `DELETE /api/model/imports/{id}`. There is no limit on their number yet |
 | Experiments | the server ends, at most twenty |
 
+**New files.** Backups and a new model store get their name in one step that fails if the name is taken. A disk without hard links needs a system that can rename without replacing (Linux and macOS can on most local disks). Where neither works the command refuses, and nothing is written under that name: use a folder on another disk. If the disk reports an error right after the name was given, the file is there and complete, but may be lost if the power fails. A paired backup is a folder: where the disk can not rename without replacing, it can take the place of an empty folder, never of one with files.
+
 Take a paired backup before any repair. `503` with `"error": "model store"` means damaged, missing or exchanged data; see [Model revisions and recovery](README.md#model-revisions-and-recovery).
