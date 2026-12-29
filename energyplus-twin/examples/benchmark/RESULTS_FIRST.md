@@ -1,7 +1,5 @@
 # Benchmark of the fault detector
 
-**This is the first set, judged by the rules of that time.** The rules were rewritten after it was opened, so it says nothing about the present ones. The test of those is [RESULTS.md](RESULTS.md).
-
 Written by `grade.py`. **Everything here is synthetic.** These numbers are no promise for a real building. [README.md](README.md) says how an answer is judged.
 
 112 graded days on 14 base days. Code of git revision 2b294e927cc567ff3908d4e6fef350e898bc5703, EnergyPlus 26.1.0 (6f2e40d102), limits of 17 reference days, frozen 2026-12-28T21:27:31.366684+00:00.

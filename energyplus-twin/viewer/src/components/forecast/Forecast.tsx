@@ -92,7 +92,7 @@ export function Schematic({ graph, loop, step, chosen, onChoose }: { graph: Grap
               <title>{p.name}</title>
               <rect width="150" height="76" rx="8" />
               <text x="10" y="19" className="strong">{p.name.length > 21 ? `${p.name.slice(0, 20)}…` : p.name}</text>
-              {shown.length ? shown.map((b, i) => <text key={b.point} x="10" y={40 + 18 * i}>{b.point.length > 11 ? `${b.point.slice(0, 10)}…` : b.point} <tspan fill="var(--sim)">{num(step!.predictions[b.point].value, b.twin_unit)}</tspan></text>) : <text x="10" y="40">{p.category}</text>}
+              {shown.length ? shown.map((b, i) => <text key={b.point} x="10" y={40 + 18 * i}>{b.point.length > 11 ? `${b.point.slice(0, 10)}…` : b.point} <tspan fill="var(--sim)">{step!.status === 'issued' ? num(step!.predictions[b.point].value, b.twin_unit) : '—'}</tspan></text>) : <text x="10" y="40">{p.category}</text>}
             </g>
           );
         })}
@@ -286,7 +286,7 @@ function Detail({ server, row, other }: { server: TwinServer; row: ForecastRow; 
         <section className="wb-box">
           {loops.length > 1 && <label className="wb-pick">Air system<select value={shown} onChange={(e) => setLoop(e.target.value)}>{loops.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>}
           <Schematic graph={graph} loop={shown} step={step} chosen={place} onChoose={choose} />
-          <small>Predicted values for the chosen minute. Drawn from the model of this forecast.</small>
+          <small>{step && step.status !== 'issued' ? 'The forecast of the chosen minute was withheld, so it has no values.' : 'Predicted values for the chosen minute.'} Drawn from the model of this forecast.</small>
         </section>
       )}
       <label className="wb-pick">Point<select value={point} data-testid="fc-point" onChange={(e) => setPoint(e.target.value)}>{row.targets.map((t) => <option key={t}>{t}</option>)}</select></label>

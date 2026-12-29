@@ -194,6 +194,13 @@ class EventTests(Base):
         self.assertIn((290, 294, "no good reading in this minute"), why)
         self.assertTrue(any(a == 295 and "the stretch had just begun" in text for a, _, text in why), why)
 
+    def test_a_day_that_could_not_be_judged_says_so(self):
+        ref, dark = self.reference(), self.made.add(10, lambda i, n, v: None if n == "T" else v, withheld=range(300, 400))
+        doc = self.get(f"/api/forecasts/{dark}/events", reference=ref)
+        lost = {x["point"]: x for x in doc["not_judged"]}
+        self.assertEqual((doc["judged"]["T"], lost["T"]["minutes"]), (0, 720))
+        self.assertEqual({r["reason"]: r["minutes"] for r in lost["T"]["reasons"]}, {"no good reading in this minute": 620, "withheld: weather is old": 100})
+
     def test_pages_lose_and_repeat_nothing(self):
         ref = self.reference()
         judged = self.made.add(10, lambda i, n, v: v + {"T": 0.6, "FLOW": -0.06, "SAT": 2, "DAT": 2, "FAN": -0.06}.get(n, 0) * (i >= 250 and (i // 60) % 2 == 0))

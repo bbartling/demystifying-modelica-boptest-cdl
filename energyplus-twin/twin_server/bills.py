@@ -45,11 +45,26 @@ def factor(unit: str, fuel: str, heating_value: Mapping[str, Any] | None = None)
     return M3[unit] * out
 
 
+MOST_KWH = 1e12  # in one bill; a country uses about that much in a year
+
+
 def day(text: str) -> dt.date:
     try:
-        return dt.date.fromisoformat(text)
+        found = dt.date.fromisoformat(text)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{text!r} is not a date such as 2025-01-31") from exc
+    if not 1900 <= found.year <= 2200:
+        raise ValueError(f"{text} is not between the years 1900 and 2200")
+    return found
+
+
+def standard_offsets(tz: str, years: Iterable[int]) -> set[float]:
+    """Hours from UTC without daylight saving, in each of these years."""
+    out = set()
+    for y in years:
+        ends = [dt.datetime(y, m, 1, 12, tzinfo=clock.zone(tz)) for m in (1, 7)]
+        out.add(min(t.utcoffset().total_seconds() for t in ends) / 3600)
+    return out
 
 
 def midnight(d: dt.date, tz: str) -> dt.datetime:
@@ -87,6 +102,8 @@ def read(body: Mapping[str, Any]) -> dict[str, Any]:
                 raise ValueError("the value is not a number")
             heat = r.get("heating_value") or body.get("heating_value")
             by = factor(r["unit"], r["fuel"], heat)
+            if abs(r["value"] * by) > MOST_KWH:
+                raise ValueError(f"{r['value']:g} {r['unit']} is more than any building uses")
         except ValueError as exc:
             raise ValueError(f"record {i}: {exc}") from exc
         hours = (midnight(end, tz) - midnight(start, tz)).total_seconds() / 3600

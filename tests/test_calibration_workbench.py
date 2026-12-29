@@ -252,6 +252,12 @@ class SplitTests(unittest.TestCase):
         self.assertIn("crosses", got["e7"][1])
         self.assertEqual(self.uses({"observations": ["e2"]})["e2"][0], "holdout")
 
+    def test_a_fuel_that_is_not_fitted_can_not_be_a_holdout(self):
+        gas = {**self.ROWS[8], "id": "g9", "fuel": "natural_gas"}
+        got = self.uses({"start": "2025-08-01"}, rows=[*self.ROWS, gas])
+        self.assertEqual((got["g9"][0], got["e9"][0]), ("excluded", "holdout"))
+        self.assertIn("no bill of this fuel", got["g9"][1])
+
     def test_a_split_without_a_holdout_or_with_shared_days_is_refused(self):
         for holdout, words in (({"start": "2026-01-01"}, "no usable bill is left for the holdout"), ({}, "name the holdout"), ({"observations": ["e3"]}, "odd"), ({"observations": ["zz"]}, "not there"), ({"start": "2024-01-01"}, "left for fitting")):
             with self.assertRaisesRegex(ValueError, words):
@@ -476,6 +482,54 @@ class WorkbenchTests(unittest.TestCase):
         self.assertEqual(other["holdout_seen_before"][0]["how"], "used for fitting")
         late = self.fitted(second)["answer"]
         self.assertEqual(late["holdout_seen_before"][0]["plan_id"], first["plan_id"])
+
+    def test_a_holdout_is_known_again_in_other_numbers_and_periods(self):
+        first = self.plan()
+        self.fitted(first)
+        def nudged(rows):
+            for r in rows:
+                r["value"] = round(r["value"] + 0.01, 3)
+        def doubled(rows):
+            late = [r for r in rows if r["start"] >= "2026" and r["fuel"] == "electricity"]
+            for a, b in zip(late[::2], late[1::2]):
+                a.update(end=b["end"], value=a["value"] + b["value"])
+                rows.remove(b)
+        def in_mwh(rows):
+            for r in rows:
+                if r["unit"] == "therm":
+                    r.update(value=round(r["value"] * bills.KWH["therm"] / 1000, 3), unit="MWh")
+        for change in (nudged, doubled, in_mwh):
+            with self.subTest(change.__name__):
+                plan = self.plan(self.made(change=change))
+                seen, = plan["holdout_seen_before"]
+                self.assertEqual((len(seen["observations"]), seen["same_values"]), (plan["observations"]["holdout"], False))
+
+    def test_a_bill_without_a_sense_is_refused_and_not_kept(self):
+        for change, words in (({"value": 1e308, "unit": "MWh"}, "more than any building"), ({"start": "0001-01-01", "end": "0001-02-01"}, "between the years"), ({"end": "9999-12-31"}, "between the years")):
+            body = self.made()
+            body["records"][0].update(change)
+            got = self.server.http.post("/api/calibration/bills", json=body)
+            self.assertEqual(got.status_code, 422, got.text)
+            self.assertIn(words, got.text)
+        self.assertEqual(self.server.http.get("/api/calibration/bills").json()["bills"], [])
+
+    def test_bills_of_another_time_zone_than_the_weather_are_noticed(self):
+        codes = lambda tz: [f["code"] for f in self.server.http.post("/api/calibration/bills", json={**self.made(), "tz": tz}).json()["findings"]]
+        self.assertIn("other-time-zone", codes("Asia/Tokyo"))
+        self.assertIn("other-time-zone", codes("Pacific/Auckland"))
+        self.assertNotIn("other-time-zone", codes(TZ))
+
+    def test_the_next_step_does_not_name_a_candidate_that_is_gone(self):
+        fit = self.fitted(self.plan())
+        made = self.server.http.post(f"/api/calibration/fits/{fit['fit_id']}/candidate").json()["id"]
+        step = lambda: self.server.http.get("/api/calibration/start", params={"version": self.version}).json()["next"]
+        self.assertIn(made, step()["call"])
+        is_open = lambda: self.server.http.get(f"/api/calibration/fits/{fit['fit_id']}").json()["candidate_open"]
+        self.assertTrue(is_open())
+        model_workspace.ensure_baseline().discard_candidate(made)
+        self.assertNotIn(made, step()["call"])
+        self.assertIs(is_open(), False)
+        self.assertIn("published or discarded", step()["why"])
 
     def test_an_estimated_bill_and_a_fault_stay_out_of_the_fit(self):
         def spoil(rows):

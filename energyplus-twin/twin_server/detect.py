@@ -174,11 +174,14 @@ def _sudden(gap: Sequence[float | None], first: int, i: int, size: float) -> boo
 
 
 def _still(values: Sequence[float | None], starts: Sequence[int]) -> list[tuple[int, int]]:
-    """Readings since the value last changed, and the minute where that began. A missing reading neither ends nor lengthens it; another stretch does."""
-    out, last, run, began, stretch = [], None, 0, 0, None
+    """Readings since the value last changed, and the minute where that began. A few missing readings neither end nor lengthen it; WINDOW minutes without one and another stretch do."""
+    out, last, run, began, stretch, silent = [], None, 0, 0, None, 0
     for i, v in enumerate(values):
         if starts[i] != stretch:
-            last, run, began, stretch = None, 0, i, starts[i]
+            last, run, began, stretch, silent = None, 0, i, starts[i], 0
+        silent = silent + 1 if v is None else 0
+        if silent >= WINDOW:
+            last, run, began = None, 0, i
         if v is not None and starts[i] <= i:
             run, last, began = (run + 1, last, began) if v == last else (0, v, i)
         out.append((run, began))
@@ -451,6 +454,9 @@ def detect(d: Day, normal: Mapping[str, Any]) -> dict[str, Any]:
                     break
                 if p["measured"][i] is not None and run == 0:
                     close(stuck, i, "the value moved again")
+                    break
+                if run == 0:
+                    close(stuck, i, f"no reading for {WINDOW} minutes")
                     break
                 stuck["end"] = i
             elif run >= need:  # one event for a point is enough

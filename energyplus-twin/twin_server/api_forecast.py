@@ -82,6 +82,8 @@ class Jobs(forecast.Store):
         with self.repo._transaction():
             if old := self.repo.replay("forecasts", key, text):
                 return old["forecast_id"], False
+            if not self.repo._all("SELECT 1 FROM traces WHERE trace_id = ?", (doc["trace_id"],)):
+                raise Stale("a cleanup removed this recording while the forecast was prepared; upload it again")
             row = self.add(doc, files)
             self._open(row["forecast_id"], attempt)
             self.repo.remember("forecasts", key, text, {"forecast_id": row["forecast_id"]})

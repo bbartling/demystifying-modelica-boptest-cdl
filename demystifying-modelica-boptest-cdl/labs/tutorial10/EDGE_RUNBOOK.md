@@ -104,10 +104,11 @@ The throttle bits, from the [Raspberry Pi documentation](https://www.raspberrypi
 
 A backup is **the package folder of the installed version, kept on your PC**. The deployer overwrites `results/nf_app` each time, so copy it to `<kept>/<version>` after every install.
 
-1. Fetch the list of the installed version (skip this when the app is not installed):
+1. Fetch the list of the installed version (skip this when the app is not installed). `NF_AUTH` holds the header for a token as well as for a user and a password, and is used again after the install:
 
    ~~~bash
-   curl -fsS -H "Authorization: Bearer $NF_TOKEN" -o live.json http://<edge-host>:8090/api/v1/apps/static/energyplus-twin/deployed_files.json
+   export NF_AUTH="$(python -c "import base64,os; e=os.environ; print('Bearer '+e['NF_TOKEN'] if e.get('NF_TOKEN') else 'Basic '+base64.b64encode((e['NF_USER']+':'+e['NF_PASS']).encode()).decode())")"
+   curl -fsS -H "Authorization: $NF_AUTH" -o live.json http://<edge-host>:8090/api/v1/apps/static/energyplus-twin/deployed_files.json
    python -c "import json,pathlib,sys,rehearse_deploy as r; print(json.loads(pathlib.Path(sys.argv[1]).read_bytes()) == r.hashes(pathlib.Path(sys.argv[2])))" live.json <kept>/<version>
    ~~~
 
@@ -144,7 +145,7 @@ Also note the names of the other installed apps and that each one works.
    python -c "import hashlib,os,pathlib,sys,urllib.request as u,rehearse_deploy as r
    for rel,h in r.hashes(pathlib.Path(sys.argv[2])).items():
        if rel.startswith('static/'):
-           q=u.Request(sys.argv[1]+rel[7:],headers={'Authorization':'Bearer '+os.environ['NF_TOKEN']})
+           q=u.Request(sys.argv[1]+rel[7:],headers={'Authorization':os.environ['NF_AUTH']})
            print('ok  ' if hashlib.sha256(u.urlopen(q).read()).hexdigest()==h else 'BAD ',rel)" http://<edge-host>:8090/api/v1/apps/static/energyplus-twin/ <kept>/<new-version>
    ~~~
 

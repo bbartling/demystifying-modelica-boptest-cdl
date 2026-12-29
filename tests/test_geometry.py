@@ -118,6 +118,19 @@ class Rules(unittest.TestCase):
         self.assertEqual({u["name"] for u in out["unsupported"]}, {"Lost", "Thin", "Desks"})
         self.assertTrue(all(u["why"] for u in out["unsupported"]))
 
+    def test_a_second_surface_of_the_same_name_is_named(self):
+        text = box()
+        wall = next(p for p in text.split(";") if p.strip().startswith("BuildingSurface:Detailed,"))
+        self.assertIn("same name", read(text + wall.strip() + ";")["unsupported"][0]["why"])
+
+    def test_a_given_ceiling_height_makes_the_volume(self):
+        plain = read(box())["zones"][0]
+        self.assertEqual(plain["volume_source"], "surfaces")
+        text = re.sub(r"(?m)^(\s*Zone,Room(?:,[^,;]*){6});", r"\1,2;", box())
+        self.assertNotEqual(text, box())
+        zone = read(text)["zones"][0]
+        self.assertEqual((zone["volume_source"], zone["volume_m3"]), ("ceiling height", round(2 * plain["floor_area_m2"], 2)))
+
     def test_identity_of_the_shape(self):
         self.assertEqual(read(box())["geometry_id"], read("! a comment\n" + box())["geometry_id"])
         self.assertNotEqual(read(box())["geometry_id"], read(box(north=1))["geometry_id"])

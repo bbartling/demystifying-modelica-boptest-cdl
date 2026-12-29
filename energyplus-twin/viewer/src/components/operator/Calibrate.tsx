@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { readBills } from '../../lib/operator';
+import { readBills, seenWords } from '../../lib/operator';
 import { short } from '../../lib/physics';
 import type { TwinServer } from '../../lib/twinServer';
 import { Problem, useJob } from '../workbench/parts';
@@ -14,7 +14,7 @@ type Parameter = { id: string; label: string; value: number | null; unit: string
 type Plan = Job & { plan_id: string; bills_id: string; origin: string; model: { version_id: string; sha256: string }; split: { id: string; fuel: string; start: string; end: string; days: number; kwh: number; use: 'fit' | 'holdout' | 'excluded'; reason: string }[]; parameters: Parameter[]; warnings: string[]; fit_id: string | null; holdout_seen_before: { how: string }[];
   answer: null | { parameters: Parameter[]; fit: string[]; order: string[]; correlation: number[][] | null; prior_sensitivity: { note: string } } };
 type Score = { n: number; p: number; nmbe_pct: number | null; cvrmse_pct: number | null; note?: string };
-type Fit = Job & { fit_id: string; plan_id: string; candidate_id: string | null; answer: null | { parameters: { id: string; unit: string | null; before: number; after: number; low: number; high: number; interval_95_with_locked: [number, number] | null; at_bound: string | null }[]; scores: Record<string, { fit: { before: Score; after: Score }; holdout: { before: Score; after: Score }; improves_holdout: boolean | null }>; warnings: string[]; statement: string } };
+type Fit = Job & { fit_id: string; plan_id: string; candidate_id: string | null; candidate_open?: boolean | null; answer: null | { holdout_seen_before?: { how: string; same_values?: boolean }[]; parameters: { id: string; unit: string | null; before: number; after: number; low: number; high: number; interval_95_with_locked: [number, number] | null; at_bound: string | null }[]; scores: Record<string, { fit: { before: Score; after: Score }; holdout: { before: Score; after: Score }; improves_holdout: boolean | null }>; warnings: string[]; statement: string } };
 
 const busyState = (j: Job | null) => j?.state === 'queued' || j?.state === 'running';
 const fuelName = (f: string) => (f === 'natural_gas' ? 'Gas' : 'Electricity');
@@ -149,7 +149,7 @@ function PlanShown({ server, id, round, onImport }: { server: TwinServer; id: st
   return (
     <>
       <p data-testid="op-split">Model <code>{doc.model.version_id}</code>. {count('fit')} bills for fitting, {count('holdout')} held back, {count('excluded')} left out.</p>
-      {!!doc.holdout_seen_before.length && <p className="wb-warn">These held back bills were {doc.holdout_seen_before.map((h) => h.how).join(' and ')} before, so they prove less.</p>}
+      {!!doc.holdout_seen_before.length && <p className="wb-warn">{seenWords(doc.holdout_seen_before)}</p>}
       <Progress job={doc} name="plan" path={path} server={server} onChange={again} />
       <details><summary>Use of every bill</summary><div className="fc-scroll op-tall" tabIndex={0} role="group" aria-label="Use of every bill"><table><thead><tr><th>Fuel</th><th>From</th><th>To</th><th>kWh</th><th>Use</th><th className="fc-left">Why</th></tr></thead>
         <tbody>{doc.split.map((s) => <tr key={s.id}><td>{fuelName(s.fuel)}</td><td>{s.start}</td><td>{s.end}</td><td>{s.kwh.toFixed(0)}</td><td>{s.use}</td><td className="fc-left">{s.reason}</td></tr>)}</tbody></table></div></details>
@@ -182,11 +182,13 @@ function FitShown({ server, id, round, onImport }: { server: TwinServer; id: str
           <tbody>{a.parameters.map((p) => <tr key={p.id}><td>{p.id.replaceAll('_', ' ')}<small>{p.unit}</small>{p.at_bound && <b className="op-flag" data-testid="op-at-bound">at its {p.at_bound}est allowed value</b>}</td><td>{n(p.before)}</td><td>{n(p.after)}</td><td>{p.interval_95_with_locked ? p.interval_95_with_locked.map((v) => n(v)).join(' and ') : 'not known'}</td></tr>)}</tbody></table></div>
         <div className="fc-scroll" tabIndex={0} role="group" aria-label="Scores"><table className="op-scores"><thead><tr><th>CV(RMSE)</th><th>Held back, before</th><th>Held back, after</th><th>Fit, before</th><th>Fit, after</th><th>Better where it counts?</th></tr></thead>
           <tbody>{Object.entries(a.scores).map(([fuel, s]) => <tr key={fuel}><td>{fuelName(fuel)}</td><td>{score(s.holdout.before)}</td><td>{score(s.holdout.after)}</td><td>{score(s.fit.before)}</td><td>{score(s.fit.after)}</td><td>{s.improves_holdout == null ? 'not known' : s.improves_holdout ? 'yes' : 'no'}</td></tr>)}</tbody></table></div>
+        {!!a.holdout_seen_before?.length && <p className="wb-warn" data-testid="op-seen">{seenWords(a.holdout_seen_before)}</p>}
         {worse.map((f) => <p key={f} className="wb-warn" data-testid="op-no-better"><b>{fuelName(f)} is not better on the held back bills.</b> The fit follows the fitted bills only, so these values are no improvement of the model.</p>)}
         {a.warnings.map((w) => <p key={w} className="wb-warn">{w}</p>)}
         <p>A good score on the held back bills shows that the energy is right. It does not show that a value is the true one.</p>
         <small>{a.statement}</small>
-        {doc.candidate_id ? <p className="wb-ok" data-testid="op-candidate">A candidate waits. The active model did not change. <button type="button" className="wb-link" onClick={onImport}>Check and publish it</button></p>
+        {doc.candidate_id && doc.candidate_open === false && <p className="wb-muted" data-testid="op-candidate-gone">The candidate of this fit was published or discarded.</p>}
+        {doc.candidate_id && doc.candidate_open !== false ? <p className="wb-ok" data-testid="op-candidate">A candidate waits. The active model did not change. <button type="button" className="wb-link" onClick={onImport}>Check and publish it</button></p>
           : <button type="button" disabled={!!busy} data-testid="op-make-candidate" onClick={() => void run('candidate', async () => { await server.request(`${path}/candidate`, { body: {} }); again(); })}>{busy ? 'Making it…' : 'Make a candidate'}</button>}
       </>}
       <Problem failure={failure} />

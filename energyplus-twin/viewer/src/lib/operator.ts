@@ -118,9 +118,9 @@ const joined = (rows: Row[], text: (r: Row) => string | null): Span[] => {
 /** Stretches of minutes in which the server withheld its forecast, and in which no reading could be used. */
 export const withheldOf = (rows: Row[]) => joined(rows, (r) => (r.status === 'issued' ? null : r.status));
 export const unusableOf = (rows: Row[]) => joined(rows, (r) => r.gap);
-/** Stretches in which a command was too old and the model went on without it. Only commands of the same zones count. */
+/** Stretches in which a command was too old and the model went on without it. Only commands of the same zones count, and all of them where no zone is known. */
 export function expiredOf(changes: Change[], bindings: Binding[], zones: string[], last: number): Span[] {
-  const near = new Set(bindings.filter((b) => b.kind === 'command' && b.twin && (!b.zones.length || b.zones.some((z) => zones.includes(z)))).map((b) => b.twin));
+  const near = new Set(bindings.filter((b) => b.kind === 'command' && b.twin && (!zones.length || !b.zones.length || b.zones.some((z) => zones.includes(z)))).map((b) => b.twin));
   const out: Span[] = [], open = new Map<string, Span>();
   for (const c of [...changes].sort((a, b) => a.k - b.k)) {
     const before = open.get(c.twin);
@@ -153,6 +153,21 @@ export function deviationOf(e: Deviation, unit: string | null): { words: string;
   const words = e.test === 'jump' ? `Moved ${up ? 'up' : 'down'} all at once` : e.test.startsWith('against ') ? `Reads ${up ? 'more' : 'less'} than ${e.test.slice(8)} at a terminal says` : `Reads ${up ? 'more' : 'less'} than on healthy days`;
   return { words, size: gap(e.largest, true), allowed: gap(e.limit) };
 }
+
+/** How a deviation ended. Where judging only stopped, nobody knows whether it ended. */
+export const reallyEnded = (closed: string) => /^(back inside|the value moved)/.test(closed);
+
+export type NotJudged = { point: string; minutes: number; reasons: { reason: string; minutes: number }[] };
+/** What an empty list of alerts is worth: which points were judged for less than half of the day, and why not. */
+export function coverageOf(judged: Record<string, number>, lost: NotJudged[] = []): { points: { point: string; share: number; why: string }[]; none: boolean } {
+  const points = Object.entries(judged).filter(([, share]) => share < 0.5).sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]))
+    .map(([point, share]) => ({ point, share, why: lost.find((l) => l.point === point)?.reasons[0]?.reason ?? '' }));
+  return { points, none: Object.values(judged).every((s) => s === 0) };
+}
+
+/** Which earlier fits have looked at the held back bills. */
+export const seenWords = (seen: { how: string; same_values?: boolean }[]) =>
+  seen.length ? `${seen.every((s) => s.same_values !== false) ? 'These held back bills' : 'Bills of the days that are held back'} were ${[...new Set(seen.map((s) => s.how))].join(' and ')} before, so they prove less.` : '';
 
 export type Reference = { reference_id: string; warning?: string | null; title: string; checked_by_note: string; created_at: string; model: { sha256: string }; weather: string; forecasts: { forecast_id: string; first_issue_at: string; trace_sha256: string }[] };
 /** References that may judge a forecast, and the reason for each that may not. The server decides in the end. */

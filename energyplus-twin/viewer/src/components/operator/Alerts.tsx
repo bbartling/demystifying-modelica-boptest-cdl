@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { CLAIM, clock, type Forecast, type ForecastRow, type Graph } from '../../lib/forecast';
-import { ageOf, deviationOf, healthyChoices, nameOf, type Reference, referencesFor } from '../../lib/operator';
+import { ageOf, coverageOf, deviationOf, healthyChoices, type NotJudged, reallyEnded, nameOf, type Reference, referencesFor } from '../../lib/operator';
 import type { TwinServer } from '../../lib/twinServer';
 import { num } from '../forecast/Forecast';
 import { Problem, useJob } from '../workbench/parts';
@@ -12,7 +12,7 @@ export type Event = {
   links: { forecast_id: string; chain: string; evidence: string; model: { sha256: string; version_id: string; revision: number | null }; weather: { file_sha256: string; observed: Record<string, { point: string; event?: string; value?: number; rule?: string }> }; zones: string[]; equipment: string[] };
   readings: Reading[]; excluded: { point: string; from_minute: number; to_minute: number; from: string; to: string; reason: string }[]; basis: { claim: Forecast['claim']; origin: string; availability: string };
 };
-type Events = { note: string; events: Event[]; next_cursor: string | null; judged: Record<string, number>; complete: boolean; stored_minutes: number };
+type Events = { note: string; events: Event[]; next_cursor: string | null; judged: Record<string, number>; not_judged?: NotJudged[]; complete: boolean; stored_minutes: number };
 type Cause = { cause: string | null; points: string[]; event_ids: string[]; why: string; possible: string[]; next_measurement: string | null; decided_at: string; witnesses: { point: string; evidence: string; has_event: boolean; zones: string[]; equipment: string[] }[] };
 type Diagnosis = { decided_at: string | null; diagnoses: Cause[]; complete: boolean };
 
@@ -56,19 +56,33 @@ function EventPage(p: PageProps) {
   if (!doc) return <li className="wb-warn">{error}</li>;
   return (
     <>
-      {!p.cursor && !doc.events.length && <li className="wb-muted">No deviation in {doc.stored_minutes} stored minutes.</li>}
+      {!p.cursor && <Coverage doc={doc} />}
       {doc.events.map((e) => {
         const open = e.id === p.alert, unit = e.readings[0]?.unit ?? null, where = e.links.zones.length === 1 && p.graph ? nameOf(p.graph, e.links.zones[0]) : '';
         return (
           <li key={e.id}>
             <button type="button" aria-expanded={open} data-testid="op-event" data-id={e.id} onClick={() => p.onAlert(open ? null : e)}>
-              <b>{e.point}{where && `, ${where}`}</b><span>{deviationOf(e, unit).words}: {deviationOf(e, unit).size}</span><small>{clock(e.alarm, p.row.tz)} · {e.closed ? `ended ${clock(e.end, p.row.tz)}` : 'still open'}</small>
+              <b>{e.point}{where && `, ${where}`}</b><span>{deviationOf(e, unit).words}: {deviationOf(e, unit).size}</span><small>{clock(e.alarm, p.row.tz)} · {!e.closed ? 'still open' : reallyEnded(e.closed) ? `ended ${clock(e.end, p.row.tz)}` : `followed until ${clock(e.end, p.row.tz)}, then not judged`}</small>
             </button>
             {open && <EventDetail event={e} row={p.row} graph={p.graph} unit={unit} diagnosis={`/api/forecasts/${p.row.forecast_id}/diagnosis?reference=${p.reference}`} server={p.server} round={p.round} onShow={p.onShow} />}
           </li>
         );
       })}
       {doc.next_cursor && (more ? <EventPage {...p} cursor={doc.next_cursor} /> : <li><button type="button" onClick={() => setMore(true)}>More events</button></li>)}
+    </>
+  );
+}
+
+function Coverage({ doc }: { doc: Events }) {
+  const { points, none } = coverageOf(doc.judged, doc.not_judged);
+  return (
+    <>
+      {none ? <li className="wb-warn" data-testid="op-not-judged"><b>Nothing could be judged on this day.</b> No alarm says nothing here.</li>
+        : !doc.events.length && <li className="wb-muted" data-testid="op-quiet">No deviation in the minutes that could be judged.</li>}
+      {!!points.length && (
+        <li><details open={!doc.events.length} data-testid="op-coverage"><summary>{points.length === 1 ? 'One point was' : `${points.length} points were`} judged for less than half of the day</summary>
+          <ul className="wb-findings">{points.map((q) => <li key={q.point}>{q.point}: {Math.round(100 * q.share)} % judged{q.why && `. Mostly: ${q.why}`}</li>)}</ul></details></li>
+      )}
     </>
   );
 }
@@ -110,7 +124,7 @@ function Diagnoses({ server, row, graph, round, reference }: { server: TwinServe
       <small>A review made afterwards{doc?.decided_at ? `, with everything that had arrived by ${clock(doc.decided_at, row.tz)}` : ''}. It is no alarm: nobody could have known this at the time.</small>
       {loading && <p className="wb-muted" role="status">Reviewing the day…</p>}
       {error && !doc && <p className="wb-warn">{error}</p>}
-      {doc && !doc.diagnoses.length && <p className="wb-muted">Nothing to explain.</p>}
+      {doc && !doc.diagnoses.length && <p className="wb-muted">No deviation was found in the judged minutes, so there is nothing to explain.</p>}
       {doc?.diagnoses.map((c) => (
         <article key={c.points.join() + c.event_ids[0]}>
           <b>{c.points.join(', ')}: {c.cause ? `the measurements support “${c.cause}”` : 'the cause can not be told'}</b>

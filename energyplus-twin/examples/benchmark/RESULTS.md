@@ -1,7 +1,5 @@
 # Benchmark of the fault detector
 
-**The second set, drawn from a new secret seed after the rules were frozen, and graded once.** Its days were never seen, but they come from the same generator: the same building, and the same kinds of fault as the [first set](RESULTS_FIRST.md), from which the rules were improved. It is no test of another building or of another kind of fault. Compared with the first set: 52 of 69 observable faults noticed instead of 40, 32 causes right instead of 7, 1 false alarm on 14 healthy days instead of 23. Afterwards the judge was made stricter: a deviation that began before the fault no longer counts for it. The same answers were scored again and every number stayed the same. The price is that 73 % of the point-hours are judged instead of 94 %, and in winter only 8 of 19 faults are noticed.
-
 Written by `grade.py`. **Everything here is synthetic.** These numbers are no promise for a real building. [README.md](README.md) says how an answer is judged.
 
 112 graded days on 14 base days. Code of git revision 70273b0ec208339dcb540e73814001ea82f9eae2, EnergyPlus 26.1.0 (6f2e40d102), limits of 17 reference days, frozen 2026-12-28T22:50:27.664385+00:00.

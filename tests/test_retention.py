@@ -174,6 +174,8 @@ class ReportTests(Base):
             box.ingest({"readings": [tf.r("OA", 1, 20.0)], "cursor": 1})
         with mock.patch.dict(os.environ, TWIN_INBOX=os.pathsep.join((str(path), str(self.folder / "gone.db")))):
             live, gone = self.ask(s, "GET", "")["inboxes"]
+        with mock.patch.dict(os.environ, TWIN_INBOX=os.pathsep.join((str(path), str(self.folder / "other" / "live.db")))):
+            self.assertIn("same name", self.ask(s, "GET", "")["inboxes"][0]["error"])
         self.assertEqual((live["readings"], live["rows"], live["bytes"], live["growth_per_day"], gone["present"]), (1, 3, path.stat().st_size, None, False))
 
 
@@ -319,6 +321,49 @@ class RefusalTests(Base):
 
 
 class CleanupTests(Base):
+    def test_a_recording_that_goes_while_a_forecast_is_prepared(self):
+        s = self.server()
+        self.ready(s, "a")
+        real = forecast.plan
+        def slow(*a, **more):
+            out = real(*a, **more)
+            self.assertTrue(self.apply(s, self.plan(s))["traces"])
+            return out
+        with mock.patch.object(forecast, "plan", slow):
+            got = s.start(s.body(title="new"))
+        self.assertEqual(got.status_code, 409, got.text)
+        self.assertIn("upload it again", got.text)
+        self.assertEqual(s.repo._all("SELECT COUNT(*) FROM forecasts"), [(0,)])
+
+    def test_an_archive_that_changes_after_its_check_stops_the_cleanup(self):
+        s = self.server()
+        (key,), archive = self.ready(s, "a")
+        plan, path = self.plan(s), s.keeper.folder / archive["name"]
+        s.keeper.fault = lambda point: path.write_bytes(b"x") if point == "verified" else None
+        got = s.http.post("/api/storage/cleanup/apply", json={"plan_hash": plan["plan_hash"], "confirm": plan["confirm"]})
+        self.assertGreaterEqual(got.status_code, 400)
+        self.assertEqual(s.get(key)["state"], "done")
+
+    def test_other_files_in_the_archive_folder_stay(self):
+        s = self.server()
+        key, folder = self.made(s), s.keeper.folder
+        folder.mkdir(exist_ok=True)
+        mine, left = folder / ".my download.part", folder / ".forecasts-20260101-0123abcd.zip.part"
+        mine.write_text("mine")
+        left.write_text("left")
+        (folder / ".forecasts-20260102-0123abcd.zip.part").mkdir()
+        self.export(s, key)
+        self.assertEqual((mine.read_text(), left.exists()), ("mine", False))
+
+    def test_an_error_of_the_disk_names_no_folder(self):
+        s = self.server()
+        key = self.made(s)
+        with mock.patch.object(retention, "sync_file", side_effect=OSError(errno.EIO, "input/output error", str(s.keeper.folder / "x"))):
+            got = s.http.post("/api/storage/export", json={"forecast_ids": [key]})
+        self.assertEqual(got.status_code, 507)
+        self.assertIn("input/output error", got.text)
+        self.assertNotIn(self.folder.name, got.text)
+
     def test_links_to_what_is_archived_say_so(self):
         s = self.server()
         (key,), a = self.ready(s)

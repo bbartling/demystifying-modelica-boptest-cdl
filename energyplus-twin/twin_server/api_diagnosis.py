@@ -249,6 +249,8 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, fail: Any, may_propose: An
             old = repo.db.execute("SELECT doc FROM diagnosis_references WHERE reference_id = ?", (key,)).fetchone()
             if old:
                 return summary(json.loads(old[0]))
+            if gone := [u["forecast_id"] for u in used if newest(u["forecast_id"]) != (u["steps"] - 1, u["chain"])]:
+                raise fail(409, "conflict", f"forecast {gone[0]} was removed or changed while the limits were learned")
             if repo.db.execute("SELECT COUNT(*) FROM diagnosis_references").fetchone()[0] >= MOST_REFERENCES:
                 raise fail(507, "storage full", f"there are already {MOST_REFERENCES} references")
             row = {"reference_id": key, "created_at": utc_now(), **content}
@@ -318,6 +320,17 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, fail: Any, may_propose: An
                 out.append({"point": point, "from_minute": record["k"], "to_minute": record["k"], "from": target, "to": target, "reason": why})
         return out
 
+    def not_judged(doc: dict, ref: dict, records: dict, day: detect.Day, signs: dict) -> list[dict]:
+        """For each point the minutes of the whole day that were not judged, by reason. No event there does not mean that all was well."""
+        out = []
+        for n in day["points"]:
+            sums: dict[str, int] = {}
+            for x in excluded(records, day, ref, known_for(doc), n, 0, len(day["targets"]) - 1, signs):
+                sums[x["reason"]] = sums.get(x["reason"], 0) + x["to_minute"] - x["from_minute"] + 1
+            if sums:
+                out.append({"point": n, "minutes": sum(sums.values()), "reasons": [{"reason": r, "minutes": m} for r, m in sorted(sums.items(), key=lambda x: -x[1])[:3]]})
+        return out
+
     def shown_event(e: dict, doc: dict, ref: dict, records: dict, day: detect.Day, signs: dict) -> dict:
         known, points = known_for(doc), e["point"].split(", ")
         at = lambda i: records[day["targets"][i]]
@@ -359,7 +372,7 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, fail: Any, may_propose: An
         page = events[:limit]
         after = base64.urlsafe_b64encode(json.dumps([*owner, day["targets"][page[-1]["alarm"]], page[-1]["id"]]).encode()).decode() if len(events) > limit else None
         by_target = {r["target"]: r for r in records}
-        return {**head, "events": [shown_event(e, doc, ref, by_target, day, found["signs"]) for e in page], "next_cursor": after}
+        return {**head, "events": [shown_event(e, doc, ref, by_target, day, found["signs"]) for e in page], "next_cursor": after, **({} if cursor else {"not_judged": not_judged(doc, ref, by_target, day, found["signs"])})}
 
     @app.get("/api/forecasts/{forecast_id}/diagnosis", tags=["diagnosis"])
     def forecast_diagnosis(forecast_id: uuid.UUID, reference: uuid.UUID):

@@ -219,6 +219,49 @@ class BufferTests(Folder):
         self.assertEqual(box.drain(Rows(rows))["new"], 14)
 
 
+class OrderTests(Folder):
+    def newest(self, box):
+        known = telemetry.Known(telemetry.Header(HEAD), {"T": "degC"})
+        known.accept(box.source().poll(at(10)))
+        return known.newest("T", at(5))["value"]
+
+    def test_a_correction_counts_the_same_in_one_page_and_in_two(self):
+        rows = [{"point": "T", "event": at(1).isoformat(), "value": v} for v in (20.0, 21.0)]
+        for name, pages in (("one", [rows]), ("two", [rows[:1], rows[1:]])):
+            clock = Clock(at(3))
+            box = self.box(f"{name}.db", clock=clock)
+            for i, page in enumerate(pages):
+                box.ingest({"readings": page, "cursor": i})
+                clock.sleep(5)
+            self.assertEqual(self.newest(box), 21.0, name)
+
+    def test_refused_rows_count_towards_the_limit(self):
+        box = self.box(clock=Clock(at(100)), max_readings=10)
+        bad = [{"point": "nobody", "event": at(i).isoformat(), "value": 1.0} for i in range(5)]
+        box.ingest({"readings": [*(t_row(i, i) for i in range(5)), *bad], "cursor": 1})
+        with self.assertRaisesRegex(inbox.Overfull, "refused ones included"):
+            box.ingest({"readings": [t_row(20)], "cursor": 2})
+        self.assertEqual(box.source().count, 10)
+
+    def test_a_clock_that_is_set_back_during_the_read_is_waited_for(self):
+        clock = Clock(at(0))
+        class Back(Rows):
+            def poll(self, after_cursor, limit):
+                if clock.now() >= at(1) and not hasattr(self, "done"):
+                    self.done, clock.t = True, clock.t - dt.timedelta(seconds=2)
+                return super().poll(after_cursor, limit)
+        loop = inbox.follow(Back([], clock=clock), self.box(clock=clock), clock, first=at(1), minutes=3)
+        self.assertEqual([d["status"] for d, _ in loop], ["on time"] * 3)
+
+    def test_a_reading_taken_in_while_the_clock_was_ahead_is_not_lost(self):
+        clock = Clock(at(1000))
+        box, row = self.box(clock=clock), {"point": "T", "event": at(0).isoformat(), "value": 20.0}
+        box.ingest({"readings": [row], "cursor": 1})
+        clock.t = at(1)
+        self.assertEqual([box.ingest({"readings": [row], "cursor": i})["new"] for i in (2, 3)], [1, 0])
+        self.assertEqual(self.newest(box), 20.0)
+
+
 class CrashTests(Folder):
     ROWS = [t_row(i, float(i)) for i in range(7)]
 

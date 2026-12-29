@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import threading
 import uuid
@@ -210,17 +211,19 @@ class Store:
         self.repo._all("UPDATE calibration_jobs SET candidate = ? WHERE id = ?", (candidate, key))
 
     def seen(self, plan: dict[str, Any]) -> list[dict[str, Any]]:
-        """Finished fits of other plans that already used or scored a bill of this holdout. The same bill in another set of bills counts as well."""
-        mark = lambda o: (o["fuel"], o["start"], o["end"], round(o["kwh"], 3))
-        own = {mark(o): o["id"] for o in plan["split"] if o["use"] == "holdout"}
+        """Finished fits of other plans that already used or scored bills of the days of this holdout, in whatever unit, split or value they came."""
+        own = [o for o in plan["split"] if o["use"] == "holdout"]
+        shares = lambda a, b: a["fuel"] == b["fuel"] and a["start"] < b["end"] and b["start"] < a["end"]
+        same = lambda a, b: (a["start"], a["end"]) == (b["start"], b["end"]) and math.isclose(a["kwh"], b["kwh"], rel_tol=1e-6, abs_tol=1e-3)
         out = []
         for f in self.jobs("fit"):
             if f["state"] != "done" or f["plan_id"] == plan.get("plan_id"):
                 continue
             other = self.job(f["plan_id"], "plan")
             for use, word in (("holdout", "scored as holdout"), ("fit", "used for fitting")):
-                if common := [own[mark(o)] for o in other["split"] if o["use"] == use and mark(o) in own]:
-                    out.append({"plan_id": f["plan_id"], "how": word, "observations": common})
+                theirs = [o for o in other["split"] if o["use"] == use]
+                if common := [o for o in own if any(shares(o, t) for t in theirs)]:
+                    out.append({"plan_id": f["plan_id"], "how": word, "observations": [o["id"] for o in common], "same_values": all(any(same(o, t) for t in theirs) for o in common)})
         return out
 
 
@@ -299,9 +302,9 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, repo: Any, lab: exper
             return {"call": f"GET /api/calibration/fits/{done['fit_id']}", "why": "the fit is running"}
         if done["state"] != "done":
             return {"call": f"POST /api/calibration/fits/{done['fit_id']}/resume", "why": f"the fit is {done['state']}"}
-        if done["candidate_id"]:
+        if done["candidate_id"] and any(c["id"] == done["candidate_id"] for c in model_workspace.ensure_baseline().candidates()):
             return {"call": f"POST /api/model/candidates/{done['candidate_id']}/check", "why": "the result is a candidate; check it before anybody decides to publish it"}
-        return {"call": f"GET /api/calibration/fits/{done['fit_id']}", "why": "read the holdout score and the warnings. Then POST /api/calibration/fits/{fit_id}/candidate makes a candidate"}
+        return {"call": f"GET /api/calibration/fits/{done['fit_id']}", "why": ("its candidate was published or discarded. " if done["candidate_id"] else "") + "read the holdout score and the warnings. Then POST /api/calibration/fits/{fit_id}/candidate makes a candidate"}
 
     # --- bills ---------------------------------------------------------------------------------
     @app.post("/api/calibration/bills", tags=["calibration"], status_code=201, dependencies=[may_propose])
@@ -318,6 +321,9 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, repo: Any, lab: exper
         offsets = {w["utc_offset_h"] for w in weather}
         if len(offsets) > 1:
             raise fail(422, "invalid", "the weather files have different time zones, so they are not of one place")
+        apart = sorted({h for w in weather for h in bills.standard_offsets(body.tz, w["years"])} - {w["utc_offset_h"] for w in weather})
+        if apart and max(abs(h - o) for h in apart for o in offsets) > 1:
+            notes.append(bills.finding("other-time-zone", f"the standard time of {body.tz} is UTC{apart[0]:+g} h and that of the weather UTC{min(offsets):+g} h, so bills and weather may be of different places"))
         years = {y: w for w in weather for y in w["years"]}
         for o in found["observations"]:
             o["simulated_years"], lost = bills.coverage(o["start"], o["end"], body.tz, years)
@@ -565,7 +571,8 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, repo: Any, lab: exper
     def read_fit(fit_id: uuid.UUID):
         """Values with their uncertainty, the three starts, both scores for each fuel, and warnings."""
         find("fit", fit_id)
-        return shown("fit", str(fit_id))
+        doc = shown("fit", str(fit_id))
+        return {**doc, "candidate_open": any(c["id"] == doc["candidate_id"] for c in revisions.candidates()) if doc["candidate_id"] else None}
 
     @app.delete("/api/calibration/fits/{fit_id}", tags=["calibration"], dependencies=[may_propose])
     def cancel_fit(fit_id: uuid.UUID):

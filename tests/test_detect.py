@@ -105,6 +105,27 @@ class UnjudgedTests(unittest.TestCase):
         d["modes"] = ["day" if i % 360 >= 200 else "never seen" for i in range(720)]  # 160 judged minutes in each window of 360, half of it is 180
         self.assertNotIn("lag", {e["kind"] for e in detect.detect(d, NORMAL)["events"]})
 
+    def test_a_sensor_that_was_silent_did_not_stand_still(self):
+        def with_gap(length):
+            d = made(9)
+            t = d["points"]["T"]
+            for i in range(100, 200 + length):
+                t["measured"][i] = 24.0 if not 105 <= i < 105 + length else None
+            for i in range(105 + length + 55, 720):  # it moves again after 55 equal readings
+                t["measured"][i] = 24.0 + (i % 2) * 0.1
+            return [e for e in detect.detect(d, NORMAL)["events"] if e["kind"] == "still"]
+        self.assertEqual(with_gap(300), [])
+        self.assertEqual(with_gap(detect.WINDOW), [])
+        self.assertEqual(len(with_gap(detect.WINDOW - 1)), 1)
+
+    def test_a_still_sensor_that_falls_silent_is_no_longer_followed(self):
+        d = made(9)
+        d["points"]["T"]["measured"][100:300] = [24.0] * 200
+        d["points"]["T"]["measured"][300:] = [None] * 420
+        e, = (e for e in detect.detect(d, NORMAL)["events"] if e["kind"] == "still")
+        self.assertTrue(e["closed"] and "moved" not in e["closed"], e["closed"])
+        self.assertLess(e["end"], 300 + detect.WINDOW)
+
     def test_a_still_event_begins_where_the_value_stopped(self):
         d = made(9)
         p = d["points"]["T"]

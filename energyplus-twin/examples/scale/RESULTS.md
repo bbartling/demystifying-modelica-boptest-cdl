@@ -48,7 +48,21 @@ computer 73 % and 65 %). The paced run was made before the merge.
 - The inbox grew about 17 MB a simulated day with the two-zone building.
 - The accelerated days took 29, 36 and 38 s: each new forecast reads the whole inbox again.
 
-A paced run of 2 hours is not part of these numbers. The command is in [README.md](README.md).
+### Two hours at real speed
+
+A later paced run with the merged code (revision 919d224) and the same source: 120 minutes of building time in 7,140 s of the clock, CPU of the whole computer 18 % on average. The source refused connections for 5 minutes, the deciding process was killed and started again 150 s later, and for 2 minutes the clock of the source was 90 s ahead.
+
+| Quantity | Result |
+| --- | --- |
+| Minutes stored | 120 of 120 |
+| Minutes decided too late, marked as missed | 1, after the restart |
+| Forecasts withheld | 1 |
+| Delay of a decision: median, 95 %, longest | 0.02 s, 0.56 s, 94 s (the missed one) |
+| Memory of the deciding process | 287 to 289 MB in the first 68 minutes, 303 MB flat in the 50 after the restart |
+| Open handles | 384 at the start and 382 at the end, in both lives |
+| Hash chains of readings and forecast | complete, 14,330 readings |
+
+Two hours can not show a leak that takes days.
 
 ## office: ASHRAE901_OfficeLarge_STD2019_Denver.idf
 

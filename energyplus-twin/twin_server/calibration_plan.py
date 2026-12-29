@@ -190,6 +190,10 @@ def split(observations: Sequence[Mapping[str, Any]], holdout: Mapping[str, Any],
             why.append(f"it crosses {begin}, where the holdout begins")
         out.append({**{k: o[k] for k in ("id", "fuel", "start", "end", "days", "kwh")}, "use": "excluded" if why else "holdout" if held else "fit",
                     "reason": "; ".join(why) if why else "named as holdout before any fit" if held else "for fitting", "named_as_holdout": held})
+    fuels = {o["fuel"] for o in out if o["use"] == "fit"}
+    for o in out:
+        if fuels and o["use"] == "holdout" and o["fuel"] not in fuels:
+            o.update(use="excluded", reason="no bill of this fuel is used for fitting, so it can not test the fit")
     held = [o for o in out if o["use"] == "holdout"]
     if not held:
         raise ValueError("no usable bill is left for the holdout; " + (next((f"{o['id']}: {o['reason']}" for o in out if o["named_as_holdout"]), f"no bill begins on or after {begin}")))

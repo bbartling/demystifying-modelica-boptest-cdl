@@ -207,9 +207,9 @@ class Inbox:
         return "reading", key, doc
 
     def _known(self, kind: str, key: str, doc: Mapping[str, Any]) -> bool:
-        """The same reading again. One that claims an earlier arrival than the copy held is kept too, as in a trace file."""
+        """The same reading again. One with an earlier arrival than every copy held is kept too: the source says so, or the clock here was ahead before."""
         rows = self.db.execute("SELECT doc FROM log WHERE kind = ? AND key = ?", (kind, key)).fetchall()
-        return bool(rows) and (kind == "refused" or doc["receipt_kind"] != "source" or any(json.loads(d).get("receipt", "") <= doc["receipt"] for (d,) in rows))
+        return bool(rows) and (kind == "refused" or any(json.loads(d).get("receipt", "") <= doc["receipt"] for (d,) in rows))
 
     def ingest(self, page: Mapping[str, Any]) -> dict[str, Any]:
         """One page: its readings and its cursor, all or nothing."""
@@ -234,14 +234,14 @@ class Inbox:
             old = self.cursor
             if type(cursor) is int and type(old) is int and cursor < old:
                 self._append("note", "restart", {"note": f"the source went back from cursor {old} to {cursor}", "ingested_at": now.isoformat()})
-            held = self.count()
+            held = self.count() + self.count("refused")  # a view of the inbox holds both
             for raw in readings:
                 kind, key, doc = self._read(raw, now, cursor)
                 if self._known(kind, key, doc):
                     out["duplicates"] += 1
                     continue
-                if kind == "reading" and held + out["new"] >= self.max_readings:
-                    raise Overfull(f"the inbox holds {self.max_readings} readings; start a new inbox")
+                if held + out["new"] + out["refused"] >= self.max_readings:
+                    raise Overfull(f"the inbox holds {self.max_readings} readings, refused ones included; start a new inbox")
                 self._append(kind, key, doc)
                 out["refused" if kind == "refused" else "new"] += 1
                 out["marked"] += "marks" in doc
@@ -432,6 +432,7 @@ class Follower:
                 self._drain(problems)
             self._wait(minute)
             self._drain(problems)
+            self._wait(minute)  # the clock may have been set back while the source answered
             doc = self.inbox.decide(minute, problems=problems)
         if doc["status"] == "missed":
             self.missed.add(minute.astimezone(UTC))

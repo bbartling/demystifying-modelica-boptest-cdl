@@ -138,7 +138,7 @@ Bills are tier 0: at most two numbers, and five usable bills for each. One is a 
 - `scores` has NMBE and CV(RMSE) before and after, for fit and holdout and for each fuel, with n and p. `improves_holdout` compares CV(RMSE) on the holdout. This is no statement of compliance.
 - `interval_95` holds only the scatter of the bills. `interval_95_with_locked` adds the doubt about the values that stayed locked, and it is often much wider.
 - `expectation` shows what the answer would be if your expectation counted as a measurement. It does not count in the fit.
-- `holdout_seen_before` names earlier plans that already scored or used these bills. Such a holdout is no longer an independent test.
+- `holdout_seen_before` names earlier plans that already scored or used bills of the same fuel and days, also in another unit or split. `same_values` is false when the numbers differ. Such a holdout is no longer an independent test.
 
 Bills, plans and fits are in the database of the runs. Without `TWIN_DB` they end with the server.
 

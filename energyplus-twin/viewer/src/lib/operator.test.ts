@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Binding, Change, Graph, Row } from './forecast';
-import { ageOf, deviationOf, expiredOf, firstPlace, HOME, linesOf, type Link, linkAfter, loopOf, missingOf, pageForCall, pageOf, type Place, placeOf, readAddress, readBills, type Reference, referencesFor, targetsOf, type Told, unusableOf, walked, withheldOf, writeAddress, zoneOf } from './operator';
+import { ageOf, coverageOf, deviationOf, expiredOf, firstPlace, HOME, linesOf, type Link, linkAfter, loopOf, missingOf, pageForCall, pageOf, type Place, placeOf, readAddress, readBills, reallyEnded, type Reference, referencesFor, seenWords, targetsOf, type Told, unusableOf, walked, withheldOf, writeAddress, zoneOf } from './operator';
 
 const bind = (point: string, object: string | null, zones: string[], more: Partial<Binding> = {}): Binding => ({ point, kind: 'observation', twin: `${point}.twin`, unit: null, twin_unit: null, status: 'ok', why: '', candidates: [], object, node: null, zones, equipment: [], ...more });
 const graph: Graph = {
@@ -53,6 +53,8 @@ describe('marks of the minutes', () => {
     const old = 'older than 28800 s: given back to the model';
     expect(expiredOf([change(10, 'SP.twin', old), change(20, 'SP.twin', 'used'), change(30, 'SP.twin', old), change(12, 'SPA.twin', old), change(15, 'SPA.twin', 'refused: too high')], graph.bindings, ['z:b'], 40))
       .toEqual([{ from: 10, to: 19, text: 'SP.twin' }, { from: 30, to: 40, text: 'SP.twin' }]);
+    // a fan or coil without a sensor has no zone here; then every expired command is shown
+    expect(expiredOf([change(10, 'SP.twin', old), change(12, 'SPA.twin', old)], graph.bindings, [], 40).map((s) => s.text)).toEqual(['SP.twin', 'SPA.twin']);
   });
   it('keeps the page still while the cursor moves inside it', () => {
     expect([pageOf(1440, 61, 60), pageOf(1440, 119, 60), pageOf(1440, 1439, 60), pageOf(50, 49, 60), pageOf(50, 3, 0), pageOf(70, 65, 60)]).toEqual([[60, 120], [60, 120], [1380, 1440], [0, 50], [0, 50], [60, 70]]);
@@ -132,5 +134,21 @@ describe('a deviation in words', () => {
   });
   it('does not call a sensor that stands still too low', () => {
     expect(of('still', 'still', 0, 0, 60)).toBe('Reading does not move | for 60 min or more | less than 60 min without a change');
+  });
+});
+
+describe('what silence is worth', () => {
+  it('names the points that were judged for less than half of the day', () => {
+    expect(coverageOf({ A: 0.9, B: 0.2, C: 0 }, [{ point: 'C', minutes: 720, reasons: [{ reason: 'no good reading in this minute', minutes: 700 }, { reason: 'x', minutes: 20 }] }]))
+      .toEqual({ none: false, points: [{ point: 'C', share: 0, why: 'no good reading in this minute' }, { point: 'B', share: 0.2, why: '' }] });
+    expect(coverageOf({ A: 0, B: 0 }).none).toBe(true);
+  });
+  it('does not call a deviation ended when judging only stopped', () => {
+    expect(['back inside the limit for 15 minutes', 'the value moved again', 'not judged from 2026-07-14T10:05:00+00:00', 'gap in the time before x', 'no reading for 15 minutes'].map(reallyEnded)).toEqual([true, true, false, false, false]);
+  });
+  it('says that a holdout was looked at, also with other numbers', () => {
+    expect(seenWords([])).toBe('');
+    expect(seenWords([{ how: 'scored as holdout', same_values: true }, { how: 'scored as holdout', same_values: true }])).toBe('These held back bills were scored as holdout before, so they prove less.');
+    expect(seenWords([{ how: 'used for fitting', same_values: false }])).toContain('Bills of the days that are held back');
   });
 });

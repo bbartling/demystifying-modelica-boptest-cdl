@@ -103,7 +103,7 @@ class _Reader:
             self.zones[item.get(0).casefold()] = {
                 "name": item.get(0), "origin": [get("x_origin", 0.0), get("y_origin", 0.0), get("z_origin", 0.0)], "relative_north": get("direction_of_relative_north", 0.0),
                 "multiplier": get("multiplier", 1.0) or 1.0, "list_multiplier": groups.get(item.get(0).casefold(), 1.0),
-                "volume": get("volume", 0.0), "floor_area": get("floor_area", 0.0)}
+                "volume": get("volume", 0.0), "floor_area": get("floor_area", 0.0), "height": get("ceiling_height", 0.0)}
         self.spaces = {i.get(0).casefold(): (i.get(0), i.get(1).casefold()) for i in model.all("Space")}
         self.surfaces: dict[str, dict[str, Any]] = {}
         self.openings: dict[str, dict[str, Any]] = {}
@@ -217,6 +217,8 @@ class _Reader:
             _, _, tilt = facing(points)
             if (type_ == "Floor" and tilt < 5) or (type_ in ("Roof", "Ceiling") and tilt > 175):
                 points, lower_left = points[::-1], len(points) - 1 - lower_left  # EnergyPlus turns these over and says so in its error file
+        if item.get(0).casefold() in self.surfaces:
+            raise _Refused("another surface has the same name")
         self.surfaces[item.get(0).casefold()] = {
             "name": item.get(0), "type": type_, "zone": zone["name"], "space": space, "construction": self.model.value(item, "construction_name"),
             "boundary": boundary, "boundary_object": other or None, "sun": sun, "points": points, "lower_left": lower_left, "object": item.kind}
@@ -248,6 +250,8 @@ class _Reader:
             points = [self.place(p, zone, self.world) for p in self.written(item)]
             lower_left = self.corner(len(points))
         other = self.model.value(item, "outside_boundary_condition_object") if kind not in ("window", "door", "glazeddoor") else ""
+        if item.get(0).casefold() in self.openings:
+            raise _Refused("another opening has the same name")
         self.openings[item.get(0).casefold()] = {
             "name": item.get(0), "type": type_, "parent": host["name"], "zone": host["zone"], "construction": self.model.value(item, "construction_name"),
             "boundary_object": other or None, "multiplier": self.number(item, "multiplier", 1.0) or 1.0, "points": points, "lower_left": lower_left}
@@ -379,11 +383,14 @@ def _zones(reader: _Reader) -> list[dict[str, Any]]:
     for height in sorted(floors.values()):
         if not levels or height - levels[-1] > LEVEL:
             levels.append(height)
+    holes: dict[str, float] = defaultdict(float)  # EnergyPlus does not count an opening in a floor as floor
+    for o in reader.openings.values():
+        holes[o["parent"].casefold()] += facing(o["points"])[0] * o["multiplier"]
     out = []
     for key, zone in reader.zones.items():
         all_ = own[key] + mirrored[key]
-        area = zone["floor_area"] if zone["floor_area"] > 0 else sum(facing(s["points"])[0] for s in all_ if s["type"] == "Floor")
-        volume, source = (zone["volume"], "model") if zone["volume"] > 0 else (enclosed_volume([s["points"] for s in all_]), "surfaces")
+        area = zone["floor_area"] if zone["floor_area"] > 0 else sum(facing(s["points"])[0] - holes.get(s["name"].casefold(), 0.0) for s in all_ if s["type"] == "Floor")
+        volume, source = (zone["volume"], "model") if zone["volume"] > 0 else (area * zone["height"], "ceiling height") if zone["height"] > 0 and area > 0 else (enclosed_volume([s["points"] for s in all_]), "surfaces")
         out.append({"name": zone["name"], "origin": zone["origin"], "relative_north": zone["relative_north"], "multiplier": zone["multiplier"],
                     "list_multiplier": zone["list_multiplier"], "floor": max(i for i, z in enumerate(levels) if z <= floors[key] + 1e-9), "floor_height_m": round(floors[key], 3),
                     "floor_area_m2": round(area, 2) or None, "volume_m3": None if volume is None else round(volume, 2),

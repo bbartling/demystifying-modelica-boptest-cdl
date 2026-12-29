@@ -95,6 +95,14 @@ def signature(created_at: str, state: str, doc: str, attempts: Iterable, answers
 
 
 # --- archive: reading ------------------------------------------------------------------------------
+DRAFT = re.compile(r"\.forecasts-\d{8}-[0-9a-f]{8}\.zip\.part")
+
+
+def _plain(exc: Exception) -> str:
+    """What went wrong without the folders of this machine, for answers that others read."""
+    return (exc.strerror or "the disk gave an error") if isinstance(exc, OSError) else str(exc)
+
+
 def _outer(path: Path) -> tuple[str, str, str]:
     """Hash of all bytes before the last 64, those 64, and the hash of the whole file."""
     left, inner, whole = path.stat().st_size - OUTER, hashlib.sha256(), hashlib.sha256()
@@ -364,7 +372,11 @@ class Keeper:
     def _inboxes(self, now: dt.datetime) -> list[dict[str, Any]]:
         from . import inbox
         out = []
-        for path in recovery.inbox_files():
+        try:
+            paths = recovery.inbox_files()
+        except StoreError as exc:  # the rest of the report is right without them
+            return [{"name": "TWIN_INBOX", "present": False, "error": str(exc)}]
+        for path in paths:
             row: dict[str, Any] = {"name": path.name, "present": path.is_file(), "limit_bytes": inbox.MAX_BYTES}
             if row["present"]:
                 try:
@@ -472,8 +484,10 @@ class Keeper:
             if self._parts(key)["open"]:
                 raise Refused(f"forecast {key} is waiting or running; export it when it has ended")
         with self._alone() as folder:
-            for left in folder.glob(".*.part"):  # of an export that was killed
-                left.unlink()
+            for left in folder.glob(".forecasts-*.part"):  # of an export that was killed; other files here belong to somebody
+                if DRAFT.fullmatch(left.name) and left.is_file():
+                    with contextlib.suppress(OSError):
+                        left.unlink()
             marks = ",".join("?" * len(keys))
             need = self.repo._all(f"SELECT COALESCE(SUM(LENGTH(doc)), 0) FROM forecast_steps WHERE forecast_id IN ({marks})", keys)[0][0] + \
                 self.repo._all(f"SELECT COALESCE(SUM(LENGTH(body)), 0) FROM traces WHERE trace_id IN (SELECT json_extract(doc, '$.trace_id') FROM forecasts WHERE forecast_id IN ({marks}))", keys)[0][0]
@@ -503,7 +517,7 @@ class Keeper:
                 self.repo._all("INSERT INTO storage_archives VALUES (?, ?, ?)", (archive_id, created, json.dumps(doc)))
                 listed = True
             except (OSError, sqlite3.OperationalError) as exc:
-                raise forecast.Overfull(f"the archive could not be written ({exc}); nothing was kept of it and nothing was deleted") from exc
+                raise forecast.Overfull(f"the archive could not be written ({_plain(exc)}); nothing was kept of it and nothing was deleted") from exc
             finally:
                 draft.unlink(missing_ok=True)
                 if not listed:
@@ -641,10 +655,15 @@ class Keeper:
                 raise Refused("the plan lists nothing to delete")
             if confirm is not None and confirm != before["confirm"]:
                 raise Refused(f"to confirm, send exactly: {before['confirm']}")
+            checked: dict[str, tuple[int, int]] = {}
+            state = lambda name: (lambda s: (s.st_size, s.st_mtime_ns))((folder / name).stat())
             for archive_id in dict.fromkeys(i["archive"]["archive_id"] for i in before["forecasts"]):
                 a = good[archive_id]
                 try:
+                    checked[a["name"]] = state(a["name"])
                     seen = verify(folder / a["name"])
+                except OSError as exc:
+                    raise Refused(f"{a['name']} can not be read: {_plain(exc)}. Export its forecasts again") from exc
                 except Damaged as exc:
                     raise Refused(f"{exc}. Export its forecasts again") from exc
                 if (seen["sha256"], seen["forecasts"]) != (a["sha256"], a["forecasts"]):
@@ -656,11 +675,11 @@ class Keeper:
                 self._same(self.plan(now, good), plan_hash)
                 for item in before["forecasts"]:
                     try:
-                        if not (folder / item["archive"]["name"]).is_file():
-                            raise OSError(f"{item['archive']['name']} is gone")
+                        if state(name := item["archive"]["name"]) != checked[name]:
+                            raise sqlite3.Error(f"{name} was changed after it was checked")
                         self._remove(item, {t["trace_id"] for t in before["traces"]}, plan_hash, by)
                     except (OSError, sqlite3.Error) as exc:
-                        raise Partly(str(exc), done) from exc
+                        raise Partly(_plain(exc), done) from exc
                     done.append(item["forecast_id"])
                     self.fault("removed")
         return {"plan_hash": plan_hash, "removed": done, "traces": [t["trace_id"] for t in before["traces"]], "bytes_gained": before["bytes_gained"], "note": "The space is used again by this database; its file does not become smaller."}

@@ -29,5 +29,5 @@ def add_routes(app: FastAPI, adapter: Any, fail: Any) -> None:
         try:
             # Plain JSON data already; a second walk over thousands of vertices would only cost time.
             return JSONResponse({**snap.identity(), **_built(snap.text, adapter.root)})
-        except ValueError as exc:
+        except (ValueError, OverflowError) as exc:
             raise fail(422, "invalid", str(exc)) from exc

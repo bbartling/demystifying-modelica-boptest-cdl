@@ -371,6 +371,7 @@ paths:
         '200': {description: 'Shapes, and what could not be read and why', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {$ref: '#/components/responses/Invalid'}
+        '501': {description: 'The engine of this server does not read EnergyPlus models'}
   /api/model/score:
     get:
       tags: [models]
