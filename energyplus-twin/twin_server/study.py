@@ -164,23 +164,28 @@ def simulate(text: str, weather: bytes, root: Path, timeout: float = TIMEOUT_S, 
         process = context.Process(target=_engine, daemon=True, args=(theirs, str(root), str(work / "model.idf"), str(work / "weather.epw"), str(work / "out"), series))
         process.start()
         theirs.close()
-        answer = None
+        answer, ended = None, False
         try:
             while time.perf_counter() - began < timeout and not (stop and stop.is_set()):
                 if ours.poll(0.25):
                     answer = ours.recv()
                     break
-        except EOFError:
-            pass
+        except (EOFError, OSError):  # the other end closed without an answer; Windows reports it either way
+            ended = True
+            process.join(10)
         finally:
             if answer is None:
                 process.kill()
             process.join(10)
             ours.close()
+            code = process.exitcode
         err = work / "out" / "eplusout.err"
         log = engine_log(err.read_text(encoding="utf-8", errors="replace")) if err.is_file() else None
     if answer is None:
-        raise RuntimeError("the simulation was cancelled" if stop and stop.is_set() else "the simulation ended without a result or took too long")
+        if stop and stop.is_set():
+            raise RuntimeError("the simulation was cancelled")
+        raise RuntimeError(f"the simulation process ended without a result (exit code {code}). Something outside stopped it, or it crashed" if ended
+                           else f"the simulation took longer than {timeout:g} s and was stopped")
     if answer["code"] or answer["error"]:
         first = next((m["message"] for m in (log or {}).get("messages", ()) if m["severity"] != "warning"), "")
         raise RuntimeError(answer["error"] or f"EnergyPlus failed: {first}")

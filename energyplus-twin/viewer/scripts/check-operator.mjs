@@ -342,6 +342,7 @@ async function journey(size, first) {
     await id('op-bills-save').click();
     await id('op-add-plan').waitFor();
     await id('op-holdout').fill('2026-01-07');
+    await id('op-steps').selectOption('4');
     await id('op-plan-save').click();
     await id('op-split').waitFor();
     if (!/\d+ bills for fitting, 6 held back/.test(await text('op-split'))) say(`the split is ${await text('op-split')}`);
@@ -350,6 +351,7 @@ async function journey(size, first) {
     if (process.env.FIT && first) {
       await id('op-fit').waitFor({ timeout: 1800000 });
       await shot('plan-done', true);
+      if (!/4 steps an hour, the model has \d+/.test(await text('op-steps-check'))) say('the page does not say what the coarser step changes');
       await id('op-fit').click();
       await id('op-make-candidate').waitFor({ timeout: 1800000 });
       await id('op-make-candidate').click();

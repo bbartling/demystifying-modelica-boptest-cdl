@@ -131,7 +131,7 @@ The simulated energy is the sum of the hours between two readings, in the calend
 
 ### What may be fitted
 
-Bills are tier 0: at most two numbers, and five usable bills for each. One is a constant electric load, the other infiltration. Occupancy, operating hours and the efficiency of the heating are listed with a reason why they stay locked. The timestep, the solver and other physics settings are not in the list. `steps_per_hour` only saves time: every case of the plan uses it alike, and `timestep_check` says what it changes.
+Bills are tier 0: at most two numbers, and five usable bills for each. One is a constant electric load, the other infiltration. Occupancy, operating hours and the efficiency of the heating are listed with a reason why they stay locked. The timestep, the solver and other physics settings are not in the list. `steps_per_hour` only saves time: every case of the plan uses it alike, and `timestep_check` says what it changes. The page offers the step of the model or 15 minutes.
 
 ### How to read the result
 

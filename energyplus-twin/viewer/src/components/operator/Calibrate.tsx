@@ -12,7 +12,7 @@ type Note = { code?: string; severity?: string; message?: string; records?: numb
 type Bills = { bills_id: string; title: string; origin: string; tz: string; evidence: string; usable: number; observations: Observation[]; findings: Note[]; weather: { kind: string; years: number[]; city?: string }[] };
 type Parameter = { id: string; label: string; value: number | null; unit: string | null; low: number | null; high: number | null; assumed: string[]; status?: 'eligible' | 'locked'; reason?: string; locked?: string | null; remaining_uncertainty?: number | null };
 type Plan = Job & { plan_id: string; bills_id: string; origin: string; model: { version_id: string; sha256: string }; split: { id: string; fuel: string; start: string; end: string; days: number; kwh: number; use: 'fit' | 'holdout' | 'excluded'; reason: string }[]; parameters: Parameter[]; warnings: string[]; fit_id: string | null; holdout_seen_before: { how: string }[];
-  answer: null | { parameters: Parameter[]; fit: string[]; order: string[]; correlation: number[][] | null; prior_sensitivity: { note: string } } };
+  answer: null | { parameters: Parameter[]; fit: string[]; order: string[]; correlation: number[][] | null; prior_sensitivity: { note: string }; timestep_check?: { used_per_hour: number; model_per_hour: number; largest_difference_in_bill_uncertainties: number; total_percent: Record<string, number> } } };
 type Score = { n: number; p: number; nmbe_pct: number | null; cvrmse_pct: number | null; note?: string };
 type Fit = Job & { fit_id: string; plan_id: string; candidate_id: string | null; candidate_open?: boolean | null; answer: null | { holdout_seen_before?: { how: string; same_values?: boolean }[]; parameters: { id: string; unit: string | null; before: number; after: number; low: number; high: number; interval_95_with_locked: [number, number] | null; at_bound: string | null }[]; scores: Record<string, { fit: { before: Score; after: Score }; holdout: { before: Score; after: Score }; improves_holdout: boolean | null }>; warnings: string[]; statement: string } };
 
@@ -115,7 +115,7 @@ function AddBills({ server, open, onAdded }: { server: TwinServer; open: boolean
 
 const OPEN: [string, string][] = [['infiltration', 'Infiltration'], ['plug_load', 'Plug loads'], ['lighting', 'Lighting']];
 function AddPlan({ server, billsId, onAdded }: { server: TwinServer; billsId: string; onAdded: (id: string) => void }) {
-  const [holdout, setHoldout] = useState(''), [hours, setHours] = useState('no'), [fault, setFault] = useState({ start: '', end: '', reason: '' });
+  const [holdout, setHoldout] = useState(''), [hours, setHours] = useState('no'), [steps, setSteps] = useState('own'), [fault, setFault] = useState({ start: '', end: '', reason: '' });
   const [open, setOpen] = useState<Record<string, { low: string; high: string; evidence: string }>>({});
   const { busy, failure, run } = useJob();
   const put = (id: string, key: 'low' | 'high' | 'evidence', v: string) => setOpen((o) => ({ ...o, [id]: { ...(o[id] ?? { low: '', high: '', evidence: '' }), [key]: v } }));
@@ -123,11 +123,12 @@ function AddPlan({ server, billsId, onAdded }: { server: TwinServer; billsId: st
   return (
     <form className="wb-form" data-testid="op-add-plan" onSubmit={(e) => { e.preventDefault(); void run('plan', async () => {
       const parameters = Object.entries(open).filter(([, p]) => p.low.trim() || p.high.trim() || p.evidence.trim()).map(([id, p]) => ({ id, ...(p.low.trim() ? { low: number(p.low) } : {}), ...(p.high.trim() ? { high: number(p.high) } : {}), ...(p.evidence.trim() ? { known: true, evidence: p.evidence } : {}) }));
-      const body = { bills_id: billsId, holdout: { start: holdout }, schedules_known: hours === 'yes', parameters, exclude: fault.start && fault.end ? [fault] : [] };
+      const body = { bills_id: billsId, holdout: { start: holdout }, schedules_known: hours === 'yes', parameters, ...(steps === 'own' ? {} : { steps_per_hour: Number(steps) }), exclude: fault.start && fault.end ? [fault] : [] };
       onAdded((await server.request<Plan>('/api/calibration/plans', { body, timeoutMs: 60000 })).plan_id);
     }); }}>
       <label>Hold back every bill from this day on<input type="date" required value={holdout} onChange={(e) => setHoldout(e.target.value)} data-testid="op-holdout" /></label>
       <label>The operating hours in the model<select value={hours} onChange={(e) => setHours(e.target.value)}><option value="no">are assumed</option><option value="yes">were read from the building</option></select></label>
+      <label>Time step of the simulations<select value={steps} onChange={(e) => setSteps(e.target.value)} data-testid="op-steps"><option value="own">of the model</option><option value="4">15 minutes, often much quicker</option></select></label>
       <fieldset><legend>What may be fitted. Without bounds the server assumes some and says so. A measured value stays as it is.</legend>
         <div className="op-open">{OPEN.map(([id, name]) => <div key={id} role="group" aria-label={name}><b>{name}</b>
           <label>Lowest<input inputMode="decimal" onChange={(e) => put(id, 'low', e.target.value)} /></label><label>Highest<input inputMode="decimal" onChange={(e) => put(id, 'high', e.target.value)} /></label>
@@ -159,6 +160,7 @@ function PlanShown({ server, id, round, onImport }: { server: TwinServer; id: st
       })}</ul>
       {!!alike.length && <p className="wb-warn">Hard to tell apart in these bills: {alike.map((p) => `${p.x.replaceAll('_', ' ')} and ${p.y.replaceAll('_', ' ')} (correlation ${p.r.toFixed(2)})`).join(', ')}.</p>}
       {doc.warnings.map((w) => <p key={w} className="wb-warn">{w}</p>)}
+      {a?.timestep_check && <p className="wb-muted" data-testid="op-steps-check">Simulated with {a.timestep_check.used_per_hour} steps an hour, the model has {a.timestep_check.model_per_hour}. That changes the energy by {Object.entries(a.timestep_check.total_percent).map(([f, v]) => `${n(v, 2)} % (${fuelName(f).toLowerCase()})`).join(', ')}, and no bill by more than {n(a.timestep_check.largest_difference_in_bill_uncertainties, 2)} times its assumed uncertainty. A candidate keeps the step of the model.</p>}
       <h4>3. Fit</h4>
       {!a ? <p className="wb-muted">First the plan has to say what the bills can tell.</p> : !a.fit.length ? <p className="wb-warn">These bills determine none of the parameters, so there is nothing to fit. A new measurement is needed.</p>
         : doc.fit_id ? <FitShown server={server} id={doc.fit_id} round={round} onImport={onImport} />
