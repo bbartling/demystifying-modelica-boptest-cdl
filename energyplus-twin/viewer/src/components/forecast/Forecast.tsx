@@ -2,17 +2,18 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import { ScoreBadge } from '../ScoreBadge';
 import { band, CLAIM, clock, comparable, type Change, type Forecast, type ForecastRow, type Graph, layout, lines, offsetAt, pointsOf, type Row, running, type Series, STATE, type Step, ticks, startForecast } from '../../lib/forecast';
 import type { TwinServer } from '../../lib/twinServer';
+import { axis, unitOfName } from '../../lib/units';
+import { useUnits } from '../../lib/useUnits';
+import { UnitSwitch } from '../UnitSwitch';
 import { Problem, useDoc, useJob } from '../workbench/parts';
 import './forecast.css';
 
 /** Time zone of the building. */
 export const Tz = createContext<string | null>(null);
 export type TraceDoc = { trace_id: string; name: string; origin: string; tz: string | null; readings: number; refused: number; first_event: string | null; last_event: string | null };
-export const num = (v: number | null | undefined, unit?: string | null, digits = 2) => (v == null ? '—' : `${v.toFixed(Math.abs(v) >= 100 ? 0 : digits)}${unit && unit !== '1' ? ` ${unit === 'degC' ? '°C' : unit}` : ''}`);
-export const delta = (v: number | null | undefined, unit?: string | null) => (v == null ? '—' : `${v > 0 ? '+' : ''}${num(v, unit === 'degC' ? 'K' : unit)}`);
 
 function Plot({ series, index, onIndex }: { series: Series; index: number; onIndex: (i: number) => void }) {
-  const tz = useContext(Tz);
+  const tz = useContext(Tz), { mode } = useUnits();
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
   useEffect(() => {
@@ -39,11 +40,11 @@ function Plot({ series, index, onIndex }: { series: Series; index: number; onInd
     const shift = offsetAt(first, tz ?? 'UTC'); // hours of the building, not of the browser
     for (let t = Math.ceil((first + shift) / every) * every - shift; t <= last; t += every) hours.push(t);
     return {
-      x, y, ye, hours, yt: ticks(a - pad, b + pad), et: [-size, 0, size].map((v) => Number(v.toPrecision(2))), errors,
+      x, y, ye, hours, yt: axis(ticks, a - pad, b + pad, series.unit, mode), et: [-size, 0, size].map((v) => ({ at: v, text: String(Number((series.unit === 'degC' && mode === 'F' ? (v * 9) / 5 : v).toPrecision(2))) })), errors,
       real: lines(rows.map((r) => ({ target: r.target, v: r.measured })), x, y), sim: lines(rows.map((r) => ({ target: r.target, v: r.predicted })), x, y), err: lines(rows.map((r, i) => ({ target: r.target, v: errors[i] })), x, ye),
       area: band(rows.map((r) => ({ target: r.target, low: r.band == null ? null : -r.band, high: r.band })), x, ye), first, last,
     };
-  }, [rows, width, R, tz]);
+  }, [rows, width, R, tz, series.unit, mode]);
   const pick = (e: React.PointerEvent<SVGSVGElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     const t = drawn.first + (((e.clientX - r.left) * (width / r.width) - L) / (R - L)) * (drawn.last - drawn.first);
@@ -54,8 +55,8 @@ function Plot({ series, index, onIndex }: { series: Series; index: number; onInd
   return (
     <figure className="wb-box" ref={box}>
       <svg className="fc-plot" viewBox={`0 0 ${width} 344`} role="img" aria-label={`${series.point}: ${name} and prediction made one minute before, with the error below`} data-testid="fc-plot" onPointerDown={pick} onPointerMove={(e) => { if (e.buttons || e.pointerType === 'mouse') pick(e); }}>
-        {drawn.yt.map((v) => <g key={v}><line x1={L} x2={R} y1={drawn.y(v)} y2={drawn.y(v)} stroke="var(--line)" /><text x={L - 6} y={drawn.y(v) + 4} textAnchor="end">{v}</text></g>)}
-        {drawn.et.map((v, i) => <g key={i}><line x1={L} x2={R} y1={drawn.ye(v)} y2={drawn.ye(v)} stroke="var(--line)" /><text x={L - 6} y={drawn.ye(v) + 4} textAnchor="end">{v}</text></g>)}
+        {drawn.yt.map((v) => <g key={v.text}><line x1={L} x2={R} y1={drawn.y(v.at)} y2={drawn.y(v.at)} stroke="var(--line)" /><text x={L - 6} y={drawn.y(v.at) + 4} textAnchor="end">{v.text}</text></g>)}
+        {drawn.et.map((v, i) => <g key={i}><line x1={L} x2={R} y1={drawn.ye(v.at)} y2={drawn.ye(v.at)} stroke="var(--line)" /><text x={L - 6} y={drawn.ye(v.at) + 4} textAnchor="end">{v.text}</text></g>)}
         {drawn.hours.map((t) => <text key={t} x={drawn.x(t)} y={340} textAnchor="middle">{new Date(t + offsetAt(t, tz ?? 'UTC')).toISOString().slice(11, 16)}</text>)}
         <path d={drawn.area} fill="var(--sim)" opacity="0.22" />
         <path d={drawn.real} fill="none" stroke="var(--real)" strokeWidth="2" />
@@ -75,6 +76,7 @@ function Plot({ series, index, onIndex }: { series: Series; index: number; onInd
 }
 
 export function Schematic({ graph, loop, step, chosen, onChoose }: { graph: Graph; loop: string; step: Step | null; chosen: string; onChoose: (id: string) => void }) {
+  const { num } = useUnits();
   const l = useMemo(() => layout(graph, loop), [graph, loop]);
   const drawn = useMemo(() => new Set(l.places.map((p) => p.id)), [l]);
   const rows = Math.max(1, l.places.filter((p) => p.kind === 'zone').length);
@@ -102,10 +104,10 @@ export function Schematic({ graph, loop, step, chosen, onChoose }: { graph: Grap
 }
 
 export function Evidence({ step, series, row }: { step: Step | null; series: Series; row: Row }) {
-  const tz = useContext(Tz);
+  const tz = useContext(Tz), { num, delta } = useUnits();
   if (!step) return null;
   const p = step.predictions[series.point];
-  const line = (name: string, i: Step['weather'][string]) => <tr key={name}><td>{name}</td><td>{num(i.value ?? i.used ?? null)}</td><td className="fc-left">{i.rule}</td><td>{i.point ?? '—'}</td><td>{i.event ? clock(i.event, tz) : '—'}</td><td>{!i.receipt ? '—' : i.receipt_assumed ? 'not recorded' : clock(i.receipt, tz)}</td><td>{i.age_s == null ? '—' : `${Math.round(i.age_s / 60)} min`}</td></tr>;
+  const line = (name: string, i: Step['weather'][string]) => <tr key={name}><td>{name}</td><td>{num(i.value ?? i.used ?? null, unitOfName(name))}</td><td className="fc-left">{i.rule}</td><td>{i.point ?? '—'}</td><td>{i.event ? clock(i.event, tz) : '—'}</td><td>{!i.receipt ? '—' : i.receipt_assumed ? 'not recorded' : clock(i.receipt, tz)}</td><td>{i.age_s == null ? '—' : `${Math.round(i.age_s / 60)} min`}</td></tr>;
   return (
     <section className="wb-box" data-testid="fc-evidence">
       <h4>{clock(step.target, tz)}</h4>
@@ -129,7 +131,7 @@ export function Evidence({ step, series, row }: { step: Step | null; series: Ser
 }
 
 function Scores({ first, second }: { first: Forecast; second: Forecast | null }) {
-  const tz = useContext(Tz);
+  const tz = useContext(Tz), { spread, delta } = useUnits();
   const [part, setPart] = useState('all');
   const score = first.result?.score;
   if (!score) return null;
@@ -143,8 +145,8 @@ function Scores({ first, second }: { first: Forecast; second: Forecast | null })
         <tbody>{Object.entries(score).map(([name, s]) => {
           const p = s.periods[part], e = p?.prediction, worst = e?.worst[0];
           const worse = e && p?.nothing_changes && e.rmse > p.nothing_changes.rmse;
-          return <tr key={name}><td>{name}</td><td>{num(e?.rmse, s.unit, 3)}{worse ? ' ▲ worse' : ''}</td><td>{num(p?.nothing_changes?.rmse, s.unit, 3)}</td><td>{num(p?.simulation_alone?.rmse, s.unit, 3)}</td><td>{delta(e?.bias, s.unit)}</td><td>{e?.n ?? 0} of {s.intervals}</td>
-            <td>{worst ? `${delta(worst.error, s.unit)}, ${clock(worst.target, tz)}` : '—'}</td>{second && <td>{num(second.result?.score[name]?.periods[part]?.prediction?.rmse, s.unit, 3)}</td>}</tr>;
+          return <tr key={name}><td>{name}</td><td>{spread(e?.rmse, s.unit, 3)}{worse ? ' ▲ worse' : ''}</td><td>{spread(p?.nothing_changes?.rmse, s.unit, 3)}</td><td>{spread(p?.simulation_alone?.rmse, s.unit, 3)}</td><td>{delta(e?.bias, s.unit)}</td><td>{e?.n ?? 0} of {s.intervals}</td>
+            <td>{worst ? `${delta(worst.error, s.unit)}, ${clock(worst.target, tz)}` : '—'}</td>{second && <td>{spread(second.result?.score[name]?.periods[part]?.prediction?.rmse, s.unit, 3)}</td>}</tr>;
         })}</tbody></table></div>
       <small>“Nothing changes” repeats the last reading that had arrived. A forecast that is not better than that is of no use.</small>
     </section>
@@ -194,7 +196,7 @@ export default function ForecastTab({ server }: { server: TwinServer }) {
   if (status === 404) return <main className="wb fc"><p className="wb-muted">This server is older and makes no forecasts.</p></main>;
   return (
     <main className="wb fc" data-testid="forecast">
-      <div className="wb-head"><div><h3>One minute ahead</h3></div>
+      <div className="wb-head"><div><h3>One minute ahead</h3></div><UnitSwitch />
         {!!list?.forecasts.length && <label className="wb-pick">Forecast<select value={chosen?.forecast_id} data-testid="fc-pick" onChange={(e) => setId(e.target.value)}>{[...list.forecasts].reverse().map((f) => <option key={f.forecast_id} value={f.forecast_id}>{f.title || f.forecast_id.slice(0, 8)}, {clock(f.first_issue_at, f.tz)}, {STATE[f.state]}</option>)}</select></label>}
         {(list?.forecasts.length ?? 0) > 1 && <label className="wb-pick">Compare with<select value={other} onChange={(e) => setOther(e.target.value)}><option value="">—</option>{list!.forecasts.filter((f) => f.forecast_id !== chosen?.forecast_id && f.state === 'done' && comparable(f, chosen)).map((f) => <option key={f.forecast_id} value={f.forecast_id}>{f.title || f.forecast_id.slice(0, 8)}, {CLAIM[f.claim]}</option>)}</select></label>}
       </div>
@@ -252,7 +254,7 @@ function useDocKept(server: TwinServer) {
 }
 
 function Detail({ server, row, other }: { server: TwinServer; row: ForecastRow; other: string }) {
-  const tz = useContext(Tz);
+  const tz = useContext(Tz), { num } = useUnits();
   const base = `/api/forecasts/${row.forecast_id}`;
   const { doc } = useDoc<Forecast>(server, base);
   const { doc: second } = useDoc<Forecast>(server, other ? `/api/forecasts/${other}` : null);
@@ -296,7 +298,7 @@ function Detail({ server, row, other }: { server: TwinServer; row: ForecastRow; 
       <section className="wb-box">
         <h4>Commands up to this minute</h4>
         <div className="fc-scroll"><table data-testid="fc-commands"><thead><tr><th>Actuator of the model</th><th>Since</th><th>Asked for</th><th>Used</th><th>Held</th><th className="fc-left">Why</th></tr></thead>
-          <tbody>{near.map((c) => <tr key={c.twin + c.k}><td>{c.twin}</td><td>{clock(c.issue_at, tz)}</td><td>{num(c.requested)}</td><td>{num(c.used)}</td><td>{num(c.actuator)}</td><td className="fc-left">{c.rule}</td></tr>)}</tbody></table></div>
+          <tbody>{near.map((c) => <tr key={c.twin + c.k}><td>{c.twin}</td><td>{clock(c.issue_at, tz)}</td><td>{num(c.requested, unitOfName(c.twin))}</td><td>{num(c.used, unitOfName(c.twin))}</td><td>{num(c.actuator, unitOfName(c.twin))}</td><td className="fc-left">{c.rule}</td></tr>)}</tbody></table></div>
       </section>
       {doc && <Scores first={doc} second={second} />}
       {!!unusable.length && <section className="wb-box"><h4>Points that were not used</h4><ul className="wb-findings">{unusable.map((b) => <li key={b.point} className="warning"><b>{b.point}</b> {b.why}</li>)}</ul></section>}

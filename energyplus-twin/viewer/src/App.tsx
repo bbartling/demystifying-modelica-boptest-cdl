@@ -23,7 +23,8 @@ import {
   type HistoryPoint,
 } from './lib/nfApi';
 import { runHookOnce } from './lib/nfHook';
-import { cFromRaw, formatTemp, isFahrenheitUnits, type UnitMode } from './lib/units';
+import { cFromRaw, formatTemp, isFahrenheitUnits } from './lib/units';
+import { setUnits, useUnits } from './lib/useUnits';
 import { aroundSetpoint, moveSetpoint, type Setpoints } from './lib/setpoints';
 import {
   batchSteps,
@@ -124,7 +125,7 @@ export default function App() {
   }, [backend]);
   const [resets, setResets] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [unit, setUnit] = useState<UnitMode>('C');
+  const { mode: unit } = useUnits();
   const [focus, setFocus] = useState<'overview' | 'thermostat'>('overview');
   const [binding, setBinding] = useState(loadBinding());
   const [benchC, setBenchC] = useState<number | null>(null);
@@ -628,7 +629,7 @@ export default function App() {
         fanPending={fanPending}
         onFan={(c) => void onFan(c)}
       />
-      <Legend unit={unit} onToggle={() => setUnit((u) => (u === 'C' ? 'F' : 'C'))} />
+      <Legend unit={unit} onToggle={() => setUnits(unit === 'C' ? 'F' : 'C')} />
       {relay && (
         <RelayPanel state={relayState} calls={calls} paused={signals.status === 'paused'} onArm={() => void relay.arm().then(() => relay.sync(latestCalls.current))} onRelease={() => void relay.release()} />
       )}

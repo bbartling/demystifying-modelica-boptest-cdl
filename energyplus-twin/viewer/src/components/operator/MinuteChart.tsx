@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { clock, lines, offsetAt, type Series, ticks } from '../../lib/forecast';
 import { during, pageOf, type Span, unusableOf, withheldOf } from '../../lib/operator';
-import { num } from '../forecast/Forecast';
+import { axis } from '../../lib/units';
+import { useUnits } from '../../lib/useUnits';
 
 /** Each line has its own dash and its own mark, so that it can be told apart without colour. */
 const LINES = [
@@ -22,7 +23,7 @@ function Mark({ kind, x, y, color }: { kind: (typeof LINES)[number]['mark']; x: 
 }
 
 export function MinuteChart({ series, index, expired, tz, onIndex }: { series: Series; index: number; expired: Span[]; tz: string | null; onIndex: (i: number) => void }) {
-  const box = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null), { mode, num } = useUnits();
   const [width, setWidth] = useState(700);
   const [size, setSize] = useState(0);
   const [hidden, setHidden] = useState<Key[]>([]);
@@ -46,8 +47,8 @@ export function MinuteChart({ series, index, expired, tz, onIndex }: { series: S
     if (a > b) [a, b] = [0, 1];
     const pad = Math.max((b - a) * 0.08, 0.05), y = (v: number) => bottom - ((bottom - top) * (v - a + pad)) / (b - a + 2 * pad);
     const px = (t: number) => L + ((R - L) * (t - first)) / Math.max(60_000, last - first);
-    return { y, yt: ticks(a - pad, b + pad), path: Object.fromEntries(keys.map((k) => [k, lines(rows.map((r) => ({ target: r.target, v: r[k] })), px, y)])) as Record<Key, string> };
-  }, [rows, hidden, R, first, last]);
+    return { y, yt: axis(ticks, a - pad, b + pad, series.unit, mode), path: Object.fromEntries(keys.map((k) => [k, lines(rows.map((r) => ({ target: r.target, v: r[k] })), px, y)])) as Record<Key, string> };
+  }, [rows, hidden, R, first, last, series.unit, mode]);
   const every = [300e3, 900e3, 3600e3, 3 * 3600e3, 6 * 3600e3].find((s) => (last - first) / s <= width / 80) ?? 12 * 3600e3, shift = offsetAt(first, tz ?? 'UTC');
   const hours: number[] = [];
   for (let t = Math.ceil((first + shift) / every) * every - shift; t <= last; t += every) hours.push(t);
@@ -73,7 +74,7 @@ export function MinuteChart({ series, index, expired, tz, onIndex }: { series: S
       </div>
       <div ref={box}>
         <svg className="fc-plot" viewBox={`0 0 ${width} ${end + 4}`} role="img" aria-label={`${series.point} from ${clock(rows[0].target, tz)} to ${clock(rows[rows.length - 1].target, tz)}. The table below has the same values.`} onPointerDown={pick} onPointerMove={(e) => { if (e.buttons) pick(e); }}>
-          {drawn.yt.map((v) => <g key={v}><line x1={L} x2={R} y1={drawn.y(v)} y2={drawn.y(v)} stroke="var(--line)" /><text x={L - 6} y={drawn.y(v) + 4} textAnchor="end">{v}</text></g>)}
+          {drawn.yt.map((v) => <g key={v.text}><line x1={L} x2={R} y1={drawn.y(v.at)} y2={drawn.y(v.at)} stroke="var(--line)" /><text x={L - 6} y={drawn.y(v.at) + 4} textAnchor="end">{v.text}</text></g>)}
           {hours.map((t) => <text key={t} x={Math.min(R - 14, Math.max(L + 14, x(t)))} y={bottom + 16} textAnchor="middle">{new Date(t + offsetAt(t, tz ?? 'UTC')).toISOString().slice(11, 16)}</text>)}
           {[...shown].reverse().map((l) => <path key={l.key} d={drawn.path[l.key]} fill="none" stroke={l.color} strokeWidth={l.width} strokeDasharray={l.dash} strokeLinecap={l.dash ? 'butt' : 'round'} />)}
           {lanes.map((l, i) => {
@@ -101,7 +102,7 @@ const PER_PAGE = 30;
 
 /** The values of the picture as text, half an hour at a time around the chosen minute. */
 export function MinuteTable({ series, index, expired, tz, onIndex }: { series: Series; index: number; expired: Span[]; tz: string | null; onIndex: (i: number) => void }) {
-  const [from, to] = pageOf(series.rows.length, index, PER_PAGE);
+  const [from, to] = pageOf(series.rows.length, index, PER_PAGE), { num } = useUnits();
   return (
     <details data-testid="op-table">
       <summary>The same values as a table</summary>

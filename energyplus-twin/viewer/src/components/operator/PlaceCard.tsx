@@ -1,12 +1,13 @@
 import type { Graph } from '../../lib/forecast';
 import { clock } from '../../lib/forecast';
 import { duration, linesOf, missingOf, nameOf, type Neighbour, type Place, type Told } from '../../lib/operator';
-import { num } from '../forecast/Forecast';
+import { useUnits } from '../../lib/useUnits';
 
 const digits = (unit: string | null) => (unit === 'kg/s' ? 3 : unit === 'kg/kg' ? 4 : 2);
 
 /** One value with everything that is needed to judge it: unit, source, age and quality, or what would supply it. */
 export function Known({ told }: { told: Told }) {
+  const { num } = useUnits();
   if (told.source === 'missing') return <span className="op-missing"><b>Missing</b><small>{told.why}</small></span>;
   return (
     <span className="op-value">

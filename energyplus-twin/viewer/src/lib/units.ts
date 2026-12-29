@@ -48,3 +48,19 @@ export function formatSi(value: number | null | undefined, quantity: Quantity, m
 export function isFahrenheitUnits(units: string | undefined | null): boolean {
   return /FAHR|DEG[-_]?F/i.test(String(units ?? ''));
 }
+const isC = (unit: string | null | undefined) => unit === 'degC';
+const withUnit = (v: number, digits: number, name: string | null | undefined) => `${v.toFixed(Math.abs(v) >= 100 ? (name === '°F' ? 1 : 0) : digits)}${name && name !== '1' ? ` ${name}` : ''}`;
+/** A reading with its unit. Only temperatures change with the mode. */
+export const valueText = (v: number | null | undefined, unit: string | null | undefined, mode: UnitMode, digits = 2) =>
+  v == null ? '—' : !isC(unit) ? withUnit(v, digits, unit) : mode === 'F' ? withUnit((v * 9) / 5 + 32, digits, '°F') : withUnit(v, digits, '°C');
+/** The size of a difference, such as an error. A difference of 1 K is 1.8 °F, without the 32. */
+export const spreadText = (v: number | null | undefined, unit: string | null | undefined, mode: UnitMode, digits = 2) =>
+  v == null ? '—' : !isC(unit) ? withUnit(v, digits, unit) : mode === 'F' ? withUnit((v * 9) / 5, digits, '°F') : withUnit(v, digits, 'K');
+export const changeText = (v: number | null | undefined, unit: string | null | undefined, mode: UnitMode) => `${v != null && v > 0 ? '+' : ''}${spreadText(v, unit, mode)}`;
+/** Weather and actuator names of the model end in _c where they are temperatures. */
+export const unitOfName = (name: string) => (/_c$/.test(name) ? 'degC' : null);
+/** Lines of an axis at round numbers of the unit on screen. at is the place in the unit of the data. */
+export function axis(ticks: (low: number, high: number) => number[], low: number, high: number, unit: string | null | undefined, mode: UnitMode): { at: number; text: string }[] {
+  if (!isC(unit) || mode === 'C') return ticks(low, high).map((v) => ({ at: v, text: String(v) }));
+  return ticks((low * 9) / 5 + 32, (high * 9) / 5 + 32).map((v) => ({ at: ((v - 32) * 5) / 9, text: String(v) }));
+}

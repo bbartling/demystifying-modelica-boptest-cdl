@@ -1,5 +1,6 @@
 /** The operator page without its drawing: the address, the way through the equipment, ages, marks of a minute, and what is missing. */
 
+import type { UnitMode } from './units';
 import type { Binding, Change, ForecastRow, Graph, Row } from './forecast';
 
 export const VIEWS = ['watch', 'steps', 'calibrate'] as const;
@@ -140,9 +141,9 @@ export function pageOf(count: number, index: number, size: number): [number, num
 
 /** What was compared, in words, with the size of the deviation and what healthy days allow. */
 export type Deviation = { kind: string; test: string; sign: number; largest: number; limit: number };
-export function deviationOf(e: Deviation, unit: string | null): { words: string; size: string; allowed: string } {
+export function deviationOf(e: Deviation, unit: string | null, mode: UnitMode = 'C'): { words: string; size: string; allowed: string } {
   const two = (v: number, sign = false) => `${sign && v > 0 ? '+' : ''}${Number(v.toPrecision(2))}`;
-  const gap = (v: number, sign = false) => `${two(v, sign)}${unit && unit !== '1' ? ` ${unit === 'degC' ? 'K' : unit}` : ''}`;
+  const gap = (v: number, sign = false) => `${two(unit === 'degC' && mode === 'F' ? (v * 9) / 5 : v, sign)}${unit && unit !== '1' ? ` ${unit !== 'degC' ? unit : mode === 'F' ? '°F' : 'K'}` : ''}`;
   const up = e.sign > 0;
   if (e.kind === 'lag') return { words: `Readings are ${up ? 'late' : 'early'}`, size: `${e.largest} min`, allowed: `${e.limit} min` };
   if (e.kind === 'still') return { words: 'Reading does not move', size: `for ${e.limit} min or more`, allowed: `less than ${e.limit} min without a change` };

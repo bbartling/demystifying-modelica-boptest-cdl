@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { CLAIM, clock, type Forecast, type ForecastRow, type Graph } from '../../lib/forecast';
 import { ageOf, coverageOf, deviationOf, healthyChoices, type NotJudged, reallyEnded, nameOf, type Reference, referencesFor } from '../../lib/operator';
 import type { TwinServer } from '../../lib/twinServer';
-import { num } from '../forecast/Forecast';
+import { useUnits } from '../../lib/useUnits';
 import { Problem, useJob } from '../workbench/parts';
 import { useKept } from './useKept';
 
@@ -50,6 +50,7 @@ export function Alerts({ server, row, graph, round, all, reference, alert, onRef
 
 type PageProps = Pick<Props, 'server' | 'row' | 'graph' | 'round' | 'alert' | 'onAlert' | 'onShow'> & { reference: string; cursor: string };
 function EventPage(p: PageProps) {
+  const { mode } = useUnits();
   const { doc, error, loading } = useKept<Events>(p.server, `/api/forecasts/${p.row.forecast_id}/events?reference=${p.reference}${p.cursor ? `&cursor=${encodeURIComponent(p.cursor)}` : ''}`, p.round);
   const [more, setMore] = useState(false);
   if (loading) return <li className="wb-muted" role="status">Comparing with the healthy days…</li>;
@@ -62,7 +63,7 @@ function EventPage(p: PageProps) {
         return (
           <li key={e.id}>
             <button type="button" aria-expanded={open} data-testid="op-event" data-id={e.id} onClick={() => p.onAlert(open ? null : e)}>
-              <b>{e.point}{where && `, ${where}`}</b><span>{deviationOf(e, unit).words}: {deviationOf(e, unit).size}</span><small>{clock(e.alarm, p.row.tz)} · {!e.closed ? 'still open' : reallyEnded(e.closed) ? `ended ${clock(e.end, p.row.tz)}` : `followed until ${clock(e.end, p.row.tz)}, then not judged`}</small>
+              <b>{e.point}{where && `, ${where}`}</b><span>{deviationOf(e, unit, mode).words}: {deviationOf(e, unit, mode).size}</span><small>{clock(e.alarm, p.row.tz)} · {!e.closed ? 'still open' : reallyEnded(e.closed) ? `ended ${clock(e.end, p.row.tz)}` : `followed until ${clock(e.end, p.row.tz)}, then not judged`}</small>
             </button>
             {open && <EventDetail event={e} row={p.row} graph={p.graph} unit={unit} diagnosis={`/api/forecasts/${p.row.forecast_id}/diagnosis?reference=${p.reference}`} server={p.server} round={p.round} onShow={p.onShow} />}
           </li>
@@ -88,6 +89,7 @@ function Coverage({ doc }: { doc: Events }) {
 }
 
 function EventDetail({ event: e, row, graph, unit, diagnosis, server, round, onShow }: { event: Event; row: ForecastRow; graph: Graph | null; unit: string | null; diagnosis: string; server: TwinServer; round: string; onShow: () => void }) {
+  const { mode, num } = useUnits();
   const { doc } = useKept<Diagnosis>(server, diagnosis, round);
   const tz = row.tz, cause = doc?.diagnoses.find((c) => c.event_ids.includes(e.id));
   return (
@@ -95,7 +97,7 @@ function EventDetail({ event: e, row, graph, unit, diagnosis, server, round, onS
       <button type="button" data-testid="op-show-minute" onClick={onShow}>Show the alarm minute and its evidence</button>
       <dl>
         <dt>Alarm</dt><dd>Minute {e.alarm_minute}, {clock(e.alarm, tz)}. {e.receipt_assumed ? 'The recording does not say when its readings arrived.' : `All its readings had arrived at ${clock(e.alarm_at, tz)}.`}</dd>
-        <dt>Size</dt><dd>{deviationOf(e, unit).size}. Healthy days allow {deviationOf(e, unit).allowed}.</dd>
+        <dt>Size</dt><dd>{deviationOf(e, unit, mode).size}. Healthy days allow {deviationOf(e, unit, mode).allowed}.</dd>
         <dt>State</dt><dd>{e.closed ? `${e.closed.replace(/\d{4}-\d\d-\d\dT\S+/, (t) => clock(t, tz))}` : 'open at the last stored minute'}</dd>
         <dt>Forecast</dt><dd>{row.title || 'without a name'}, <code>{e.links.forecast_id.slice(0, 8)}</code>. {CLAIM[e.basis.claim]}, issued, {e.basis.origin === 'synthetic' ? 'made data' : 'measured data'}, arrival times {e.basis.availability}.</dd>
         <dt>Model</dt><dd><code>{e.links.model.version_id}</code>{e.links.model.revision == null ? '' : `, revision ${e.links.model.revision}`}</dd>

@@ -204,6 +204,18 @@ async function journey(size, first) {
     await shot('table');
     await id('op-table').locator('summary').click();
     step('cursor');
+    const c = parseFloat(await text('op-at-measured'));
+    await id('unit-F').click();
+    const f = await text('op-at-measured');
+    if (!/ °F$/.test(f) || Math.abs(parseFloat(f) - (c * 1.8 + 32)) > 0.02) say(`${c} °C is shown as ${f}`);
+    if (/°C|\d K\b/.test(await page.locator('main').innerText())) say('some temperatures stayed in °C or K after °F was chosen');
+    await shot('fahrenheit', true);
+    await page.reload();
+    await id('op-at-measured').waitFor();
+    if (!/ °F$/.test(await text('op-at-measured'))) say('the choice of °F is gone after a reload');
+    await id('unit-C').click();
+    if (parseFloat(await text('op-at-measured')) !== c) say('going back to °C changed the reading');
+    step('unit of temperatures');
 
     // An answer for an object that was left must not appear under the next one.
     const held = [];

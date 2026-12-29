@@ -3,6 +3,7 @@ import { CLAIM, type Change, clock, type ForecastRow, type Graph, layout, runnin
 import { type Address, ageOf, expiredOf, firstPlace, HOME, knows, type Link, loopOf, nameOf, type Place, placeOf, readAddress, targetsOf, VIEWS, type ViewName, walked, writeAddress, zoneOf } from '../../lib/operator';
 import type { TwinServer } from '../../lib/twinServer';
 import { useIdentity } from '../../lib/useIdentity';
+import { UnitSwitch } from '../UnitSwitch';
 import { Evidence, Schematic, type TraceDoc, Tz } from '../forecast/Forecast';
 import { ModelGeometry } from '../geometry/ModelGeometry';
 import { ScoreBadge } from '../ScoreBadge';
@@ -92,6 +93,7 @@ function Head({ server, link, list, row, round, view, onView, onPick, onLoad }: 
     <header className="op-head">
       <div className="wb-head">
         <nav className="seg" aria-label="Parts of this page">{VIEWS.map((v) => <button key={v} type="button" aria-pressed={view === v} data-testid={`op-view-${v}`} onClick={() => onView(v)}>{TITLE[v]}</button>)}</nav>
+        {view === 'watch' && <UnitSwitch />}
         {!!list?.length && view === 'watch' && <label className="wb-pick op-which">Forecast<select value={row?.forecast_id ?? ''} data-testid="op-forecast" onChange={(e) => onPick(e.target.value)}>{!row && <option value="">Choose one</option>}{[...list].reverse().map((f) => <option key={f.forecast_id} value={f.forecast_id}>{f.title || f.forecast_id.slice(0, 8)}, {clock(f.first_issue_at, f.tz)}, {STATE[f.state]}</option>)}</select></label>}
       </div>
       {link.state === 'lost' && <div className="op-alert" role="alert" data-testid="op-lost"><b>No connection.</b> {link.at === null ? 'Nothing has been read yet.' : `What you see was read at ${at}, ${ageOf(new Date(link.at).toISOString(), now)}. It does not change until the server answers and you ask for new values.`} <small>{link.error}. Trying again every five seconds.</small></div>}
