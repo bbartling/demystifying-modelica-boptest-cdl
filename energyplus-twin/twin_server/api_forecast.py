@@ -139,7 +139,8 @@ class _Errors:
         self.rows = sorted(((row["receipt"], row) for versions in known.rows.get(name, {}).values() for row in versions), key=lambda x: x[0])
         self.next, self.seen, self.errors, self.order = 0, {}, {}, []
 
-    def until(self, issue: dt.datetime) -> list[float]:
+    def until(self, issue: dt.datetime, minute: int) -> list[float]:
+        """The errors of the minutes before this one. A clock may run a little ahead, so a reading of the minute itself can be there already."""
         while self.next < len(self.rows) and self.rows[self.next][0] <= issue:
             row = self.rows[self.next][1]
             self.next += 1
@@ -157,7 +158,7 @@ class _Errors:
                 del self.errors[n]
             if good:
                 self.errors[n] = self.minutes[n][1] - held[max(good)]["value"]
-        return [self.errors[n] for n in self.order[-BAND_WINDOW:]]
+        return [self.errors[n] for n in self.order[:bisect.bisect_left(self.order, minute)][-BAND_WINDOW:]]
 
 
 def series(records: list[dict[str, Any]], known: telemetry.Known, name: str) -> list[dict[str, Any]]:
@@ -168,7 +169,7 @@ def series(records: list[dict[str, Any]], known: telemetry.Known, name: str) -> 
     for r, y in zip(records, truth):
         p, target = r["predictions"].get(name) or {}, dt.datetime.fromisoformat(r["target"])
         issue = dt.datetime.fromisoformat(r["issue_at"])
-        recent = arrived.until(issue)
+        recent = arrived.until(issue, len(out))
         band = round(2 * math.sqrt(sum(e * e for e in recent) / len(recent)), 4) if len(recent) >= BAND_LEAST else None
         value = p.get("value")
         why = None

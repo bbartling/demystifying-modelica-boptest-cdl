@@ -176,6 +176,13 @@ class CausalTests(unittest.TestCase):
         gone = self.bands(plain + [r("T", 1, 21.0, late=29, revision=1, quality="bad")])  # at minute 30, when 30 errors would be there
         self.assertEqual((gone[29], gone[30], gone[31]), (None, None, 2.0))
 
+    def test_a_reading_with_a_clock_ahead_does_not_judge_its_own_minute(self):
+        plain = [r("T", i, 21.0) for i in range(1, 36)]
+        early = {"point": "T", "event": (at(35) + dt.timedelta(seconds=1)).isoformat(), "receipt": (at(35) - dt.timedelta(seconds=0.5)).isoformat(), "value": 29.0}
+        got, base = self.bands(plain + [early]), self.bands(plain)
+        self.assertEqual(got[:36], base[:36])  # minute 35 is the one it belongs to
+        self.assertGreater(got[36], base[36])
+
     def test_bands_of_random_corrections_never_look_ahead(self):
         rng = random.Random(8)
         rows = [r("T", i, 21 + rng.random(), late=rng.choice((0, 0, 2))) for i in range(1, 70)]
