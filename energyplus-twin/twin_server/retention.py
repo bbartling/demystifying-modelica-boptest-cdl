@@ -513,9 +513,27 @@ class Keeper:
                 raise forecast.Overfull(f"the archive may need {need} bytes, and {SPARE_BYTES} must stay free; the disk has {free}")
             began, archive_id, created = time.perf_counter(), str(uuid.uuid4()), (now or dt.datetime.now(dt.timezone.utc)).isoformat()
             name = f"forecasts-{created[:10].replace('-', '')}-{archive_id[:8]}.zip"
-            draft, final, listed, ours = folder / f".{name}.part", folder / name, False, None
+            draft, final, made, ours = folder / f".{name}.part", folder / name, False, None
+
+            def undo() -> str:
+                """Remove what this export made and nothing else. Says what is left."""
+                left = ""
+                if ours and os.path.lexists(final):
+                    now = file_id(final)
+                    if ours[0] is None or now is None:  # two unknown numbers say nothing, also not that they are equal
+                        left = f"; {final.name} is not listed, and was kept because on this disk it can not be told whether this export made it"
+                    elif now == ours[0]:
+                        final.unlink(missing_ok=True)
+                if made:
+                    draft.unlink(missing_ok=True)
+                return left or "; nothing was kept of it"
+
             try:
-                out = _Writer(draft)
+                try:
+                    out = _Writer(draft)
+                except FileExistsError as exc:
+                    raise Refused(f"another program has made {draft.name}; it stays as it is, try again") from exc
+                made = True
                 try:
                     rows = [self._write(out, key) for key in keys]
                     out.finish({"format": FORMAT, "archive_id": archive_id, "created_at": created, "forecast_format": forecast.FORMAT, "model_store_id": self.revisions.store_id() if self.revisions else None, "forecasts": rows})
@@ -529,22 +547,21 @@ class Keeper:
                 if [f["signature"] for f in seen["forecasts"]] != [self._parts(key)["signature"] for key in keys]:
                     raise Refused("a forecast changed while it was exported; nothing was kept")
                 self.fault("verified")
-                ours = file_id(draft)
+                ours = (file_id(draft),)
                 try:
                     _place_new(draft, final)
-                except FileExistsError:
+                except FileExistsError as exc:
                     ours = None
-                    raise
+                    raise Refused(f"another program has made {final.name}; it stays as it is, try again") from exc
                 doc = {"archive_id": archive_id, "name": name, "sha256": seen["sha256"], "bytes": seen["bytes"], "format": FORMAT, "created_at": created, "verified_at": utc_now(), "forecasts": seen["forecasts"],
                        "write_s": round(wrote, 3), "verify_s": round(time.perf_counter() - began, 3)}
                 self.repo._all("INSERT INTO storage_archives VALUES (?, ?, ?)", (archive_id, created, json.dumps(doc)))
-                listed = True
             except (OSError, sqlite3.OperationalError) as exc:
-                raise forecast.Overfull(f"the archive could not be written ({_plain(exc)}); nothing was kept of it and nothing was deleted") from exc
-            finally:
-                if not listed and ours and file_id(final) == ours:  # a file of somebody else under this name stays
-                    final.unlink(missing_ok=True)
-                draft.unlink(missing_ok=True)
+                raise forecast.Overfull(f"the archive could not be written ({_plain(exc)}){undo()}. No forecast was deleted") from exc
+            except BaseException:
+                undo()
+                raise
+            draft.unlink(missing_ok=True)
         return doc
 
     def _entries(self, key: str, p: Mapping[str, Any]) -> Iterator[tuple[str, Callable[[], Iterable[bytes]]]]:

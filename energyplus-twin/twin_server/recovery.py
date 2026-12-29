@@ -200,11 +200,15 @@ def _with_inboxes(plan: list[dict[str, Any]], store: Path) -> Iterator[None]:
         kept = []
         if not _intent(store).exists():
             for path, copied, which in made:
-                if os.path.lexists(path) and (file_id(path) != which or not _take_back(path, copied)):
-                    kept.append(str(path))
+                if not os.path.lexists(path):
+                    continue
+                now = file_id(path)
+                if which is None or now is None:  # two unknown numbers say nothing, also not that they are equal
+                    kept.append(f"{path} was kept, because on this disk it can not be told whether it is still the same file")
+                elif now != which or not _take_back(path, copied):
+                    kept.append(f"{path} changed meanwhile, for example by new readings, so it was kept with all of them")
         if kept and isinstance(exc, Exception):
-            raise StoreError(f"{exc}. The databases were not restored, but the inbox {' and '.join(kept)} changed meanwhile, for example by new readings, so it was kept with all of them. "
-                             "Restore again: an inbox that holds everything of the backup stays") from exc
+            raise StoreError(f"{exc}. The databases were not restored. The inbox {'; the inbox '.join(kept)}. Restore again: an inbox that holds everything of the backup stays") from exc
         raise
     finally:
         for lock in locks:
