@@ -10,6 +10,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import time
 import unittest
 import uuid
 import zipfile
@@ -335,6 +336,72 @@ class CleanupTests(Base):
         self.assertIn("upload it again", got.text)
         self.assertEqual(s.repo._all("SELECT COUNT(*) FROM forecasts"), [(0,)])
 
+    CHANGES = {"step_ms": "UPDATE forecast_steps SET step_ms = 982.5 WHERE k = 3", "stored_at": "UPDATE forecast_steps SET stored_at = '2020-01-01T00:00:00+00:00' WHERE k = 1",
+               "target": "UPDATE forecast_steps SET target = '2020-01-01T00:00:00+00:00' WHERE k = 1", "chain": "UPDATE forecast_steps SET chain = 'x' WHERE k = 1",
+               "record": "UPDATE forecast_steps SET doc = (SELECT doc FROM forecast_steps WHERE k = 2) WHERE k = 1", "not readable": "UPDATE forecast_steps SET doc = x'00' WHERE k = 1",
+               "recording": "UPDATE traces SET body = x'789c030000000001'", "recording date": "UPDATE traces SET created_at = '2020'", "input": "UPDATE forecast_files SET data = x'789c030000000001'"}
+
+    def test_a_forecast_that_is_not_as_in_its_archive_stays_whatever_column_changed(self):
+        for what, sql in self.CHANGES.items():
+            for when in ("before the plan", "after the plan", "removing"):
+                with self.subTest(what, when=when):
+                    s = self.server(self.folder / f"{what}-{when}.db")
+                    (key, other), _ = self.ready(s, "a", "b")
+                    change = lambda: s.repo._all(sql)
+                    if when == "before the plan":
+                        change()
+                        plan = self.plan(s)
+                        self.assertEqual(plan["forecasts"], [])
+                        self.assertIn("no verified archive holds it as it is now", self.why(plan, key))
+                    else:
+                        plan = self.plan(s)
+                        self.assertEqual(len(plan["forecasts"]), 2)
+                        if when == "after the plan":
+                            change()
+                        else:  # between the last look at the plan and the transaction, as only a program outside of this server could
+                            real = s.keeper._same
+                            looks = []
+                            s.keeper._same = lambda *a: (real(*a), looks.append(1), len(looks) == 2 and change())
+                        before = None if when == "removing" else self.content(s, "traces", "forecast_files", "storage_tombstones")
+                        got = s.http.post("/api/storage/cleanup/apply", json={"plan_hash": plan["plan_hash"], "confirm": plan["confirm"]})
+                        self.assertGreaterEqual(got.status_code, 400)
+                        if when == "removing" and what in ("recording", "recording date", "input"):
+                            # Both forecasts use it. The first may go, because its archive is right; what changed stays with the other one.
+                            self.assertEqual([x["id"] for x in s.keeper.tombstones() if x["kind"] != "forecast"], [])
+                            self.assertEqual([s.repo._all(f"SELECT COUNT(*) FROM {x}")[0][0] for x in ("forecasts", "traces", "forecast_files")], [1, 1, 2])
+                            continue
+                        self.assertEqual(s.keeper.tombstones(), [])
+                        if before:
+                            self.assertEqual(self.content(s, "traces", "forecast_files", "storage_tombstones"), before)
+                    self.assertEqual(s.repo._all("SELECT COUNT(*) FROM forecasts"), [(2,)])
+                    self.assertEqual(s.repo._all("SELECT COUNT(DISTINCT forecast_id) FROM forecast_steps"), [(2,)])
+
+    def test_what_happens_after_the_last_look_at_the_plan_still_counts(self):
+        def reserve(s, key, archive):
+            s.repo._all("INSERT INTO forecasts SELECT 'new', created_at, 'queued', doc FROM forecasts WHERE forecast_id = ?", (key,))
+        for what, act, reason in (("a reference", lambda s, key, _: self.refer(s, key), "is needed"), ("a reserved forecast", reserve, "waiting or running"),
+                                  ("no archive", lambda s, _, a: (s.keeper.folder / a["name"]).unlink(), "")):
+            with self.subTest(what):
+                s = self.server(self.folder / f"{what}.db")
+                (key,), archive = self.ready(s, "a")
+                plan, real, looks = self.plan(s), s.keeper._same, []
+                s.keeper._same = lambda *a: (real(*a), looks.append(1), len(looks) == 2 and act(s, key, archive))
+                got = s.http.post("/api/storage/cleanup/apply", json={"plan_hash": plan["plan_hash"], "confirm": plan["confirm"]})
+                self.assertGreaterEqual(got.status_code, 400)
+                self.assertIn(reason, got.text)
+                self.assertEqual((s.repo._all("SELECT COUNT(*) FROM forecasts WHERE forecast_id = ?", (key,)), s.keeper.tombstones()), ([(1,)], []))
+
+    def test_an_older_archive_that_holds_the_present_state_is_used(self):
+        s = self.server()
+        (key,), first = self.ready(s, "a")
+        was = s.repo._all("SELECT step_ms FROM forecast_steps WHERE k = 3")[0][0]
+        s.repo._all("UPDATE forecast_steps SET step_ms = 1000 WHERE k = 3")
+        self.export(s, key)
+        s.repo._all("UPDATE forecast_steps SET step_ms = ? WHERE k = 3", (was,))
+        plan = self.plan(s)
+        self.assertEqual(plan["forecasts"][0]["archive"]["name"], first["name"])
+        self.apply(s, plan)
+
     def test_an_archive_that_changes_after_its_check_stops_the_cleanup(self):
         s = self.server()
         (key,), archive = self.ready(s, "a")
@@ -608,6 +675,83 @@ class ArchiveTests(Base):
             self.assertIn("another export or cleanup", self.export(self.s, self.keys[0], code=409)["detail"])
 
 
+    # --- a file that appears while an archive is read back ---
+    def test_a_file_that_somebody_makes_meanwhile_stays_as_it_is(self):
+        sides = ("", *recovery.SIDE_FILES)
+        stages = [(retention, "verify", s) for s in sides] + [(retention, "SqliteRepository", s) for s in sides] + [(retention, "sync_file", s) for s in sides] + [(retention, "_place_new", "")]
+        for n, (module, name, side) in enumerate(stages):
+            target, real = self.folder / f"late-{n}.db", getattr(module, name)
+            theirs = Path(f"{target}{side}")
+
+            def stage(*a, **more):
+                if name == "verify":
+                    out = real(*a, **more)
+                    self.foreign(theirs)
+                    return out
+                self.foreign(theirs)
+                return real(*a, **more)
+            with self.subTest(name, side=side), mock.patch.object(module, name, stage):
+                with self.assertRaises(retention.Refused):
+                    retention.read_back(self.path, target)
+                self.assertEqual(theirs.read_bytes(), self.foreign(self.folder / "same.db"))
+                self.assertEqual(sorted(p.name for p in self.folder.glob(f"*late-{n}.db*")), [theirs.name])  # and nothing of ours is left
+
+    def foreign(self, path):
+        path.unlink(missing_ok=True)
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TABLE theirs (a)")
+            db.commit()
+        return path.read_bytes()
+
+    def test_a_failure_leaves_nothing_and_the_next_try_works(self):
+        target = self.folder / "back.db"
+        for name in ("sync_file", "_place_new"):
+            with mock.patch.object(retention, name, side_effect=OSError("disk")), self.assertRaises(OSError):
+                retention.read_back(self.path, target)
+            self.assertEqual(list(self.folder.glob("*back.db*")), [])
+        self.assertEqual(retention.read_back(self.path, target)["into"], str(target))
+
+    READ = "import sys, time, pathlib; sys.path[:0] = sys.argv[1:3]; import isolated_twin; from twin_server import retention\n"
+
+    def process(self, code, *args):
+        p = subprocess.Popen([sys.executable, "-c", self.READ + code, str(Path(__file__).parent), str(Path(retention.__file__).parents[1]), *map(str, args)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.communicate()))
+        return p
+
+    def test_of_two_processes_one_wins_and_the_other_changes_nothing(self):
+        code = """
+go = pathlib.Path(sys.argv[5])
+print("ready", flush=True)
+for n in range(6):
+    while not pathlib.Path(f"{go}{n}").exists(): time.sleep(0.0005)
+    target = pathlib.Path(f"{sys.argv[4]}{n}")
+    try:
+        retention.read_back(pathlib.Path(sys.argv[3]), target)
+        print("won", retention._sha(target.read_bytes()), flush=True)
+    except retention.Refused:
+        print("refused", flush=True)
+"""
+        target, go = self.folder / "race.db", self.folder / "go"
+        two = [self.process(code, self.path, target, go) for _ in range(2)]
+        for p in two:
+            self.assertEqual(p.stdout.readline(), "ready\n", p.poll() is not None and p.stderr.read())
+        for n in range(6):
+            Path(f"{go}{n}").touch()
+            said = sorted(p.stdout.readline().split() for p in two)
+            self.assertEqual([s[0] for s in said], ["refused", "won"])
+            self.assertEqual(retention._sha(Path(f"{target}{n}").read_bytes()), said[1][1])
+            with contextlib.closing(sqlite3.connect(f"{target}{n}")) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM forecasts").fetchone(), (2,))
+        self.assertEqual(list(self.folder.glob(".race*")), [])
+
+    def test_a_process_that_is_killed_leaves_no_half_database_under_the_name(self):
+        for stage in ("verify", "sync_file", "_place_new"):
+            target = self.folder / f"cut-{stage}.db"
+            p = self.process(f"import os\nretention.{stage} = lambda *a: os._exit(7)\nretention.read_back(pathlib.Path(sys.argv[3]), pathlib.Path(sys.argv[4]))", self.path, target)
+            self.assertEqual((p.wait(60), target.exists()), (7, False), p.stderr.read())
+            self.assertTrue(retention.read_back(self.path, target)["ok"])
+
+
 class CommandTests(Base):
     def cli(self, *args):
         out, err = io.StringIO(), io.StringIO()
@@ -756,6 +900,128 @@ class BackupTests(Base):
         copy.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
         with mock.patch.dict(os.environ, TWIN_INBOX=str(self.live)), self.assertRaisesRegex(StoreError, "damaged: live.db"):
             self.restore(replace=True)
+
+    # --- a program that writes while the inbox is restored ---
+    WRITER = """
+import sys; sys.path[:0] = sys.argv[1:3]
+import isolated_twin, test_forecast as tf
+from pathlib import Path
+from twin_server import inbox
+from twin_server.model_store import StoreError
+print("ready", flush=True)
+box = None
+for line in sys.stdin:
+    try:
+        if line == "open\\n":
+            box = inbox.Inbox(Path(sys.argv[3]), tf.HEAD)
+        elif line == "old\\n":  # a version that knows no lock
+            with __import__("unittest.mock").mock.patch.object(inbox.recovery, "StoreLock"):
+                box = inbox.Inbox(Path(sys.argv[3]), tf.HEAD)
+        elif line == "close\\n":
+            box.close()
+        else:
+            box.ingest({"readings": [tf.r("OA", box.count(), 25.0)], "cursor": box.count()})
+        print("ok", *(box.head() if line == "add\\n" else ()), flush=True)
+    except StoreError as exc:
+        print("refused", exc, flush=True)
+"""
+
+    def writer(self):
+        p = subprocess.Popen([sys.executable, "-c", self.WRITER, str(Path(__file__).parent), str(Path(recovery.__file__).parents[1]), str(self.live)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.communicate()))
+        self.assertEqual(p.stdout.readline(), "ready\n", p.poll() is not None and p.stderr.read())
+
+        def say(word):
+            p.stdin.write(word + "\n")
+            p.stdin.flush()
+            return p.stdout.readline().strip()
+        say.process = p
+        return say
+
+    def lost(self):
+        """A backup with an inbox of two readings, and a new place where the inbox is missing."""
+        s = self.server()
+        env = mock.patch.dict(os.environ, TWIN_INBOX=str(self.live))
+        env.start()
+        self.addCleanup(env.stop)
+        head = self.filled(20.0, 21.0)
+        self.pair(s.repo)
+        s.close()
+        self.place(self.folder / "two")
+        for side in ("", "-wal", "-shm"):
+            Path(f"{self.live}{side}").unlink(missing_ok=True)
+        return head
+
+    def test_no_program_can_write_into_an_inbox_while_it_is_restored(self):
+        head, say, said = self.lost(), self.writer(), []
+        for name in ("_place_new", "_replace"):  # just before the inbox is there, and when the databases follow
+            def fail(*a, **more):
+                said.append(say("open"))
+                raise StoreError("controlled failure")
+            with mock.patch.object(recovery, name, fail), self.assertRaisesRegex(StoreError, "controlled failure"):
+                self.restore(replace=True)
+            self.assertFalse(self.live.exists())
+        self.assertTrue(all(x.startswith("refused") and "is being restored" in x for x in said), said)
+        self.assertEqual(self.restore(replace=True)["inboxes"][0]["action"], "restored")
+        self.assertEqual((say("open"), say("add").split()[0]), ("ok", "ok"))  # the lock ends with the restore
+        say("close")
+        self.assertGreater(self.filled()[0], head[0])
+
+    def test_a_restore_waits_for_no_program_that_has_the_inbox_open(self):
+        self.lost()
+        say = self.writer()
+        self.assertEqual(say("open"), "ok")
+        for side in ("-wal", "-shm", ""):  # the file was lost under it
+            with contextlib.suppress(OSError):
+                Path(f"{self.live}{side}").unlink()
+        if self.live.exists():  # Windows keeps a file that is open
+            with self.assertRaises(StoreError):
+                self.restore(replace=True)
+        else:
+            with self.assertRaisesRegex(StoreError, "stop it first"):
+                self.restore(replace=True)
+            self.assertFalse(self.live.exists())
+        say.process.kill()  # the lock of a killed program is gone
+        say.process.wait()
+        for side in ("", "-wal", "-shm"):
+            for _ in range(100):  # Windows closes the files of a killed program a moment later
+                with contextlib.suppress(PermissionError):
+                    Path(f"{self.live}{side}").unlink(missing_ok=True)
+                    break
+                time.sleep(0.05)
+        self.assertEqual(self.restore(replace=True)["inboxes"][0]["action"], "restored")
+
+    def test_readings_of_a_program_without_the_lock_are_kept_too(self):
+        for close in (False, True):
+            with self.subTest(closed=close):
+                head, say, added = self.lost() if not close else head, self.writer(), []
+
+                def fail(*a, **more):
+                    self.assertEqual(say("old"), "ok")
+                    added.append(say("add").split())
+                    if close:
+                        say("close")
+                    raise StoreError("controlled failure")
+                with mock.patch.object(recovery, "_replace", fail), self.assertRaisesRegex(StoreError, "was kept with all of them"):
+                    self.restore(replace=True)
+                if not close:
+                    say("close")
+                with inbox.Inbox(self.live, readonly=True) as box:
+                    self.assertEqual([str(x) for x in box.head()], added[0][1:])
+                    box.verify(head)
+                self.assertIn("kept", self.restore(replace=True)["inboxes"][0]["action"])  # the next try goes on with them
+                for side in ("", "-wal", "-shm"):
+                    Path(f"{self.live}{side}").unlink(missing_ok=True)
+
+    def test_a_restore_that_is_killed_leaves_an_inbox_that_can_be_used(self):
+        head = self.lost()
+        code = "import os, sys; sys.path.insert(0, sys.argv[1])\nfrom pathlib import Path\nfrom twin_server import recovery\nrecovery._replace = lambda *a, **k: os._exit(7)\nrecovery.restore(*map(Path, sys.argv[2:5]), replace=True)"
+        p = subprocess.run([sys.executable, "-c", code, str(Path(recovery.__file__).parents[1]), str(self.folder / "pair"), str(self.volume / "models.db"), str(self.volume / "twin.db")], capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 7, p.stderr)
+        newer = self.filled(30.0)
+        self.assertGreater(newer[0], head[0])
+        self.assertIn("kept", self.restore(replace=True)["inboxes"][0]["action"])
+        self.assertEqual(self.filled(), newer)
 
 
 @unittest.skipUnless(tf.READY, "EnergyPlus 26.1 is not installed")

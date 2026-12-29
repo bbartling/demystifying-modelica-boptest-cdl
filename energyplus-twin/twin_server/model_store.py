@@ -121,9 +121,8 @@ def _place_new(temp: Path, target: Path) -> None:
         except FileExistsError:
             raise
         except OSError:  # a file system without hard links, such as a USB stick
-            if target.exists():
-                raise FileExistsError(f"{target} already exists") from None
-            os.rename(temp, target)
+            os.close(os.open(target, os.O_CREAT | os.O_EXCL, 0o600))  # the name is ours, or this raises FileExistsError
+            os.replace(temp, target)
         temp.unlink(missing_ok=True)
         sync_dir(target.parent)
 

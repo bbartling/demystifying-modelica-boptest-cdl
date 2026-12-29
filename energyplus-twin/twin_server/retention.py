@@ -25,6 +25,7 @@ import re
 import shutil
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -227,15 +228,25 @@ def verify(path: Path) -> dict[str, Any]:
 
 
 def read_back(path: Path, target: Path) -> dict[str, Any]:
-    """The archive in a new run database, never in one that exists. A server with TWIN_DB on it shows the same series."""
+    """The archive in a new run database, never in one that exists. A server with TWIN_DB on it shows the same series.
+
+    It is made in a new folder beside the target and gets its name only when it is complete. Whoever makes a file with that name meanwhile
+    keeps it as it is. A process that is killed leaves the folder, which nobody reads and which can be deleted.
+    """
     from .api_forecast import Jobs
-    target, held = Path(target), [f for f in (Path(f"{target}{side}") for side in ("", *recovery.SIDE_FILES)) if f.exists()]
-    if held:
-        raise Refused(f"{held[0]} already exists; an archive is only read into a new file")
+    target = Path(target)
+
+    def free() -> None:
+        for side in ("", *recovery.SIDE_FILES):
+            if os.path.lexists(f"{target}{side}"):
+                raise Refused(f"{target}{side} already exists; an archive is only read into a new file")
+    free()
     checked = verify(path)
-    repo = None
+    target.parent.mkdir(parents=True, exist_ok=True)
+    own = Path(tempfile.mkdtemp(prefix=f".{target.name}.", dir=target.parent))
+    draft, repo = own / "runs.db", None
     try:
-        repo = SqliteRepository(str(target))
+        repo = SqliteRepository(str(draft))
         Jobs(repo)
         with _opened(Path(path)) as (r, whole), repo._transaction():
             if whole != checked["sha256"]:
@@ -257,14 +268,21 @@ def read_back(path: Path, target: Path) -> dict[str, Any]:
                     put("INSERT INTO answers VALUES ('forecasts', ?, ?, ?)", a)
                 for s in r.steps(f):
                     put("INSERT INTO forecast_steps VALUES (?, ?, ?, ?, ?, ?, ?)", (f["forecast_id"], s["k"], s["target"], s["chain"], zlib.compress(json.dumps(s["record"]).encode()), s["stored_at"], s["step_ms"]))
-        repo.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        busy = repo.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
         repo.close()
-    except BaseException:
+        if busy or any(Path(f"{draft}{side}").exists() for side in recovery.SIDE_FILES):
+            raise StoreError("the new database could not be finished; nothing was kept of it")
+        recovery.check_run_db(draft)
+        sync_file(draft)
+        free()
+        try:
+            _place_new(draft, target)
+        except FileExistsError as exc:
+            raise Refused(f"{target} was made by somebody else meanwhile; it stays as it is") from exc
+    finally:
         if repo:
             repo.close()
-        for side in ("", *recovery.SIDE_FILES):
-            Path(f"{target}{side}").unlink(missing_ok=True)
-        raise
+        shutil.rmtree(own, ignore_errors=True)
     return {**checked, "into": str(target)}
 
 
@@ -524,31 +542,61 @@ class Keeper:
                     final.unlink(missing_ok=True)
         return doc
 
-    def _write(self, out: _Writer, key: str) -> dict[str, Any]:
-        p = self._parts(key)
+    def _entries(self, key: str, p: Mapping[str, Any]) -> Iterator[tuple[str, Callable[[], Iterable[bytes]]]]:
+        """Everything that is stored about a forecast, as the entries of an archive. Writing and comparing both use this, so no column can be left out of one of them."""
         doc, trace_id = p["doc"], p["doc"]["trace_id"]
         traces = self.repo._all("SELECT created_at, doc, body FROM traces WHERE trace_id = ?", (trace_id,))
         if not traces:
             raise Refused(f"the recording of forecast {key} is not stored any more, so an archive of it would not be complete")
+        yield f"traces/{trace_id}.json", lambda: [json.dumps({"created_at": traces[0][0], "doc": traces[0][1]}).encode()]
+        yield f"traces/{trace_id}.jsonl", lambda: [zlib.decompress(traces[0][2])]
         store = object.__new__(forecast.Store)
         store.repo = self.repo
-        inputs = {name: store.file(sha) for name, sha in doc["files"].items()}
-        rows = self.repo._all("SELECT k, target, chain, doc, stored_at, step_ms FROM forecast_steps WHERE forecast_id = ? ORDER BY k", (key,))
-        records = (json.loads(zlib.decompress(r[3])) for r in rows)
+        for sha in dict.fromkeys(doc["files"].values()):
+            yield f"inputs/{sha}", lambda sha=sha: [store.file(sha)]
+        yield f"forecasts/{key}.json", lambda: [json.dumps({"created_at": p["created_at"], "state": p["state"], "doc": p["text"], "attempts": p["attempts"], "answers": p["answers"]}).encode()]
+
+        def steps() -> Iterator[bytes]:
+            for k, target, chain, record, stored_at, step_ms in self.repo._all("SELECT k, target, chain, doc, stored_at, step_ms FROM forecast_steps WHERE forecast_id = ? ORDER BY k", (key,)):
+                yield json.dumps({"k": k, "target": target, "chain": chain, "stored_at": stored_at, "step_ms": step_ms})[:-1].encode() + b', "record": ' + zlib.decompress(record) + b"}\n"
+        yield f"steps/{key}.jsonl", steps
+        for ref, created, text in self._references(key):
+            yield f"references/{ref}.json", lambda created=created, text=text: [json.dumps({"created_at": created, "doc": text}).encode()]
+
+    def _references(self, key: str) -> list[tuple]:
+        return self._rows("diagnosis_references", "SELECT DISTINCT r.reference_id, r.created_at, r.doc FROM diagnosis_references r, json_each(r.doc, '$.forecasts') u WHERE json_extract(u.value, '$.forecast_id') = ? ORDER BY 1", (key,))
+
+    def _held(self, key: str, p: Mapping[str, Any], archive: Mapping[str, Any], seen: dict[str, str] | None = None, stays: Iterable[str] = ()) -> bool:
+        """Whether an archive holds every stored byte of a forecast as it is now. seen: hashes that are known already. stays: entries that are not going to be deleted."""
+        seen, stays = {} if seen is None else seen, set(stays)
+        try:
+            for name, parts in self._entries(key, p):
+                if name in stays:
+                    continue
+                if name not in seen:
+                    sha = hashlib.sha256()
+                    for part in parts():
+                        sha.update(part)
+                    seen[name] = sha.hexdigest()
+                if archive["entries"].get(name, {}).get("sha256") != seen[name]:
+                    return False
+        except (LookupError, ValueError, TypeError, RuntimeError, zlib.error):  # what is stored can not be read, so nobody can say that it is held
+            return False
+        return True
+
+    def _write(self, out: _Writer, key: str) -> dict[str, Any]:
+        p = self._parts(key)
+        doc, trace_id, entries = p["doc"], p["doc"]["trace_id"], dict(self._entries(key, p))
+        inputs = {name: entries[f"inputs/{sha}"]()[0] for name, sha in doc["files"].items()}
+        rows = self.repo._all("SELECT k, target, chain, doc FROM forecast_steps WHERE forecast_id = ? ORDER BY k LIMIT 1", (key,))
         form = json.loads(zlib.decompress(rows[0][3])).get("format") if rows else forecast.FORMAT
         start = _start(doc, inputs["model.idf"], inputs["weather.epw"], form or "")
         if rows and _step_hash(start, json.loads(zlib.decompress(rows[0][3]))) != rows[0][2]:
             raise Refused(f"the minutes of forecast {key} do not fit to its inputs, or are of a version that this one can not check; it stays as it is")
-        out.add(f"traces/{trace_id}.json", [json.dumps({"created_at": traces[0][0], "doc": traces[0][1]}).encode()])
-        out.add(f"traces/{trace_id}.jsonl", [zlib.decompress(traces[0][2])])
-        for name, data in inputs.items():
-            out.add(f"inputs/{doc['files'][name]}", [data])
-        out.add(f"forecasts/{key}.json", [json.dumps({"created_at": p["created_at"], "state": p["state"], "doc": p["text"], "attempts": p["attempts"], "answers": p["answers"]}).encode()])
-        out.add(f"steps/{key}.jsonl", (json.dumps({"k": r[0], "target": r[1], "chain": r[2], "stored_at": r[4], "step_ms": r[5], "record": record}).encode() + b"\n" for r, record in zip(rows, records)))
-        references = self._rows("diagnosis_references", "SELECT DISTINCT r.reference_id, r.created_at, r.doc FROM diagnosis_references r, json_each(r.doc, '$.forecasts') u WHERE json_extract(u.value, '$.forecast_id') = ? ORDER BY 1", (key,))
-        for ref, created, text in references:
-            out.add(f"references/{ref}.json", [json.dumps({"created_at": created, "doc": text}).encode()])
-        return {"forecast_id": key, "references": [r[0] for r in references], "title": doc.get("title"), "state": p["state"], "trace_id": trace_id, "steps": p["steps"], "step_format": form or "", "chain_start": start, "chain_head": p["head"] or start, "signature": p["signature"]}
+        for name, parts in entries.items():
+            if name not in out.entries:  # a trace or a model that several forecasts share
+                out.add(name, parts())
+        return {"forecast_id": key, "references": [r[0] for r in self._references(key)], "title": doc.get("title"), "state": p["state"], "trace_id": trace_id, "steps": p["steps"], "step_format": form or "", "chain_start": start, "chain_head": p["head"] or start, "signature": p["signature"]}
 
     # --- plan ------------------------------------------------------------------------------------
     def _links(self) -> dict[str, list[str]]:
@@ -574,13 +622,15 @@ class Keeper:
         return out
 
     def _files(self) -> dict[str, dict[str, Any]]:
-        """Listed archives that are there and have the listed bytes, newest first."""
+        """Listed archives that are there and have the listed bytes, newest first, each with the hashes of its entries."""
         out = {}
         for a in reversed(self.archives()):
             path = self.folder / a["name"] if a["present"] else None
             with contextlib.suppress(OSError, Damaged):
-                if path and path.stat().st_size == a["bytes"] and _outer(path)[2] == a["sha256"]:
-                    out[a["archive_id"]] = a
+                if path and path.stat().st_size == a["bytes"]:
+                    with _opened(path) as (r, whole):
+                        if whole == a["sha256"]:
+                            out[a["archive_id"]] = {**a, "entries": r.manifest["entries"]}
         return out
 
     def plan(self, now: dt.datetime | None = None, good: Mapping[str, dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -590,10 +640,11 @@ class Keeper:
         with self.repo.lock:
             policy, links = self.policy(), self._links()
             candidates = {c["sha256"]: c["id"] for c in self.revisions.candidates()} if self.revisions else {}
-            exported = {}
+            exported: dict[str, list[dict[str, Any]]] = {}
+            seen: dict[str, str] = {}
             for a in good.values():
                 for f in a["forecasts"]:
-                    exported.setdefault(f["signature"], a)
+                    exported.setdefault(f["signature"], []).append(a)
             keys = [k for (k,) in self._rows("forecasts", "SELECT forecast_id FROM forecasts ORDER BY created_at DESC, forecast_id")]
             items, protected, users = [], [], {}
             for n, key in enumerate(keys):
@@ -612,7 +663,7 @@ class Keeper:
                 why += links.get(key, [])
                 if (sha := (doc.get("model") or {}).get("sha256")) in candidates:
                     why.append(f"its model is the open candidate {candidates[sha]}")
-                archive = exported.get(p["signature"])
+                archive = next((a for a in exported.get(p["signature"], ()) if why or self._held(key, p, a, seen)), None)  # what stays for another reason is not compared
                 if not archive:
                     why.append("no verified archive holds it as it is now")
                 row = {"forecast_id": key, "title": doc.get("title"), "state": p["state"], "created_at": p["created_at"], "steps": p["steps"], "chain_head": p["head"], "signature": p["signature"]}
@@ -675,9 +726,10 @@ class Keeper:
                 self._same(self.plan(now, good), plan_hash)
                 for item in before["forecasts"]:
                     try:
-                        if state(name := item["archive"]["name"]) != checked[name]:
-                            raise sqlite3.Error(f"{name} was changed after it was checked")
-                        self._remove(item, {t["trace_id"] for t in before["traces"]}, plan_hash, by)
+                        def there(name: str = item["archive"]["name"]) -> None:
+                            if state(name) != checked[name]:
+                                raise sqlite3.Error(f"{name} was changed after it was checked")
+                        self._remove(item, good[item["archive"]["archive_id"]], there, {t["trace_id"] for t in before["traces"]}, plan_hash, by)
                     except (OSError, sqlite3.Error) as exc:
                         raise Partly(_plain(exc), done) from exc
                     done.append(item["forecast_id"])
@@ -689,13 +741,24 @@ class Keeper:
         if plan["plan_hash"] != plan_hash:
             raise Refused("something changed since this plan was made, or it was applied already; look at a new plan")
 
-    def _remove(self, item: Mapping[str, Any], traces: set[str], plan_hash: str, by: str) -> None:
+    def _remove(self, item: Mapping[str, Any], archive: Mapping[str, Any], there: Callable[[], None], traces: set[str], plan_hash: str, by: str) -> None:
         run, one = self.repo.db.execute, lambda sql, *a: self.repo.db.execute(sql, a).fetchone()
         key, trace_id = item["forecast_id"], item["trace_id"]
         with self.repo._transaction():
             p = self._parts(key)
             if p["signature"] != item["signature"]:
                 raise sqlite3.IntegrityError(f"forecast {key} changed")
+            # Nobody can write from here on. What the plan found is looked at once more, and every byte that goes is compared with the archive.
+            if busy := self._busy():
+                raise sqlite3.IntegrityError(f"forecast {busy[0]} is waiting or running")
+            if why := self._links().get(key):
+                raise sqlite3.IntegrityError(f"forecast {key} is needed: {why[0]}")
+            used = {f"inputs/{sha}" for sha in item["files"] if one("SELECT 1 FROM forecasts f, json_each(f.doc, '$.files') n WHERE n.value = ? AND f.forecast_id != ? LIMIT 1", sha, key)}
+            if trace_id not in traces or one("SELECT 1 FROM forecasts WHERE json_extract(doc, '$.trace_id') = ? AND forecast_id != ? LIMIT 1", trace_id, key):
+                used |= {f"traces/{trace_id}.json", f"traces/{trace_id}.jsonl"}
+            if not self._held(key, p, archive, stays=used):
+                raise sqlite3.IntegrityError(f"forecast {key} is not the same as in {item['archive']['name']} any more; export it again")
+            there()
             days: dict[str, int] = {}
             add = lambda day, size: days.__setitem__(day[:10], days.get(day[:10], 0) + size)
             add(p["created_at"], len(p["text"]))

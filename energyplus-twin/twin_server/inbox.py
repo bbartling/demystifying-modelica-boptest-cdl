@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Protocol
 
-from . import forecast, telemetry
+from . import forecast, recovery, telemetry
 
 UTC, STEP = dt.timezone.utc, dt.timedelta(seconds=60)
 LATE_S = 60.0  # a decision made more than this after its minute is missed
@@ -78,7 +78,10 @@ def _hash(before: str, seq: int, kind: str, key: str, doc: str) -> str:
 
 
 class Inbox:
-    """One source's readings in an SQLite file of its own. One object belongs to one thread; other processes may read at any time."""
+    """One source's readings in an SQLite file of its own. One object belongs to one thread; other processes may read at any time.
+
+    An Inbox for writing holds a shared lock on `<file>.lock` until it is closed, so that no restore puts this file in place or takes it back meanwhile.
+    """
 
     def __init__(self, path: Path, header: Mapping[str, Any] | None = None, *, receipts: str = "observed", clock: Any = None, readonly: bool = False,
                  max_bytes: int = MAX_BYTES, max_readings: int = telemetry.MAX_READINGS, max_poll_rows: int = MAX_POLL_ROWS, max_poll_bytes: int = MAX_POLL_BYTES, fault: Callable[[str], None] | None = None):
@@ -90,7 +93,12 @@ class Inbox:
         self.max_bytes, self.max_readings, self.max_poll_rows, self.max_poll_bytes = max_bytes, max_readings, max_poll_rows, max_poll_bytes
         self.fault = fault or (lambda _: None)
         path = Path(path).resolve()
-        self.db = sqlite3.connect(path.as_uri() + "?mode=ro" if readonly else path, uri=readonly, timeout=30, isolation_level=None)
+        self._lock = None if readonly else recovery.StoreLock(path, busy=f"the inbox {path.name} is being restored, or too many programs have it open; try again later")
+        try:
+            self.db = sqlite3.connect(path.as_uri() + "?mode=ro" if readonly else path, uri=readonly, timeout=30, isolation_level=None)
+        except BaseException:
+            self._unlock()
+            raise
         try:
             if not readonly:
                 self._create(header)
@@ -101,7 +109,7 @@ class Inbox:
             if header is not None and telemetry.Header(header).doc != telemetry.Header(self.header).doc:
                 raise ValueError("this inbox holds the readings of another header; start a new inbox")
         except BaseException:
-            self.db.close()
+            self.close()
             raise
         checked = telemetry.Header(self.header)
         self._points = checked.points
@@ -126,6 +134,11 @@ class Inbox:
 
     def close(self) -> None:
         self.db.close()
+        self._unlock()
+
+    def _unlock(self) -> None:
+        if self._lock:
+            self._lock.release()
 
     def __enter__(self) -> "Inbox":
         return self

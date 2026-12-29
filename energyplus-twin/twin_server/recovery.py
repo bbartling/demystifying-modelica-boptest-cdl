@@ -167,28 +167,60 @@ def _plan_inboxes(source: Path, manifest: dict[str, Any] | None) -> list[dict[st
 
 @contextlib.contextmanager
 def _with_inboxes(plan: list[dict[str, Any]], store: Path) -> Iterator[None]:
-    """Missing inboxes go in place first; they disappear again when the restore of the databases was not decided."""
-    made = []
+    """Missing inboxes go in place first; they disappear again when the restore of the databases was not decided.
+
+    From before that until the end nobody else can open such an inbox for writing: a program that collects readings holds the same lock as long
+    as it runs. A program of an older version does not, so an inbox that is not exactly the copy any more is never deleted.
+    """
+    made: list[tuple[Path, str]] = []
+    locks: list[StoreLock] = []
     try:
         for row in plan:
             if row["action"] == "restored":
                 target = Path(row["to"])
-                target.parent.mkdir(parents=True, exist_ok=True)
+                locks.append(StoreLock(target, exclusive=True, busy=f"a program that collects readings has the inbox {target} open; stop it first"))
+                if left := [p for p in (Path(f"{target}{s}") for s in ("", *SIDE_FILES)) if os.path.lexists(p)]:
+                    raise StoreError(f"{left[0]} was made while the restore began; try again")
                 draft = Path(f"{target}.incoming-{_stamp()}")
                 try:
                     shutil.copyfile(row["from"], draft)
                     give_to_owner(draft, target.parent)
                     sync_file(draft)
-                    _place_new(draft, target)
+                    copied = _file_sha(draft)
+                    try:
+                        _place_new(draft, target)
+                    except FileExistsError as exc:
+                        raise StoreError(f"{target} was made while the restore began; try again") from exc
                 finally:
                     draft.unlink(missing_ok=True)
-                made.append(target)
+                made.append((target, copied))
         yield
-    except BaseException:
+    except BaseException as exc:
+        kept = []
         if not _intent(store).exists():
-            for path in made:
-                path.unlink(missing_ok=True)
+            for path, copied in made:
+                if not _take_back(path, copied):
+                    kept.append(str(path))
+        if kept and isinstance(exc, Exception):
+            raise StoreError(f"{exc}. The databases were not restored, but the inbox {' and '.join(kept)} got new readings meanwhile, so it was kept with all of them. "
+                             "Restore again: an inbox that holds everything of the backup stays") from exc
         raise
+    finally:
+        for lock in locks:
+            lock.release()
+
+
+def _take_back(path: Path, copied: str) -> bool:
+    """Delete an inbox that was just put in place, unless it is not that file any more or somebody has it open."""
+    try:
+        if any(Path(f"{path}{s}").exists() for s in SIDE_FILES) or _file_sha(path) != copied:
+            return False
+        path.unlink()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return True
 
 
 # --- backup ----------------------------------------------------------------------------------------
