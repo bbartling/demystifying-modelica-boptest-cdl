@@ -122,7 +122,12 @@ def _place_new(temp: Path, target: Path) -> None:
             raise
         except OSError:  # a file system without hard links, such as a USB stick
             os.close(os.open(target, os.O_CREAT | os.O_EXCL, 0o600))  # the name is ours, or this raises FileExistsError
-            os.replace(temp, target)
+            try:
+                os.replace(temp, target)
+            except BaseException:  # a kill right here leaves the empty file
+                if target.stat().st_size == 0:
+                    target.unlink()
+                raise
         temp.unlink(missing_ok=True)
         sync_dir(target.parent)
 

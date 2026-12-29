@@ -263,7 +263,7 @@ def report(rows: list[Mapping], frozen: Mapping[str, Any], online: Mapping[str, 
     line("Missed observable faults", share(rows, of_faults(seen, lambda f: not f["detected"])))
     count("Unobservable faults (no recorded value shows them)", sum(not seen(f) for f in faults), [r for r in rows if not all(map(seen, r["faults"]))])
     for what, some in (("on days without an observable fault", False), ("on days that have an observable fault as well", True)):
-        line(f"Unobservable faults for which no cause was named, {what}", share([r for r in rows if any(map(seen, r["faults"])) == some], lambda r: (sum(not seen(f) and not blamed(r, f) for f in r["faults"]), sum(not seen(f) for f in r["faults"]))))
+        line(f"Unobservable faults for which no cause was named, {what}", share([r for r in rows if any(map(seen, r["faults"])) == some], lambda r: (sum(not seen(f) and not f["says"] and not blamed(r, f) for f in r["faults"]), sum(not seen(f) for f in r["faults"]))))
     line("Recall when unobservable faults count as missed", share(rows, of_faults(lambda f: True, detected)))
     line("Precision of events: matched / (matched + false alarms)", share(rows, lambda r: (len(r["matched"]), len(r["matched"]) + len(r["false"]))))
     count("Further events of a fault already matched (neither right nor false)", sum(r["further"] for r in rows), [r for r in rows if r["further"]])

@@ -711,6 +711,15 @@ class ArchiveTests(Base):
             self.assertEqual(list(self.folder.glob("*back.db*")), [])
         self.assertEqual(retention.read_back(self.path, target)["into"], str(target))
 
+    @unittest.skipIf(os.name == "nt", "Windows renames without replacing")
+    def test_a_disk_without_hard_links(self):
+        target = self.folder / "stick.db"
+        with mock.patch.object(os, "link", side_effect=OSError("no links")):
+            with mock.patch.object(os, "replace", side_effect=OSError("disk")), self.assertRaises(OSError):
+                retention.read_back(self.path, target)
+            self.assertFalse(target.exists())
+            self.assertTrue(retention.read_back(self.path, target)["ok"])
+
     READ = "import sys, time, pathlib; sys.path[:0] = sys.argv[1:3]; import isolated_twin; from twin_server import retention\n"
 
     def process(self, code, *args):
