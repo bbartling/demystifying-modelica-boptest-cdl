@@ -557,7 +557,11 @@ class ModelStore:
             return doc
 
     def add_receipt(self, import_id: str, receipt: Mapping[str, Any], verified: Mapping[str, Any], note: str, files: Mapping[str, bytes]) -> dict[str, Any]:
-        """Add the result of a check. Earlier receipts stay as they are. `files`: what was simulated and is not an original of the import."""
+        """Add the result of a check. Earlier receipts stay as they are. `files`: what was simulated and is not an original of the import.
+
+        Each receipt gets the next number of this store in the same transaction, because times are whole seconds. The number stays outside
+        the receipt, whose id is the hash of its content. Receipts of earlier versions have none, and none is made up for them.
+        """
         with self._open(write=True) as db:
             doc = self._import(db, import_id)
             cal = doc["calibration"]
@@ -567,9 +571,16 @@ class ModelStore:
                 row = {"sha256": self._put_object(db, data), "bytes": len(data)}
                 doc["check_files"] = {**doc.get("check_files", {}), name: row}
                 db.execute("INSERT OR IGNORE INTO import_files VALUES (?, ?, ?)", (import_id, name, row["sha256"]))
-            doc["calibration"] = {**cal, "status": "verified" if receipt["result"]["pass"] else "not_reproduced", "verified": dict(verified), "receipts": [*cal.get("receipts", ()), dict(receipt)], "without_receipt": [*cal.get("without_receipt", ()), *bare], "note": note}
+            doc["calibration"] = {**cal, "status": "verified" if receipt["result"]["pass"] else "not_reproduced", "verified": dict(verified), "receipts": [*cal.get("receipts", ()), dict(receipt)], "receipt_order": {**cal.get("receipt_order", {}), receipt["id"]: self._next_receipt(db)}, "without_receipt": [*cal.get("without_receipt", ()), *bare], "note": note}
             db.execute("UPDATE imports SET doc = ? WHERE id = ?", (json.dumps(doc), import_id))
             return doc
+
+    @staticmethod
+    def _next_receipt(db: sqlite3.Connection) -> int:
+        row = db.execute("SELECT value FROM meta WHERE key = 'receipt_order'").fetchone()
+        number = int(row[0]) + 1 if row else 1
+        db.execute("INSERT OR REPLACE INTO meta VALUES ('receipt_order', ?)", (str(number),))
+        return number
 
     @staticmethod
     def _import(db: sqlite3.Connection, import_id: str) -> dict[str, Any]:
