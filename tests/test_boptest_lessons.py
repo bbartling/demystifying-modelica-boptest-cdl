@@ -9,6 +9,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 import urllib.request
@@ -267,7 +268,10 @@ const fails = async (args) => { try { await run(args); return 'no error'; } catc
     def test_package_contains_unity_hook_and_bridge(self):
         sys.path.insert(0, str(L10))
         import deploy_nf
-        files = {p.relative_to(deploy_nf.OUT).as_posix() for p in deploy_nf.package(engine="legacy-boptest")}
+        folder = tempfile.TemporaryDirectory()  # results/nf_app may hold the package that somebody is about to install
+        self.addCleanup(folder.cleanup)
+        out = Path(folder.name) / "package"
+        files = {p.relative_to(out).as_posix() for p in deploy_nf.package(out, engine="legacy-boptest")}
         u = deploy_nf.UNITY_DIR
         for rel in (
             "hooks/boptest_twin.js",
@@ -280,19 +284,19 @@ const fails = async (args) => { try { await run(args); return 'no error'; } catc
             "app.json",
         ):
             self.assertIn(rel, files)
-        main = (deploy_nf.OUT / "static" / "index.html").read_text(encoding="utf-8")
+        main = (out / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn('name="twin-backend" content="nf"', main)
-        html = (deploy_nf.OUT / "static" / u / "index.html").read_text(encoding="utf-8")
+        html = (out / "static" / u / "index.html").read_text(encoding="utf-8")
         self.assertNotIn("serviceWorker", html)
         self.assertNotIn("unity_bridge_sw.js", html)
         self.assertLess(html.index("twin_points.js"), html.index("unity_bridge.js"))
         self.assertLess(html.index("unity_bridge.js"), html.index("</head>"))
         self.assertLess(html.index("unity_bridge.js"), html.index('webgl.loader.js"'))
         self.assertLess(html.index("twin_points.js"), html.index("twin_bar.js"))
-        v = deploy_nf.script_version(deploy_nf.OUT / "static" / u)
+        v = deploy_nf.script_version(out / "static" / u)
         for name in deploy_nf.PAGE_SCRIPTS:
             self.assertIn(f'src="{name}?v={v}"', html)
-        build = deploy_nf.OUT / "static" / u / "Build"
+        build = out / "static" / u / "Build"
         self.assertIn(f"static/{u}/Build/webgl.framework.js", files)
         self.assertNotIn(f"static/{u}/Build/webgl.framework.js.gz", files)
         self.assertNotEqual((build / "webgl.framework.js").read_bytes()[:2], b"\x1f\x8b")
@@ -305,9 +309,9 @@ const fails = async (args) => { try { await run(args); return 'no error'; } catc
         self.assertIn("/static/unity_bridge.js", manifest_files)
         self.assertNotIn("/static/unity_bridge_sw.js", manifest_files)
         tracked = (L10 / "nf_app" / "hooks" / "boptest_twin.js").read_text(encoding="utf-8")
-        packaged = (deploy_nf.OUT / "hooks" / "boptest_twin.js").read_text(encoding="utf-8")
+        packaged = (out / "hooks" / "boptest_twin.js").read_text(encoding="utf-8")
         self.assertIn(f"HOOK_REVISION = 'sha256:{deploy_nf.hook_revision(tracked)}'", packaged)
-        manifest = json.loads((deploy_nf.OUT / "app.json").read_text(encoding="utf-8"))
+        manifest = json.loads((out / "app.json").read_text(encoding="utf-8"))
         labels = {g["label"] for g in manifest["hooks"][0]["points"]["globalVariables"]}
         self.assertIn("bop_zone_temp_c", labels)
         hook = (L10 / "nf_app" / "hooks" / "boptest_twin.js").read_text(encoding="utf-8")

@@ -6,6 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
+const os = require('node:os');
 const vm = require('node:vm');
 const http = require('node:http');
 const zlib = require('node:zlib');
@@ -14,7 +15,9 @@ const { findPython, pythonArgs } = require('./find_python');
 
 const ROOT = path.resolve(__dirname, '../..');
 const L10 = path.join(ROOT, 'demystifying-modelica-boptest-cdl', 'labs', 'tutorial10');
-const OUT = path.join(L10, 'results', 'nf_app', 'static');
+// A private folder: results/nf_app may hold the package that somebody is about to install.
+const PACKAGE = fs.mkdtempSync(path.join(os.tmpdir(), 'twin-loader-'));
+const OUT = path.join(PACKAGE, 'static');
 const BRIDGE = path.join(L10, 'nf_app', 'static', 'unity_bridge.js');
 const PREFIX = '/api/v1/apps/static/energyplus-twin/';
 const UNITY = 'unity/';
@@ -44,12 +47,12 @@ function nfLikeServer() {
 
 let server, base;
 test.before(async () => {
-  runPython([path.join(L10, 'deploy_nf.py'), '--package-only', '--engine', 'legacy-boptest']);
+  runPython([path.join(L10, 'deploy_nf.py'), '--package-only', '--engine', 'legacy-boptest', '--out', PACKAGE]);
   server = nfLikeServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = 'http://127.0.0.1:' + server.address().port + PREFIX;
 });
-test.after(() => server.close());
+test.after(() => { server.close(); fs.rmSync(PACKAGE, { recursive: true, force: true }); });
 
 /** A page-like window whose fetch is the real network fetch, with the bridge installed. */
 function pageWindow() {

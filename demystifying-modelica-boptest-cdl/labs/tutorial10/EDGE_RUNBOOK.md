@@ -102,7 +102,7 @@ The throttle bits, from the [Raspberry Pi documentation](https://www.raspberrypi
 
 ## Backup
 
-A backup is **the package folder of the installed version, kept on your PC**. The deployer overwrites `results/nf_app` each time, so copy it to `<kept>/<version>` after every install.
+A backup is **the package folder of the installed version, kept on your PC**. The deployer overwrites `results/nf_app` each time (tests and the BOPTEST teaching package use other folders), so copy it to `<kept>/<version>` after every install.
 
 1. Fetch the list of the installed version (skip this when the app is not installed). `NF_AUTH` holds the header for a token as well as for a user and a password, and is used again after the install:
 

@@ -65,7 +65,7 @@ def report_tier() -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    files = deploy_nf.package()
+    files = deploy_nf.package(RESULTS / "nf_app_check")  # never the folder of a package that somebody means to install
     print(f"Lesson 10: packaged {len(files)} NF app files (eplus-twin hook + React viewer, app id energyplus-twin)")
     nf = os.environ.get("NF_URL", "")
     state, detail = preflight(nf)

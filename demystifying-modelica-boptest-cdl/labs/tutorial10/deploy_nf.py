@@ -40,7 +40,8 @@ WEBGL = HERE.parent / "tutorial05" / "webgl"
 TWIN = REPO / "energyplus-twin" / "viewer"
 SHARED_UI = HERE.parent / "tutorial09" / "twin_ui.js"  # overlay on the legacy Unity viewer only
 UNITY_DIR = "unity"  # static/unity/ — Lesson 5 WebGL + twin_ui + bridge (learning path)
-OUT = HERE / "results" / "nf_app"
+OUT = HERE / "results" / "nf_app"  # the package that you mean to install
+LEGACY_OUT = HERE / "results" / "nf_app_legacy"  # apart, so that the teaching package never takes the place of the other
 # The bridge must run before the inline script that starts loading webgl.loader.js, so it goes in <head>, not deferred.
 # {v} is a hash of the three scripts, so a browser never keeps an older one after a redeploy.
 PAGE_SCRIPTS = ("twin_ui.js", "twin_points.js", "unity_bridge.js", "twin_bar.js")
@@ -177,10 +178,15 @@ def ensure_twin_built() -> Path:
     return dist
 
 
-def package(out: Path = OUT, engine: str = "energyplus", settings: dict | None = None) -> list[Path]:
+def folder_of(engine: str) -> Path:
+    return LEGACY_OUT if engine == "legacy-boptest" else OUT
+
+
+def package(out: Path | None = None, engine: str = "energyplus", settings: dict | None = None) -> list[Path]:
     """Package the R3F page (static/) and hooks. Default is EnergyPlus only; legacy-boptest adds BOPTEST + Unity (Lesson 10 teaching)."""
     if engine == "legacy-boptest" and not (WEBGL / "index.html").is_file():
         raise SystemExit(f"FAIL: Lesson 5 viewer missing at {WEBGL}")
+    out = out or folder_of(engine)
     twin_dist = ensure_twin_built()
     if out.exists():
         shutil.rmtree(out)
@@ -328,8 +334,8 @@ def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", set
         raise SystemExit("FAIL: a retained package is sent as it is; it takes no new settings or bindings")
     if from_dir and not (from_dir / "app.json").is_file():
         raise SystemExit(f"FAIL: {from_dir} is not a package folder (no app.json)")
-    root = from_dir or OUT
     pack_engine = engine if engine != "all" else "energyplus"
+    root = from_dir or folder_of(pack_engine)
     target_id = EPLUS_APP if pack_engine == "energyplus" else LEGACY_APP
     if from_dir:
         files = sorted(p for p in root.rglob("*") if p.is_file())
@@ -457,6 +463,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--url", default=os.environ.get("NF_URL", "http://127.0.0.1:8090"))
     ap.add_argument("--package-only", action="store_true")
+    ap.add_argument("--out", type=Path, help="with --package-only: build into this folder; it is replaced")
     ap.add_argument("--engine", choices=("energyplus", "legacy-boptest"), default="energyplus",
                     help="energyplus is the current demo; legacy-boptest packages BOPTEST + Unity for Lesson 10")
     ap.add_argument("--twin", help="address of the Lesson 14 twin server as browser and Normal Framework see it")
@@ -474,10 +481,15 @@ def main() -> int:
         raise SystemExit("FAIL: --from-package sends a package; --package-only builds one")
     settings = {k: getattr(args, k) for k in ("twin", *POINT_FLAGS) if getattr(args, k) is not None}
     bindings = json.loads(args.bindings.read_text(encoding="utf-8")) if args.bindings else None
+    if args.out and not args.package_only:
+        raise SystemExit("FAIL: --out needs --package-only")
     if args.package_only:
-        files = package(engine=args.engine, settings=point_settings({}, settings, bindings))
+        out = args.out or folder_of(args.engine)
+        if args.out and out.exists() and any(out.iterdir()) and not (out / "app.json").is_file():
+            raise SystemExit(f"FAIL: {out} holds other files and would be replaced; name a new folder")
+        files = package(out, engine=args.engine, settings=point_settings({}, settings, bindings))
         size = sum(p.stat().st_size for p in files)
-        print(f"PASS: packaged {len(files)} files ({size / 1e6:.1f} MB) into {OUT}")
+        print(f"PASS: packaged {len(files)} files ({size / 1e6:.1f} MB) into {out}")
         return 0
     user, pw = os.environ.get("NF_USER", ""), os.environ.get("NF_PASS", "")
     print(json.dumps(deploy(args.url, os.environ.get("NF_TOKEN", ""), f"{user}:{pw}" if user and pw else "",

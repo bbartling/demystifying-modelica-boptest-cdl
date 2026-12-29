@@ -18,7 +18,7 @@ const vectors = JSON.parse(fs.readFileSync(path.join(CONTROLLER, 'vectors.json')
 const { heat: HEAT, cool: COOL } = vectors.setpoints_c;
 
 function packagedHook() {
-  // Package into a private folder: other test files package into results/nf_app at the same time.
+  // Package into a private folder: results/nf_app may hold the package that somebody is about to install.
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'controller-parity-'));
   const code = 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import deploy_nf; deploy_nf.package(out=Path(sys.argv[2]))';
   const lab = path.join(ROOT, 'demystifying-modelica-boptest-cdl', 'labs', 'tutorial10');
