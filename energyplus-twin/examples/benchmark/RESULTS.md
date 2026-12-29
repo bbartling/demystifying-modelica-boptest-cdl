@@ -20,11 +20,13 @@ Written by `grade.py`. **Everything here is synthetic.** These numbers are no pr
 | Recall: observable faults noticed | 52 of 69 (75 %) | 61 to 88 % | 14 |
 | Missed observable faults | 17 of 69 (25 %) | 12 to 39 % | 14 |
 | Unobservable faults (no recorded value shows them) | 15 | — | 10 |
-| Unobservable faults where no cause was named | 14 of 15 (93 %) | — | 10 |
+| Unobservable faults for which no cause was named, on days without an observable fault | 12 of 13 (92 %) | — | 10 |
+| Unobservable faults for which no cause was named, on days that have an observable fault as well | 2 of 2 (100 %) | — | 2 |
 | Recall when unobservable faults count as missed | 52 of 84 (62 %) | 51 to 72 % | 14 |
 | Precision of events: matched / (matched + false alarms) | 52 of 71 (73 %) | 61 to 89 % | 14 |
 | Further events of a fault already matched (neither right nor false) | 89 | — | 12 |
-| Precision of named causes: named causes that are the true cause of the matched fault | 32 of 33 (97 %) | 89 to 100 % | 14 |
+| First events of a fault among all events (further events counted as well) | 52 of 160 (32 %) | 26 to 43 % | 14 |
+| Precision of named causes: named causes that are the true cause of the matched fault. Says nothing about faults without a named cause | 32 of 33 (97 %) | 89 to 100 % | 14 |
 | Right cause and no other | 32 of 69 (46 %) | 37 to 55 % | 14 |
 | Right cause together with others | 0 of 69 (0 %) | 0 to 0 % | 14 |
 | Wrong cause named | 1 of 69 (1 %) | 0 to 4 % | 14 |
@@ -33,6 +35,8 @@ Written by `grade.py`. **Everything here is synthetic.** These numbers are no pr
 | Noticed, and no diagnosis of the matched event | 0 of 69 (0 %) | 0 to 0 % | 14 |
 | Named although other causes look the same (of the unknowable ones noticed) | 2 of 6 (33 %) | — | 6 |
 | Delay from the first observable minute to the arrival of the alarm, min: median, p90, max | 22, 444, 824 (52 detected faults, 14 base days) | — | 14 |
+
+**How to read this.** An operator would have seen 160 events: 52 first events of a fault, 89 further events of faults that had one already, and 19 false alarms. The precision of events leaves the 89 out. 33 causes were named, and of all 69 observable faults 32 got the right cause and no other.
 
 ## Matched pairs
 

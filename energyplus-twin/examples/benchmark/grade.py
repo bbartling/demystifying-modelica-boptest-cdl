@@ -199,6 +199,11 @@ seen = lambda f: bool(f["observable"])
 detected = lambda f: f["detected"]
 
 
+def blamed(row: Mapping[str, Any], fault: Mapping[str, Any]) -> bool:
+    """Whether a cause that no matched event supports was named for this fault: it is its own cause, or is drawn from a point that it moves. A name for another fault of the day does not count."""
+    return any(c["cause"] == fault["cause"] or set(c["points"]) & set(fault["affects"]) for c in row["unsupported"])
+
+
 def table(head: list[str], lines: list[list[Any]]) -> list[str]:
     cell = lambda v: str(v).replace("|", "/")
     return ["| " + " | ".join(head) + " |", "| " + " | ".join("---" for _ in head) + " |", *("| " + " | ".join(map(cell, x)) + " |" for x in lines)]
@@ -257,11 +262,13 @@ def report(rows: list[Mapping], frozen: Mapping[str, Any], online: Mapping[str, 
     line("Recall: observable faults noticed", share(rows, of_faults(seen, detected)))
     line("Missed observable faults", share(rows, of_faults(seen, lambda f: not f["detected"])))
     count("Unobservable faults (no recorded value shows them)", sum(not seen(f) for f in faults), [r for r in rows if not all(map(seen, r["faults"]))])
-    line("Unobservable faults where no cause was named", share(rows, lambda r: (0 if r["unsupported"] else sum(not seen(f) for f in r["faults"]), sum(not seen(f) for f in r["faults"]))))
+    for what, some in (("on days without an observable fault", False), ("on days that have an observable fault as well", True)):
+        line(f"Unobservable faults for which no cause was named, {what}", share([r for r in rows if any(map(seen, r["faults"])) == some], lambda r: (sum(not seen(f) and not blamed(r, f) for f in r["faults"]), sum(not seen(f) for f in r["faults"]))))
     line("Recall when unobservable faults count as missed", share(rows, of_faults(lambda f: True, detected)))
     line("Precision of events: matched / (matched + false alarms)", share(rows, lambda r: (len(r["matched"]), len(r["matched"]) + len(r["false"]))))
     count("Further events of a fault already matched (neither right nor false)", sum(r["further"] for r in rows), [r for r in rows if r["further"]])
-    line("Precision of named causes: named causes that are the true cause of the matched fault", share(rows, lambda r: (len(r["named"]) - len(r["unsupported"]), len(r["named"]))))
+    line("First events of a fault among all events (further events counted as well)", share(rows, lambda r: (len(r["matched"]), len(r["events"]))))
+    line("Precision of named causes: named causes that are the true cause of the matched fault. Says nothing about faults without a named cause", share(rows, lambda r: (len(r["named"]) - len(r["unsupported"]), len(r["named"]))))
     line("Right cause and no other", share(rows, of_faults(seen, lambda f: f["verdict"] == "right cause")))
     line("Right cause together with others", share(rows, of_faults(seen, lambda f: f["verdict"] == "right cause and others")))
     line("Wrong cause named", share(rows, of_faults(seen, lambda f: f["verdict"] == "wrong cause")))
@@ -271,6 +278,11 @@ def report(rows: list[Mapping], frozen: Mapping[str, Any], online: Mapping[str, 
     line("Named although other causes look the same (of the unknowable ones noticed)", share(rows, of_faults(lambda f: f["detected"] and f["unknowable"], lambda f: bool(f["says"]))))
     count("Delay from the first observable minute to the arrival of the alarm, min: median, p90, max", delays(rows), [r for r in rows if any(map(detected, r["faults"]))])
     out += ["## Results", "", *table(["Question", "Answer", "95 % interval", "Base days"], lines), ""]
+
+    right, named = sum(f["verdict"] == "right cause" for f in faults if seen(f)), sum(len(r["named"]) for r in rows)
+    matched, false, further = (sum(n(r) for r in rows) for n in (lambda r: len(r["matched"]), lambda r: len(r["false"]), lambda r: r["further"]))
+    out += [f"**How to read this.** An operator would have seen {matched + false + further} events: {matched} first events of a fault, {further} further events of faults that had one already, and {false} false alarms. "
+            f"The precision of events leaves the {further} out. {named} causes were named, and of all {sum(map(seen, faults))} observable faults {right} got the right cause and no other.", ""]
 
     paired = [r for r in rows if r["twin"]]
     out += ["## Matched pairs", "", "An event that the healthy twin of the same day raises as well (same point, kind and direction, overlapping periods) is no evidence for the fault.", "",
