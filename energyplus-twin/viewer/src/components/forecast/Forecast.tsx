@@ -40,7 +40,7 @@ function Plot({ series, index, onIndex }: { series: Series; index: number; onInd
     const shift = offsetAt(first, tz ?? 'UTC'); // hours of the building, not of the browser
     for (let t = Math.ceil((first + shift) / every) * every - shift; t <= last; t += every) hours.push(t);
     return {
-      x, y, ye, hours, yt: axis(ticks, a - pad, b + pad, series.unit, mode), et: [-size, 0, size].map((v) => ({ at: v, text: String(Number((series.unit === 'degC' && mode === 'F' ? (v * 9) / 5 : v).toPrecision(2))) })), errors,
+      x, y, ye, hours, yt: axis(ticks, a - pad, b + pad, series.unit, mode), et: [-size, 0, size].map((v) => { const scale = series.unit === 'degC' && mode === 'F' ? 1.8 : 1, text = Number((v * scale).toPrecision(2)); return { at: text / scale, text: String(text) }; }), errors,
       real: lines(rows.map((r) => ({ target: r.target, v: r.measured })), x, y), sim: lines(rows.map((r) => ({ target: r.target, v: r.predicted })), x, y), err: lines(rows.map((r, i) => ({ target: r.target, v: errors[i] })), x, ye),
       area: band(rows.map((r) => ({ target: r.target, low: r.band == null ? null : -r.band, high: r.band })), x, ye), first, last,
     };

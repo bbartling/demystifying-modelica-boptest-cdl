@@ -93,7 +93,7 @@ class PlanBody(RequestBody):
     parameters: list[Open] = Field([], max_length=len(cal.CATALOG), description="Bounds, expectation or knowledge. What is left out gets assumed bounds, and they are marked as assumed")
     exclude: list[Fault] = Field([], max_length=100, description="Intervals with a known fault. The model stays a model of the healthy building")
     bill_uncertainty: float = Field(cal.ENERGY, ge=0.005, le=0.5, description="Of one bill, model error included, as a share of the usual use in as many days")
-    steps_per_hour: Optional[int] = Field(None, ge=4, le=60, description="Coarser step for all simulations of this plan alike, to save time. Left out: the step of the model. It is never fitted")
+    steps_per_hour: Optional[int] = Field(None, ge=4, le=60, description="Coarser step for all simulations of this plan alike, to save time. Left out, or finer than the model: the step of the model. It is never fitted")
 
 
 class CandidateBody(RequestBody):
@@ -405,7 +405,7 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, repo: Any, lab: exper
         if "natural_gas" not in fuels and any("gas" in v.casefold() for i in m.items for v in i.fields[:3] if i.kind.casefold() in ("coil:heating:fuel", "boiler:hotwater")):
             notes.append("the model heats with gas and no gas bill is used for fitting")
         doc = {"bills_id": kept["bills_id"], "bills_sha256": kept["sha256"], "origin": kept["origin"], "tz": kept["tz"], "model": snap.identity(), "token": snap.token, "weather": kept["weather"], "asked": body.model_dump(mode="json"), "split": rows,
-               "observations": {u: sum(r["use"] == u for r in rows) for u in ("fit", "holdout", "excluded")}, "parameters": parameters, "steps_per_hour": body.steps_per_hour or own, "model_steps_per_hour": own, "engine": adapter.build(), "entry": entry(snap),
+               "observations": {u: sum(r["use"] == u for r in rows) for u in ("fit", "holdout", "excluded")}, "parameters": parameters, "steps_per_hour": cal.steps_used(body.steps_per_hour, own), "model_steps_per_hour": own, "engine": adapter.build(), "entry": entry(snap),
                "warnings": notes, "statement": cal.STATEMENT}
         doc["holdout_seen_before"] = store.seen(doc)
         files = [snap.text.encode("utf-8"), *([snap.weather] if snap.weather is not None else [])]

@@ -64,3 +64,5 @@ export function axis(ticks: (low: number, high: number) => number[], low: number
   if (!isC(unit) || mode === 'C') return ticks(low, high).map((v) => ({ at: v, text: String(v) }));
   return ticks((low * 9) / 5 + 32, (high * 9) / 5 + 32).map((v) => ({ at: ((v - 32) * 5) / 9, text: String(v) }));
 }
+/** Sentences of the server give differences in K. */
+export const inUnits = (text: string, mode: UnitMode) => (mode === 'C' ? text : text.replace(/(-?\d+(?:\.\d+)?) K\b/g, (_, v: string) => `${((Number(v) * 9) / 5).toFixed(1)} °F`));

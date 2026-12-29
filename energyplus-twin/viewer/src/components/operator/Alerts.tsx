@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { CLAIM, clock, type Forecast, type ForecastRow, type Graph } from '../../lib/forecast';
 import { ageOf, coverageOf, deviationOf, healthyChoices, type NotJudged, reallyEnded, nameOf, type Reference, referencesFor } from '../../lib/operator';
 import type { TwinServer } from '../../lib/twinServer';
+import { inUnits } from '../../lib/units';
 import { useUnits } from '../../lib/useUnits';
 import { Problem, useJob } from '../workbench/parts';
 import { useKept } from './useKept';
@@ -119,6 +120,7 @@ function EventDetail({ event: e, row, graph, unit, diagnosis, server, round, onS
 }
 
 function Diagnoses({ server, row, graph, round, reference }: { server: TwinServer; row: ForecastRow; graph: Graph | null; round: string; reference: string }) {
+  const { mode } = useUnits();
   const { doc, error, loading } = useKept<Diagnosis>(server, `/api/forecasts/${row.forecast_id}/diagnosis?reference=${reference}`, round);
   return (
     <section className="op-review" data-testid="op-diagnosis">
@@ -130,7 +132,7 @@ function Diagnoses({ server, row, graph, round, reference }: { server: TwinServe
       {doc?.diagnoses.map((c) => (
         <article key={c.points.join() + c.event_ids[0]}>
           <b>{c.points.join(', ')}: {c.cause ? `the measurements support “${c.cause}”` : 'the cause can not be told'}</b>
-          <p>{c.why}</p>
+          <p>{inUnits(c.why, mode)}</p>
           {!!c.possible.length && <p>Possible: {c.possible.join(', ')}.</p>}
           <p>Witnesses: {c.witnesses.map((w) => `${w.point} ${w.evidence}${w.zones.length === 1 && graph ? ` (${nameOf(graph, w.zones[0])})` : ''}`).join('; ') || 'none'}.</p>
           {c.next_measurement && <p><b>Measure next:</b> {c.next_measurement}</p>}

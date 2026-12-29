@@ -296,6 +296,11 @@ def sigmas(observations: Sequence[Mapping[str, Any]], share: float) -> list[floa
 
 
 # --- what the bills can decide ----------------------------------------------------------------------
+def steps_used(asked: int | None, own: int) -> int:
+    """A coarser step saves time. A finer one than that of the model would only take longer, so it is not used."""
+    return min(asked or own, own)
+
+
 def study_plan(parameters: Sequence[Mapping[str, Any]], observations: Sequence[Mapping[str, Any]], bench: Bench, share: float, own_steps: int | None = None) -> dict[str, Any]:
     """Move each parameter up and down, and say which ones the fit bills determine. observations: only those for fitting."""
     sigma = sigmas(observations, share)

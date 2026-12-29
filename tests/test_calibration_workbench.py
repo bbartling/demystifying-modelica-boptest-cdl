@@ -353,6 +353,11 @@ class WorkbenchTests(unittest.TestCase):
         self.assertEqual(got.status_code, 202, got.text)
         return server.wait(f"/api/calibration/fits/{got.json()['fit_id']}")
 
+    def test_a_plan_never_uses_a_finer_step_than_the_model(self):
+        self.assertEqual([cal.steps_used(asked, own) for asked, own in ((None, 60), (4, 60), (4, 4), (4, 1), (60, 6))], [60, 4, 4, 1, 6])
+        plan = self.plan(steps_per_hour=4)
+        self.assertEqual((plan["steps_per_hour"], plan["model_steps_per_hour"]), (4, 60))
+
     def test_a_plan_fits_two_numbers_and_says_why_not_the_others(self):
         plan = self.plan()
         self.assertEqual(plan["observations"], {"fit": 24, "holdout": 24, "excluded": 0})

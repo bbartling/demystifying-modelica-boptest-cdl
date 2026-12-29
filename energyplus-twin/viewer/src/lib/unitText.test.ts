@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ticks } from './forecast';
 import { deviationOf } from './operator';
-import { axis, changeText, spreadText, unitOfName, valueText } from './units';
+import { axis, changeText, inUnits, spreadText, unitOfName, valueText } from './units';
 
 describe('temperatures in the unit on screen', () => {
   it('adds the 32 to a reading and never to a difference', () => {
@@ -33,6 +33,11 @@ describe('temperatures in the unit on screen', () => {
     expect(deviationOf(e, 'degC', 'F')).toMatchObject({ size: '+1.8 °F', allowed: '0.9 °F' });
     expect(deviationOf(e, 'degC')).toMatchObject({ size: '+1 K', allowed: '0.5 K' });
     expect(deviationOf(e, 'kg/s', 'F').size).toBe('+1 kg/s');
+  });
+  it('turns the differences in a sentence of the server', () => {
+    expect(inUnits('The reading changed by 1.0 K from one minute to the next.', 'F')).toBe('The reading changed by 1.8 °F from one minute to the next.');
+    expect(inUnits('changed by 1.0 K', 'C')).toBe('changed by 1.0 K');
+    expect(inUnits('in 5 Kitchens', 'F')).toBe('in 5 Kitchens');
   });
   it('knows a temperature by the name in the model', () => {
     expect([unitOfName('zone_b.cooling_setpoint_c'), unitOfName('dry_bulb_c'), unitOfName('ahu.enable')]).toEqual(['degC', 'degC', null]);
