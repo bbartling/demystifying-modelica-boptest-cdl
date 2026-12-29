@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -13,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import isolated_twin  # noqa: E402,F401
 import test_provenance as base  # noqa: E402
-from twin_server import imports, model, model_workspace, receipts, score, snapshot, study  # noqa: E402
+from twin_server import imports, model, model_store, model_workspace, receipts, score, snapshot, study  # noqa: E402
 from twin_server.model_store import ModelStore  # noqa: E402
 
 BILLS = [100.0 + 10 * m for m in range(12)]
@@ -66,6 +67,88 @@ class Case(base.Case):
 
     def ask(self, weather: bytes | None, text: str = TEXT, store: ModelStore | None = None) -> dict:
         return score.for_inputs(model.sha256(text), weather, score.engine_of(self.adapter), store or self.store)
+
+
+class OrderTests(Case):
+    """Which check of the same inputs is the newest one. All of them happen in one second here."""
+
+    def setUp(self):
+        super().setUp()
+        for module in (imports, model_store):
+            patch = mock.patch.object(module, "utc", return_value="2026-12-29T12:00:00+00:00")
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def without_numbers(self, *keys: str) -> None:
+        for key in keys:  # as the version before stored them
+            cal = dict(self.store.imported(key)["calibration"])
+            cal.pop("receipt_order")
+            self.store.update_import(key, calibration=cal)
+
+    def test_the_last_check_counts_whatever_import_came_first(self):
+        first, second = self.bring_in(), self.bring_in()
+        for order in ((second, first), (first, second), (first, first)):
+            for last in (1.5, 1.0):  # a failure last, then a success last
+                self.verify(order[0], factor=2.5 - last)
+                self.verify(order[1], factor=last)
+                for store in (self.store, ModelStore(self.store.path)):  # also after a restart
+                    got = self.ask(base.epw(2), store=store)
+                    self.assertEqual((got["status"], got["applies"]), ("verified", True) if last == 1.0 else ("not_reproduced", False))
+                    self.assertEqual((got["evidence"]["import_id"], got["evidence"]["verified"]["pass"]), (order[1], last == 1.0))
+
+    def test_the_order_goes_on_after_a_backup_and_a_deleted_import(self):
+        first, second = self.bring_in(), self.bring_in()
+        self.verify(second)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        copy = Path(folder.name) / "copy.db"
+        self.store.backup(copy)
+        self.verify(first, factor=1.5)
+        self.assertEqual(self.ask(base.epw(2))["status"], "not_reproduced")
+        self.assertEqual(self.ask(base.epw(2), store=ModelStore(copy, backup=True))["status"], "verified")
+        numbers = lambda key: list(self.store.imported(key)["calibration"]["receipt_order"].values())
+        (one,), (two,) = numbers(second), numbers(first)
+        self.assertEqual(two, one + 1)
+        self.c.delete(f"/api/model/imports/{first}")
+        self.verify(second)
+        self.assertEqual(numbers(second), [one, one + 2])  # the number of the deleted one is not given again
+
+    def test_the_number_is_not_part_of_the_receipt(self):
+        doc = self.verify(self.bring_in())["calibration"]
+        self.assertTrue(receipts.intact(doc["receipts"][0]))
+        self.assertNotIn("number", doc["receipts"][0])
+        self.assertEqual(list(doc["receipt_order"]), [doc["receipts"][0]["id"]])
+
+    def test_the_fuels_have_nothing_to_do_with_each_other(self):
+        first, second = self.bring_in(), self.bring_in()
+        self.verify(second, factor=1.5)
+        self.verify(first, fuel="natural_gas")
+        self.assertEqual((self.ask(base.epw(2))["status"], self.ask(base.epw(2))["evidence"]["fuels"]), ("not_reproduced", {"electricity": False, "natural_gas": True}))
+        self.verify(first)
+        self.assertEqual(self.ask(base.epw(2))["evidence"]["fuels"], {"electricity": True, "natural_gas": True})
+
+    def test_old_receipts_of_one_second_that_disagree_are_not_put_in_an_order(self):
+        first, second = self.bring_in(), self.bring_in()
+        self.verify(second)
+        self.verify(first, factor=1.5)
+        self.without_numbers(first, second)
+        got = self.ask(base.epw(2))
+        self.assertEqual((got["status"], got["applies"], got["evidence"]["fuels"]), ("unknown", None, {"electricity": None}))
+        self.assertIn("did not record which came last", got["reason"])
+        with mock.patch.object(imports, "utc", return_value="2026-12-29T12:00:01+00:00"):
+            self.verify(second)
+        self.assertEqual(self.ask(base.epw(2))["status"], "verified")
+
+    def test_old_receipts_of_one_second_that_agree_or_share_an_import_are_clear(self):
+        first, second = self.bring_in(), self.bring_in()
+        self.verify(second)
+        self.verify(first)
+        self.without_numbers(first, second)
+        self.assertEqual(self.ask(base.epw(2))["status"], "verified")
+        self.c.delete(f"/api/model/imports/{first}")
+        self.verify(second, factor=1.5)
+        self.without_numbers(second)
+        self.assertEqual(self.ask(base.epw(2))["status"], "not_reproduced")  # an import keeps its receipts in their order
 
 
 class ReceiptTests(Case):
