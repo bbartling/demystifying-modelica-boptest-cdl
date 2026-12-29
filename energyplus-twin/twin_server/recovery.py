@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-from .model_store import ModelStore, StoreError, _place_new, copy_database, file_id, sync_dir, sync_file
+from .model_store import ModelStore, StoreError, _place_new, _place_new_folder, copy_database, file_id, sync_dir, sync_file
 from .store import RunLinks, check_run_db
 
 SIDE_FILES = ("-journal", "-wal", "-shm")
@@ -200,10 +200,10 @@ def _with_inboxes(plan: list[dict[str, Any]], store: Path) -> Iterator[None]:
         kept = []
         if not _intent(store).exists():
             for path, copied, which in made:
-                if file_id(path) == which and not _take_back(path, copied):  # another file is not ours, and none was put in place
+                if os.path.lexists(path) and (file_id(path) != which or not _take_back(path, copied)):
                     kept.append(str(path))
         if kept and isinstance(exc, Exception):
-            raise StoreError(f"{exc}. The databases were not restored, but the inbox {' and '.join(kept)} got new readings meanwhile, so it was kept with all of them. "
+            raise StoreError(f"{exc}. The databases were not restored, but the inbox {' and '.join(kept)} changed meanwhile, for example by new readings, so it was kept with all of them. "
                              "Restore again: an inbox that holds everything of the backup stays") from exc
         raise
     finally:
@@ -258,8 +258,7 @@ def backup_pair(store: ModelStore, run_db: Path, out: Path) -> dict[str, Any]:
         for name in (*PAIR.values(), "manifest.json"):
             sync_file(temp / name)
         sync_dir(temp)
-        os.rename(temp, out)
-        sync_dir(out.parent)
+        _place_new_folder(temp, out)
     finally:
         shutil.rmtree(temp, ignore_errors=True)
     return {**manifest, "path": str(out)}

@@ -113,6 +113,9 @@ def sync_dir(folder: Path) -> None:
         os.close(fd)
 
 
+NO_SUCH_STEP = (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP)
+
+
 def _rename_new(temp: Path, target: Path) -> None:
     """Rename in one step that fails if the target exists. For systems where os.rename replaces a file."""
     libc = ctypes.CDLL(None, use_errno=True)
@@ -148,7 +151,7 @@ def _place_new(temp: Path, target: Path) -> None:
         except FileExistsError:
             raise
         except OSError as exc:
-            if exc.errno not in (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
+            if exc.errno not in NO_SUCH_STEP:
                 raise
             raise OSError(link.errno or errno.ENOTSUP, f"this disk can not name a new file without the risk of replacing another one ({link.strerror or link}); nothing was put there, use a folder on another disk") from exc
     else:
@@ -157,13 +160,27 @@ def _place_new(temp: Path, target: Path) -> None:
     sync_dir(target.parent)
 
 
+def _place_new_folder(temp: Path, target: Path) -> None:
+    """The same for a folder. Where the disk has no such step an ordinary rename is used, which can replace an empty folder and nothing else."""
+    if os.name == "nt":
+        os.rename(temp, target)
+    else:
+        try:
+            _rename_new(temp, target)
+        except OSError as exc:
+            if exc.errno not in NO_SUCH_STEP:
+                raise
+            os.rename(temp, target)
+    sync_dir(target.parent)
+
+
 def file_id(path: Path) -> tuple[int, int] | None:
-    """Which file has this name now. It stays the same when a file gets another name on the same disk."""
+    """Which file has this name now, None if nobody can say. On most disks it stays the same when a file gets another name."""
     try:
         found = os.stat(path)
     except OSError:
         return None
-    return found.st_dev, found.st_ino
+    return (found.st_dev, found.st_ino) if found.st_ino else None  # some network drives give no number
 
 
 class ModelStore:

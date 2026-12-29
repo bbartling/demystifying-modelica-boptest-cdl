@@ -10,6 +10,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -149,14 +150,17 @@ for line in sys.stdin:
         print("failed", exc, flush=True)
 """, folder), {"placed": 0, "refused": 0}
             self.assertEqual(p.stdout.readline(), "ready\n")
+            wait = 0.0
             with self.subTest(kind), self.disk(kind):
-                for n in range(80):
+                for n in range(150):
                     draft, target = folder / f"draft-{n}", folder / f"{n}.db"
                     draft.write_bytes(ours.read_bytes())
                     p.stdin.write(f"{target.name}\n")
                     p.stdin.flush()
-                    for _ in range(n * 40):  # another moment each time
+                    until = time.perf_counter() + wait
+                    while time.perf_counter() < until:
                         pass
+                    before = sum(count.values()), count["placed"]
                     try:
                         _place_new(draft, target)
                         count["placed"] += 1
@@ -165,12 +169,14 @@ for line in sys.stdin:
                     except PermissionError:  # Windows: the other process has it open
                         self.assertFalse(POSIX)
                         count["refused"] += 1
+                    # Whoever came first comes a little later next time, so that both meet in the middle of the other one's work.
+                    wait = wait + 0.00005 if count["placed"] > before[1] else max(0.0, wait - 0.00005)
                     said = p.stdout.readline().strip()
                     if said == "committed":
                         self.assertEqual(self.theirs(target), [("keep",)])
                     else:
                         self.assertTrue(said.startswith("failed"), said)
-                self.assertEqual(sum(count.values()), 80)
+                self.assertGreater(min(count.values()), 10, count)
 
     def test_of_two_publishers_one_wins(self):
         code = f"""
@@ -307,6 +313,39 @@ class CallerTests(Base):
                 self.assertEqual(seen[0].read_bytes(), b"somebody else")
                 self.assertEqual((list(s.keeper.folder.glob(".forecasts-*")), s.keeper.archives()), ([], []))
         self.assertTrue(self.export(s, key)["name"])
+
+    def test_a_drive_that_gives_no_file_numbers(self):
+        s = self.server()
+        key, real = self.made(s), os.stat
+
+        def stat(*a, **more):
+            found = real(*a, **more)
+            return os.stat_result([found[0], 0, *found[2:10]]) if str(a[0]).endswith((".zip", ".zip.part")) else found
+        with self.disk("plain", lambda t: t.write_bytes(b"somebody else")), mock.patch.object(os, "stat", stat):
+            self.assertIsNone(model_store.file_id(s.keeper.folder / "x.zip"))
+            self.export(s, key, code=507)
+        self.assertEqual([p.read_bytes() for p in s.keeper.folder.glob("*.zip")], [b"somebody else"])
+        with mock.patch.object(retention, "file_id", return_value=(1, 0)), self.disk("plain", lambda t: t.write_bytes(b"again")):
+            self.export(s, key, code=507)
+        self.assertEqual(sorted(p.read_bytes() for p in s.keeper.folder.glob("*.zip")), [b"again", b"somebody else"])
+
+    def test_a_folder_that_somebody_makes_meanwhile_stays(self):
+        for full in (False, True):
+            temp, out = self.folder / f"temp-{full}", self.folder / f"out-{full}"
+            for folder in (temp, out):
+                folder.mkdir()
+            (temp / "ours").write_text("ours")
+            if full:
+                (out / "theirs").write_text("theirs")
+            before = model_store.file_id(out)
+            with self.assertRaises(OSError):
+                model_store._place_new_folder(temp, out)
+            if full and POSIX:
+                with mock.patch.object(model_store, "_rename_new", side_effect=OSError(errno.EINVAL, "no such way")), self.assertRaises(OSError):
+                    model_store._place_new_folder(temp, out)
+            self.assertEqual((model_store.file_id(out), sorted(p.name for p in out.iterdir())), (before, ["theirs"] if full else []))
+            model_store._place_new_folder(temp, self.folder / f"new-{full}")
+            self.assertTrue((self.folder / f"new-{full}" / "ours").exists())
 
     def test_an_export_that_fails_after_the_name_takes_its_own_file_back(self):
         s = self.server()

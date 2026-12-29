@@ -530,7 +530,11 @@ class Keeper:
                     raise Refused("a forecast changed while it was exported; nothing was kept")
                 self.fault("verified")
                 ours = file_id(draft)
-                _place_new(draft, final)
+                try:
+                    _place_new(draft, final)
+                except FileExistsError:
+                    ours = None
+                    raise
                 doc = {"archive_id": archive_id, "name": name, "sha256": seen["sha256"], "bytes": seen["bytes"], "format": FORMAT, "created_at": created, "verified_at": utc_now(), "forecasts": seen["forecasts"],
                        "write_s": round(wrote, 3), "verify_s": round(time.perf_counter() - began, 3)}
                 self.repo._all("INSERT INTO storage_archives VALUES (?, ?, ?)", (archive_id, created, json.dumps(doc)))
@@ -538,9 +542,9 @@ class Keeper:
             except (OSError, sqlite3.OperationalError) as exc:
                 raise forecast.Overfull(f"the archive could not be written ({_plain(exc)}); nothing was kept of it and nothing was deleted") from exc
             finally:
-                draft.unlink(missing_ok=True)
                 if not listed and ours and file_id(final) == ours:  # a file of somebody else under this name stays
                     final.unlink(missing_ok=True)
+                draft.unlink(missing_ok=True)
         return doc
 
     def _entries(self, key: str, p: Mapping[str, Any]) -> Iterator[tuple[str, Callable[[], Iterable[bytes]]]]:
