@@ -6,6 +6,7 @@ import datetime as dt
 import json
 import multiprocessing
 import os
+import random
 import subprocess
 import sys
 import tempfile
@@ -24,7 +25,7 @@ sys.path[:0] = [str(APP), str(APP / "examples" / "forecast")]
 
 import synthetic  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from twin_server import eplus_worker, experiments, forecast, telemetry  # noqa: E402
+from twin_server import api_forecast, eplus_worker, experiments, forecast, telemetry  # noqa: E402
 from twin_server.api import create_app  # noqa: E402
 from twin_server.eplus_adapter import EnergyPlusAdapter  # noqa: E402
 from twin_server.store import SqliteRepository  # noqa: E402
@@ -114,6 +115,80 @@ class CausalTests(unittest.TestCase):
                 changed, _, _ = double(STEADY + [extra])
                 self.assertEqual(changed[:9], base[:9])  # decisions up to minute 8
                 self.assertEqual(changed[9:] != base[9:], matters)
+
+    # --- a reading that was used and then corrected or withdrawn ---
+    OA = [r("OA", i, 20.0) for i in range(60)]  # the zone of the double stays at 20
+
+    def shifts(self, readings, minutes=6, **more):
+        kept, _, f = double(self.OA + readings, lead_in=1, intervals=minutes, **more)
+        return [p["predictions"]["T"] for p in kept], kept, f
+
+    def test_a_corrected_or_withdrawn_reading_stops_driving_the_next_forecast(self):
+        for quality, minutes in ((q, m) for q in ("good", "bad") for m in (5, 0)):
+            with self.subTest(quality, correction_minutes=minutes):
+                got, *_ = self.shifts([r("T", 0, 30.0), r("T", 0, 20.0, late=2, revision=1, quality=quality)], correction_minutes=minutes)
+                self.assertEqual([(p["value"], p["correction"]) for p in got[:2]], [(30.0, 10.0)] * 2)  # issued before the correction arrived
+                self.assertEqual({(p["value"], p["correction"], p["last"]) for p in got[2:]}, {(20.0, 0.0, 20.0) if quality == "good" else (20.0, None, None)})
+                self.assertEqual([("quality bad" in p.get("no_correction", "")) for p in got], [quality == "bad" and k >= 2 for k in range(len(got))])
+
+    def test_a_correction_of_an_older_reading_gives_what_the_right_value_would_have_given(self):
+        right = [r("T", i, 21.0) for i in range(10)]
+        wrong = [r("T", i, 29.0 if i == 3 else 21.0) for i in range(10)]
+        for quality, value in (("good", 21.0), ("bad", 29.0)):
+            fixed, *_ = self.shifts(wrong + [r("T", 3, value, late=4, revision=1, quality=quality)], 9)
+            plain, *_ = self.shifts(right if quality == "good" else [x for n, x in enumerate(right) if n != 3], 9)
+            spoilt, *_ = self.shifts(wrong, 9)
+            self.assertEqual(fixed[:7], spoilt[:7])
+            self.assertEqual([p["correction"] for p in fixed[7:]], [p["correction"] for p in plain[7:]])
+            self.assertNotEqual(spoilt[7]["correction"], plain[7]["correction"])
+
+    def test_a_withdrawn_reading_that_is_given_back_counts_again(self):
+        rows = [r("T", 0, 21.0), r("T", 1, 29.0), r("T", 1, 29.0, late=1, revision=1, quality="bad"), r("T", 1, 25.0, late=3, revision=2)]
+        got, *_ = self.shifts(rows, correction_minutes=0)
+        self.assertEqual([p["correction"] for p in got], [1.0, 9.0, 1.0, 1.0, 5.0, 5.0, 5.0])
+
+    def test_two_versions_that_arrive_together_count_as_their_order_says(self):
+        got, *_ = self.shifts([r("T", 0, 30.0), r("T", 0, 25.0, late=2), r("T", 0, 22.0, late=2)], correction_minutes=0)
+        self.assertEqual([p["correction"] for p in got], [10.0, 10.0, 2.0, 2.0, 2.0, 2.0, 2.0])
+
+    def test_corrections_come_out_the_same_after_an_interruption_and_do_not_change_what_was_issued(self):
+        rng = random.Random(5)
+        rows = [r("T", i, 21 + rng.random()) for i in range(30)]
+        rows += [r("T", i, 21 + rng.random(), late=rng.choice((1, 3, 8)), revision=1, quality=rng.choice(("good", "bad"))) for i in range(0, 30, 3)]
+        whole = double(self.OA + rows, lead_in=1, intervals=30)[0]
+        cut = double(self.OA + rows, lead_in=1, intervals=30, stop_at=14)[0]
+        rest = double(self.OA + rows, lead_in=1, intervals=30, stored=cut)[0]
+        self.assertEqual(cut + rest, whole)
+        for t in range(2, 30, 5):  # nothing that arrives after minute t changes a decision up to t
+            known = [x for x in rows if x["receipt"] <= at(t).isoformat()]
+            self.assertEqual(double(self.OA + known, lead_in=1, intervals=30)[0][:t + 1], whole[:t + 1])
+
+    @staticmethod
+    def bands(rows, minutes=40):
+        records = [{"k": i, "issue_at": at(i).isoformat(), "target": at(i + 1).isoformat(), "status": "issued", "predictions": {"T": {"value": 20.0}}} for i in range(minutes)]
+        known = telemetry.Known(telemetry.MemorySource(HEAD, rows).header, {"T": "degC"})
+        known.accept(telemetry.MemorySource(HEAD, rows).poll(at(100000)))
+        return [x["band"] for x in api_forecast.series(records, known, "T")]
+
+    def test_a_later_version_of_a_reading_changes_no_earlier_band(self):
+        plain = [r("T", i, 21.0) for i in range(1, 41)]
+        base = self.bands(plain)
+        self.assertEqual((base[29], base[30], base[31]), (None, 2.0, 2.0))
+        self.assertEqual(self.bands(plain + [r("T", 1, 22.0, late=99, revision=1)]), base)
+        self.assertEqual(self.bands(plain + [r("T", 1, 22.0, late=99, revision=1, quality="bad")]), base)
+        fixed = self.bands(plain + [r("T", 1, 26.0, late=34, revision=1)])  # known from minute 35 on
+        self.assertEqual(fixed[:35], base[:35])
+        self.assertEqual(fixed[35], round(2 * ((34 + 36) / 35) ** 0.5, 4))
+        gone = self.bands(plain + [r("T", 1, 21.0, late=29, revision=1, quality="bad")])  # at minute 30, when 30 errors would be there
+        self.assertEqual((gone[29], gone[30], gone[31]), (None, None, 2.0))
+
+    def test_bands_of_random_corrections_never_look_ahead(self):
+        rng = random.Random(8)
+        rows = [r("T", i, 21 + rng.random(), late=rng.choice((0, 0, 2))) for i in range(1, 70)]
+        rows += [r("T", rng.randrange(1, 70), 21 + rng.random(), late=rng.randrange(0, 40), revision=n, quality=rng.choice(("good", "bad"))) for n in range(1, 40)]
+        whole = self.bands(rows, 70)
+        for t in range(28, 70, 6):
+            self.assertEqual(self.bands([x for x in rows if x["receipt"] <= at(t).isoformat()], 70)[:t + 1], whole[:t + 1])
 
     def test_the_prediction_is_stored_before_the_measurement_is_taken_from_the_source(self):
         order, source_poll = [], telemetry.MemorySource.poll

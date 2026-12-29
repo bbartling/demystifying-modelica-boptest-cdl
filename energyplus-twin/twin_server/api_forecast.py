@@ -1,6 +1,7 @@
 """Routes for traces of recorded data and for one-minute forecasts. Everything here reads recordings; nothing is sent to a building."""
 from __future__ import annotations
 
+import bisect
 import contextlib
 import datetime as dt
 import hashlib
@@ -131,28 +132,53 @@ class Jobs(forecast.Store):
                 self.end(key, attempt, "interrupted", error=f"{why}; POST /api/forecasts/{{forecast_id}}/resume continues it")
 
 
+class _Errors:
+    """The errors of issued minutes, brought forward in time: every reading counts from its arrival on, and only until a better version arrives."""
+
+    def __init__(self, records: list[dict[str, Any]], known: telemetry.Known, name: str):
+        self.minutes = [(dt.datetime.fromisoformat(r["target"]), (r["predictions"].get(name) or {}).get("value") if r["status"] == "issued" else None) for r in records]
+        self.targets = [t for t, _ in self.minutes]
+        self.rows = sorted(((row["receipt"], row) for versions in known.rows.get(name, {}).values() for row in versions), key=lambda x: x[0])
+        self.next, self.seen, self.errors, self.order = 0, {}, {}, []
+
+    def until(self, issue: dt.datetime) -> list[float]:
+        while self.next < len(self.rows) and self.rows[self.next][0] <= issue:
+            row = self.rows[self.next][1]
+            self.next += 1
+            n = bisect.bisect_left(self.targets, row["event"])  # the minute that ends at or after the event
+            if n == len(self.targets) or row["event"] <= self.targets[n] - forecast.STEP or self.minutes[n][1] is None:
+                continue
+            held = self.seen.setdefault(n, {})
+            if (old := held.get(row["event"])) is None or (row["revision"], row["receipt"]) >= (old["revision"], old["receipt"]):
+                held[row["event"]] = row
+            good = [e for e, r in held.items() if r["good"]]
+            if good and n not in self.errors:
+                bisect.insort(self.order, n)
+            elif not good and n in self.errors:
+                self.order.remove(n)
+                del self.errors[n]
+            if good:
+                self.errors[n] = self.minutes[n][1] - held[max(good)]["value"]
+        return [self.errors[n] for n in self.order[-BAND_WINDOW:]]
+
+
 def series(records: list[dict[str, Any]], known: telemetry.Known, name: str) -> list[dict[str, Any]]:
-    """One point over time. The band comes from the errors that were known at each decision time, so it does not look ahead either."""
-    out, waiting, errors = [], [], []
+    """One point over time. The band comes from the errors as they were known at each decision time, each with the version of the reading that
+    had arrived by then. So neither a later reading nor a later correction changes an earlier band. `measured` is the version that counts now."""
+    out, arrived = [], _Errors(records, known, name)
     truth = forecast.measured(records, known, name)
     for r, y in zip(records, truth):
         p, target = r["predictions"].get(name) or {}, dt.datetime.fromisoformat(r["target"])
         issue = dt.datetime.fromisoformat(r["issue_at"])
-        while waiting and waiting[0][0] <= issue:
-            errors.append(waiting.pop(0)[1])
-        recent = errors[-BAND_WINDOW:]
+        recent = arrived.until(issue)
         band = round(2 * math.sqrt(sum(e * e for e in recent) / len(recent)), 4) if len(recent) >= BAND_LEAST else None
         value = p.get("value")
-        row = known.newest(name, target, target - forecast.STEP)
         why = None
         if y is None:
             bad = [e for e in known.order.get(name, ()) if target - forecast.STEP < e <= target] if name in known.order else []
             why = known.at(name, bad[-1])["why"] if bad else "no reading in this minute"
         out.append({"k": r["k"], "target": r["target"], "status": r["status"], "predicted": value, "simulated": p.get("simulated"), "measured": y, "last_known": p.get("last"), "band": band, "gap": why,
                     "outside": None if band is None or y is None or value is None or r["status"] != "issued" else abs(value - y) > band})
-        if y is not None and value is not None and r["status"] == "issued":
-            waiting.append((row["receipt"], value - y))
-            waiting.sort(key=lambda w: w[0])
     return out
 
 

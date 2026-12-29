@@ -77,14 +77,22 @@ def judge(sha: str, weather: bytes | None, weather_known: bool, engine: Mapping[
         damaged += broken
         if not checks and not broken:
             claimed.append((doc, {"text": "same", "weather": compare(then), "engine": "unknown"}))  # without a file the supplier's weather is not known
-    held.sort(key=lambda c: (c["checked_at"], c["order"]))  # times are whole seconds
+    held.sort(key=lambda c: (c["checked_at"], c["number"] or 0, c["place"]))  # only for what is shown; _newest decides
     judged = [(c, {"text": "same", "weather": c["same_weather"] if "same_weather" in c else compare(c["identity"]), "engine": _engine(engine, c["engine"])}) for c in held]
     receipts_seen = [c["receipt"] for c, _ in judged if c["receipt"]]
     show = lambda c, **more: {"kind": "import", "import_id": c["import_id"], "declared": c["declared"], "verified": c["summary"], "receipts": receipts_seen, **more}
-    fits = {c["fuel"]: (c, i) for c, i in judged if all(v == "same" for v in i.values())}  # the newest check of each fuel counts
+    same = [(c, i) for c, i in judged if all(v == "same" for v in i.values())]
+    newest = {f: _newest([(c, i) for c, i in same if c["fuel"] == f]) for f in dict.fromkeys(c["fuel"] for c, _ in same)}  # the newest check of each fuel counts
+    fits = {f: found[-1] for f, found in newest.items() if len({c["pass"] for c, _ in found}) == 1}
+    undecided = sorted(set(newest) - set(fits))
     failed = sorted(f for f, (c, _) in fits.items() if not c["pass"])
     if reference and reference["status"] == "reference":
-        return {**reference, "evidence": {**reference["evidence"], "other_checks_failed": failed}} if failed else reference
+        more = {**({"other_checks_failed": failed} if failed else {}), **({"other_checks_undecided": undecided} if undecided else {})}
+        return {**reference, "evidence": {**reference["evidence"], **more}} if more else reference
+    if undecided and not failed:
+        shown, inputs = newest[undecided[0]][-1]
+        return answer("unknown", None, inputs, f"checks of {' and '.join(undecided)} from the same second disagree, and an earlier version did not record which came last. Verify again to decide.",
+                      show(shown, fuels={f: None if f in undecided else fits[f][0]["pass"] for f in newest}))
     if fits:
         shown, inputs = fits[failed[0]] if failed else list(fits.values())[-1]
         evidence = show(shown, fuels={f: c["pass"] for f, (c, _) in fits.items()})
@@ -116,21 +124,35 @@ def judge(sha: str, weather: bytes | None, weather_known: bool, engine: Mapping[
     return reference or answer("none", False, {"text": text}, "no score is known for this text")
 
 
+def _later(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
+    """Whether a certainly came after b. The store numbers its receipts. Those of earlier versions have a time in whole seconds, and their place in their import."""
+    if a["number"] and b["number"]:
+        return a["number"] > b["number"]
+    if a["checked_at"] != b["checked_at"]:
+        return a["checked_at"] > b["checked_at"]
+    return a["import_id"] == b["import_id"] and a["place"] > b["place"]
+
+
+def _newest(found: list[tuple[dict[str, Any], dict[str, str]]]) -> list[tuple[dict[str, Any], dict[str, str]]]:
+    """The checks of which none is certainly older than another one. More than one only where the order was not recorded."""
+    return [x for x in found if not any(_later(y[0], x[0]) for y in found)]
+
+
 def _checks(doc: Mapping[str, Any], weather: bytes | None, weather_known: bool, read: Any) -> tuple[list[dict[str, Any]], int]:
     """The checks of an import with what is proved about their inputs, and the number of receipts that are damaged."""
     cal, own = doc["calibration"], doc.get("weather_file")
     about = {"import_id": doc["id"], "declared": cal.get("declared")}
-    latest, out, broken = cal.get("verified") or {}, [], 0
+    latest, out, broken, numbers = cal.get("verified") or {}, [], 0, cal.get("receipt_order", {})
     for r in cal.get("receipts", ()):
         if not receipts.intact(r) or r["model_sha256"] != doc["sha256"] or r["import_id"] != doc["id"]:
             broken += 1
             continue
-        out.append({**about, "fuel": r["bills"]["fuel"], "pass": r["result"]["pass"], "engine": r["engine"], "identity": r["weather"]["identity"], "receipt": r["id"], "checked_at": r["checked_at"], "order": 1,
+        out.append({**about, "fuel": r["bills"]["fuel"], "pass": r["result"]["pass"], "engine": r["engine"], "identity": r["weather"]["identity"], "receipt": r["id"], "checked_at": r["checked_at"], "number": numbers.get(r["id"]), "place": (1, len(out)),
                     "summary": {**r["result"], "fuel": r["bills"]["fuel"], "checked_at": r["checked_at"], "weather": r["weather"], "caveats": latest.get("caveats", []) if latest.get("checked_at") == r["checked_at"] else []}})
     # A result without a receipt comes from a version that wrote none: before the receipts, or after going back to that version for a while.
     known = {(r.get("checked_at"), r.get("case_sha256")) for r in cal.get("receipts", ())}
     for old in (*cal.get("without_receipt", ()), *([latest] if latest and (latest.get("checked_at"), latest.get("case_sha256")) not in known else [])):
-        row = {**about, "fuel": old["fuel"], "pass": old["pass"], "engine": old["engine"], "identity": None, "receipt": None, "checked_at": old.get("checked_at") or "", "order": 2 if old is latest else 0,
+        row = {**about, "fuel": old["fuel"], "pass": old["pass"], "engine": old["engine"], "identity": None, "receipt": None, "checked_at": old.get("checked_at") or "", "number": None, "place": (2 if old is latest else 0, len(out)),
                "summary": {k: old.get(k) for k in ("nmbe_pct", "cvrmse_pct", "pass", "fuel", "checked_at", "caveats")}}
         if own:  # the files of an import never change, so this one was simulated
             row["identity"] = weather_identity(read(doc, own))
