@@ -28,7 +28,7 @@ from adapter_contract import FirstOrderLagAdapter  # noqa: E402
 from fastapi import Depends  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from repo_paths import APP  # noqa: E402
-from twin_server import api_storage, auth, forecast, inbox, model_workspace as ws, recovery, retention  # noqa: E402
+from twin_server import api_storage, auth, forecast, inbox, model_store, model_workspace as ws, recovery, retention  # noqa: E402
 from twin_server.api import create_app  # noqa: E402
 from twin_server.model_store import StoreError  # noqa: E402
 from twin_server.store import SqliteRepository  # noqa: E402
@@ -715,7 +715,7 @@ class ArchiveTests(Base):
     def test_a_disk_without_hard_links(self):
         target = self.folder / "stick.db"
         with mock.patch.object(os, "link", side_effect=OSError("no links")):
-            with mock.patch.object(os, "replace", side_effect=OSError("disk")), self.assertRaises(OSError):
+            with mock.patch.object(model_store, "_rename_new", side_effect=OSError("disk")), self.assertRaises(OSError):
                 retention.read_back(self.path, target)
             self.assertFalse(target.exists())
             self.assertTrue(retention.read_back(self.path, target)["ok"])

@@ -135,12 +135,16 @@ class StepTests(Base):
             folder = self.folder / f"race-{kind.replace(' ', '-')}"
             folder.mkdir()
             p, count = self.process("""
-import pathlib, sqlite3, sys
+import pathlib, sqlite3, sys, time
 folder = pathlib.Path(sys.argv[1])
 print("ready", flush=True)
 for line in sys.stdin:
+    name, wait = line.split()
+    until = time.perf_counter() + float(wait)
+    while time.perf_counter() < until:
+        pass
     try:
-        db = sqlite3.connect(folder / line.strip(), timeout=10)
+        db = sqlite3.connect(folder / name, timeout=10)
         db.execute("CREATE TABLE theirs (v)")
         db.execute("INSERT INTO theirs VALUES ('keep')")
         db.commit()
@@ -150,17 +154,18 @@ for line in sys.stdin:
         print("failed", exc, flush=True)
 """, folder), {"placed": 0, "refused": 0}
             self.assertEqual(p.stdout.readline(), "ready\n")
-            wait = 0.0
+            wait, n = 0.0, 0  # below zero the other process waits
             with self.subTest(kind), self.disk(kind):
-                for n in range(150):
+                while n < 60 or min(count.values()) < 10 and n < 3000:
+                    n += 1
                     draft, target = folder / f"draft-{n}", folder / f"{n}.db"
                     draft.write_bytes(ours.read_bytes())
-                    p.stdin.write(f"{target.name}\n")
+                    p.stdin.write(f"{target.name} {max(0.0, -wait):.6f}\n")
                     p.stdin.flush()
                     until = time.perf_counter() + wait
                     while time.perf_counter() < until:
                         pass
-                    before = sum(count.values()), count["placed"]
+                    before = count["placed"]
                     try:
                         _place_new(draft, target)
                         count["placed"] += 1
@@ -170,13 +175,13 @@ for line in sys.stdin:
                         self.assertFalse(POSIX)
                         count["refused"] += 1
                     # Whoever came first comes a little later next time, so that both meet in the middle of the other one's work.
-                    wait = wait + 0.00005 if count["placed"] > before[1] else max(0.0, wait - 0.00005)
+                    wait += 0.0001 if count["placed"] > before else -0.0001
                     said = p.stdout.readline().strip()
                     if said == "committed":
                         self.assertEqual(self.theirs(target), [("keep",)])
                     else:
                         self.assertTrue(said.startswith("failed"), said)
-                self.assertGreater(min(count.values()), 10, count)
+                self.assertGreaterEqual(min(count.values()), 10, count)
 
     def test_of_two_publishers_one_wins(self):
         code = f"""
