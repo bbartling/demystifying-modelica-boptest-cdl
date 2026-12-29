@@ -179,6 +179,7 @@ class Forecaster:
         self.lead_in = round((self.first - self.begin).total_seconds() / 60)
         self.accepted: dict[str, dict[str, Any]] = {}
         self.offsets: dict[str, tuple[float, dt.datetime]] = {}
+        self.learned: dict[str, list[tuple[dt.datetime, int, Any]]] = {}  # per target: event, minute and the correction after it, oldest first
         self.simulated: dict[str, list[float | None]] = {t: [] for t in p["targets"]}
         self.oracle: Known | None = None
         self.chain = hashlib.sha256(json.dumps([FORMAT, p["config"], p["begin"], model.sha256(text), hashlib.sha256(epw).hexdigest()], sort_keys=True).encode()).hexdigest()
@@ -301,19 +302,38 @@ class Forecaster:
     def learn(self, t: dt.datetime) -> None:
         """Move each correction towards the newest difference between a sensor and the simulation of the same minute."""
         for name in self.plan["targets"]:
+            used = self.learned.setdefault(name, [])
+            again = None
+            if (first := self.known.changed.pop(name, None)) is not None:  # a reading that was used got another value or was withdrawn
+                again = next((n for n, u in enumerate(used) if u[0] >= first), None)
             row = self.known.newest(name, t)
-            if row is None:
-                continue
-            index = math.ceil((row["event"] - self.begin).total_seconds() / 60 - 1e-9)
-            old = self.offsets.get(name)
-            if not 0 <= index < len(self.simulated[name]) or self.simulated[name][index] is None or old and row["event"] <= old[1]:
-                continue
-            error = row["value"] - self.simulated[name][index]
-            if old is None:
-                self.offsets[name] = (error, row["event"])
-            else:
-                gain = 1 - math.exp(-(row["event"] - old[1]).total_seconds() / 60 / self.cfg["correction_minutes"]) if self.cfg["correction_minutes"] else 1.0
-                self.offsets[name] = (old[0] + gain * (error - old[0]), row["event"])
+            if row is not None:
+                index = math.ceil((row["event"] - self.begin).total_seconds() / 60 - 1e-9)
+                now = self.offsets.get(name) if again is None else self._fold(name, used, again)
+                again = None
+                if 0 <= index < len(self.simulated[name]) and self.simulated[name][index] is not None and (now is None or row["event"] > now[1]):
+                    place = next((n + 1 for n in range(len(used) - 1, -1, -1) if used[n][0] < row["event"]), 0)  # later ones may be there that were withdrawn
+                    used.insert(place, (row["event"], index, None))
+                    again = place
+            if again is not None:
+                self._fold(name, used, again)
+
+    def _fold(self, name: str, used: list[tuple[dt.datetime, int, Any]], start: int) -> tuple[float, dt.datetime] | None:
+        """The correction from the readings that were used, with what is known about them now, from one of them on. What was issued before stays as it was."""
+        old = used[start - 1][2] if start else None
+        for n in range(start, len(used)):
+            event, index, _ = used[n]
+            row = self.known.at(name, event)
+            if row["good"]:
+                error = row["value"] - self.simulated[name][index]
+                gain = 1 - math.exp(-(event - old[1]).total_seconds() / 60 / self.cfg["correction_minutes"]) if old and self.cfg["correction_minutes"] else 1.0
+                old = (error if old is None else old[0] + gain * (error - old[0]), event)
+            used[n] = (event, index, old)
+        if old is None:
+            self.offsets.pop(name, None)
+        else:
+            self.offsets[name] = old
+        return old
 
     # --- the loop ------------------------------------------------------------------------------
     def start(self) -> Any:
@@ -416,7 +436,8 @@ class Forecaster:
             shift = self.offsets.get(name)
             predictions[name] = {"simulated": now, "correction": round(shift[0], 4) if shift else None, "value": round(now + (shift[0] if shift else 0.0), 4) if now is not None else None,
                                  "last": round(last["value"], 4) if last else None, "last_event": iso(last["event"]) if last else None, "last_age_s": last["age_s"] if last else None,
-                                 **({"last_receipt_assumed": True} if last and last.get("receipt_assumed") else {})}
+                                 **({"last_receipt_assumed": True} if last and last.get("receipt_assumed") else {}),
+                                 **({"no_correction": f"every reading it was made from was withdrawn, the last one because: {self.known.at(name, self.learned[name][-1][0])['why']}"} if shift is None and self.learned.get(name) else {})}
         why = [f"{x} is older than {self.cfg['weather_max_age_s']:g} s" for x in stale]
         gone = [n for n in self.plan["targets"] if self.bound[n]["twin"] in missing]
         return {"format": FORMAT, "k": k, "issue_at": iso(t), "cutoff": iso(t), "target": iso(t + STEP), "status": "lead-in" if k < self.lead_in else "withheld" if why else "issued", "why": why + [f"EnergyPlus has no {self.bound[n]['twin']}" for n in gone],

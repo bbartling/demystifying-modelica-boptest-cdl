@@ -224,6 +224,7 @@ class Known:
         self.rows: dict[str, dict[dt.datetime, list[dict[str, Any]]]] = {}
         self.order: dict[str, list[dt.datetime]] = {}
         self.excluded: dict[str, int] = {}
+        self.changed: dict[str, dt.datetime] = {}  # the first event of a point that got another version; whoever built on it takes it out
 
     def exclude(self, why: str) -> None:
         self.excluded[why] = self.excluded.get(why, 0) + 1
@@ -250,6 +251,7 @@ class Known:
                 continue
             if same:
                 self.exclude("replaced by a later revision")
+                self.changed[name] = min(self.changed.get(name, row["event"]), row["event"])
             else:
                 order = self.order.setdefault(name, [])
                 if order and row["event"] < order[-1]:
