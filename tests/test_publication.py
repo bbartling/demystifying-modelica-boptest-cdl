@@ -10,6 +10,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -17,13 +18,15 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import isolated_twin  # noqa: E402,F401
-import test_retention as tr  # noqa: E402
 from repo_paths import APP  # noqa: E402
-from twin_server import model_store, model_workspace as ws, recovery, retention  # noqa: E402
+
+sys.path.insert(0, str(APP))
+
+from twin_server import model_store, model_workspace as ws, retention  # noqa: E402
 from twin_server.model_store import ModelStore, StoreError, _place_new  # noqa: E402
 
+REFUSED = (StoreError, OSError, retention.Refused)
 POSIX = os.name != "nt"
-SIDES = ("", *recovery.SIDE_FILES)
 WRITER = """
 import sqlite3, sys
 print("ready", flush=True)
@@ -40,7 +43,22 @@ for line in sys.stdin:
 """
 
 
-class Base(tr.Base):
+def number(path):
+    """The disk's own number of the file, to tell two files with the same content apart."""
+    return os.stat(path).st_ino
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        made = tempfile.TemporaryDirectory()
+        self.addCleanup(made.cleanup)
+        self.folder = Path(made.name)
+        self.addCleanup(ws._verified.clear)
+        ws._verified.clear()
+        own = mock.patch.dict(os.environ, TWIN_MODEL_DB=str(self.folder / "store" / "models.db"))
+        own.start()
+        self.addCleanup(own.stop)
+
     def process(self, code, *args):
         p = subprocess.Popen([sys.executable, "-c", code, *map(str, args)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.addCleanup(lambda: (p.poll() is None and p.kill(), p.communicate()))
@@ -94,9 +112,9 @@ class StepTests(Base):
                 folder.mkdir()
                 a, b = folder / "a", folder / "b"
                 a.write_text("new")
-                before = model_store.file_id(a)
+                before = number(a)
                 _place_new(a, b)
-                self.assertEqual((b.read_text(), model_store.file_id(b), a.exists()), ("new", before, False))
+                self.assertEqual((b.read_text(), number(b), a.exists()), ("new", before, False))
                 a.write_text("newer")
                 with self.assertRaises(FileExistsError):
                     _place_new(a, b)
@@ -250,20 +268,21 @@ model_store._place_new(pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]))
 class CallerTests(Base):
     """Every place that gives a file its name this way."""
 
+    CALLERS = [("model_store.py", "_place_new(temp, out)"), ("model_store.py", "_place_new(temp, store.path)"),
+               # tested in test_publication_archive.py
+               ("recovery.py", "_place_new(draft, target)"), ("retention.py", "_place_new(draft, final)"), ("retention.py", "_place_new(draft, target)")]
+    FOLDERS = [("recovery.py", "_place_new_folder(temp, out)")]
+
     def test_the_callers_are_the_ones_tested_here(self):
-        found = sorted((p.name, line.strip()) for p in (APP / "twin_server").rglob("*.py") for line in p.read_text(encoding="utf-8").splitlines() if "_place_new(" in line and "def " not in line)
-        self.assertEqual(found, [("model_store.py", "_place_new(temp, out)"), ("model_store.py", "_place_new(temp, store.path)"), ("recovery.py", "_place_new(draft, target)"),
-                                 ("retention.py", "_place_new(draft, final)"), ("retention.py", "_place_new(draft, target)")])
+        lines = [(p.name, line.strip()) for p in (APP / "twin_server").rglob("*.py") for line in p.read_text(encoding="utf-8").splitlines() if "def " not in line]
+        for name, known in (("_place_new(", self.CALLERS), ("_place_new_folder(", self.FOLDERS)):
+            self.assertEqual(sorted(row for row in lines if name in row[1]), known)
 
     def callers(self):
         """name: (the target in a folder of its own, the call)"""
-        s = self.server()
-        key = self.made(s)
-        archive = s.keeper.folder / self.export(s, key)["name"]
         store = ws.ensure_baseline()
         place = lambda name: (self.folder / name / "x.db", (self.folder / name).mkdir())[0]
-        return {"backup": (place("backup"), lambda t: store.backup(t)), "downgrade": (place("downgrade"), lambda t: store.downgrade_copy(t)),
-                "read back": (place("read"), lambda t: retention.read_back(archive, t)), "first start": (place("start"), lambda t: self.first(t))}
+        return {"backup": (place("backup"), store.backup), "downgrade": (place("downgrade"), store.downgrade_copy), "first start": (place("start"), self.first)}
 
     def first(self, target):
         with mock.patch.dict(os.environ, TWIN_MODEL_DB=str(target)):
@@ -279,7 +298,7 @@ class CallerTests(Base):
             for kind in self.kinds:
                 said = []
                 with self.subTest(name, kind=kind):
-                    with self.disk(kind, lambda t: said.append(commit(t))), self.assertRaises((StoreError, OSError, retention.Refused)):
+                    with self.disk(kind, lambda t: said.append(commit(t))), self.assertRaises(REFUSED):
                         call(target)
                     self.assertEqual((said, self.theirs(target)), (["committed"], [("keep",)]))
                     self.clean(target.parent, *(["x.db", "x.db.lock"] if Path(f"{target}.lock").exists() else ["x.db"]))
@@ -307,33 +326,6 @@ class CallerTests(Base):
             store.downgrade_copy(out)
         self.assertEqual(list(self.folder.glob("*old.db*")), [])
 
-    # --- the archive of an export ---
-    def test_an_export_never_deletes_a_file_that_is_not_its_own(self):
-        s = self.server()
-        key = self.made(s)
-        for kind in self.kinds:
-            seen = []
-            with self.subTest(kind), self.disk(kind, lambda t: (t.write_bytes(b"somebody else"), seen.append(t))):
-                self.export(s, key, code=507)
-                self.assertEqual(seen[0].read_bytes(), b"somebody else")
-                self.assertEqual((list(s.keeper.folder.glob(".forecasts-*")), s.keeper.archives()), ([], []))
-        self.assertTrue(self.export(s, key)["name"])
-
-    def test_a_drive_that_gives_no_file_numbers(self):
-        s = self.server()
-        key, real = self.made(s), os.stat
-
-        def stat(*a, **more):
-            found = real(*a, **more)
-            return os.stat_result([found[0], 0, *found[2:10]]) if str(a[0]).endswith((".zip", ".zip.part")) else found
-        with self.disk("plain", lambda t: t.write_bytes(b"somebody else")), mock.patch.object(os, "stat", stat):
-            self.assertIsNone(model_store.file_id(s.keeper.folder / "x.zip"))
-            self.export(s, key, code=507)
-        self.assertEqual([p.read_bytes() for p in s.keeper.folder.glob("*.zip")], [b"somebody else"])
-        with mock.patch.object(retention, "file_id", return_value=(1, 0)), self.disk("plain", lambda t: t.write_bytes(b"again")):
-            self.export(s, key, code=507)
-        self.assertEqual(sorted(p.read_bytes() for p in s.keeper.folder.glob("*.zip")), [b"again", b"somebody else"])
-
     def test_a_folder_that_somebody_makes_meanwhile_stays(self):
         for full in (False, True):
             temp, out = self.folder / f"temp-{full}", self.folder / f"out-{full}"
@@ -342,90 +334,15 @@ class CallerTests(Base):
             (temp / "ours").write_text("ours")
             if full:
                 (out / "theirs").write_text("theirs")
-            before = model_store.file_id(out)
+            before = number(out)
             with self.assertRaises(OSError):
                 model_store._place_new_folder(temp, out)
             if full and POSIX:
                 with mock.patch.object(model_store, "_rename_new", side_effect=OSError(errno.EINVAL, "no such way")), self.assertRaises(OSError):
                     model_store._place_new_folder(temp, out)
-            self.assertEqual((model_store.file_id(out), sorted(p.name for p in out.iterdir())), (before, ["theirs"] if full else []))
+            self.assertEqual((number(out), sorted(p.name for p in out.iterdir())), (before, ["theirs"] if full else []))
             model_store._place_new_folder(temp, self.folder / f"new-{full}")
             self.assertTrue((self.folder / f"new-{full}" / "ours").exists())
-
-    def test_an_export_that_fails_after_the_name_takes_its_own_file_back(self):
-        s = self.server()
-        key = self.made(s)
-        with mock.patch.object(retention, "_place_new", lambda a, b: (_place_new(a, b), (_ for _ in ()).throw(OSError(errno.EIO, "no sync")))):
-            self.export(s, key, code=507)
-        self.assertEqual((list(s.keeper.folder.glob("*.zip")), s.keeper.archives()), ([], []))
-
-    def test_a_failure_after_the_name_leaves_a_whole_database(self):
-        s = self.server()
-        archive = s.keeper.folder / self.export(s, self.made(s))["name"]
-        target = self.folder / "back.db"
-        with mock.patch.object(retention, "_place_new", lambda a, b: (_place_new(a, b), (_ for _ in ()).throw(OSError(errno.EIO, "no sync")))), self.assertRaises(OSError):
-            retention.read_back(archive, target)
-        with contextlib.closing(sqlite3.connect(target)) as db:
-            self.assertEqual((db.execute("PRAGMA integrity_check").fetchone(), db.execute("SELECT COUNT(*) FROM forecasts").fetchone()), (("ok",), (1,)))
-        self.assertEqual(list(self.folder.glob(".back.db*")), [])
-
-
-class InboxTests(Base):
-    """The inbox that a restore puts in place."""
-    place, pair, restore, filled, lost = (tr.BackupTests.__dict__[n] for n in ("place", "pair", "restore", "filled", "lost"))
-
-    def setUp(self):
-        super().setUp()
-        self.live = self.folder / "live.db"
-        self.place(self.folder / "one")
-        self.path = self.volume / "twin.db"
-
-    def gone(self):
-        for side in SIDES:
-            Path(f"{self.live}{side}").unlink(missing_ok=True)
-
-    def test_a_file_of_somebody_else_stays_and_the_next_restore_works(self):
-        self.lost()
-        commit = self.writer()
-        for kind in self.kinds:
-            said = []
-            with self.subTest(kind):
-                with self.disk(kind, lambda t: t == self.live and said.append(commit(t))), self.assertRaises((StoreError, OSError)):
-                    self.restore(replace=True)
-                self.assertEqual((said, self.theirs(self.live)), (["committed"], [("keep",)]))
-                self.assertEqual(list(self.live.parent.glob("*.incoming-*")), [])
-            self.gone()
-        if POSIX:
-            with self.disk("no safe way"), self.assertRaisesRegex((StoreError, OSError), "without the risk of replacing"):
-                self.restore(replace=True)
-            self.assertFalse(self.live.exists())
-        with self.disk(self.kinds[:2][-1]):
-            self.assertEqual(self.restore(replace=True)["inboxes"][0]["action"], "restored")
-
-    def test_a_failure_after_the_name_takes_the_copy_back(self):
-        head = self.lost()
-
-        def late(a, b):
-            _place_new(a, b)
-            raise OSError(errno.EIO, "no sync")
-        with mock.patch.object(recovery, "_place_new", late), self.assertRaisesRegex((StoreError, OSError), "no sync"):
-            self.restore(replace=True)
-        self.assertFalse(self.live.exists())
-        self.assertEqual(self.restore(replace=True)["inboxes"][0]["action"], "restored")
-        self.assertEqual(self.filled(), head)
-
-    def test_another_file_under_the_name_is_not_taken_back(self):
-        self.lost()
-
-        def swap(*a, **more):
-            data = self.live.read_bytes()
-            other = self.live.with_name("other")
-            other.write_bytes(data)  # the same bytes, but a file of somebody else
-            os.replace(other, self.live)
-            raise StoreError("controlled failure")
-        with mock.patch.object(recovery, "_replace", swap), self.assertRaisesRegex(StoreError, "controlled failure"):
-            self.restore(replace=True)
-        self.assertTrue(self.live.exists())
 
 
 if __name__ == "__main__":
