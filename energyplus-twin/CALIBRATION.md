@@ -98,5 +98,6 @@ In this fixture, convection choices moved hourly temperatures more than the zone
 
 - The score counts only for the inputs of a receipt. After a change of the installed weather file it no longer applies.
 - For each fuel the newest check with the same inputs counts. One fuel outside the limits is enough for `not_reproduced`. Checks of every import with the same text count together. A damaged receipt makes a good answer `unknown`. For a run, the EnergyPlus of its manifest counts and not the one installed now.
+- The store numbers its receipts, so the last of several checks in one second is known, also after a backup or a restart. Receipts of older versions have only a time in whole seconds. If such checks of different imports disagree in the same second, the score is `unknown` until somebody verifies again.
 - A check from before receipts existed is `unknown`, unless its stored digest proves which weather it used.
 - The fitted parameters may still be useful with other weather. The score does not say how good they are there.
