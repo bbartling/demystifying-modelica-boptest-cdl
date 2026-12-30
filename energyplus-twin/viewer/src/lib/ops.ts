@@ -26,7 +26,7 @@ export type EdgeStatus = {
 };
 
 export type PageEvidence = {
-  runId: string | null; runText: string; active: boolean; clock: 'live' | 'fast'; controls: boolean; house: boolean; controller: string;
+  runId: string | null; runText: string; active: boolean; clock: 'live' | 'fast'; controls: boolean; /** Somebody has to press Resume first. */ watching?: boolean; house: boolean; controller: string;
   requested: { heat: number; cool: number }; applied: boolean; band: boolean;
   /** The page's thermostat reads the simulated house, on Normal Framework and on the twin server. */
   simZone: { c: number | null; at: number | null }; stepSeconds: number;
@@ -95,10 +95,12 @@ function terminal(role: Role, e: Evidence): OpsStep[] {
 }
 const describe = (p: DevicePoint) => { const a = p.hpldata?.deviceAddress; const id = a?.deviceId || p.attrs?.device_id; return id ? `device ${id}` : a?.mac ? `address ${a.mac}` : 'an unknown device'; };
 
-function feedback(role: Role, e: Evidence): OpsStep {
+/** `commanded`: this controller holds the output and the device reads it as on. A measurement that says off is a fault then. */
+function feedback(role: Role, e: Evidence, commanded: boolean): OpsStep {
   const f = e.feedback[role];
   if (!f) return row('physical', 'Physical feedback', 'unknown', 'no_feedback', 'No separate measurement is mapped. A BACnet value does not prove that a relay contact closed', 'bindings');
   if (f.value === null) return row('physical', 'Physical feedback', 'unknown', 'feedback_missing', `${f.name}: ${f.error || 'no new value'}`, f.name, f.at);
+  if (commanded && !f.value) return row('physical', 'Physical feedback', 'block', 'not_proved', `Commanded and reads on, but ${f.name} measures off. Look at the relay, its contact and the wiring`, f.name, f.at);
   return row('physical', 'Physical feedback', 'ok', f.value ? 'proved_on' : 'proved_off', `${f.name} says ${f.value ? 'on' : 'off'}`, f.name, f.at);
 }
 
@@ -117,7 +119,7 @@ function pagePath(role: Role, e: Evidence): OpsStep[] {
   if (!p.active) {
     out.push(row('decision', 'Thermostat decision', 'block', 'no_run', 'No decision without a run', src));
   } else if (!p.controls) {
-    out.push(row('decision', 'Thermostat decision', 'unknown', 'wrong_mode', e.host === 'engineering' ? 'EnergyPlus decides inside the simulation. There is no call to an output' : 'This page only watches the run. Press Resume control to decide again', src));
+    out.push(row('decision', 'Thermostat decision', 'unknown', 'wrong_mode', e.host === 'engineering' && !p.watching ? 'EnergyPlus decides inside the simulation. There is no call to an output' : 'This page only watches the run. Press Resume control to decide again', src));
   } else {
     const called = p.call ? (heat ? p.call.heating : p.call.cooling) : null;
     const old = p.decidedAt === null || e.now - p.decidedAt > TICK_LATE_MS;
@@ -148,14 +150,12 @@ function edgePath(role: Role, e: Evidence): OpsStep[] {
   const rows = s.steps[role].map((g) => row(g.id, TITLES[g.id] ?? g.id, g.state, g.code, g.text, g.id === 'sensor' ? `${s.zone.source}${s.zone.name ? `, ${s.zone.name}` : ''}` : 'edge service', when[g.id] ?? s.tick_at));
   if (edgeAlive(s, e.now)) return rows;
   // Everything the service said is history now, so its silence comes first and nothing of it counts as checked.
-  return [row('scheduler', 'Scheduler', 'block', 'scheduler_silent', `The edge service last ran ${ago(s.tick_at, e.now)}. Its lease has ended, and the platform released what it held`, 'edge service', s.tick_at),
+  return [row('scheduler', 'Scheduler', 'block', 'scheduler_silent', `The edge service last ran ${ago(s.tick_at, e.now)}. ${!e.owner ? 'Whether a command of it is still held was not read' : e.owner.held ? 'A command is still held on the platform. It ends with its lease' : 'Nobody holds an output now'}`, 'edge service', s.tick_at),
     ...rows.filter((r) => r.id !== 'scheduler').map((r) => ({ ...r, state: 'unknown' as const, text: `${ago(s.tick_at, e.now)}: ${r.text}` }))];
 }
 
 export function explain(role: Role, e: Evidence, by = inCharge(e)): Explanation {
   const first = by === 'edge' && e.edge ? edgePath(role, e) : pagePath(role, e);
-  const field = by === 'edge' && e.edge?.mode === 'bench' ? [] : [...terminal(role, e), feedback(role, e)];
-  const steps = [...first, ...(e.host === 'engineering' ? [] : field)];
   const alive = by === 'edge' ? edgeAlive(e.edge, e.now) : e.page.active;
   const called = !alive ? null : by === 'edge' ? e.edge!.call[role] : e.page.call && e.page.decidedAt !== null && e.now - e.page.decidedAt <= TICK_LATE_MS ? (role === 'heat' ? e.page.call.heating : e.page.call.cooling) : null;
   const leased = by === 'edge' ? (alive ? !!e.edge!.relays?.[role]?.holding : false) : e.page.leased[role];
@@ -164,10 +164,16 @@ export function explain(role: Role, e: Evidence, by = inCharge(e)): Explanation 
   const confirmed = e.host === 'engineering' || !read || read.problem || read.present === null || read.present === undefined ? null : read.present === 1;
   const f = e.feedback[role];
   const physical = simulated || !f || f.value === null ? null : f.value !== 0;
+  const field = simulated ? [] : [...terminal(role, e), feedback(role, e, !!confirmed && leased)];
+  const steps = [...first, ...(e.host === 'engineering' ? [] : field)];
   const stop = steps.find((s) => s.state === 'block' || s.state === 'idle') ?? null;
   const word = WORD[role];
-  const answer = confirmed && leased ? `${word} is commanded and ${simulated ? 'the simulated relay' : 'the device'} reads it as on.${physical ? '' : simulated ? ' Nothing real is connected.' : ' Whether the contact closed is not measured.'}`
+  // Off is a statement about the device, so it needs a read. Without one only the call is known.
+  const unread = e.host === 'edge' && !simulated && confirmed === null;
+  const answer = confirmed && leased && physical === false ? `${word} is commanded and the device reads it as on, but the measurement at the terminal says off.`
+    : confirmed && leased ? `${word} is commanded and ${simulated ? 'the simulated relay' : 'the device'} reads it as on.${physical ? '' : simulated ? ' Nothing real is connected.' : ' Whether the contact closed is not measured.'}`
     : confirmed ? `${word} reads on, and not because of this controller.`
+      : unread && stop ? `${called ? `${word} is called for. ` : ''}Whether the output is on is not known, it was not read. ${called === null ? 'This controller decides nothing' : called ? 'In the way' : 'No call'}: ${lower(stop.text)}.`
       : called && stop ? `${word} is called for and stays off: ${lower(stop.text)}.`
         : stop ? `${word} is off: ${lower(stop.text)}.`
           : called ? `${word} is called for.` : `${word}: not enough evidence. See the steps marked unknown.`;

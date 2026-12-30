@@ -56,6 +56,22 @@ describe('why is the heating off', () => {
     expect(explain('heat', proved).chain.physical).toBe(true);
     expect(explain('heat', evidence({ call: null, decidedAt: null })).chain.called).toBeNull();
   });
+  it('calls a measurement of off behind a commanded output a fault', () => {
+    const e = on(); e.feedback.heat = { name: 'MADE CURRENT', value: 0, at: NOW, error: '' };
+    const x = explain('heat', e);
+    expect([x.first?.code, x.chain.physical]).toEqual(['not_proved', false]);
+    expect(x.answer).toMatch(/measurement at the terminal says off/);
+    const idle = evidence({ leased: { heat: false, cool: false } }); idle.feedback.heat = { name: 'MADE CURRENT', value: 0, at: NOW, error: '' };
+    expect(explain('heat', idle).steps.at(-1)).toMatchObject({ state: 'ok', code: 'proved_off' });
+  });
+  it('does not say off about an output that was not read', () => {
+    for (const p of [{ armed: false }, { armed: false, call: { heating: false, cooling: false } }, { active: false }]) {
+      const e = evidence({ leased: { heat: false, cool: false }, ...p }); e.relays.heat!.read = null;
+      const x = explain('heat', e);
+      expect(x.answer).toMatch(/not known, it was not read/);
+      expect(x.answer).not.toMatch(/stays off|is off/);
+    }
+  });
   it('says nothing of an output in the engineering workspace', () => {
     const x = explain('heat', evidence({ controls: false }, { host: 'engineering' }));
     expect([x.chain.leased, x.chain.confirmed]).toEqual([null, null]);

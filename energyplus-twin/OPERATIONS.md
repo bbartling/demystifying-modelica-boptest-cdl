@@ -25,7 +25,7 @@ Version 0.2.0 has no backup command, and keeps model edits **inside its containe
 
 ~~~bash
 cd demystifying-modelica-boptest-cdl/labs/tutorial10
-python rehearse_upgrade.py pair --old-image energyplus-twin:0.2 --new-image energyplus-twin:0.3 --old-package <kept package> --new-package <new package> --out <new folder>
+python rehearse_upgrade.py pair --old-image energyplus-twin:0.2 --new-image energyplus-twin:0.3 --old-package <kept package> --new-package <new package> --installed-manifest live.json --out <new folder>
 ~~~
 
 It refuses when anything below is not proven: the kept package equals the installed one, the backup was restored once with the installed image, the new server read a copy with the same models and runs, the page works with both servers, and a broken install can be rolled back. A person reads the report and decides.

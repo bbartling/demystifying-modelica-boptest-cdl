@@ -2,7 +2,7 @@ import './ops.css';
 import { useRef, useState } from 'react';
 import { pinOf, pinProblem } from '../../lib/binding';
 import { type Evidence, explain, type Made, simulateCall } from '../../lib/ops';
-import { type Found, readOnly, readPath } from '../../lib/opsRead';
+import { readOnly, readPath } from '../../lib/opsRead';
 import type { PointBinding } from '../../lib/twinConfig';
 import { formatTemp, inUnit, type UnitMode } from '../../lib/units';
 import { Steps } from './StatusPanel';
@@ -13,19 +13,20 @@ const NAME = { heat: 'Heating', cool: 'Cooling' };
 
 /** The whole path from the setpoint to the terminal, read on request. Nothing on this page can switch an output. */
 export default function WiringCheck({ e, bindings, unit }: { e: Evidence; bindings: PointBinding[]; unit: UnitMode }) {
-  const [found, setFound] = useState<Found | null>(null);
-  const [at, setAt] = useState<number | null>(null);
+  // The whole evidence of one moment. Old reads judged by the time of now would call a healthy service dead.
+  const [checked, setChecked] = useState<Evidence | null>(null);
   const [busy, setBusy] = useState(false);
   const [made, setMade] = useState<Made | null>(null);
   const last = useRef<Record<Role, Record<string, { at: number; text: string }>>>({ heat: {}, cool: {} });
-  const seen: Evidence = found ? { ...e, ...found } : e;
+  const seen = checked ?? e;
+  const at = checked?.now;
   const run = async () => {
     setBusy(true);
     const next = await readPath(bindings, readOnly());
     const now = Date.now();
-    for (const role of ROLES) for (const s of explain(role, { ...e, ...next, now }).steps) if (s.state === 'block') last.current[role][s.id] = { at: now, text: s.text };
-    setFound(next);
-    setAt(now);
+    const all: Evidence = { ...e, ...next, now };
+    for (const role of ROLES) for (const s of explain(role, all).steps) if (s.state === 'block') last.current[role][s.id] = { at: now, text: s.text };
+    setChecked(all);
     setBusy(false);
   };
   return (
@@ -34,7 +35,7 @@ export default function WiringCheck({ e, bindings, unit }: { e: Evidence; bindin
       <p>Follows the path from the setpoint to the output terminal. It reads the platform and the device, and sends no command.</p>
       <div className="ops-actions">
         <button type="button" className="start" data-testid="run-checks" disabled={busy} onClick={() => void run()}>{busy ? 'Reading…' : 'Run read-only checks'}</button>
-        <span className="note">{at ? `Read at ${new Date(at).toLocaleTimeString()}` : 'Not run yet. Below is what the page already knows.'}</span>
+        <span className="note">{at ? `Everything below is as it was at ${new Date(at).toLocaleTimeString()}. Run the checks again for the state of now.` : 'Not run yet. Below is what the page already knows.'}</span>
       </div>
       <div className="ops-two">
         {ROLES.map((role) => {
@@ -44,7 +45,7 @@ export default function WiringCheck({ e, bindings, unit }: { e: Evidence; bindin
             <section key={role} className="card" data-testid={`path-${role}`} data-first={x.first?.id ?? ''} data-code={x.first?.code ?? ''}>
               <h2>{NAME[role]}</h2>
               <p className={x.first?.state === 'block' ? 'warn' : ''}>{inUnit(x.answer, unit)}</p>
-              <Steps steps={x.steps} first={x.first} now={e.now} unit={unit} last={last.current[role]} />
+              <Steps steps={x.steps} first={x.first} now={seen.now} unit={unit} last={last.current[role]} />
               {r?.point && pinProblem(r.point, r.pin) && (
                 <details>
                   <summary>What a review would record</summary>
