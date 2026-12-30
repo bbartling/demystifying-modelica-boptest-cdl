@@ -396,6 +396,27 @@ paths:
         '200': {description: 'places', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/engineering-report:
+    get:
+      tags: [physics]
+      operationId: engineeringReport
+      summary: Every engineering step in one form, for an engineer or an AI, and when to leave things alone
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+        - {name: experiment_id, in: query, description: 'A finished comparison of time steps of this model', schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'twin-engineering-report/v1', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/experiments/timesteps:
+    post:
+      tags: [physics]
+      operationId: startTimesteps
+      summary: Compare the time step of a model with others, once with the same equipment and once sized again
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+      responses:
+        '202': {description: 'The experiment. Read it at /api/experiments/<id>', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '422': {$ref: '#/components/responses/Invalid'}
   /api/model/check:
     post:
       tags: [models]

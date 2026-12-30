@@ -128,7 +128,7 @@ class RouteTests(unittest.TestCase):
         cls.c = TestClient(create_app(EnergyPlusAdapter(ROOT), max_runs=2))
         cls.c.__enter__()
         cls.addClassCleanup(cls.c.__exit__, None, None, None)
-        i = cls.c.post("/api/model/imports", json={"kind": "fresh", "model": {"name": "b.idf", "text": make.office(ROOT, floors=1)}}).json()["id"]
+        i = cls.c.post("/api/model/imports", json={"kind": "fresh", "model": {"name": "b.idf", "text": make.office(ROOT, floors=2)}}).json()["id"]
         cls.version = "candidate:" + cls.c.post(f"/api/model/imports/{i}/candidate").json()["id"]
 
     def test_places_belong_to_one_model_and_move_no_link(self):

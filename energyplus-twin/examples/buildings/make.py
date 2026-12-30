@@ -170,6 +170,8 @@ def rooms(rng: random.Random, new, columns: int, floors: int) -> tuple[list[tupl
 
 def office(root: Path, seed: int = 1, floors: int = 4, columns: int = 8) -> str:
     """Two air loops, a shared chilled water plant, a boiler for one loop and part of the terminals. The EnergyPlus program ExpandObjects writes the HVAC in full."""
+    if floors < 2:
+        raise ValueError("the office has an air loop for every second floor, so it needs two floors")
     rng = random.Random(seed)
     new = Names(rng).new
     sch = idf.schema(root)

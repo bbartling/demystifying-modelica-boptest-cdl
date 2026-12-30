@@ -26,6 +26,10 @@ METERS = {"electricity": "Electricity:Facility", "gas": "NaturalGas:Facility", "
 # EnergyPlus 26.1 answers "not found" for the first meter in its list, which can be the one of the facility. These add up to it.
 FACILITY = {"electricity": ("Electricity:Building", "Electricity:HVAC", "Electricity:Plant", "ExteriorLights:Electricity", "ExteriorEquipment:Electricity"),
             "gas": ("NaturalGas:Building", "NaturalGas:HVAC", "NaturalGas:Plant", "ExteriorEquipment:NaturalGas")}
+# Only with `detail`: the other fuels of a building, and the hours that a zone missed its setpoint with the tolerances of the model.
+FUELS = {"district_heating": "DistrictHeatingWater:Facility", "district_heating_steam": "DistrictHeatingSteam:Facility", "district_cooling": "DistrictCooling:Facility", "propane": "Propane:Facility",
+         "fuel_oil_1": "FuelOilNo1:Facility", "fuel_oil_2": "FuelOilNo2:Facility", "diesel": "Diesel:Facility", "coal": "Coal:Facility"}
+UNMET = {"heating": "Zone Heating Setpoint Not Met Time", "cooling": "Zone Cooling Setpoint Not Met Time", "heating_occupied": "Zone Heating Setpoint Not Met While Occupied Time", "cooling_occupied": "Zone Cooling Setpoint Not Met While Occupied Time"}
 J_PER_KWH = 3.6e6
 DAYS = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
 TIMEOUT_S = 1800
@@ -125,7 +129,7 @@ class _Thermostats:
         self.count += not warmup
 
 
-def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, series: dict[str, list[str]], control: Mapping[str, Any] | None = None) -> None:
+def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, series: dict[str, list[str]], control: Mapping[str, Any] | None = None, detail: Mapping[str, Any] | None = None) -> None:
     for name in [n for n in os.environ if n.startswith("TWIN_")]:
         del os.environ[name]
     sys.path.insert(0, energyplus)
@@ -136,6 +140,10 @@ def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, series: di
     state = api.state_manager.new_state()
     api.runtime.set_console_output_status(state, False)
     for variable, key in series.values():
+        ex.request_variable(state, variable, key)
+    meters = {**METERS, **(FUELS if detail else {})}
+    unmet = {f"{what}|{zone}": [variable, zone] for zone in detail["zones"] for what, variable in UNMET.items()} if detail else {}
+    for variable, key in unmet.values():
         ex.request_variable(state, variable, key)
     decide = None
     if control:
@@ -150,7 +158,10 @@ def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, series: di
         decide = _Thermostats(ex, shared, control)
     handles: dict[str, Any] = {}
     hourly: dict[str, list[float]] = {}
-    monthly = {name: [0.0] * 12 for name in METERS}
+    monthly = {name: [0.0] * 12 for name in meters}
+    window = {"sum": {}, "steps": 0, "at": 0, "peak": {}}
+    missed: dict[str, float] = {}
+    system = [0, 1e9]  # system steps of the period, and the shortest in minutes
     peaks: dict[str, list[float]] = {}
     part: dict[str, float] = {}
     count = [0, 0]
@@ -162,10 +173,11 @@ def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, series: di
             if ex.warmup_flag(s) or ex.kind_of_sim(s) != 3 or not ex.api_data_fully_ready(s):
                 return
             if not handles:
-                found = {n: [h] if (h := ex.get_meter_handle(s, m)) >= 0 else [] for n, m in METERS.items()}
+                found = {n: [h] if (h := ex.get_meter_handle(s, m)) >= 0 else [] for n, m in meters.items()}
                 for n, names in FACILITY.items():
                     found[n] = found[n] or [h for m in names if (h := ex.get_meter_handle(s, m)) >= 0]
                 handles["meters"] = {n: h for n, h in found.items() if h}
+                handles["unmet"] = {n: h for n, (v, k) in unmet.items() if (h := ex.get_variable_handle(s, v, k)) >= 0}
                 handles["series"] = {n: h for n, (v, k) in series.items() if (h := ex.get_variable_handle(s, v, k)) >= 0}
             per_hour = ex.num_time_steps_in_hour(s)
             month = ex.month(s) - 1
@@ -173,6 +185,7 @@ def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, series: di
                 joule = sum(ex.get_meter_value(s, one) for one in h)
                 monthly[n][month] += joule
                 part[n] = part.get(n, 0.0) + joule
+                window["sum"][n] = window["sum"].get(n, 0.0) + joule
                 peak = peaks.setdefault(n, [0.0, 0])
                 watt = joule * per_hour / 3600
                 if watt > peak[0]:
@@ -180,13 +193,23 @@ def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, series: di
                 if n == "hvac":
                     starts[0] += watt > ON_W and not starts[1]
                     starts[1] = watt > ON_W
+            window["steps"] += 1
+            if detail and window["steps"] * 60 >= detail["window_minutes"] * per_hour:
+                for n, joule in window["sum"].items():
+                    watt = joule / (window["steps"] * 3600 / per_hour)
+                    if watt > window["peak"].get(n, (0.0, 0))[0]:
+                        window["peak"][n] = (watt, window["at"])
+                window["at"] += 1
+                window["steps"], window["sum"] = 0, {}
+            for n, h in handles["unmet"].items():
+                missed[n] = missed.get(n, 0.0) + ex.get_variable_value(s, h)
             for z, h in handles["series"].items():
                 part[z] = part.get(z, 0.0) + ex.get_variable_value(s, h) / per_hour
             count[0] += 1
             count[1] = per_hour
             if count[0] % per_hour == 0:
                 for n, v in part.items():
-                    hourly.setdefault(n, []).append(round(v / J_PER_KWH, 6) if n in METERS else round(v, 5))
+                    hourly.setdefault(n, []).append(round(v / J_PER_KWH, 6) if n in meters else round(v, 5))
                 part.clear()
         except Exception as exc:  # noqa: BLE001 - an exception must not cross into EnergyPlus
             problem[0] = f"{type(exc).__name__}: {exc}"
@@ -200,19 +223,28 @@ def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, series: di
             problem[0] = f"{type(exc).__name__}: {exc}"
             api.runtime.stop_simulation(s)
 
+    def substep(s) -> None:
+        if not ex.warmup_flag(s) and ex.kind_of_sim(s) == 3:
+            system[0] += 1
+            system[1] = min(system[1], 60 * ex.system_time_step(s))
+
     api.runtime.callback_end_zone_timestep_after_zone_reporting(state, end)
+    if detail:
+        api.runtime.callback_end_system_timestep_after_hvac_reporting(state, substep)
     if decide:
         api.runtime.callback_begin_zone_timestep_after_init_heat_balance(state, begin)
     code = api.runtime.run_energyplus(state, ["-w", epw, "-d", out, idf_path])
     present = list(handles.get("meters", ()))
     conn.send({"code": code, "error": problem[0], "hourly": hourly, "monthly_kwh": {n: [round(v / J_PER_KWH, 6) for v in monthly[n]] for n in present},
                "peak_w": {n: {"w": round(p[0], 2), "step": p[1]} for n, p in peaks.items()}, "steps": count[0], "steps_per_hour": count[1],
-               "hvac_starts": starts[0] if "hvac" in present else None, "memory_mb": peak_memory_mb(), "decisions": decide.count if decide else None})
+               "hvac_starts": starts[0] if "hvac" in present else None, "memory_mb": peak_memory_mb(), "decisions": decide.count if decide else None,
+               **({"window_peak_w": {n: {"w": round(w, 2), "window": at} for n, (w, at) in window["peak"].items()}, "unmet_h": {n: round(h, 4) for n, h in missed.items()},
+                   "system_steps": system[0], "shortest_system_step_minutes": round(system[1], 3) if system[0] else None} if detail else {})})
     conn.close()
 
 
 def simulate(text: str, weather: bytes, root: Path, timeout: float = TIMEOUT_S, stop: threading.Event | None = None,
-             control: Mapping[str, Any] | None = None) -> dict[str, Any]:
+             control: Mapping[str, Any] | None = None, detail: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Run a prepared text to its end. With `control` the shared CDL thermostat decides instead of the model (see annual.py). The answer holds hourly series, monthly energy, peaks, messages and the time it took."""
     validate.require_safe(text)
     series = series_of(text)
@@ -222,7 +254,7 @@ def simulate(text: str, weather: bytes, root: Path, timeout: float = TIMEOUT_S, 
         (work / "weather.epw").write_bytes(weather)
         context = multiprocessing.get_context("spawn")
         ours, theirs = context.Pipe(duplex=False)
-        process = context.Process(target=_engine, daemon=True, args=(theirs, str(root), str(work / "model.idf"), str(work / "weather.epw"), str(work / "out"), series, control))
+        process = context.Process(target=_engine, daemon=True, args=(theirs, str(root), str(work / "model.idf"), str(work / "weather.epw"), str(work / "out"), series, control, detail))
         process.start()
         theirs.close()
         answer, ended = None, False
@@ -242,6 +274,8 @@ def simulate(text: str, weather: bytes, root: Path, timeout: float = TIMEOUT_S, 
             code = process.exitcode
         err = work / "out" / "eplusout.err"
         log = engine_log(err.read_text(encoding="utf-8", errors="replace")) if err.is_file() else None
+        eio = work / "out" / "eplusout.eio"
+        report = eio.read_text(encoding="utf-8", errors="replace") if detail and eio.is_file() else None
     if answer is None:
         if stop and stop.is_set():
             raise RuntimeError("the simulation was cancelled")
@@ -253,7 +287,7 @@ def simulate(text: str, weather: bytes, root: Path, timeout: float = TIMEOUT_S, 
     runtime = time.perf_counter() - began
     minutes = answer["steps"] * 60 / max(answer["steps_per_hour"], 1)
     return {**{k: v for k, v in answer.items() if k not in ("code", "error")}, "series": [n for n in series if n in answer["hourly"]], "runtime_s": round(runtime, 2),
-            "ms_per_simulated_minute": round(1000 * runtime / max(minutes, 1), 4), "log": log}
+            "ms_per_simulated_minute": round(1000 * runtime / max(minutes, 1), 4), "log": log, **({"eio": report} if detail else {})}
 
 
 # --- cache and parallel cases ----------------------------------------------------------------------
@@ -262,18 +296,18 @@ _memory_lock = threading.Lock()
 MEMORY = 64
 
 
-def case_key(text: str, weather: bytes, engine: Mapping[str, Any]) -> str:
+def case_key(text: str, weather: bytes, engine: Mapping[str, Any], detail: Mapping[str, Any] | None = None) -> str:
     """Everything the result depends on. Comments and spaces of the text do not count."""
-    doc = [VERSION, idf.fingerprint(idf.parse(text)), hashlib.sha256(weather).hexdigest(), engine["version"], engine.get("build"), engine.get("schema_sha256")]
+    doc = [VERSION, idf.fingerprint(idf.parse(text)), hashlib.sha256(weather).hexdigest(), engine["version"], engine.get("build"), engine.get("schema_sha256"), *([detail] if detail else [])]
     return hashlib.sha256(json.dumps(doc).encode()).hexdigest()
 
 
 def run_cases(cases: Iterable[tuple[str, str]], weather: bytes, adapter: Any, workers: int | None = None, stop: threading.Event | None = None,
-              progress: Any = None) -> dict[str, dict[str, Any]]:
+              progress: Any = None, detail: Mapping[str, Any] | None = None) -> dict[str, dict[str, Any]]:
     """name -> result, or {"error": ...}. Equal cases are computed once."""
     engine = adapter.build()
     cases = list(cases)
-    keys = {name: case_key(text, weather, engine) for name, text in cases}
+    keys = {name: case_key(text, weather, engine, detail) for name, text in cases}
     texts = {keys[name]: text for name, text in cases}
     results: dict[str, dict[str, Any]] = {}
     with _memory_lock:
@@ -285,7 +319,7 @@ def run_cases(cases: Iterable[tuple[str, str]], weather: bytes, adapter: Any, wo
         if stop and stop.is_set():
             return key, {"error": "cancelled"}
         try:
-            return key, {**simulate(texts[key], weather, adapter.root, stop=stop), "from_cache": False}
+            return key, {**simulate(texts[key], weather, adapter.root, stop=stop, detail=detail), "from_cache": False}
         except (RuntimeError, ValueError, OSError) as exc:
             return key, {"error": str(exc)[:600]}
 

@@ -104,6 +104,8 @@ def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: b
             "physics_preview": "POST /api/model/physics/preview",
             "physics_stage": "POST /api/model/physics/stage",
             "experiments": "/api/experiments",
+            "timesteps": "POST /api/experiments/timesteps",
+            "engineering_report": "/api/model/engineering-report?version=&experiment_id=",
             "identifiability": "POST /api/calibration/identifiability",
             "calibration_tiers": "/api/calibration/tiers",
             "calibration_start": "/api/calibration/start?version=",

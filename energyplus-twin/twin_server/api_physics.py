@@ -10,7 +10,7 @@ from typing import Annotated, Any, Literal, Optional, Union
 from fastapi import FastAPI, Query
 from pydantic import Field, field_validator
 
-from . import annual, advice, checks, clock, experiments, identifiability, idf, model_workspace, physics, uncertainty
+from . import annual, advice, checks, clock, engineering, experiments, identifiability, idf, model_workspace, physics, uncertainty, timesteps
 from .api_models import VERSION, resolver
 from .body import RequestBody
 from .snapshot import Snapshot
@@ -57,6 +57,18 @@ class ExperimentBody(RequestBody):
     cases: list[Case] = Field([], max_length=experiments.MAX_CASES, description="The first case is the reference. Empty: a ladder of timesteps from 1 to 15 minutes")
     start: tuple[int, int] = Field((1, 1), description="Month and day")
     days: int = Field(365, ge=1, le=365)
+
+
+class Period(RequestBody):
+    name: str = Field(min_length=1, max_length=40)
+    start: tuple[int, int] = Field(description="Month and day")
+    days: int = Field(7, ge=1, le=365, description="At most 14, or 365")
+
+
+class TimestepBody(RequestBody):
+    version: str = Field("active", max_length=80)
+    steps: list[int] = Field([6, 60], min_length=1, max_length=4, description="Zone steps per hour, beside those of the model")
+    periods: list[Period] = Field([], max_length=3, description="Empty: the typical winter and summer week that the weather file names")
 
 
 class Parameter(RequestBody):
@@ -185,6 +197,24 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_propos
             raise fail(422, "invalid", str(exc)) from exc
         return {**snap.identity(), "engine": adapter.build() if able else None, "report_at": report["created_at"] if report and report.get("physics") else None, **doc}
 
+    @app.get("/api/model/engineering-report", tags=["physics"])
+    def engineering_report(version: str = Query("active", max_length=80, description=VERSION), experiment_id: Optional[uuid.UUID] = Query(None, description="A finished comparison of time steps of this model")):
+        """Every step in one form: objects, reason, evidence, confidence, assumptions, units, references, change, prerequisites, way back and proof. It says when to leave things alone, and changes nothing."""
+        snap = pick(version)
+        study = None
+        if experiment_id:
+            study = lab.docs.get(str(experiment_id))
+            if study is None:
+                raise fail(404, "not found", "no such experiment")
+            if study["kind"] != "timesteps" or study["state"] != "done" or study["model_sha256"] != snap.sha256:
+                raise fail(422, "invalid", "this is no finished comparison of time steps of this model")
+        stored = checks.lookup(snap, adapter, revisions) if snap.weather_known else None
+        try:
+            doc = engineering.report(snap.text, idf.schema(adapter.root) if able else None, (stored or {}).get("physics"), study)
+        except ValueError as exc:
+            raise fail(422, "invalid", str(exc)) from exc
+        return {**snap.identity(), "engine": adapter.build(), "report_at": stored["created_at"] if stored and stored.get("physics") else None, **doc}
+
     @app.get("/api/model/physics/sensor", tags=["physics"])
     def physics_sensor(body: Annotated[SensorQuery, Query()]):
         """Which simulated value stands for a sensor, and what has to be known first. Stores nothing."""
@@ -233,6 +263,18 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_propos
         """Simulate variants of a model over the same period in the background. The active model and live runs are not touched."""
         snap = pick(body.version)
         return submit(lambda: lab.start(snap.text, snap.weather_bytes(adapter), body.model_dump(), snap.identity()))
+
+    @app.post("/api/experiments/timesteps", tags=["physics"], status_code=202, dependencies=[may_propose])
+    def start_timesteps(body: TimestepBody):
+        """Compare the time step of a model with others, once with the same equipment and once sized again. Read it at GET /api/experiments/{id}. The model, its calibration and live runs are not touched."""
+        snap = pick(body.version)
+
+        def work():
+            data = snap.weather_bytes(adapter)
+            planned = timesteps.plan(snap.text, data, body.model_dump(), idf.schema(adapter.root))
+            doc = {"kind": "timesteps", "title": "Time steps", "model_sha256": snap.sha256, "weather_sha256": hashlib.sha256(data).hexdigest(), "source": snap.identity(), "plan": planned, "total": planned["total"]}
+            return lab.submit(doc, lambda _doc, stop, progress: timesteps.run(snap.text, data, adapter, planned, lab.workers, stop, progress))
+        return submit(work)
 
     @app.post("/api/annual", tags=["physics"], status_code=202, dependencies=[may_propose])
     def start_annual(body: AnnualBody):
