@@ -85,6 +85,8 @@ def add_routes(app: FastAPI, adapter: Any, run_db: Path | None, fail: Any, may_r
             got = service.comparison(minutes, setup)
         except KeyError as exc:
             raise fail(404, "not found", str(exc).strip("'\"")) from exc
+        except live.InputLost as exc:
+            raise fail(409, "conflict", str(exc)) from exc
         except live.Off as exc:
             raise fail(409, "conflict", "there is no live prediction; POST /api/live/start first") from exc
         try:

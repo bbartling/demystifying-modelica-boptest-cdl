@@ -68,6 +68,15 @@ class NoRoom(Waiting):
     """The budget is used up or the disk is nearly full. It goes on by itself when there is room again."""
 
 
+class InputLost(RuntimeError):
+    """The stored model or weather is not the one that the setup names. Nothing is predicted with it, and it stays as it is."""
+
+    def __init__(self, kind: str, how: str, name: str):
+        super().__init__(f"the stored {kind} file {name} {'was changed' if how == 'changed' else 'is missing'}, so predictions would not belong to their setup. "
+                         f"Put the original back, and it goes on by itself; or start again with the {kind} you want, which begins a new setup. The history stays")
+        self.code = f"{kind}_{how}"
+
+
 class _Pushed:
     """The readings were put into the inbox by the requests that brought them, so there is nothing left to ask for."""
     header: Mapping[str, Any] = {}
@@ -197,6 +206,13 @@ def _write(path: Path, data: bytes) -> None:
     part.replace(path)
 
 
+def _keep(path: Path, data: bytes, at: dt.datetime) -> None:
+    """Store an input under its name. Another content that was there is evidence and is kept beside it."""
+    if path.is_file() and path.read_bytes() != data:
+        path.rename(path.with_name(f"replaced-{at.strftime('%Y%m%dT%H%M%S%f')}-{path.name}"))
+    _write(path, data)
+
+
 def _quantile(values: list[float], q: float) -> float | None:
     return round(values[min(len(values) - 1, int(q * len(values)))], 3) if values else None
 
@@ -217,6 +233,7 @@ class Live:
         self.last: dict[str, Any] = {}
         self.room = live_storage.Room(self)
         self.failures = 0
+        self.reason: str | None = None  # a word for a failure that a person has to repair
         self.too_late = 0  # corrections of readings that are older than REVISE
 
     # --- settings ---------------------------------------------------------------------------------
@@ -258,8 +275,8 @@ class Live:
                 old = telemetry.Header(self.settings["header"]).doc if self.settings else None
                 before = self.setup
                 sha, weather_sha = model.sha256(text), hashlib.sha256(epw).hexdigest()
-                _write(self.folder / f"model-{sha[:16]}.idf", text.encode())
-                _write(self.folder / f"weather-{weather_sha[:16]}.epw", epw)
+                _keep(self.folder / f"model-{sha[:16]}.idf", text.encode(), self.base.now())
+                _keep(self.folder / f"weather-{weather_sha[:16]}.epw", epw, self.base.now())
                 self.settings = {"on": True, "by": by, "at": iso(self.base.now()), "header": header, "options": options, "model": {**identity, "sha256": sha, "weather_sha256": weather_sha}}
                 if old is not None and old != telemetry.Header(header).doc:
                     self.box = None  # other points: nothing is carried over
@@ -279,9 +296,21 @@ class Live:
                 _write(self.folder / "live.json", json.dumps(self.settings, indent=1).encode())
                 self.state, self.text = "off", "Switched off" + (f" by {by}" if by else "")
 
+    def _input(self, kind: str, target: Mapping[str, Any]) -> bytes:
+        """The bytes that a setup names, and no others. The name holds only a part of the hash, so the whole one is compared."""
+        sha, end = (target["sha256"], "idf") if kind == "model" else (target["weather_sha256"], "epw")
+        path = self.folder / f"{kind}-{sha[:16]}.{end}"
+        try:
+            data = path.read_bytes()
+        except FileNotFoundError as exc:
+            raise InputLost(kind, "missing", path.name) from exc
+        if hashlib.sha256(data).hexdigest() != sha:
+            raise InputLost(kind, "changed", path.name)
+        return data
+
     def _run(self) -> None:
         self.stop_flag = threading.Event()
-        self.failures = 0
+        self.failures, self.reason = 0, None
         self.state, self.text = "starting", "Starting"
         self.thread = threading.Thread(target=self._work, args=(self.stop_flag,), name="live", daemon=True)
         self.thread.start()
@@ -347,6 +376,8 @@ class Live:
                 self.state, self.text = "paused", str(exc)
             except Waiting as exc:
                 self.state, self.text = "waiting", str(exc)
+            except InputLost as exc:
+                self.state, self.text, self.reason = "failed", str(exc), exc.code
             except Exception as exc:
                 self.failures += 1
                 wait = min(900.0, 15.0 * 2 ** min(self.failures, 6))
@@ -381,10 +412,8 @@ class Live:
     def _segment(self, clock: _Clock, stop: threading.Event) -> None:
         cfg = self.settings
         options, target = cfg["options"], cfg["model"]
-        text = (self.folder / f"model-{target['sha256'][:16]}.idf").read_text(encoding="utf-8")
-        epw = (self.folder / f"weather-{target['weather_sha256'][:16]}.epw").read_bytes()
-        if model.sha256(text) != target["sha256"]:
-            raise RuntimeError("the stored model file was changed")
+        text, epw = self._input("model", target).decode("utf-8"), self._input("weather", target)  # these bytes go to EnergyPlus, not the files
+        self.reason = None
         self._need_room()
         now = clock.now().astimezone(UTC)
         begun = time.perf_counter()
@@ -510,7 +539,7 @@ class Live:
         if setup != self.setup:  # as it was then: its model, its points and its readings
             old = self.book.newest_of(setup)
             target, header, box = old["model"], old["header"], self.folder / old["inbox"]
-        text = (self.folder / f"model-{target['sha256'][:16]}.idf").read_text(encoding="utf-8")
+        text = self._input("model", target).decode("utf-8")
         table = forecast.point_table(text, self.adapter.root)["points"]
         built = graph.build(idf.Model(text, idf.schema(self.adapter.root)))
         with self.gate:
@@ -570,7 +599,7 @@ class Live:
         age = round((now - at).total_seconds(), 1) if at else None
         truth = self.book.rows("SELECT target, compared_at, event, receipt FROM truths ORDER BY id DESC LIMIT 1") if self.book else []
         s = self.settings
-        return {"state": self.state, "text": self.text, "on": bool(s and s["on"]), "segment": self.segment,
+        return {"state": self.state, "text": self.text, "reason": self.reason, "on": bool(s and s["on"]), "segment": self.segment,
                 "clocks": {"server": iso(now), "last_reading_arrived": iso(at) if at else None, "last_reading_age_s": age, "sender_ahead_s": self.pushed["clock_ahead_s"], "decision": self.last.get("issue_at"), "predicted_for": self.last.get("target"), "stored_at": self.last.get("stored_at"),
                            "last_comparison_for": truth[0][0] if truth else None, "last_measurement": truth[0][2] if truth else None, "compared_at": truth[0][1] if truth else None},
                 "connected": age is not None and age <= FRESH_S, "readings": {**{k: self.pushed[k] for k in ("accepted", "unknown", "refused")}, "corrected_too_late": self.too_late}, "last": {k: v for k, v in self.last.items() if k not in ("issue_at", "target", "stored_at")},
