@@ -5,17 +5,33 @@ import type { UnitMode } from './units';
 
 export type State = 'ok' | 'stale' | 'imputed' | 'missing' | 'bad' | 'out_of_range' | 'unmapped' | 'unavailable';
 export type Errors = { bias: number; rmse: number } | null;
-export type Score = { minutes: number; scored: number; coverage: number | null; corrected: Errors; simulated: Errors; nothing_changes: Errors };
+export type Score = { minutes: number; scored: number; coverage: number | null; /** Minutes that were not compared, by reason. Older saved files have none. */ not_scored?: Record<string, number>; corrected: Errors; simulated: Errors; nothing_changes: Errors };
 export type ZoneRow = {
   id: string; name: string; point: string | null; sensor: 'ok' | 'unmapped' | 'unavailable'; why: string | null;
-  measured: (number | null)[]; simulated: (number | null)[]; corrected: (number | null)[]; residual: (number | null)[]; state: State[]; prediction: ('issued' | 'withheld' | 'none')[]; age_s: (number | null)[]; mode: string[];
+  measured: (number | null)[]; simulated: (number | null)[]; corrected: (number | null)[]; residual: (number | null)[]; state: State[]; prediction: ('issued' | 'withheld' | 'none')[]; age_s: (number | null)[]; mode: string[]; not_scored?: string[];
   late: number[]; corrected_later: number[]; states: Partial<Record<State, number>>; score: { all: Score; modes: Record<string, Score> } | null;
 };
 export type Equipment = { zone: string; note: string; commands: { point: string; twin: string; unit: string | null; requested: (number | null)[]; used_by_model: (number | null)[]; held_in_model: (number | null)[] }[]; responses: { point: string; twin: string; unit: string | null; kind: string; measured: (number | null)[]; simulated: (number | null)[] }[] };
 export type Comparison = {
   format: 'twin-zone-comparison/v1'; id: string; mode: 'simulation' | 'replay' | 'live'; mode_text: string; origin: 'synthetic' | 'recorded' | null; claim: string | null; tz: string | null; sign: string; warning: string; states: Record<State, string>;
   model: { sha256: string; version_id?: string | null }; minutes: { k: number; issue_at: string | null; target: string; local: string; status: string }[]; first: number; total: number; zones: ZoneRow[]; equipment?: Equipment;
+  policy?: { alignment: string; revision: string; fair: string; not_scored: Record<string, string>; warm_after_minutes?: number; provisional_minutes?: number; old_reading_shown_minutes?: number };
+  setup?: string | null; setup_is_current?: boolean; overlapping?: number; other_setups?: { setup: string | null; minutes: number; first_target: string; last_target: string; model?: { sha256: string } | null }[];
 };
+/** What happened to the minutes that are in no score, most first. Words come from the server. */
+export function lostWords(score: Score | null | undefined, doc: Pick<Comparison, 'policy'>): string {
+  const rows = Object.entries(score?.not_scored ?? {}).sort((a, b) => b[1] - a[1]);
+  return rows.map(([why, n]) => `${n} min: ${doc.policy?.not_scored[why] ?? why}`).join('. ');
+}
+/** The state of a live score in one line, before anybody reads a number of it. */
+export function verdictOf(doc: Comparison): string {
+  if (doc.mode !== 'live') return '';
+  const all = doc.zones.map((z) => z.score?.all).filter((x): x is Score => !!x), scored = all.reduce((n, x) => n + x.scored, 0);
+  const why = (key: string) => Math.max(0, ...all.map((x) => x.not_scored?.[key] ?? 0));
+  if (!scored) return why('warming') ? `No accuracy yet: EnergyPlus is still warming up (${doc.policy?.warm_after_minutes ?? 720} minutes). Differences are shown and not scored.` : 'No accuracy yet: no minute could be scored.';
+  return why('provisional') ? `The newest ${why('provisional')} minutes are provisional and not in the scores.` : '';
+}
+
 export type Shape = GeometryAnswer;
 export type Pack = { format: 'twin-comparison-file/v1'; saved_at: string; comparison: Comparison; geometry: Shape };
 

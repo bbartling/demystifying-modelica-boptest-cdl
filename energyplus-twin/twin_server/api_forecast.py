@@ -179,7 +179,7 @@ def series(records: list[dict[str, Any]], known: telemetry.Known, name: str) -> 
         why = None
         if y is None:
             bad = [e for e in known.order.get(name, ()) if target - forecast.STEP < e <= target] if name in known.order else []
-            why = known.at(name, bad[-1])["why"] if bad else "no reading in this minute"
+            why = known.at(name, bad[-1])["why"] or telemetry.OUTSIDE if bad else "no reading in this minute"
         out.append({"k": r["k"], "target": r["target"], "status": r["status"], "predicted": value, "simulated": p.get("simulated"), "measured": y, "last_known": p.get("last"), "band": band, "gap": why,
                     "outside": None if band is None or y is None or value is None or r["status"] != "issued" else abs(value - y) > band})
     return out

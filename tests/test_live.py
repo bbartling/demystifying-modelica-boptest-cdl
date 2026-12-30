@@ -91,7 +91,7 @@ class Same(Building):
 
 
 @unittest.skipUnless(READY, "EnergyPlus 26.1 is not installed")
-class LiveTests(unittest.TestCase):
+class LiveCase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -128,6 +128,9 @@ class LiveTests(unittest.TestCase):
     def records(self, s):
         return [json.loads(zlib.decompress(d)) for (d,) in s.book.rows("SELECT doc FROM steps ORDER BY target")]
 
+
+@unittest.skipUnless(READY, "EnergyPlus 26.1 is not installed")
+class LiveTests(LiveCase):
     def test_a_prediction_is_stored_before_its_measurement_and_judged_after_it(self):
         s, clock = self.run_for(dt.datetime(2026, 1, 12, 15, 0, 20, tzinfo=UTC), 40)
         rows = s.trend("zone_temp", 60)
@@ -138,7 +141,7 @@ class LiveTests(unittest.TestCase):
             issue, target, stored, seen, compared = (dt.datetime.fromisoformat(r[k]) for k in ("issue_at", "target", "stored_at", "measured_at", "compared_at"))
             self.assertEqual(target - issue, MINUTE)
             self.assertTrue(issue <= stored < seen <= compared, r)
-            self.assertLessEqual(abs((seen - target).total_seconds()), 30)
+            self.assertTrue(issue < seen <= target, r)  # the minute that ends at the target
             self.assertAlmostEqual(r["error"], r["measured"] - r["predicted"], places=3)
         for record in self.records(s):  # nothing that a decision used had happened after it
             for used in (*record["weather"].values(), *record["commands"].values()):
@@ -155,7 +158,10 @@ class LiveTests(unittest.TestCase):
         zone = doc["zones"][0]
         self.assertEqual((doc["mode"], doc["origin"], zone["point"]), ("live", "recorded", "zone_temp"))
         self.assertEqual(zone["corrected"], [r["predicted"] if r["status"] == "issued" else None for r in rows][-len(zone["corrected"]):])
-        self.assertGreater(zone["score"]["all"]["scored"], 30)
+        whole = zone["score"]["all"]  # nothing is warm, so nothing is scored, here as in the live score
+        self.assertEqual((whole["scored"], whole["corrected"], whole["coverage"]), (0, None, 0.0))
+        self.assertGreater(whole["not_scored"]["warming"], 30)
+        self.assertGreater(sum(x is not None for x in zone["residual"]), 30)  # still shown
         self.assertEqual(set(zone["state"]) - {"ok", "stale"}, set())
 
     def test_warm_predictions_are_scored_with_their_sign(self):
@@ -163,7 +169,8 @@ class LiveTests(unittest.TestCase):
             s, clock = self.run_for(dt.datetime(2026, 1, 12, 15, 0, 20, tzinfo=UTC), 90, history=80)
             score = s.score()
         got = score["points"]["zone_temp"]
-        rows = [r["error"] for r in s.trend("zone_temp", 180) if r["error"] is not None and r["warm"]]
+        rows = [r["error"] for r in s.trend("zone_temp", 180) if not r["not_scored"]]
+        self.assertEqual(len(rows), got["compared"])
         self.assertAlmostEqual(got["bias"], sum(rows) / len(rows), delta=0.01)
         self.assertAlmostEqual(got["rmse"], math.sqrt(sum(e * e for e in rows) / len(rows)), delta=0.02)
         self.assertGreater(got["availability"], 0.95)
@@ -194,11 +201,11 @@ class LiveTests(unittest.TestCase):
                 rows = [*rows, late["row"]]
             return rows
         s, _ = self.run_for(dt.datetime(2026, 1, 12, 15, 0, 20, tzinfo=UTC), 40, send=send)
-        rows = s.book.rows("SELECT measured, revision, predicted FROM truths WHERE target LIKE '%T15:50:%' ORDER BY id")
+        rows = s.book.rows("SELECT measured, revision, predicted FROM truths WHERE target LIKE '%T15:51:%' ORDER BY id")
         self.assertEqual([r[1] for r in rows], [0, 1])
         self.assertAlmostEqual(rows[1][0] - rows[0][0], 3)
         self.assertEqual(rows[0][2], rows[1][2])
-        self.assertEqual(next(r for r in s.trend("zone_temp", 90) if "T15:50" in r["target"])["measured"], rows[1][0])
+        self.assertEqual(next(r for r in s.trend("zone_temp", 90) if "T15:51" in r["target"])["measured"], rows[1][0])
         with self.assertRaisesRegex(Exception, "only added to"):
             s.book.rows("UPDATE steps SET status = 'x'")
 
@@ -322,6 +329,186 @@ class LiveTests(unittest.TestCase):
         self.assertTrue(any("EnergyPlus ended. Next try" in x for x in said))
         self.assertEqual(len(s.book.rows("SELECT 1 FROM segments")), 2)
         self.assertGreater(len(s.trend("zone_temp", 60)), 25)
+
+
+
+@unittest.skipUnless(READY, "EnergyPlus 26.1 is not installed")
+class OneRuleTests(LiveCase):
+    """Score, trend and zone comparison count the same minutes, with the same reading, for one configuration at a time."""
+    START = dt.datetime(2026, 1, 12, 15, 0, 20, tzinfo=UTC)
+
+    def zones(self, s, minutes=90, **more):
+        got = s.comparison(minutes, **more)
+        return comparison.build("live", got.pop("built"), got.pop("bindings"), got.pop("records"), got.pop("known"), limit=minutes, **got)["zones"][0]
+
+    def agree(self, s, minutes=90):
+        """The three answers, compared minute by minute and in their sums."""
+        rows, zone, score = s.trend("zone_temp", minutes), self.zones(s, minutes), s.score(minutes)
+        self.assertEqual([r["predicted"] if r["status"] == "issued" else None for r in rows], zone["corrected"])
+        self.assertEqual([r["not_scored"] for r in rows], zone["not_scored"])
+        self.assertEqual([r["error"] if r["status"] == "issued" else None for r in rows], zone["residual"])
+        for r, y, state in zip(rows, zone["measured"], zone["state"]):
+            self.assertEqual(state == "ok", r["measured"] is not None, r)
+            if state == "ok":
+                self.assertEqual(r["measured"], y)
+        mine, whole = score["points"]["zone_temp"], zone["score"]["all"]
+        self.assertEqual((mine["compared"], mine["not_scored"], mine["bias"], mine["rmse"], mine["rmse_of_no_change"]),
+                         (whole["scored"], whole["not_scored"], *((whole["corrected"] or {}).get(k) for k in ("bias", "rmse")), (whole["nothing_changes"] or {}).get("rmse")))
+        scored = [r["error"] for r in rows if not r["not_scored"]]
+        self.assertEqual(len(scored), mine["compared"])
+        if scored:
+            self.assertAlmostEqual(sum(scored) / len(scored), mine["bias"], places=3)
+        self.assertEqual(whole["minutes"], whole["scored"] + sum(whole["not_scored"].values()))
+        return rows, zone, score
+
+    def warm(self, minutes=40, warm=10, **more):
+        with mock.patch.object(live, "WARM_MINUTES", warm):
+            return self.run_for(self.START, minutes, **more)
+
+    def changed(self, *changes, minute=50):
+        """The zone reading of one minute comes again later: (minute of arrival, revision, what is different)."""
+        kept = {}
+
+        def send(at, rows):
+            if at.minute == minute:
+                kept["row"] = rows[0]
+            return [*rows, *({**kept["row"], "revision": rev, **what} for when, rev, what in changes if kept and at.minute == when)]
+        return send
+
+    def test_a_withdrawn_measurement_stops_counting_everywhere(self):
+        s, _ = self.warm(send=self.changed((52, 1, {"quality": "bad"})))
+        rows, zone, score = self.agree(s)
+        gone = next(r for r in rows if "T15:51" in r["target"])
+        self.assertEqual((gone["measured"], gone["error"], gone["not_scored"], gone["revision"]), (None, None, "withdrawn", 1))
+        self.assertIsNotNone(gone["predicted"])
+        self.assertEqual(score["points"]["zone_temp"]["not_scored"]["withdrawn"], 1)
+        self.assertLess(score["points"]["zone_temp"]["availability"], 1.0)
+        story = s.book.rows("SELECT revision, measured IS NULL, predicted FROM truths WHERE target LIKE '%T15:51:%' ORDER BY id")
+        self.assertEqual([r[:2] for r in story], [(0, 0), (1, 1)])  # both stay in the book
+        self.assertEqual(story[0][2], story[1][2])
+
+    def test_withdrawn_and_given_again_and_the_same_revision_twice(self):
+        s, _ = self.warm(send=self.changed((52, 1, {"quality": "bad"}), (53, 1, {"quality": "bad"}), (54, 2, {}), (55, 2, {})))
+        rows, _, _ = self.agree(s)
+        back = next(r for r in rows if "T15:51" in r["target"])
+        self.assertEqual((back["revision"], back["not_scored"]), (2, ""))
+        self.assertEqual(s.book.rows("SELECT revision, measured IS NULL FROM truths WHERE target LIKE '%T15:51:%' ORDER BY id"), [(0, 0), (1, 1), (2, 0)])
+
+    def test_another_reading_of_the_same_minute_takes_the_place(self):
+        kept = {}
+
+        def send(at, rows):
+            if at.minute == 50:
+                kept["row"] = {**rows[0], "event": (at + dt.timedelta(seconds=20)).isoformat(), "value": rows[0]["value"] + 1}
+            return [*rows, *([kept["row"]] if at.minute == 51 else [{**kept["row"], "quality": "bad", "revision": 1}] if at.minute == 53 else [])]
+        s, _ = self.warm(send=send)
+        rows, _, _ = self.agree(s)
+        r = next(r for r in rows if "T15:51" in r["target"])
+        self.assertEqual((r["measured_at"][14:19], r["not_scored"]), ("50:05", ""))
+        self.assertEqual([x[0][14:19] for x in s.book.rows("SELECT event FROM truths WHERE target LIKE '%T15:51:%' ORDER BY id")], ["50:05", "50:25", "50:05"])
+
+    def test_a_correction_long_after_the_minute_and_after_a_restart(self):
+        with mock.patch.object(live, "SEGMENT_MINUTES", 20):  # a new segment begins in between
+            s, _ = self.warm(60, send=self.changed((20, 1, {"quality": "bad"}), minute=50))
+        self.assertGreater(len(s.book.rows("SELECT 1 FROM segments")), 1)
+        rows, _, _ = self.agree(s, 120)
+        self.assertEqual(next(r for r in rows if "T15:51" in r["target"])["not_scored"], "withdrawn")
+
+    def test_a_restart_between_the_withdrawal_and_the_next_minute(self):
+        s, clock = self.warm(24, send=None)
+        row = next(r for r in clock.sent if r["point"] == "zone_temp" and "T15:45" in r["event"])
+        s.push([{**row, "quality": "bad", "revision": 1}])
+        s.close()
+        clock.end = clock.t + 20 * MINUTE
+        with mock.patch.object(live, "WARM_MINUTES", 10):
+            again = self.service(clock)
+            with mock.patch.object(again, "_run"):
+                again.open()
+            self.finish(again)
+        rows, _, _ = self.agree(again)
+        self.assertEqual(next(r for r in rows if "T15:46" in r["target"])["not_scored"], "withdrawn")
+
+    def test_nothing_warm_means_no_score_anywhere(self):
+        s, _ = self.run_for(self.START, 40)
+        _, zone, score = self.agree(s)
+        self.assertEqual((score["issued_warm"], score["points"]["zone_temp"]["compared"], zone["score"]["all"]["scored"]), (0, 0, 0))
+        self.assertIsNone(score["points"]["zone_temp"]["rmse"])
+
+    def test_the_newest_minutes_are_provisional(self):
+        s, _ = self.warm()
+        rows, _, score = self.agree(s)
+        now = s.base.now()
+        for r in rows:
+            self.assertEqual(r["not_scored"] == "provisional", now - dt.datetime.fromisoformat(r["target"]) < live.SETTLE, r)
+        self.assertGreater(score["points"]["zone_temp"]["not_scored"]["provisional"], 2)
+
+    def test_sensors_that_sample_at_other_seconds(self):
+        for second in (0, 5, 30, 55):
+            with self.subTest(second=second):
+                self.folder = self.folder.with_name(f"live-{second}")
+
+                clock = Building(self.START, 70)
+                clock.next = self.START.replace(second=max(5, second))  # it arrives after it was measured
+                clock.change = lambda at, rows, second=second: [{**r, "event": at.replace(second=second).isoformat()} for r in rows]
+                with mock.patch.object(live, "WARM_MINUTES", 10):
+                    s = self.begin(clock)
+                    self.history(clock, 30)
+                    self.finish(s)
+                rows, _, score = self.agree(s)
+                self.assertGreater(score["points"]["zone_temp"]["compared"], 25)
+                for r in rows:
+                    if r["measured_at"]:
+                        event, target = dt.datetime.fromisoformat(r["measured_at"]), dt.datetime.fromisoformat(r["target"])
+                        self.assertTrue(target - MINUTE < event <= target)
+
+    def test_another_model_with_the_same_points_has_its_own_history(self):
+        s, clock = self.warm(24)
+        old = s.score(90)
+        clock.end = clock.t + 20 * MINUTE
+        other = TEXT.replace("\n", "\n! another model\n", 1)
+        with mock.patch.object(live, "WARM_MINUTES", 10):
+            with mock.patch.object(s, "_run"):
+                s.start(other, ADAPTER.weather(), {"version_id": "other"}, None, {}, "a tester")
+            self.assertEqual(s.last, {})
+            self.assertEqual((s.trend("zone_temp", 90), s.score(90)["issued"]), ([], 0))
+            self.finish(s)
+        rows, _, score = self.agree(s)
+        self.assertNotEqual(score["setup"], old["setup"])
+        self.assertLess(len(rows), 25)
+        self.assertEqual({r["setup"] for r in rows}, {score["setup"]})
+        self.assertEqual([(o["setup"], o["minutes"]) for o in score["other_setups"]], [(old["setup"], old["issued"] + old["withheld"])])
+        before = s.trend("zone_temp", 90, setup=old["setup"])
+        self.assertEqual(len(before), old["issued"] + old["withheld"])
+        self.assertEqual(len(self.zones(s, 90, setup=old["setup"])["corrected"]), len(before))
+        with self.assertRaises(KeyError):
+            s.trend("zone_temp", 90, setup="nothing")
+
+    def test_other_options_weather_or_units_are_another_configuration(self):
+        clock = Building(self.START, 60)
+        s = self.begin(clock)
+        seen = [s.setup]
+        header = json.loads(json.dumps(live.HEADER))
+        header["points"][0]["unit"] = "degF"
+        with mock.patch.object(s, "_run"):
+            for args in ((ADAPTER.weather(), None, {"correction_minutes": 9.0}), (ADAPTER.weather() + b"\n", None, {}), (ADAPTER.weather(), header, {}), (ADAPTER.weather(), None, {})):
+                clock.t += dt.timedelta(seconds=1)
+                s.start(TEXT, args[0], {"version_id": "test"}, args[1], args[2])
+                seen.append(s.setup)
+        self.assertEqual((len(set(seen)), seen[0]), (4, seen[-1]))
+
+    def test_a_target_that_was_predicted_twice_counts_once(self):
+        s, _ = self.warm()
+        first = s.trend("zone_temp", 90)
+        segment, k, target = s.book.rows("SELECT segment, k, target FROM steps WHERE target LIKE '%T15:45:%'")[0]
+        row = s.book.rows("SELECT * FROM steps WHERE segment = ? AND k = ?", segment, k)[0]
+        doc = json.loads(zlib.decompress(row[6]))
+        doc["predictions"]["zone_temp"]["value"] += 5
+        began, about = s.book.rows("SELECT began_at, doc FROM segments")[0]
+        s.book.add("segments", "again", began, about)
+        s.book.add("steps", "again", k, *row[2:6], zlib.compress(json.dumps(doc).encode()), row[7], live.iso(dt.datetime.fromisoformat(row[8]) + MINUTE), *row[9:])
+        rows, _, score = self.agree(s)
+        self.assertEqual([r["predicted"] for r in rows], [r["predicted"] for r in first])
+        self.assertEqual(score["overlapping"], 1)
 
 
 @unittest.skipUnless(READY, "EnergyPlus 26.1 is not installed")

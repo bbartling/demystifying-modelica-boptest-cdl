@@ -477,8 +477,7 @@ def period_of(t: dt.datetime, occupied: Mapping[str, Any] | None) -> str | None:
 def measured(records: Iterable[Mapping[str, Any]], known: Known, name: str) -> list[float | None]:
     out = []
     for r in records:
-        target = dt.datetime.fromisoformat(r["target"])
-        row = known.newest(name, target, target - STEP)
+        row = telemetry.truth(known, name, dt.datetime.fromisoformat(r["target"]))
         out.append(row["value"] if row else None)
     return out
 

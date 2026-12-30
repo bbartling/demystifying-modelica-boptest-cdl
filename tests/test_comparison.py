@@ -7,7 +7,9 @@ import re
 import sys
 import tempfile
 import time
+import os
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -72,6 +74,25 @@ class StateTests(unittest.TestCase):
         head = {**HEAD, "points": [{**HEAD["points"][0], "unit": "degF"}]}
         z = compare([r("T", 1, 71.6)], steps(["issued"]), head=head)["zones"][0]
         self.assertEqual((z["measured"], z["residual"]), ([22.0], [1.0]))  # 71.6 °F is 22 °C, one kelvin above 21
+
+
+class OldReadingTests(unittest.TestCase):
+    ROWS = [{"point": "T", "value": 20.5, "event": at(1).isoformat()}]
+
+    def test_an_old_reading_is_shown_with_its_age_up_to_the_limit_and_never_scored(self):
+        z = compare(self.ROWS, steps(["issued"] * 40))["zones"][0]
+        self.assertEqual([z["state"][i] for i in (0, 1, 29, 30, 31)], ["ok", "stale", "stale", "stale", "missing"])
+        self.assertEqual((z["age_s"][29], z["measured"][31]), (29 * 60, None))
+        self.assertEqual((z["score"]["all"]["scored"], z["score"]["all"]["not_scored"]), (1, {"no_measurement": 39}))
+
+    def test_the_limit_can_be_shorter_and_never_longer(self):
+        for value, shown in (("10", 10), ("0", 0), ("30", 30)):
+            with mock.patch.dict(os.environ, {"TWIN_OLD_READING_MINUTES": value}):
+                doc = compare(self.ROWS, steps(["issued"] * 40))
+                self.assertEqual((doc["zones"][0]["state"].count("stale"), doc["policy"]["old_reading_shown_minutes"]), (shown, shown))
+        for value in ("31", "-1", "half"):
+            with mock.patch.dict(os.environ, {"TWIN_OLD_READING_MINUTES": value}), self.assertRaisesRegex(ValueError, "TWIN_OLD_READING_MINUTES"):
+                compare(self.ROWS, steps(["issued"]))
 
 
 class TimeTests(unittest.TestCase):

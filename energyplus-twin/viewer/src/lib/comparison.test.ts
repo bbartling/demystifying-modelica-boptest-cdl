@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cell, degrees, difference, isPack, localText, NEUTRAL, NOTHING, paint, PATTERN, residualColor, scales, type ZoneRow } from './comparison';
+import { cell, degrees, difference, isPack, localText, lostWords, NEUTRAL, NOTHING, paint, PATTERN, residualColor, scales, verdictOf, type Comparison, type ZoneRow } from './comparison';
 
 const zone = (more: Partial<ZoneRow>): ZoneRow => ({
   id: 'zone:a', name: 'A', point: 'T', sensor: 'ok', why: null, measured: [22], simulated: [20], corrected: [21], residual: [1], state: ['ok'], prediction: ['issued'], age_s: [0], mode: ['free'], late: [], corrected_later: [], states: { ok: 1 }, score: null, ...more,
@@ -48,5 +48,21 @@ describe('files', () => {
     expect(isPack(pack)).toBe(true);
     expect(isPack({ ...pack, comparison: { ...pack.comparison, minutes: [{}, {}] } })).toBe(false);
     for (const bad of [null, 1, {}, { ...pack, format: 'x' }, { ...pack, geometry: {} }]) expect(isPack(bad)).toBe(false);
+  });
+});
+
+describe('what is not scored', () => {
+  const policy = { alignment: '', revision: '', fair: '', not_scored: { warming: 'EnergyPlus was still warming up', withdrawn: 'the reading was withdrawn' }, warm_after_minutes: 720 };
+  const score = (scored: number, not_scored: Record<string, number>) => ({ minutes: 40, scored, coverage: scored / 40, not_scored, corrected: null, simulated: null, nothing_changes: null });
+  const doc = (mode: Comparison['mode'], ...rows: ReturnType<typeof score>[]) => ({ mode, policy, zones: rows.map((all) => zone({ score: { all, modes: {} } })) }) as unknown as Comparison;
+  it('names every reason with its minutes, most first', () => {
+    expect(lostWords(score(0, { withdrawn: 1, warming: 38, other: 2 }), { policy })).toBe('38 min: EnergyPlus was still warming up. 2 min: other. 1 min: the reading was withdrawn');
+    expect(lostWords(null, { policy })).toBe('');
+  });
+  it('says that there is no accuracy yet', () => {
+    expect(verdictOf(doc('live', score(0, { warming: 40 })))).toMatch(/No accuracy yet.*720 minutes/);
+    expect(verdictOf(doc('live', score(0, { withheld: 40 })))).toMatch(/no minute could be scored/);
+    expect(verdictOf(doc('live', score(30, { provisional: 5 })))).toMatch(/newest 5 minutes are provisional/);
+    expect(verdictOf(doc('replay', score(0, {})))).toBe('');
   });
 });

@@ -8,26 +8,45 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import os
 from bisect import bisect_right
 from typing import Any, Iterable, Mapping, Sequence
 
 from . import telemetry
 from .detect import states_of
 from .forecast import STEP, iso
-from .telemetry import Known
+from .telemetry import HOUSE, Known, LIMITS_C, minute_of, truth  # noqa: F401  the rule for the reading that counts is there
 
 FORMAT = "twin-zone-comparison/v1"
-HOUSE = "zone_temp_c"  # the points of the little house carry no zone
-STALE = dt.timedelta(minutes=30)  # an older reading is not shown at all
+STALE_MOST = 30  # minutes. TWIN_OLD_READING_MINUTES may shorten it
+
+
+def stale() -> dt.timedelta:
+    """How old the last good reading of a zone may be to be shown still, with its age. Never for a score, a prediction or a command."""
+    raw = (os.environ.get("TWIN_OLD_READING_MINUTES") or "").strip()
+    if raw and not (raw.isdigit() and int(raw) <= STALE_MOST):
+        raise ValueError(f"TWIN_OLD_READING_MINUTES is a whole number of minutes from 0 to {STALE_MOST}")
+    return dt.timedelta(minutes=int(raw or STALE_MOST))
+
+
 LATE = dt.timedelta(seconds=60)
-LIMITS_C = (-40.0, 60.0)  # of a room sensor, when the recording gives no range. Ours
 MADE_UP = {"imputed", "estimated", "interpolated", "substituted", "held"}
 SIGN = "measured minus predicted; above zero the room is warmer than predicted"
 STATES = {
-    "ok": "a good reading of this minute", "stale": "no reading in this minute; the last good one is shown with its age", "imputed": "the source filled this value in; nobody measured it", "missing": "no reading, and none in the half hour before",
+    "ok": "a good reading of this minute", "stale": "no reading in this minute; the last good one is shown with its age", "imputed": "the source filled this value in; nobody measured it", "missing": "no reading, and no good one shortly before",
     "bad": "the source says that this reading is not usable", "out_of_range": "outside the range of the sensor", "unmapped": "no sensor is assigned to this zone", "unavailable": "a sensor is assigned, but this model can not be compared with it",
 }
 MODES = {"simulation": "EnergyPlus alone. No building is connected and nothing is measured", "replay": "A recording, played again. Each prediction used only what had arrived by then", "live": "Predictions one minute ahead, compared as readings come in"}
+# Why a minute is not in a score, in the order in which it is asked. The empty text means that it is.
+NOT_SCORED = {
+    "withheld": "no prediction was issued", "warming": "EnergyPlus was still warming up", "no_prediction": "the model gave no value", "provisional": "the minute is so new that its reading may still come or change", "no_measurement": "no usable reading of this minute",
+    "withdrawn": "the reading was withdrawn or corrected to an unusable one", "measured_before_stored": "the reading was made before the prediction was on disk", "no_simulation": "no value of EnergyPlus alone", "no_earlier_measurement": "no earlier reading, so it can not be compared with 'nothing changes'",
+}
+POLICY = {
+    "alignment": "A reading belongs to the minute in which it was made. It is compared with the prediction for the end of that minute; of several usable ones the newest counts",
+    "revision": "The highest revision counts, also when it withdraws a reading. A prediction is never changed",
+    "fair": "Prediction, EnergyPlus alone and 'nothing changes' are scored over the same minutes",
+}
 WARNING = "A difference alone does not say what is wrong. It can come from the model, the weather, the sensor, the controls or the equipment."
 
 
@@ -65,7 +84,14 @@ def reading(known: Known, name: str, target: dt.datetime) -> dict[str, Any]:
         value = _converted(known, name, worst)
         state = "imputed" if worst["quality"] in MADE_UP else "out_of_range" if worst["why"] == telemetry.OUTSIDE else "bad"
         return {"state": state if value is not None else "bad", "value": value, "age_s": 0, "late": False, "corrected": False}
-    while at and order[at - 1] >= target - STALE:
+    return older(known, name, target)
+
+
+def older(known: Known, name: str, target: dt.datetime) -> dict[str, Any]:
+    """The last good reading before this minute with its age, only to be shown. It is never scored."""
+    order = known.order.get(name, ())
+    at = bisect_right(order, target - STEP)
+    while at and order[at - 1] >= target - stale():
         row = known.at(name, order[at - 1])
         if row["good"]:
             return {"state": "stale", "value": round(row["value"], 4), "age_s": round((target - row["event"]).total_seconds()), "late": False, "corrected": False}
@@ -88,11 +114,21 @@ def _errors(rows: Sequence[float]) -> dict[str, Any] | None:
     return {"bias": round(math.fsum(rows) / len(rows), 4), "rmse": round(math.sqrt(math.fsum(x * x for x in rows) / len(rows)), 4)} if rows else None
 
 
-def _score(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """The same minutes for all three, so that they can be compared."""
-    fair = [r for r in rows if r["residual"] is not None and r["simulated"] is not None and r["last"] is not None]
-    return {"minutes": len(rows), "scored": len(fair), "coverage": round(len(fair) / len(rows), 4) if rows else None, "corrected": _errors([r["residual"] for r in fair]), "simulated": _errors([r["measured"] - r["simulated"] for r in fair]),
-            "nothing_changes": _errors([r["measured"] - r["last"] for r in fair])}
+def why_not(*, withheld: bool, warm: bool, value: Any, provisional: bool, measured: Any, withdrawn: bool, stored_first: bool, simulated: Any, last: Any) -> str:
+    """The one rule for every score: '' when the minute counts, else a key of NOT_SCORED."""
+    return ("withheld" if withheld else "warming" if not warm else "no_prediction" if value is None else "provisional" if provisional else "withdrawn" if withdrawn else "no_measurement" if measured is None
+            else "measured_before_stored" if not stored_first else "no_simulation" if simulated is None else "no_earlier_measurement" if last is None else "")
+
+
+def tally(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """rows: not_scored, measured, predicted, simulated and last. Every minute is either scored or counted under its reason."""
+    fair, lost = [r for r in rows if not r["not_scored"]], {}
+    for r in rows:
+        if r["not_scored"]:
+            lost[r["not_scored"]] = lost.get(r["not_scored"], 0) + 1
+    against = lambda key: _errors([r["measured"] - r[key] for r in fair])
+    return {"minutes": len(rows), "scored": len(fair), "coverage": round(len(fair) / len(rows), 4) if rows else None, "not_scored": {k: lost[k] for k in NOT_SCORED if k in lost},
+            "corrected": against("predicted"), "simulated": against("simulated"), "nothing_changes": against("last")}
 
 
 def local(target: dt.datetime, tz: str | None) -> str:
@@ -100,8 +136,12 @@ def local(target: dt.datetime, tz: str | None) -> str:
     return target.astimezone(telemetry.clock.zone(tz) if tz else dt.timezone.utc).isoformat(timespec="minutes")
 
 
-def build(mode: str, built: Mapping[str, Any], bindings: Sequence[Mapping[str, Any]], records: Sequence[Mapping[str, Any]], known: Known | None, *, origin: str | None, tz: str | None, first: int = 0, limit: int = 240, zone: str | None = None) -> dict[str, Any]:
-    """records: stored steps. first and limit choose the minutes that are sent; the scores are always over all of them."""
+def build(mode: str, built: Mapping[str, Any], bindings: Sequence[Mapping[str, Any]], records: Sequence[Mapping[str, Any]], known: Known | None, *, origin: str | None, tz: str | None, first: int = 0, limit: int = 240, zone: str | None = None, more: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """records: stored steps. first and limit choose the minutes that are sent; the scores are always over all of them.
+
+    A record of the live service carries its verdict per point in "judged", with the reading that counts. A live record without one is not scored.
+    A replay has none: there every reading of the recording is known, and nothing is warming or provisional after its lead-in.
+    """
     records = [r for r in records if r["status"] != "lead-in"]
     zones, targets = zones_of(built, bindings), [dt.datetime.fromisoformat(r["target"]) for r in records]
     if zone is not None and zone not in {z["id"] for z in zones}:
@@ -116,15 +156,22 @@ def build(mode: str, built: Mapping[str, Any], bindings: Sequence[Mapping[str, A
             p = p or {}
             seen = reading(known, name, target) if known is not None and z["sensor"] == "ok" else {"state": z["sensor"], "value": None, "age_s": None, "late": False, "corrected": False}
             issued = r["status"] == "issued" and p.get("value") is not None
+            verdict = (r.get("judged") or {}).get(name) or {"measured": None, "not_scored": "no_prediction"} if mode == "live" else None
+            if verdict is not None and verdict["measured"] is not None:
+                seen = {**seen, "value": verdict["measured"], "state": "ok", "age_s": 0}
+            elif verdict is not None and seen["state"] == "ok":  # it came after the last decision and is judged with the next
+                seen = older(known, name, target)
+            good = seen["value"] if seen["state"] == "ok" else None
+            lost = verdict["not_scored"] if verdict is not None else why_not(withheld=r["status"] == "withheld", warm=True, value=p.get("value"), provisional=False, measured=good, withdrawn=False, stored_first=True, simulated=p.get("simulated"), last=p.get("last"))
             cells.append({"measured": seen["value"], "state": seen["state"], "age_s": seen["age_s"], "late": seen["late"], "corrected_later": seen["corrected"], "simulated": p.get("simulated"), "corrected": p.get("value") if issued else None,
                           "last": p.get("last"), "prediction": "issued" if issued else "withheld" if r["status"] == "withheld" else "none", "mode": working[name][i] if name in working else "?",
-                          "residual": round(seen["value"] - p["value"], 4) if issued and seen["state"] == "ok" else None})
+                          "residual": round(seen["value"] - p["value"], 4) if issued and seen["state"] == "ok" else None, "predicted": p.get("value"), "not_scored": lost})
         shown = cells[window]
-        z |= {k: [c[k] for c in shown] for k in ("measured", "simulated", "corrected", "residual", "state", "prediction", "age_s", "mode")}
+        z |= {k: [c[k] for c in shown] for k in ("measured", "simulated", "corrected", "residual", "state", "prediction", "age_s", "mode", "not_scored")}
         z |= {"late": [r["k"] for r, c in zip(records[window], shown) if c["late"]], "corrected_later": [r["k"] for r, c in zip(records[window], shown) if c["corrected_later"]]}
         z["states"] = {s: n for s in STATES if (n := sum(c["state"] == s for c in cells))}
-        z["score"] = {"all": _score(cells), "modes": {m: _score([c for c in cells if c["mode"] == m]) for m in sorted({c["mode"] for c in cells})}} if known is not None and z["sensor"] == "ok" else None
-    out = {"format": FORMAT, "mode": mode, "mode_text": MODES[mode], "origin": origin, "tz": tz, "units": {"temperature": "degC", "difference": "K"}, "sign": SIGN, "warning": WARNING, "states": STATES,
+        z["score"] = {"all": tally(cells), "modes": {m: tally([c for c in cells if c["mode"] == m]) for m in sorted({c["mode"] for c in cells})}} if known is not None and z["sensor"] == "ok" else None
+    out = {"format": FORMAT, "mode": mode, "mode_text": MODES[mode], "origin": origin, "tz": tz, "units": {"temperature": "degC", "difference": "K"}, "sign": SIGN, "warning": WARNING, "states": STATES, "policy": {**POLICY, "not_scored": NOT_SCORED, "old_reading_shown_minutes": int(stale() / STEP)}, **(more or {}),
            "minutes": [{"k": r["k"], "issue_at": r["issue_at"], "target": r["target"], "local": local(t, tz), "status": r["status"]} for r, t in zip(records[window], targets[window])], "first": window.start, "total": len(records), "zones": zones}
     if zone is not None:
         out["equipment"] = _equipment(zone, bindings, records[window], targets[window], known)

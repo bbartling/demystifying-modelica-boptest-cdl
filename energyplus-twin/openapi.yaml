@@ -427,6 +427,7 @@ paths:
       parameters:
         - {name: minutes, in: query, schema: {type: integer, minimum: 2, maximum: 1440, default: 180}}
         - {name: zone, in: query, description: 'Also the commands and the equipment of this zone', schema: {type: string}}
+        - {name: setup, in: query, description: 'Predictions of an earlier configuration, from other_setups', schema: {type: string}}
       responses:
         '200': {description: 'twin-zone-comparison/v1', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '404': {$ref: '#/components/responses/NotFound'}
@@ -1475,6 +1476,7 @@ paths:
       parameters:
         - {name: point, in: query, schema: {type: string, default: zone_temp}}
         - {name: minutes, in: query, schema: {type: integer, minimum: 1, maximum: 4320, default: 180}}
+        - {name: setup, in: query, description: 'Predictions of an earlier configuration, from other_setups', schema: {type: string}}
       responses:
         '200': {description: 'Each stored prediction and what was measured afterwards', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
   /api/live/start:

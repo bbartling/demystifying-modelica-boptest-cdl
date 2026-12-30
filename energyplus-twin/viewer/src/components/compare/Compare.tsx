@@ -1,6 +1,6 @@
 import { Component, lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { buildBatches, floorsOf } from '../../lib/geometryModel';
-import { cell, type Comparison, degrees, difference, isPack, localText, modesOf, type Pack, paint, PANELS, type Panel, ramp, type Shape, spread, STATE_NAME, scales, type ZoneRow } from '../../lib/comparison';
+import { cell, type Comparison, degrees, difference, isPack, localText, modesOf, type Pack, paint, PANELS, type Panel, ramp, type Shape, lostWords, spread, STATE_NAME, scales, verdictOf, type ZoneRow } from '../../lib/comparison';
 import { lines, ticks } from '../../lib/forecast';
 import { cssVar } from '../../lib/themeVars';
 import type { TwinServer } from '../../lib/twinServer';
@@ -32,14 +32,15 @@ export default function Compare({ server }: { server: TwinServer }) {
   const [file, setFile] = useState<{ name: string; pack: Pack } | null>(null);
   const [first, setFirst] = useState(0);
   const [round, setRound] = useState(0);
+  const [setup, setSetup] = useState(''); // '' is the configuration of now
   const { busy, failure, run } = useJob();
   const done = useMemo(() => (list?.forecasts ?? []).filter((f) => ['done', 'cancelled', 'interrupted'].includes(f.state)).reverse(), [list]);
   const runRows = useMemo(() => (Array.isArray(runs) ? runs : runs?.runs ?? []).slice(0, 10), [runs]);
   const source = file ? 'file' : picked || (done[0] ? `replay:${done[0].forecast_id}` : live?.on ? 'live' : runRows[0] ? `run:${runRows[0].run_id}` : '');
   const [kind, id] = [source.split(':')[0], source.slice(source.indexOf(':') + 1)];
-  const path = kind === 'replay' ? `/api/forecasts/${id}/zones?first=${first}&limit=1440` : kind === 'live' ? `/api/live/zones?minutes=180&r=${round}` : kind === 'run' ? `/api/runs/${id}/zones?first=${first}&limit=1440&r=${round}` : null;
+  const path = kind === 'replay' ? `/api/forecasts/${id}/zones?first=${first}&limit=1440` : kind === 'live' ? `/api/live/zones?minutes=180${setup && `&setup=${setup}`}&r=${round}` : kind === 'run' ? `/api/runs/${id}/zones?first=${first}&limit=1440&r=${round}` : null;
   const { doc: answer, error } = useDoc<Comparison>(server, path);
-  const got = answer?.id === id && answer.first === (kind === 'live' ? 0 : first) ? answer : null; // never the answer to the question before
+  const got = answer?.id === id && answer.first === (kind === 'live' ? 0 : first) && (kind !== 'live' || (setup ? answer.setup === setup : answer.setup_is_current !== false)) ? answer : null; // never the answer to the question before
   const [kept, setKept] = useState<{ source: string; doc: Comparison } | null>(null); // while the next minute is fetched, the last answer stays
   useEffect(() => { if (got) setKept({ source, doc: got }); }, [got]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -68,7 +69,7 @@ export default function Compare({ server }: { server: TwinServer }) {
   return (
     <main className="wb fc cmp" data-testid="compare">
       <div className="wb-head"><div><h3>Measured and predicted, side by side</h3></div><UnitSwitch />
-        <label className="wb-pick">Show<select value={file ? 'file' : source} data-testid="cmp-source" onChange={(e) => { setFile(null); setFirst(0); setPicked(e.target.value); }}>
+        <label className="wb-pick">Show<select value={file ? 'file' : source} data-testid="cmp-source" onChange={(e) => { setFile(null); setFirst(0); setSetup(''); setPicked(e.target.value); }}>
           {file && <option value="file">{file.name}</option>}
           {!source && <option value="">Nothing yet</option>}
           {done.length > 0 && <optgroup label="Replays of a recording">{done.map((f) => <option key={f.forecast_id} value={`replay:${f.forecast_id}`}>{f.title || f.created_at.slice(0, 16).replace('T', ' ')}{f.origin === 'synthetic' ? ' (synthetic)' : ''}</option>)}</optgroup>}
@@ -85,8 +86,10 @@ export default function Compare({ server }: { server: TwinServer }) {
       {doc && (
         <>
           <p className={`cmp-mode ${file ? 'file' : doc.mode}`} data-testid="cmp-mode"><b>{file ? 'Saved file, read only' : MODE[doc.mode]}</b> <span>{file ? `${MODE[doc.mode]}, saved ${file.pack.saved_at.slice(0, 16).replace('T', ' ')} UTC. ` : ''}{doc.mode_text}.{doc.origin === 'synthetic' ? ' The sensors are synthetic. No real building is shown.' : ''}{doc.claim === 'retrospective' ? ' The weather was measured later, so this is no forecast.' : doc.claim === 'conditional' ? ' The weather is assumed, so this is no forecast.' : ''}</span></p>
+          {verdictOf(doc) && <p className="wb-warn" role="status" data-testid="cmp-verdict">{verdictOf(doc)}</p>}
+          {!!doc.other_setups?.length && !file && <p className="wb-muted" data-testid="cmp-setups">{setup ? <>These are predictions of an earlier configuration. <button type="button" onClick={() => setSetup('')}>Back to now</button></> : <>Earlier minutes belong to another model, weather file, list of points or options and are not mixed in. {doc.other_setups.filter((o) => o.setup).map((o) => <button key={o.setup} type="button" onClick={() => setSetup(o.setup!)}>{o.minutes} minutes until {o.last_target.slice(0, 16).replace('T', ' ')} UTC</button>)}</>}</p>}
           {doc.total > 1440 && <div className="wb-values"><button type="button" disabled={!first} onClick={() => setFirst(Math.max(0, first - 1440))}>Earlier</button><span>Minutes {doc.first + 1} to {doc.first + doc.minutes.length} of {doc.total}</span><button type="button" disabled={first + 1440 >= doc.total} onClick={() => setFirst(first + 1440)}>Later</button></div>}
-          {doc.minutes.length ? <Sides key={`${source}${first}`} doc={doc} shape={fits} server={file || doc.mode === 'simulation' ? null : server} path={kind === 'live' ? '/api/live/zones?minutes=180' : `/api/forecasts/${id}/zones?first=${first}&limit=1440`} follow={!file && doc.mode === 'live'} /> : <p className="wb-muted">It has no minute yet.</p>}
+          {doc.minutes.length ? <Sides key={`${source}${first}${setup}`} doc={doc} shape={fits} server={file || doc.mode === 'simulation' ? null : server} path={kind === 'live' ? `/api/live/zones?minutes=180${setup && `&setup=${setup}`}` : `/api/forecasts/${id}/zones?first=${first}&limit=1440`} follow={!file && !setup && doc.mode === 'live'} /> : <p className="wb-muted">It has no minute yet.</p>}
         </>
       )}
     </main>
@@ -159,9 +162,11 @@ function Sides({ doc, shape, server, path, follow }: { doc: Comparison; shape: S
             return <tr key={z.id} aria-selected={z.id === zone} className={z.id === zone ? 'on' : ''}><td><button type="button" className="cmp-zone" onClick={() => pickZone(z.id)}>{z.name}</button></td><td>{show(z, 'measured')}</td>
               <td className="fc-left" title={z.why ?? doc.states[c.state as keyof typeof doc.states]}>{STATE_NAME[c.state]}{c.state === 'stale' && z.age_s[i] != null ? `, ${Math.round(z.age_s[i]! / 60)} min` : ''}{z.corrected_later.includes(minute.k) ? ', corrected later' : z.late.includes(minute.k) ? ', came late' : ''}</td>
               <td>{show(z, 'simulated')}</td><td>{show(z, 'corrected')}</td><td>{show(z, 'residual')}</td>
-              <td>{difference(e?.corrected?.bias, mode)}</td><td>{spread(e?.corrected?.rmse, mode)}</td><td>{spread(e?.simulated?.rmse, mode)}</td><td>{e ? `${e.scored} of ${e.minutes} min` : '—'}</td></tr>;
+              <td>{difference(e?.corrected?.bias, mode)}</td><td>{spread(e?.corrected?.rmse, mode)}</td><td>{spread(e?.simulated?.rmse, mode)}</td><td title={lostWords(e, doc)}>{e ? `${e.scored} of ${e.minutes} min` : '—'}</td></tr>;
           })}</tbody></table></div>
-        <small>{doc.warning}</small>
+        {chosen?.score && chosen.not_scored?.[i] && <p data-testid="cmp-lost">This minute is in no score of {chosen.name}: {doc.policy?.not_scored[chosen.not_scored[i]] ?? chosen.not_scored[i]}.</p>}
+        {chosen?.score && lostWords(chosen.score.all, doc) && <p data-testid="cmp-reasons">{chosen.name}, not compared: {lostWords(chosen.score.all, doc)}.</p>}
+        <small>{doc.warning}{doc.policy ? ` ${doc.policy.alignment}. ${doc.policy.revision}.` : ''}</small>
       </section>
     </>
   );

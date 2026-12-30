@@ -103,7 +103,7 @@ The days ran much faster than the clock. How the server behaves over weeks is no
 | State | Meaning | Counts in the score |
 | --- | --- | --- |
 | `ok` | A reading of this minute | yes |
-| `stale` | The newest reading is at most 30 minutes old | no |
+| `stale` | No good reading in this minute. The last one is shown with its age when it is at most 30 minutes old (`TWIN_OLD_READING_MINUTES` can shorten that). Only for the eye: no score, prediction or command uses it | no |
 | `imputed` | The source filled it in | no |
 | `bad` | The source refused it | no |
 | `out_of_range` | Outside the optional `range: [low, high]` of the point in the header | no |
@@ -111,7 +111,7 @@ The days ran much faster than the clock. How the server behaves over weeks is no
 | `unmapped` | The zone has no sensor in this recording | no |
 | `unavailable` | The model has no value for it | no |
 
-Scores are given for each zone and mode with their coverage, the average difference and the RMSE. The sign is measured minus predicted, which is the reverse of `metrics` above; `sign` says so. A reading that came later never changes the prediction made before it. With `?zone=` the answer also has the commands of that zone and what its equipment did, apart from each other. A difference alone does not say that a device is broken.
+Scores are given for each zone and mode with their coverage, the average difference and the RMSE. Every minute is either scored or counted in `not_scored` under its reason, and `policy` has the rule in words: a reading belongs to the minute in which it was made and is compared with the prediction for its end. Replay, live score, trend and this view use the same rule. The sign is measured minus predicted, which is the reverse of `metrics` above; `sign` says so. A reading that came later never changes the prediction made before it. With `?zone=` the answer also has the commands of that zone and what its equipment did, apart from each other. A difference alone does not say that a device is broken.
 
 To try it with many zones: `examples/buildings/make.py` makes a building and `examples/buildings/record.py` a recording with bad sensors on purpose.
 

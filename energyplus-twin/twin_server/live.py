@@ -3,7 +3,14 @@ measurement of its minute arrives.
 
     minute t      what had arrived by t is taken; weather, commands and the correction come from it
     within t+60   the value for t + 60 s is stored, with the time it was stored. It is never changed again
-    later         a reading within 30 s of the target arrives, and the difference is stored beside it
+    later         a reading that was made in that minute arrives, and is stored beside it
+
+One rule for every answer (comparison.why_not and tally): a reading belongs to the minute in which it was made and is compared with the
+prediction for its end. The highest revision counts, also when it withdraws the reading. A prediction is provisional for five minutes after
+its target and then scored, when it was warm. A later correction or withdrawal still counts when its reading is at most twelve hours old: it
+adds a row and the scores follow it. Older ones are kept with the readings and change no score. The prediction itself never changes.
+
+Predictions are only judged and added up together when model, weather file, points with their units, options and engine were the same: `setup`.
 
 Differences are measured minus predicted: positive means that the building was warmer than predicted. Nothing here writes to a building.
 
@@ -27,14 +34,15 @@ import zlib
 from pathlib import Path
 from typing import Any, Mapping
 
-from . import forecast, graph, idf, inbox, model, telemetry
+from . import comparison, forecast, graph, idf, inbox, model, telemetry
 from .forecast import STEP, UTC, iso
 
 WARM_MINUTES = 720  # simulated with recorded weather and commands before a prediction counts as warm
 SEGMENT_MINUTES = 1440
 START_S = 40  # EnergyPlus starts and repeats the lead-in within this time; a longer start costs one missed minute more
-NEAR_S = 30.0  # a reading this near to the target is the truth for it
-WAIT_TRUTH = dt.timedelta(minutes=5)
+SETTLE = dt.timedelta(minutes=5)  # until then a comparison is provisional
+REVISE = dt.timedelta(hours=12)  # a correction of an older reading changes no score
+RULE = "minute-ending/v1"  # how readings and predictions are laid beside each other; part of the setup
 SPARE_BYTES = 200_000_000
 FRESH_S = 180.0  # newer than this counts as connected
 DEFAULTS = {"lead_in_minutes": WARM_MINUTES, "weather_max_age_s": 900.0, "correction_minutes": 5.0}
@@ -70,12 +78,16 @@ class _Follower(inbox.Follower):
     def __init__(self, box: inbox.Inbox, first: dt.datetime, clock: Any):
         super().__init__(_Pushed(), box, clock, lead_s=0.0)
         self.first = first
+        self.fresh: set[tuple[str, dt.datetime]] = set()  # readings that nobody judged yet, corrections among them
 
     def poll(self, until: dt.datetime) -> list[dict[str, Any]]:
         if until < self.first:
             self.view.refresh()
-            return self.view.poll(until)
-        return super().poll(until)
+            got = self.view.poll(until)
+        else:
+            got = super().poll(until)
+        self.fresh.update((r["point"], r["event"]) for r in got)
+        return got
 
 
 class _Clock:
@@ -126,6 +138,35 @@ class Book:
         with self.lock:
             self.db.close()
 
+    def segments(self) -> dict[str, dict[str, Any]]:
+        return {s: {"began_at": at, **json.loads(doc)} for s, at, doc in self.rows("SELECT segment, began_at, doc FROM segments ORDER BY began_at, rowid")}
+
+    def steps(self, since: str, setup: str | None, columns: str = "") -> tuple[list[tuple], int, dict[str, dict[str, Any]]]:
+        """(segment, k, issue, target, status, warm, stored_at, ...) of one setup by target, how many more there were for the same targets, and
+        how many minutes other setups have. Of two predictions for one minute the one that was stored first counts."""
+        known, out, twice, others = self.segments(), {}, 0, {}
+        for row in self.rows(f"SELECT segment, k, issue, target, status, warm, stored_at{columns} FROM steps WHERE target >= ? AND status != 'lead-in' ORDER BY target, stored_at, rowid", since):
+            other = known.get(row[0], {}).get("setup")
+            if other != setup or setup is None:
+                o = others.setdefault(other, {"setup": other, "minutes": 0, "first_target": row[3], "model": known.get(row[0], {}).get("model")})
+                o["minutes"], o["last_target"] = o["minutes"] + 1, row[3]
+            elif row[3] in out:
+                twice += 1
+            else:
+                out[row[3]] = row
+        return list(out.values()), twice, others
+
+    def truths(self, since: str, point: str | None = None) -> dict[tuple[str, int, str], tuple]:
+        """The last word about each prediction: (measured, event, receipt, revision, predicted, simulated, last_known, compared_at). measured is None after a withdrawal."""
+        more, args = (" AND point = ?", (since, point)) if point else ("", (since,))
+        return {(s, k, name): tuple(row) for s, k, name, *row in self.rows(f"SELECT segment, k, point, measured, event, receipt, revision, predicted, simulated, last_known, compared_at FROM truths WHERE target >= ?{more} ORDER BY id", *args)}
+
+
+def setup_of(target: Mapping[str, Any], header: Mapping[str, Any], options: Mapping[str, Any], engine: Any) -> str:
+    """Predictions with the same setup may be added up. The points carry their units, limits and places in the model."""
+    doc = [RULE, forecast.FORMAT, target["sha256"], target["weather_sha256"], telemetry.Header(header).doc, dict(options), engine]
+    return hashlib.sha256(json.dumps(doc, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
 
 def _write(path: Path, data: bytes) -> None:
     part = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}")
@@ -152,9 +193,17 @@ class Live:
         self.pushed: dict[str, Any] = {"at": None, "accepted": 0, "unknown": 0, "refused": 0, "clock_ahead_s": None}
         self.last: dict[str, Any] = {}
         self.failures = 0
-        self.pending: list[dict[str, Any]] = []
+        self.too_late = 0  # corrections of readings that are older than REVISE
 
     # --- settings ---------------------------------------------------------------------------------
+    @property
+    def setup(self) -> str | None:
+        s = self.settings
+        return setup_of(s["model"], s["header"], s["options"], self._engine()) if s else None
+
+    def _engine(self) -> Any:
+        return self.adapter.build() if hasattr(self.adapter, "build") else None
+
     def open(self) -> None:
         """Go on after a restart of the server, when it was switched on."""
         if self.folder and (self.folder / "live.json").is_file():
@@ -183,6 +232,7 @@ class Live:
             self.folder.mkdir(parents=True, exist_ok=True)
             with self.gate:
                 old = telemetry.Header(self.settings["header"]).doc if self.settings else None
+                before = self.setup
                 sha, weather_sha = model.sha256(text), hashlib.sha256(epw).hexdigest()
                 _write(self.folder / f"model-{sha[:16]}.idf", text.encode())
                 _write(self.folder / f"weather-{weather_sha[:16]}.epw", epw)
@@ -193,6 +243,8 @@ class Live:
                 self.book = self.book or Book(self.folder / "live.db")
                 if self.box is None:
                     self._new_box([])
+                if before != self.setup:
+                    self.last, self.segment = {}, None  # nothing of the setup before is shown as an answer of this one
             self._run()
 
     def switch_off(self, by: str = "") -> None:
@@ -231,11 +283,12 @@ class Live:
         self.box = path
         return path
 
-    def _carried(self, since: dt.datetime) -> list[dict[str, Any]]:
+    def _carried(self, since: dt.datetime, box: Path | None = None) -> list[dict[str, Any]]:
         """The readings of the last hours with the arrival times they have. An arrival that was only seen here is written down as it was."""
-        if self.box is None or not self.box.is_file():
+        path = box or self.box
+        if path is None or not path.is_file():
             return []
-        with inbox.Inbox(self.box, readonly=True) as box:
+        with inbox.Inbox(path, readonly=True) as box:
             return [{**doc["row"], "receipt": doc["receipt"]} for _, _, doc in box.entries("reading") if dt.datetime.fromisoformat(doc["event"]) >= since]
 
     def push(self, readings: list[Mapping[str, Any]], sent_at: str | None = None) -> dict[str, Any]:
@@ -307,7 +360,7 @@ class Live:
         begun = time.perf_counter()
         first = (now + dt.timedelta(seconds=self.start_s)).replace(second=0, microsecond=0) + STEP
         with self.gate:
-            rows = self._carried(first - (options["lead_in_minutes"] + 5) * STEP)
+            rows = self._carried(first - max((options["lead_in_minutes"] + 5) * STEP, REVISE))
             outdoor = {p["point"] for p in cfg["header"]["points"] if p.get("twin") == "weather.dry_bulb_c"}
             seen = [r for r in rows if r["point"] in outdoor and isinstance(r.get("value"), (int, float)) and (r.get("quality") or "good") == "good"]
             if not seen or (now - max(telemetry.clock.parse_utc(r["event"]) for r in seen)).total_seconds() > options["weather_max_age_s"]:
@@ -324,7 +377,7 @@ class Live:
             follower = _Follower(box, first, clock)
             run = inbox.LiveForecaster(self.adapter, text, epw, follower, {**options, "first_issue_at": iso(first), "lead_in_minutes": lead, "intervals": count})
             began = run.lead_in
-            self.book.add("segments", segment, iso(now), json.dumps({"first_issue_at": iso(first), "lead_in_minutes": run.lead_in, "intervals": count, "inbox": path.name, "model": target, "options": options, "engine": self.adapter.build() if hasattr(self.adapter, "build") else None, "targets": run.plan["targets"], "bindings": [{k: b[k] for k in ("point", "twin", "twin_unit", "status", "why", "zones", "equipment")} for b in run.plan["bindings"]]}))
+            self.book.add("segments", segment, iso(now), json.dumps({"first_issue_at": iso(first), "lead_in_minutes": run.lead_in, "intervals": count, "inbox": path.name, "model": target, "options": options, "engine": self.adapter.build() if hasattr(self.adapter, "build") else None, "setup": setup_of(target, cfg["header"], options, self._engine()), "header": cfg["header"], "targets": run.plan["targets"], "bindings": [{k: b[k] for k in ("point", "twin", "twin_unit", "status", "why", "zones", "equipment")} for b in run.plan["bindings"]]}))
 
             def keep(k: int, record: dict[str, Any], chain: str, ms: float) -> None:
                 wall = clock.now()
@@ -336,8 +389,7 @@ class Live:
                 self.last = {"issue_at": record["issue_at"], "target": record["target"], "stored_at": iso(wall), "status": record["status"], "why": record["why"], "warm": warm, "minutes_simulated": k + 1,
                              "predictions": {n: {key: p[key] for key in ("value", "simulated", "correction", "last", "last_age_s")} for n, p in record["predictions"].items()},
                              "weather": record["weather"], "commands": {n: {"used": c["used"], "rule": c["rule"]} for n, c in record["commands"].items()}}
-                self._compare(run.known, issue, clock.now())
-                self.pending.append({"segment": segment, "k": k, "target": dt.datetime.fromisoformat(record["target"]), "status": record["status"], "points": {n: p for n, p in record["predictions"].items() if p["value"] is not None}, "seen": {}})
+                self._compare(run.known, follower, clock.now())
                 self.state = "running" if warm else "warming"
                 self.text = "One prediction a minute" if warm else f"Predicting, and still warming up: {k + 1} of {WARM_MINUTES} minutes are simulated"
                 if not k % 60 and shutil.disk_usage(self.folder).free < SPARE_BYTES:
@@ -345,79 +397,141 @@ class Live:
             run.run(keep, stop)
         self.last["start_s"] = round(time.perf_counter() - begun, 1)
 
-    def _compare(self, known: telemetry.Known, now: dt.datetime, wall: dt.datetime) -> None:
-        """Judge what can be judged now. A corrected reading adds another row; the prediction stays."""
-        for row in self.pending:
-            for name, p in row["points"].items():
-                near = [(abs((e - row["target"]).total_seconds()), e) for e in known.order.get(name, ()) if abs((e - row["target"]).total_seconds()) <= NEAR_S and known.at(name, e)["good"]]
-                if not near:
+    def _compare(self, known: telemetry.Known, follower: _Follower, wall: dt.datetime) -> None:
+        """Lay what is known now beside each prediction whose minute got a reading, a correction or a withdrawal. Only rows are added."""
+        minutes: dict[dt.datetime, set[str]] = {}
+        for name, event in follower.fresh:
+            if wall - event > REVISE:
+                self.too_late += len(known.rows[name][event]) > 1
+            elif known.header.points[name]["kind"] != "command":
+                minutes.setdefault(comparison.minute_of(event), set()).add(name)
+        follower.fresh.clear()
+        if not minutes:
+            return
+        setup = self.setup
+        since = iso(min(minutes))
+        steps, _, _ = self.book.steps(since, setup)
+        said = self.book.truths(since)
+        for segment, k, _, target, status, _, _ in steps:
+            at = dt.datetime.fromisoformat(target)
+            doc = None
+            for name in sorted(minutes.get(at, ())):
+                found = comparison.truth(known, name, at)
+                old = said.get((segment, k, name))
+                if found is None and (old is None or old[0] is None):
+                    continue  # nothing usable was there, and nobody relied on it
+                measured = round(found["value"], 4) if found else None
+                found = found or known.at(name, dt.datetime.fromisoformat(old[1]))  # the version that withdrew it
+                if old and (old[0], old[1], old[3]) == (measured, iso(found["event"]), found["revision"]):
                     continue
-                found = known.at(name, min(near)[1])
-                key = (found["event"], found["revision"], found["value"])
-                if row["seen"].get(name) != key and found["event"] <= now:
-                    row["seen"][name] = key
-                    self.book.add("truths", None, row["segment"], row["k"], iso(row["target"]), name, round(found["value"], 4), iso(found["event"]), iso(found["receipt"]), found["revision"], p["value"], p["simulated"], p["last"], iso(wall))
-        self.pending = [r for r in self.pending if now - r["target"] < WAIT_TRUTH]
+                if doc is None:
+                    doc = json.loads(zlib.decompress(self.book.rows("SELECT doc FROM steps WHERE segment = ? AND k = ?", segment, k)[0][0]))
+                p = doc["predictions"].get(name)
+                if p and p["value"] is not None:
+                    self.book.add("truths", None, segment, k, target, name, measured, iso(found["event"]), iso(found["receipt"]), found["revision"], p["value"], p["simulated"], p["last"], iso(wall))
 
     # --- answers ----------------------------------------------------------------------------------
-    def trend(self, point: str, minutes: int = 180) -> list[dict[str, Any]]:
-        since = iso(self.base.now() - minutes * STEP)
-        truth = {(s, k): row for s, k, *row in self.book.rows("SELECT segment, k, measured, event, receipt, revision, compared_at FROM truths WHERE point = ? AND target >= ? ORDER BY id", point, since)} if self.book else {}
+    def _verdict(self, step: tuple, truth: tuple | None, p: Mapping[str, Any] | None, now: dt.datetime) -> str:
+        """p: the prediction, or None where the stored comparison has it."""
+        _, _, _, target, status, warm, stored = step[:7]
+        measured, event, _, _, predicted, simulated, last, _ = truth or (None,) * 8
+        if p is not None:
+            predicted, simulated, last = p["value"], p["simulated"], p["last"]
+        elif truth is None:
+            predicted = simulated = last = 0.0  # not asked for: without a reading the reason is found before
+        return comparison.why_not(withheld=status == "withheld", warm=bool(warm), value=predicted, provisional=now - dt.datetime.fromisoformat(target) < SETTLE, measured=measured, withdrawn=truth is not None and measured is None,
+                                  stored_first=event is None or stored <= event, simulated=simulated, last=last)
+
+    def _which(self, setup: str | None) -> str | None:
+        if setup is not None and setup != self.setup and setup not in {s.get("setup") for s in self.book.segments().values()}:
+            raise KeyError(f"no setup {setup}")
+        return setup or self.setup
+
+    def trend(self, point: str, minutes: int = 180, setup: str | None = None) -> list[dict[str, Any]]:
+        if self.book is None:
+            return []
+        now, setup = self.base.now(), self._which(setup)
+        since = iso(now - minutes * STEP)
+        truths = self.book.truths(since, point)
         out = []
-        for s, k, issue, target, status, warm, doc, stored, after in self.book.rows("SELECT segment, k, issue, target, status, warm, doc, stored_at, stored_after_s FROM steps WHERE target >= ? AND status != 'lead-in' ORDER BY target, segment", since) if self.book else ():
+        for step in self.book.steps(since, setup, ", doc, stored_after_s")[0]:
+            s, k, issue, target, status, warm, stored, doc, after = step
             p = json.loads(zlib.decompress(doc))["predictions"].get(point)
             if p is None:
                 continue
-            measured, event, receipt, revision, compared = truth.get((s, k), (None,) * 5)
-            out.append({"segment": s, "issue_at": issue, "target": target, "stored_at": stored, "stored_after_s": after, "status": status, "warm": bool(warm), "predicted": p["value"], "simulated": p["simulated"], "last_known": p["last"],
-                        "measured": measured, "measured_at": event, "arrived_at": receipt, "compared_at": compared, "revision": revision, "error": round(measured - p["value"], 4) if measured is not None and p["value"] is not None else None})
+            truth = truths.get((s, k, point))
+            measured, event, receipt, revision, _, _, _, compared = truth or (None,) * 8
+            out.append({"segment": s, "setup": setup, "issue_at": issue, "target": target, "stored_at": stored, "stored_after_s": after, "status": status, "warm": bool(warm), "predicted": p["value"], "simulated": p["simulated"], "last_known": p["last"],
+                        "measured": measured, "measured_at": event, "arrived_at": receipt, "compared_at": compared, "revision": revision, "error": round(measured - p["value"], 4) if measured is not None and p["value"] is not None else None,
+                        "not_scored": self._verdict(step, truth, p, now)})
         return out
 
-    def comparison(self, minutes: int) -> dict[str, Any]:
-        """Stored predictions of the last minutes, with every reading that is on disk now, for comparison.py. Only for judging."""
+    def comparison(self, minutes: int, setup: str | None = None) -> dict[str, Any]:
+        """Stored predictions of the last minutes in one setup, with the readings that count for them, for comparison.py. Only for judging."""
         s = self.settings
         if not s or self.book is None:
             raise Off
-        since = self.base.now() - minutes * STEP
-        rows = self.book.rows("SELECT k, doc FROM steps WHERE target >= ? AND status != 'lead-in' ORDER BY target, issue", iso(since))
-        records = list({r["target"]: r for r in (json.loads(zlib.decompress(doc)) for _, doc in rows)}.values())  # after a restart the newer segment counts
-        text = (self.folder / f"model-{s['model']['sha256'][:16]}.idf").read_text(encoding="utf-8")
+        now, setup = self.base.now(), self._which(setup)
+        since = now - minutes * STEP
+        steps, twice, others = self.book.steps(iso(since), setup, ", doc")
+        truths = self.book.truths(iso(since))
+        target, header, box = s["model"], s["header"], self.box
+        if setup != self.setup:  # as it was then: its model, its points and its readings
+            old = [d for d in self.book.segments().values() if d.get("setup") == setup][-1]
+            target, header, box = old["model"], old["header"], self.folder / old["inbox"]
+        text = (self.folder / f"model-{target['sha256'][:16]}.idf").read_text(encoding="utf-8")
         table = forecast.point_table(text, self.adapter.root)["points"]
         built = graph.build(idf.Model(text, idf.schema(self.adapter.root)))
         with self.gate:
-            source = telemetry.MemorySource(s["header"], self._carried(since - dt.timedelta(minutes=35)))
+            source = telemetry.MemorySource(header, self._carried(since - dt.timedelta(minutes=35), box))
         bound = telemetry.bind(source.header, table, built)
         known = telemetry.Known(source.header, {b["point"]: b["twin_unit"] for b in bound if b["status"] == "ok"})
-        known.accept(source.poll(self.base.now().astimezone(UTC) + STEP))
-        return {"built": built, "bindings": bound, "records": records, "known": known, "origin": source.header.doc["origin"], "tz": source.header.tz}
+        known.accept(source.poll(now.astimezone(UTC) + STEP))
+        records = []
+        for step in steps:
+            r = json.loads(zlib.decompress(step[7]))
+            records.append({**r, "warm": bool(step[5]), "segment": step[0], "setup": setup, "judged": {}})
+            for name, p in r["predictions"].items():
+                truth = truths.get((step[0], step[1], name))
+                records[-1]["judged"][name] = {"measured": truth[0] if truth else None, "not_scored": self._verdict(step, truth, p, now)}
+        return {"built": built, "bindings": bound, "records": records, "known": known, "origin": source.header.doc["origin"], "tz": source.header.tz,
+                "more": {"setup": setup, "setup_is_current": setup == self.setup, "other_setups": list(others.values()), "overlapping": twice, "policy": self.policy(), "model": target}}
 
-    def score(self, minutes: int = SEGMENT_MINUTES) -> dict[str, Any]:
+    @staticmethod
+    def policy() -> dict[str, Any]:
+        return {**comparison.POLICY, "not_scored": comparison.NOT_SCORED, "old_reading_shown_minutes": int(comparison.stale() / STEP), "warm_after_minutes": WARM_MINUTES, "provisional_minutes": int(SETTLE / STEP), "corrections_count_for_hours": int(REVISE / dt.timedelta(hours=1)),
+                "setup": "Only predictions with the same model, weather file, points, units, options and engine are added up"}
+
+    def score(self, minutes: int = SEGMENT_MINUTES, setup: str | None = None) -> dict[str, Any]:
         """Per point, over the last day: how many predictions there are, how many could be judged, and how far off they were."""
         if self.book is None:
             return {}
-        now = self.base.now()
-        since, settled = iso(now - minutes * STEP), iso(now - 2 * STEP)
-        steps = self.book.rows("SELECT segment, k, status, warm, stored_after_s, step_ms FROM steps WHERE target >= ? AND target <= ? AND status != 'lead-in'", since, settled)
-        issued = {(s, k): w for s, k, status, w, _, _ in steps if status == "issued"}
-        first = self.book.rows("SELECT MIN(target) FROM steps WHERE target >= ? AND status != 'lead-in'", since)[0][0]
-        possible = int((dt.datetime.fromisoformat(settled) - dt.datetime.fromisoformat(first)) / STEP) + 1 if first and first <= settled else 0
-        points: dict[str, Any] = {}
-        newest: dict[tuple, tuple] = {}
-        for s, k, name, y, p, last in self.book.rows("SELECT segment, k, point, measured, predicted, last_known FROM truths WHERE target >= ? AND target <= ? ORDER BY id", since, settled):
-            newest[s, k, name] = (y, p, last)
-        for (s, k, name), (y, p, last) in newest.items():
-            if issued.get((s, k)):  # issued and warm
-                points.setdefault(name, []).append((y - p, y - last if last is not None else None))
-        warm = sum(map(bool, issued.values()))
+        now, setup = self.base.now(), self._which(setup)
+        since = iso(now - minutes * STEP)
+        steps, twice, others = self.book.steps(since, setup, ", stored_after_s, step_ms")
+        truths = self.book.truths(since)
+        segments = self.book.segments()
+        names = sorted({n for s in {step[0] for step in steps} for n in segments[s]["targets"]})
+        first, last = (dt.datetime.fromisoformat(steps[i][3]) for i in (0, -1)) if steps else (None, None)
+        possible = int((max(last, now - 2 * STEP) - first) / STEP) + 1 if steps else 0
         out = {}
-        for name, rows in points.items():
-            e, naive = [r[0] for r in rows], [r[1] for r in rows if r[1] is not None]
-            rms = lambda v: round(math.sqrt(sum(x * x for x in v) / len(v)), 4) if v else None
-            out[name] = {"compared": len(e), "availability": round(len(e) / warm, 4) if warm else None, "bias": round(sum(e) / len(e), 4), "rmse": rms(e), "rmse_of_no_change": rms(naive), "worst": round(max(e, key=abs), 4)}
-        late, ms = sorted(r[4] for r in steps), sorted(r[5] for r in steps)
-        return {"minutes": minutes, "sign": "measured minus predicted", "points": out, "issued": len(issued), "issued_warm": warm, "withheld": sum(r[2] == "withheld" for r in steps), "not_predicted": max(0, possible - len(steps)), "possible": possible,
+        for name in names:
+            rows = []
+            for step in steps:
+                truth = truths.get((step[0], step[1], name))
+                measured, _, _, _, predicted, simulated, known, _ = truth or (None,) * 8
+                rows.append({"not_scored": self._verdict(step, truth, None, now), "measured": measured, "predicted": predicted, "simulated": simulated, "last": known})
+            got = comparison.tally(rows)
+            ready = got["minutes"] - sum(got["not_scored"].get(k, 0) for k in ("withheld", "warming", "provisional"))
+            scored = [r["measured"] - r["predicted"] for r in rows if not r["not_scored"]]
+            out[name] = {"compared": got["scored"], "availability": round(got["scored"] / ready, 4) if ready else None, "bias": (got["corrected"] or {}).get("bias"), "rmse": (got["corrected"] or {}).get("rmse"), "rmse_of_simulation_alone": (got["simulated"] or {}).get("rmse"),
+                         "rmse_of_no_change": (got["nothing_changes"] or {}).get("rmse"), "worst": round(max(scored, key=abs), 4) if scored else None, "minutes": got["minutes"], "not_scored": got["not_scored"]}
+        late, ms = sorted(r[7] for r in steps), sorted(r[8] for r in steps)
+        issued = [r for r in steps if r[4] == "issued"]
+        return {"minutes": minutes, "setup": setup, "other_setups": list(others.values()), "overlapping": twice, "sign": "measured minus predicted", "policy": self.policy(), "points": out, "issued": len(issued), "issued_warm": sum(r[5] for r in issued), "withheld": len(steps) - len(issued),
+                "not_predicted": max(0, possible - len(steps)), "possible": possible,
                 "stored_after_s": {"p50": _quantile(late, 0.5), "p95": _quantile(late, 0.95), "max": late[-1] if late else None}, "engine_ms": {"p50": _quantile(ms, 0.5), "p95": _quantile(ms, 0.95), "max": ms[-1] if ms else None},
-                "note": "Only warm predictions are scored. not_predicted are minutes between segments or while the server was off"}
+                "note": "Only warm predictions that are not provisional any more are scored. not_predicted are minutes between segments or while the server was off"}
 
     def status(self) -> dict[str, Any]:
         now = self.base.now()
@@ -428,6 +542,6 @@ class Live:
         return {"state": self.state, "text": self.text, "on": bool(s and s["on"]), "segment": self.segment,
                 "clocks": {"server": iso(now), "last_reading_arrived": iso(at) if at else None, "last_reading_age_s": age, "sender_ahead_s": self.pushed["clock_ahead_s"], "decision": self.last.get("issue_at"), "predicted_for": self.last.get("target"), "stored_at": self.last.get("stored_at"),
                            "last_comparison_for": truth[0][0] if truth else None, "last_measurement": truth[0][2] if truth else None, "compared_at": truth[0][1] if truth else None},
-                "connected": age is not None and age <= FRESH_S, "readings": {k: self.pushed[k] for k in ("accepted", "unknown", "refused")}, "last": {k: v for k, v in self.last.items() if k not in ("issue_at", "target", "stored_at")},
+                "connected": age is not None and age <= FRESH_S, "readings": {**{k: self.pushed[k] for k in ("accepted", "unknown", "refused")}, "corrected_too_late": self.too_late}, "last": {k: v for k, v in self.last.items() if k not in ("issue_at", "target", "stored_at")},
                 "model": s["model"] if s else None, "options": s["options"] if s else None, "points": [{k: p.get(k) for k in ("point", "kind", "unit", "twin")} for p in s["header"]["points"]] if s else [], "by": s.get("by") if s else None,
                 "stored_bytes": sum(p.stat().st_size for p in self.folder.iterdir() if p.is_file()) if self.folder and self.folder.is_dir() else 0}

@@ -16,6 +16,7 @@ import heapq
 import json
 import math
 import re
+from bisect import bisect_right
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -295,6 +296,32 @@ class Known:
         """The forecast nearest to a future time, from those that have arrived."""
         near = sorted((abs((e - target).total_seconds()), e) for e in self.order.get(name, ()) if abs((e - target).total_seconds()) <= max_gap_s)
         return next(({**self.at(name, e), "gap_s": gap} for gap, e in near if self.at(name, e)["good"]), None)
+
+
+# --- the reading that counts ----------------------------------------------------------------------
+HOUSE = "zone_temp_c"  # the points of the little house carry no zone
+LIMITS_C = (-40.0, 60.0)  # of a room sensor, when the recording gives no range. Ours
+MINUTE = dt.timedelta(minutes=1)
+
+
+def minute_of(event: dt.datetime) -> dt.datetime:
+    """The end of the minute in which a reading was made: the target it is compared with. Each reading has exactly one."""
+    whole = event.astimezone(dt.timezone.utc).replace(second=0, microsecond=0)
+    return whole if whole == event else whole + MINUTE
+
+
+def truth(known: Known, name: str, target: dt.datetime) -> dict[str, Any] | None:
+    """The reading that counts for a target: the newest usable one of its minute."""
+    order = known.order.get(name, ())
+    at, about = bisect_right(order, target), known.header.points[name]
+    while at and order[at - 1] > target - MINUTE:
+        row = known.at(name, order[at - 1])
+        if row["good"]:
+            twin = str(about.get("twin") or "")
+            room = twin == HOUSE or twin.endswith(".temp_c")
+            return row if not room or about.get("range") or LIMITS_C[0] <= row["value"] <= LIMITS_C[1] else None
+        at -= 1
+    return None
 
 
 # --- which point of the model a point of the trace stands for --------------------------------------

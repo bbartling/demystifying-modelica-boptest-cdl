@@ -13,6 +13,9 @@ from .api_models import VERSION, resolver
 from .body import RequestBody
 
 
+SETUP = "Predictions of an earlier model, weather file, list of points or options, from other_setups. Without it those of now"
+
+
 class LiveBody(RequestBody):
     version: str = Field("active", max_length=80, description=VERSION + ". This model stays in use until somebody starts again, also when another one is published")
     header: Optional[dict[str, Any]] = Field(None, description="Points as in the first line of a trace, see FORECAST.md. Without it: zone_temp, outdoor_temp and the commands of the little house")
@@ -40,6 +43,7 @@ def add_routes(app: FastAPI, adapter: Any, run_db: Path | None, fail: Any, may_r
     able, pick = hasattr(adapter, "prepare"), resolver(fail)
     service = live.Live(adapter, folder(run_db) if able else None)
     app.state.live = service
+    comparison.stale()  # a setting that can not be used is told at the start
 
     @app.get("/api/live", tags=["live"])
     def live_state():
@@ -47,22 +51,27 @@ def add_routes(app: FastAPI, adapter: Any, run_db: Path | None, fail: Any, may_r
         return {**service.status(), "score": service.score()}
 
     @app.get("/api/live/trend", tags=["live"])
-    def live_trend(point: str = Query("zone_temp", max_length=200), minutes: int = Query(180, ge=1, le=4320)):
-        """Each prediction as it was stored, and what was measured afterwards. error is measured minus predicted."""
-        return {"point": point, "sign": "measured minus predicted", "rows": service.trend(point, minutes)}
+    def live_trend(point: str = Query("zone_temp", max_length=200), minutes: int = Query(180, ge=1, le=4320), setup: Optional[str] = Query(None, max_length=40, description=SETUP)):
+        """Each prediction as it was stored, and the reading that counts for it now. error is measured minus predicted; not_scored says why a minute is not in the score."""
+        try:
+            return {"point": point, "sign": "measured minus predicted", "setup": setup or service.setup, "policy": service.policy(), "rows": service.trend(point, minutes, setup)}
+        except KeyError as exc:
+            raise fail(404, "not found", str(exc).strip("'\"")) from exc
 
     @app.get("/api/live/zones", tags=["live"])
-    def live_zones(minutes: int = Query(180, ge=2, le=1440), zone: Optional[str] = Query(None, max_length=200, description="Also the commands and the equipment of this zone")):
+    def live_zones(minutes: int = Query(180, ge=2, le=1440), zone: Optional[str] = Query(None, max_length=200, description="Also the commands and the equipment of this zone"), setup: Optional[str] = Query(None, max_length=40, description=SETUP)):
         """Every zone over the last minutes: sensor, EnergyPlus alone, prediction as it was stored, and difference. Same form as of a replay."""
         try:
-            got = service.comparison(minutes)
+            got = service.comparison(minutes, setup)
+        except KeyError as exc:
+            raise fail(404, "not found", str(exc).strip("'\"")) from exc
         except live.Off as exc:
             raise fail(409, "conflict", "there is no live prediction; POST /api/live/start first") from exc
         try:
             doc = comparison.build("live", got.pop("built"), got.pop("bindings"), got.pop("records"), got.pop("known"), limit=minutes, zone=zone, **got)
         except KeyError as exc:
             raise fail(404, "not found", str(exc).strip("'\"")) from exc
-        return {"id": "live", "model": service.settings["model"], "claim": "causal", **doc}
+        return {"id": "live", "claim": "causal", **doc}
 
     @app.post("/api/live/start", tags=["live"], dependencies=[may_run])
     def live_start(body: LiveBody):

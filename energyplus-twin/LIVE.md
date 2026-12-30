@@ -20,13 +20,20 @@ Without a `header`, the points are `zone_temp`, `outdoor_temp` and the commands 
 | `decision` | the full minute *t* at which the inputs were fixed |
 | `stored_at` | when the prediction was on disk |
 | `predicted_for` | *t* + 60 s. EnergyPlus simulated exactly this minute |
-| `compared_at` | when a reading within 30 s of the target was laid beside it |
+| `compared_at` | when the newest usable reading of that minute was laid beside it |
 
-Differences are **measured minus predicted**. A corrected reading adds a comparison; the prediction stays as it was issued. `GET /api/live/trend` lists both.
+Differences are **measured minus predicted**. `GET /api/live/trend` lists every prediction with the reading that counts for it.
+
+## Which reading counts
+
+- **The minute in which it was made.** A reading of 15:50:05 is compared with the prediction for 15:51:00, the end of that minute. Of several usable ones the newest counts. A sensor that is read once a minute is therefore up to a minute older than the predicted value; the correction of the forecast is learned with the same rule. If its clock wanders over the full minute, some minutes have two readings and others none.
+- **The highest revision.** `quality: bad` with a higher revision withdraws a reading. The minute then falls back to another good reading of the same minute, or has none. Both rows stay in the book, and the prediction never changes.
+- **Provisional for 5 minutes** after the target. Corrections and withdrawals of readings up to 12 hours old still count afterwards, also across a restart, and the scores follow. Older ones are stored with the readings, counted in `corrected_too_late`, and change no score.
+- **One configuration at a time.** Another model, weather file, list of points, unit, option or engine begins a new `setup` with a history of its own. `other_setups` lists the earlier ones and `?setup=` shows them. Predictions from before this rule existed have none and are not scored.
 
 ## What the numbers say
 
-`score` covers the last day, per point: how many could be judged, the mean difference (`bias`) and its size (`rmse`). **Compare `rmse` with `rmse_of_no_change`**, which simply repeats the last reading. A room changes little in a minute, so that is hard to beat. If the model is worse, it does not fit this building yet.
+`score` covers the last day, per point: how many could be judged (`compared`), why the others were not (`not_scored`), the mean difference (`bias`) and its size (`rmse`). **Compare `rmse` with `rmse_of_no_change`**, which simply repeats the last reading. A room changes little in a minute, so that is hard to beat. If the model is worse, it does not fit this building yet.
 
 - `withheld`: the outdoor temperature was too old, or the minute was reached more than 60 s late. Such a minute is not made up for.
 - `not_predicted`: the server was off, or a new day began.

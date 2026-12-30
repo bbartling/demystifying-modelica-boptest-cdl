@@ -80,6 +80,7 @@ It prints the token once, and an entry with its hash for the tokens file. `X-Con
 | `TWIN_STEP_SECONDS` | 60 | Default communication interval |
 | `TWIN_ARCHIVE_DIR` | `archives` beside `TWIN_DB` | Folder for exported forecasts |
 | `TWIN_INBOX` | none | Files with readings of live sources, separated like the folders in `PATH`. Storage reports and paired backups include them |
+| `TWIN_OLD_READING_MINUTES` | 30 | How long the last good zone temperature is still shown, with its age. 0 to 30. Never for a score |
 | `TWIN_LIVE_DIR` | `live` beside `TWIN_DB` | Readings and predictions of the live service |
 | `TWIN_DB`, `TWIN_MODEL_DB` | `/data` in the container | Run database and model store. Only one server may own them |
 
