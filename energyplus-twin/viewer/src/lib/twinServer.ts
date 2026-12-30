@@ -19,6 +19,7 @@ export type Run = {
   error_text: string | null;
   model_sha256?: string | null;
   controller_id?: string;
+  control_owner?: string | null;
   controller?: { controller_id: string; label: string; runs_on: string; algorithm?: string; compose_profile?: string | null };
 };
 export type Sample = Record<string, number | null>;
@@ -132,13 +133,13 @@ export class TwinServer {
     } catch (e) {
       const where = this.url || 'the twin server';
       const late = (e as Error).name === 'TimeoutError' && body !== undefined;
-      throw new Error(late ? `No answer from ${where} in time. It may still finish the work, so reload this page before you try again.` : `No answer from ${where}`);
+      throw Object.assign(new Error(late ? `No answer from ${where} in time. It may still finish the work.` : `No answer from ${where}`), { unanswered: true });
     }
     this.answeredAt = Date.now();
     const answer = await r.json().catch(() => ({}));
     if (!r.ok) {
       const text = typeof answer.detail === 'string' ? answer.detail : answer.error || `HTTP ${r.status}`;
-      throw Object.assign(new Error(text), { status: r.status, report: answer.report });
+      throw Object.assign(new Error(text), { status: r.status, report: answer.report, ...(r.status === 502 || r.status === 504 ? { unanswered: true } : {}) }); // a proxy may have lost the answer
     }
     return answer as T;
   }
@@ -165,6 +166,8 @@ export class TwinServer {
     }
     return r.text();
   };
+  /** Active runs that this browser started. */
+  runsOf = async () => (this.controlOwner ? (await this.call<Run[]>('/api/runs?active=true&limit=100')).filter((r) => r.control_owner === this.controlOwner).map((r) => r.run_id) : []);
   run = (id: string) => this.call<Run>(`/api/runs/${id}`);
   // The server waits up to 15 s for an engine that starts and up to 10 s for one that ends, so these wait longer.
   create = (body: unknown) => this.call<Run>('/api/runs', body, RUN);

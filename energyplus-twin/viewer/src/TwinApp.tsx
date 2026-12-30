@@ -21,7 +21,8 @@ import { gateCalls, holds, RelayController, type RelayState } from './lib/relay'
 import { aroundSetpoint, centerOf, moveSetpoint, type Setpoints } from './lib/setpoints';
 import { loadConfig, type TwinConfig } from './lib/twinConfig';
 import { applyTheme, loadTheme, saveTheme, type ThemeMode } from './lib/theme';
-import { isActive, type Run, type Sample, saveToken, tokenOf, TwinServer } from './lib/twinServer';
+import { isHeld, mayHaveStarted, RunWatch } from './lib/runWatch';
+import { isActive, saveToken, tokenOf, TwinServer } from './lib/twinServer';
 import { callOf, pinsOf, surfacesOf } from './lib/twinView';
 import type { RealValue, Values } from './lib/schematic';
 import { formatTemp, type UnitMode } from './lib/units';
@@ -43,7 +44,6 @@ const HouseScene = lazy(() => import('./components/HouseScene').then((m) => ({ d
 const WiringCheck = lazy(() => import('./components/ops/WiringCheck'));
 
 const onNf = document.querySelector('meta[name="twin-backend"]')?.getAttribute('content') === 'nf';
-const SAVED = 'twin_run';
 const NO_RELAY: RelayState = { armed: false, release: '', relays: [], message: '', error: false };
 const NONE: Decision = { runId: null, call: null, check: null, finished: false, published: null };
 const CALL = { heat: 'Heating', cool: 'Cooling', none: 'Satisfied' };
@@ -94,8 +94,6 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
   const [sp, setSp] = useState<Setpoints>(() => aroundSetpoint(((70 - 32) * 5) / 9, 'F'));
   const [separate, setSeparate] = useState(false);
   const [fan, setFan] = useState<'auto' | 'on'>('auto');
-  const [run, setRun] = useState<Run | null>(null);
-  const [sample, setSample] = useState<Sample | null>(null);
   const [decision, setDecision] = useState<Decision>(NONE);
   const [decidedAt, setDecidedAt] = useState(0);
   const [applied, setApplied] = useState('');
@@ -103,7 +101,6 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
   const [error, setError] = useState('');
   // After a reload the page only watches its run. Nothing is decided or written before somebody presses a button.
   const [controls, setControls] = useState(false);
-  const [stepAt, setStepAt] = useState<number | null>(null);
   const [address, setAddress] = useState(config.twin);
   const [token, setToken] = useState(() => tokenOf(config.twin));
   const [now, setNow] = useState(Date.now());
@@ -113,6 +110,10 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
 
   const owner = useMemo(() => ownerId(), []);
   const server = useMemo(() => new TwinServer(config.twin, owner), [config.twin, owner]);
+  const [, redraw] = useState(0);
+  const watch = useMemo(() => new RunWatch(server, sessionStorage, () => redraw((n) => n + 1)), [server]);
+  const { run, sample, stepAt } = watch.state;
+  const held = isHeld(watch.state);
   const controller = useMemo<Controller>(
     () => (onNf ? new NfController(config.twin, owner) : new TwinHostController(server, hostMeta.id, hostMeta.label, hostMeta.runsOn)),
     [config.twin, server, owner, hostMeta.id, hostMeta.label, hostMeta.runsOn],
@@ -156,49 +157,14 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
     return () => clearInterval(id);
   }, []);
 
-  // A reload finds its own run again.
+  // A reload finds its own run again. Values come straight from the twin server, whoever runs the thermostat.
   useEffect(() => {
-    const saved = JSON.parse(sessionStorage.getItem(SAVED) || 'null') as { url: string; id: string; clock: Clock } | null;
-    if (!saved || saved.url !== config.twin) return;
-    void server.run(saved.id).then((r) => {
-      if (!isActive(r)) return;
-      setClock(saved.clock);
-      setRun(r);
-    }).catch(() => sessionStorage.removeItem(SAVED));
-  }, [server, config.twin]);
-
-  const lastStep = useRef<number | null>(null);
-  // Values come straight from the twin server, whoever runs the thermostat.
-  useEffect(() => {
-    const id = run?.run_id;
-    if (!id) return;
-    let off = false;
-    let timer = 0;
-    let failed = 0;
-    const look = async () => {
-      try {
-        const [r, s] = await Promise.all([server.run(id), server.sample(id)]);
-        if (off) return;
-        failed = 0;
-        if (r.step_index !== lastStep.current) {
-          lastStep.current = r.step_index;
-          setStepAt(Date.now());
-        }
-        setRun(r);
-        setSample(s);
-        if (!isActive(r)) return;
-      } catch (e) {
-        if (off) return;
-        if (++failed === 3) setError(String((e as Error).message));
-      }
-      if (!off) timer = window.setTimeout(look, failed > 2 ? 5000 : 1000);
-    };
-    void look();
-    return () => {
-      off = true;
-      clearTimeout(timer);
-    };
-  }, [run?.run_id, server]);
+    watch.restore();
+    if (isHeld(watch.state)) setClock(watch.state.clock);
+    return () => watch.close();
+  }, [watch]);
+  const readFails = watch.state.failed === 3 ? watch.state.error : '';
+  useEffect(() => { if (readFails) setError(readFails); }, [readFails]);
 
   // What the twin server can do, whether it answers, and what this caller may do there. An old server has fewer calls than this page knows.
   const [contract, setContract] = useState<Contract>(NO_CONTRACT);
@@ -347,31 +313,29 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
     setBusy('start');
     setError('');
     if (clock === 'fast') await relay?.release('Fast clock: relays released.');
+    watch.begin(clock);
     try {
       const d = await controller.start(clock, startAt, command);
       if (!d.runId) throw new Error('the twin server started no run');
+      watch.started(d.runId); // stored at once: from here on a slow or failed read loses nothing
       setControls(true);
-      setSample(null);
-      setStepAt(null);
-      lastStep.current = null;
       setDecision(d);
       setDecidedAt(Date.now());
       setApplied(clock === 'fast' && controller.drivesFastClock ? '' : key);
-      setRun(await server.run(d.runId));
-      sessionStorage.setItem(SAVED, JSON.stringify({ url: config.twin, id: d.runId, clock }));
     } catch (e) {
+      if (mayHaveStarted(e)) watch.lost();
+      else watch.refused();
       setError(String((e as Error).message));
     }
     setBusy(null);
   };
 
+  // Ends the simulation. The outputs that this page armed are released with it; the edge service and its enable are not touched.
   const stop = async () => {
     setBusy('stop');
     const released = relay?.release('Stopped: relays released and disarmed.');
     try {
-      await controller.stop(run?.run_id ?? null);
-      if (run) setRun(await server.run(run.run_id));
-      sessionStorage.removeItem(SAVED);
+      await watch.stop((id) => controller.stop(id));
     } catch (e) {
       setError(String((e as Error).message));
     }
@@ -403,6 +367,7 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
     comparable: active && clock === 'live',
     mode: unit,
   }), [houseSample, sensors, points, relays, call, separate, sp, unit, active, clock]);
+  const phase = watch.state.phase;
   const evidence = useMemo<Evidence>(() => {
     const relayEvidence: Evidence['relays'] = {};
     for (const [role, id] of [['heat', 'heat_call'], ['cool', 'cool_call']] as const) {
@@ -417,13 +382,13 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
       now, deviceNow: nfNow(), host: onNf ? 'edge' : 'engineering', edge: edge.status, edgeError: edge.error, owner: edge.owner, relays: relayEvidence,
       feedback: Object.fromEntries((['heat', 'cool'] as const).flatMap((r) => { const m = measured(`${r}_feedback`); return m ? [[r, m]] : []; })),
       page: {
-        runId: run?.run_id ?? null, runText: active ? `running, step ${run!.step_index}` : !run ? 'No run. Press Start to simulate' : `The run is over: ${run.finished ? 'finished' : run.status}`, active, clock, controls: controls && controller.drivesFastClock, watching: !controls, house: view === 'house', controller: controller.label,
+        runId: run?.run_id ?? null, runText: active ? `running, step ${run!.step_index}` : phase === 'pending' ? 'Started, not read yet' : !run ? 'No run. Press Start to simulate' : `The run is over: ${run.finished ? 'finished' : run.status}`, active, clock, controls: controls && controller.drivesFastClock, watching: !controls, house: view === 'house', controller: controller.label,
         requested: sp, applied: applied === key, band: true, simZone: { c: houseSample?.zone_temp_c ?? null, at: stepAt }, stepSeconds: sampleSeconds, decidedAt: decidedAt || null, call: decision.call, error,
         armed: relays.armed, relayMessage: relays.message, relayError: relays.error, leased: { heat: relays.relays.some((r) => r.role === 'heat' && holds(r)), cool: relays.relays.some((r) => r.role === 'cool' && holds(r)) },
         changedAt: Object.fromEntries(relays.relays.map((r) => [r.role, r.changedAt])),
       },
     };
-  }, [now, edge, relays, config.bindings, points, run, active, clock, controls, controller, view, sp, applied, key, houseSample, stepAt, sampleSeconds, decidedAt, decision, error]);
+  }, [now, edge, relays, config.bindings, points, run, phase, active, clock, controls, controller, view, sp, applied, key, houseSample, stepAt, sampleSeconds, decidedAt, decision, error]);
   const where = config.twin || (onNf ? 'no server' : 'this computer');
   const edgeRuns = edgeAlive(edge.status, nfNow());
   const mode = !relays.armed && (relays.release === 'pending' || relays.release === 'unknown') ? 'Outputs switched off, release not confirmed' : relays.armed ? `Outputs armed${silentSince ? ', simulation disconnected' : ''}` : silentSince ? 'Disconnected from the simulation' : active ? 'Simulation only' : onNf && edgeRuns ? `Page stopped, edge service in ${edge.status!.mode} mode` : 'Stopped';
@@ -432,10 +397,17 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
   const tabs = onNf ? EDGE_TABS : [...ENGINEERING_TABS, ['live', '3D preview'], ['schematic', 'HVAC schematic']] as [Tab, string][];
   const need = NEEDS_OF[tab];
   const closed = tab === 'wiring' || !need ? '' : may && !may.may.includes('read') ? `${where} needs an access token for this. Enter one under ⚙.` : gateText(contract, need, where);
+  const { found, failed } = watch.state;
+  const field = onNf ? ' This ends the simulation only. The edge service has its own switch.' : '';
+  const begun = phase === 'pending' ? <NextStep action={<button type="button" data-testid="run-stop" disabled={busy !== null} onClick={() => void stop()}>Stop this run</button>}><span data-testid="run-pending">Run {watch.state.id!.slice(0, 8)} was started. {watch.state.stopping ? 'It was told to stop, and that is not confirmed yet.' : failed ? `The server did not answer ${failed} ${failed === 1 ? 'question' : 'questions'} about it. It is asked again.` : 'Waiting for its first values.'}{field}</span></NextStep>
+    : phase === 'lost' && found?.length ? <NextStep action={<>{found.map((id) => <button key={id} type="button" data-testid="run-found" onClick={() => { watch.follow(id); setError(''); }}>Show run {id.slice(0, 8)}</button>)}</>}>Nothing came back after the start, and {where} has {found.length === 1 ? 'a run' : `${found.length} runs`} of this browser. Show it, then go on or stop it.</NextStep>
+    : phase === 'lost' ? <NextStep action={found && <button type="button" data-testid="run-none" onClick={() => { watch.giveUp(); setError(''); }}>It did not start</button>}>Nothing came back after the start. {found ? `${where} has no run of this browser now. A slow start can still appear here.` : `Asking ${where} whether it runs.`}</NextStep>
+    : phase === 'gone' ? <NextStep>The server does not know run {watch.state.id!.slice(0, 8)} any more. You can start another one.</NextStep> : null;
   const next = stale ? <NextStep action={<button type="button" onClick={() => location.reload()}>Reload</button>}>{stale}</NextStep>
     : onNf && !config.twin ? <NextStep>No twin server is set. Set its address under ⚙. The wiring check works without it.</NextStep>
       : silentSince && relays.armed ? <NextStep action={<button type="button" data-testid="disarm-silent" onClick={() => void relay?.release('Disarmed: relays released.')}>Disarm outputs</button>}>{where} has not answered since {new Date(silentSince).toLocaleTimeString()}, and this page has its outputs armed. They keep the last call until it is too old, at most 150 s, and then go off.</NextStep>
       : silentSince ? <NextStep>{where} has not answered since {new Date(silentSince).toLocaleTimeString()}. Check that it runs and that its address under ⚙ is right. {onNf ? 'The outputs of the building do not depend on it.' : ''}</NextStep>
+        : begun ? begun
         : active && !controls ? <NextStep action={<button type="button" data-testid="resume" onClick={() => setControls(true)}>Resume control</button>}>This page watches a run that it started earlier and decides nothing.</NextStep>
           : contract.state === 'known' && missing(contract, 'operator').length > 0 ? <NextStep>The twin server is version {contract.version} and older than this page. It does not say which building it simulates, so no value is put on the drawing. Pages it can not serve say so.</NextStep> : null;
   const status = <StatusPanel key={tab} e={evidence} unit={unit} real={points.zone_temp} open={onNf && matchMedia('(min-width: 1000px)').matches} onCheck={onNf ? () => setTab('wiring') : undefined} />;
@@ -468,16 +440,16 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
         {(tab === 'live' || tab === 'schematic') && (
           <>
             <div className="seg" role="group" aria-label="Clock">
-              <button type="button" aria-pressed={clock === 'live'} disabled={active} data-testid="clock-live" title={`${sampleSeconds} simulated seconds per wall-clock ${sampleSeconds} s`} onClick={() => setClock('live')}>{liveClockLabel}</button>
-              <button type="button" aria-pressed={clock === 'fast'} disabled={active} data-testid="clock-fast" title="A whole day in a few seconds" onClick={() => setClock('fast')}>Fast 24 h</button>
+              <button type="button" aria-pressed={clock === 'live'} disabled={held} data-testid="clock-live" title={`${sampleSeconds} simulated seconds per wall-clock ${sampleSeconds} s`} onClick={() => setClock('live')}>{liveClockLabel}</button>
+              <button type="button" aria-pressed={clock === 'fast'} disabled={held} data-testid="clock-fast" title="A whole day in a few seconds" onClick={() => setClock('fast')}>Fast 24 h</button>
             </div>
-            <select aria-label="Simulated day" data-testid="start-at" value={startAt} disabled={active} onChange={(e) => setStartAt(e.target.value)}>
+            <select aria-label="Simulated day" data-testid="start-at" value={startAt} disabled={held} onChange={(e) => setStartAt(e.target.value)}>
               {(DAYS.some(([v]) => v === startAt) ? DAYS : [[startAt, startAt], ...DAYS]).map(([v, text]) => <option key={v} value={v}>{text}</option>)}
             </select>
-            {active ? (
-              <button type="button" className="stop" data-testid="stop" disabled={busy !== null} onClick={() => void stop()}>{busy === 'stop' ? 'Stopping…' : 'Stop'}</button>
+            {held && watch.state.id ? (
+              <button type="button" className="stop" data-testid="stop" disabled={busy !== null || watch.state.stopping} onClick={() => void stop()}>{busy === 'stop' || watch.state.stopping ? 'Stopping…' : 'Stop'}</button>
             ) : (
-              <button type="button" className="start" data-testid="start" disabled={busy !== null || (onNf && !config.twin) || !!closed || (!!may && !may.may.includes('run'))} onClick={() => void start()}>{busy === 'start' ? 'Starting…' : 'Start'}</button>
+              <button type="button" className="start" data-testid="start" disabled={busy !== null || held || view === 'waiting' || (onNf && !config.twin) || !!closed || (!!may && !may.may.includes('run'))} onClick={() => void start()}>{busy === 'start' ? 'Starting…' : 'Start'}</button>
             )}
             <ProgressBar run={run} />
             {active && sampleSeconds > 60 && <span className="note">Samples every {sampleSeconds} s</span>}
@@ -499,12 +471,12 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
             onConfig({ ...config, twin });
           }}>
             <label>Twin server
-              <input data-testid="twin-url" value={address} disabled={active} placeholder={onNf ? 'http://192.168.1.50:5010' : 'this server'} onChange={(e) => { setAddress(e.target.value); setToken(tokenOf(e.target.value.trim().replace(/\/+$/, ''))); }} />
+              <input data-testid="twin-url" value={address} disabled={held} placeholder={onNf ? 'http://192.168.1.50:5010' : 'this server'} onChange={(e) => { setAddress(e.target.value); setToken(tokenOf(e.target.value.trim().replace(/\/+$/, ''))); }} />
             </label>
             <label>Access token, only if the server asks for one
-              <input data-testid="twin-token" type="password" autoComplete="off" value={token} disabled={active} placeholder="kept in this tab only" onChange={(e) => setToken(e.target.value)} />
+              <input data-testid="twin-token" type="password" autoComplete="off" value={token} disabled={held} placeholder="kept in this tab only" onChange={(e) => setToken(e.target.value)} />
             </label>
-            <button type="submit" disabled={active}>Use</button>
+            <button type="submit" disabled={held}>Use</button>
             <a href={`${config.twin}/docs`} target="_blank" rel="noreferrer">API docs</a>
             <a href="licenses/kelva-bms-MIT.txt" target="_blank" rel="noreferrer">Licence of the unit drawing</a>
           </form>

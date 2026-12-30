@@ -56,7 +56,8 @@ export class NfController implements Controller {
   private async hook(args: Record<string, string | number | boolean>, takeover = false): Promise<Decision> {
     const out = await runHookOnce({ ...args, twin_url: this.server, owner: this.owner, ...(takeover ? { takeover: true } : {}) }, undefined, 'eplus-twin');
     const a = out.result as HookAnswer | undefined;
-    if (!out.ok) throw new Error(a?.error || out.error || 'Normal Framework gave no answer');
+    // unanswered: the hook may have started a run all the same. So it may when it ended without a result, or when the twin server did not answer it
+    if (!out.ok) throw Object.assign(new Error(a?.error || out.error || 'Normal Framework gave no answer'), out.unanswered || (!a && out.error !== 'refused') || /no answer|time/i.test(a?.error ?? '') ? { unanswered: true } : {});
     return { runId: a?.run_id ?? null, call: a?.call ?? null, check: a?.check ?? null, finished: a?.status === 'finished', published: a?.publication?.complete ?? null };
   }
 
