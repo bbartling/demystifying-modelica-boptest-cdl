@@ -182,4 +182,3 @@ class LookAhead:
             db.close()
         out["newest"] = json.loads(row[0]) if row else None
         return out
-

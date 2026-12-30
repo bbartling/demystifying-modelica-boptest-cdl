@@ -1,11 +1,11 @@
 import './ops.css';
 import { useRef, useState } from 'react';
 import { pinOf, pinProblem } from '../../lib/binding';
-import { type Evidence, explain, type Made, simulateCall } from '../../lib/ops';
+import { type Evidence, explain } from '../../lib/ops';
 import { nfNow } from '../../lib/nfApi';
 import { readOnly, readPath } from '../../lib/opsRead';
 import type { PointBinding } from '../../lib/twinConfig';
-import { formatTemp, inUnit, type UnitMode } from '../../lib/units';
+import { inUnit, type UnitMode } from '../../lib/units';
 import { Steps } from './StatusPanel';
 
 type Role = 'heat' | 'cool';
@@ -17,7 +17,6 @@ export default function WiringCheck({ e, bindings, unit }: { e: Evidence; bindin
   // The whole evidence of one moment. Old reads judged by the time of now would call a healthy service dead.
   const [checked, setChecked] = useState<Evidence | null>(null);
   const [busy, setBusy] = useState(false);
-  const [made, setMade] = useState<Made | null>(null);
   const last = useRef<Record<Role, Record<string, { at: number; text: string }>>>({ heat: {}, cool: {} });
   const seen = checked ?? e;
   const at = checked?.now;
@@ -31,8 +30,8 @@ export default function WiringCheck({ e, bindings, unit }: { e: Evidence; bindin
     setBusy(false);
   };
   return (
-    <main className="ops-page" data-testid="wiring-check">
-      <h1>Edge wiring check</h1>
+    <div data-testid="wiring-check">
+      <h3>Every gate, and one read from the device</h3>
       <p>Follows the path from the setpoint to the output terminal. It reads the platform and the device, and sends no command.</p>
       <div className="ops-actions">
         <button type="button" className="start" data-testid="run-checks" disabled={busy} onClick={() => void run()}>{busy ? 'Reading…' : 'Run read-only checks'}</button>
@@ -44,7 +43,7 @@ export default function WiringCheck({ e, bindings, unit }: { e: Evidence; bindin
           const r = seen.relays[role];
           return (
             <section key={role} className="card" data-testid={`path-${role}`} data-first={x.first?.id ?? ''} data-code={x.first?.code ?? ''}>
-              <h2>{NAME[role]}</h2>
+              <h4>{NAME[role]}</h4>
               <p className={x.first?.state === 'block' ? 'warn' : ''}>{inUnit(x.answer, unit)}</p>
               <Steps steps={x.steps} first={x.first} now={seen.now} device={seen.deviceNow} unit={unit} last={last.current[role]} />
               {r?.point && pinProblem(r.point, r.pin) && (
@@ -58,24 +57,6 @@ export default function WiringCheck({ e, bindings, unit }: { e: Evidence; bindin
           );
         })}
       </div>
-      <section className="card">
-        <h2>Simulate a call</h2>
-        <p>A made temperature and a made relay in this browser. This shows how the thermostat decides. It does not test an output.</p>
-        <div className="ops-actions">
-          {ROLES.map((role) => <button key={role} type="button" data-testid={`simulate-${role}`} onClick={() => void simulateCall(role, e.page.requested).then(setMade)}>Simulate {role}</button>)}
-        </div>
-        {made && (
-          <div data-testid="simulated" className="ops-made">
-            <p><b>Simulated, nothing was sent.</b> Made zone {formatTemp(made.zone_c, unit)}. {made.read.during.present === 1 ? `Expected: ${NAME[made.role].toLowerCase()} call, the made relay reads on in slot ${made.read.during.slot}, and off after the release.` : `Expected a call, and there was none: ${made.steps.find((s) => s.state !== 'ok')?.text ?? ''}`}</p>
-            <ol>{made.steps.map((s) => <li key={s.id}>{inUnit(s.text, unit)}</li>)}</ol>
-          </div>
-        )}
-      </section>
-      <section className="card">
-        <h2>Real output test</h2>
-        <button type="button" disabled data-testid="physical-test">Switch a real output</button>
-        <p>Not available in this version. It needs its own review, a person at the isolated equipment, and a measurement at the terminal.</p>
-      </section>
-    </main>
+    </div>
   );
 }

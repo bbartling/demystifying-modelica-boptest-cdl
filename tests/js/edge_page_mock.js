@@ -13,6 +13,9 @@ const { enable } = require('./edge_device.js');
 const twin = path.join(__dirname, '..', '..', 'energyplus-twin', 'edge');
 const service = require(path.join(twin, 'service.js'));
 const ports = require(path.join(twin, 'nf_ports.js'));
+const { createFakeOutputs } = require(path.join(twin, 'fake_outputs.js'));
+const { createHealth } = require(path.join(twin, 'health.js'));
+const DEVICE = { '/proc/meminfo': 'MemTotal: 945364 kB\nMemAvailable: 317440 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n', '/proc/loadavg': '0.52 0.44 0.40 1/210 4242', '/sys/class/thermal/thermal_zone0/temp': '53692' };
 
 const pin = (uuid, object) => ({ uuid, object, device: { id: '11', mac: '0b0b011' } });
 const BINDINGS = [
@@ -29,7 +32,7 @@ function createPage(folder, { config = {} } = {}) {
   const seen = () => { nf.see('u-zone', 68.2); nf.see('u-oat', 30); };
   seen();
   const points = ports.createPoints(nf.http, clock);
-  const edge = (allowed) => service.create({ clock, store: ports.createStore(nf.http), fakeOutputs: null, inputs: ports.createInputs(nf.http, points), outputs: (c) => ports.createOutputs(nf.http, points, c, { allowed, pause: async () => undefined }) });
+  const edge = (allowed) => service.create({ clock, store: ports.createStore(nf.http), fakeOutputs: null, health: createHealth({ clock, cores: 4, read: (p) => DEVICE[p] }), inputs: ports.createInputs(nf.http, points), outputs: (c) => ports.createOutputs(nf.http, points, c, { allowed, pause: async () => undefined }) });
   const named = Object.fromEntries([['zone', 'zone_temp'], ['heat', 'heat_call'], ['cool', 'cool_call']].map(([k, id]) => { const b = BINDINGS.find((x) => x.id === id); return [k, { name: b.real_point, pin: b.pin || pin('u-zone', 'ai.301') }]; }));
 
   /** What a person could find on the device. Each begins from a clean one. */
@@ -43,6 +46,15 @@ function createPage(folder, { config = {} } = {}) {
       const s = edge(true);
       nf.see('u-zone', 60);
       await s.operate({ action: 'configure', by: 'made', config: { mode: 'field', tz: 'UTC', schedule: [{ days: [0, 1, 2, 3, 4, 5, 6], at: '00:00', heat_c: 20, cool_c: 24 }], ...named, limits: { min_off_s: 0, changeover_s: 0 }, approval: { by: 'made', valid_until: new Date(clock.now() + 86400000).toISOString() } } });
+      await enable(s, 'made');
+      await s.tick();
+    },
+    /** Bench mode: a made house and made relays. */
+    bench: async () => {
+      await page.scenes.clean();
+      const bench = { read: async () => ({ run: { id: 'made', step: 1, at: clock.now() }, zone_c: 18, at: clock.now() }), write: async () => {} };
+      const s = service.create({ clock, store: ports.createStore(nf.http), fakeOutputs: createFakeOutputs({ clock }), bench, inputs: ports.createInputs(nf.http, points), outputs: () => null, health: createHealth({ clock, cores: 4, read: (p) => DEVICE[p] }) });
+      await s.operate({ action: 'configure', by: 'made', config: { mode: 'bench', limits: { min_off_s: 0, changeover_s: 0 } } });
       await enable(s, 'made');
       await s.tick();
     },

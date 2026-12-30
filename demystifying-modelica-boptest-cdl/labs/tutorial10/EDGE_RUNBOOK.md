@@ -32,6 +32,27 @@ Limits of the deployer:
 - It writes files in place, one by one. An install that stops halfway leaves a mix of two versions. Roll back, or finish the install; do not leave it.
 - If your own page loads `embed/house-viewer.js` from this app, it will no longer be there.
 
+## The short way
+
+[`edge_release.py`](edge_release.py) does the steps below and refuses when one is missing. It sends the reviewed folder byte for byte. It never touches another app, a licence, a point or a command, and refuses a package whose hook could switch a real output.
+
+| Step | Command | Writes to the device |
+| --- | --- | --- |
+| Look | `python edge_release.py look --out <kept>/before --package <kept>/<old-version>` | no |
+| Preflight | `python rehearse_deploy.py preflight facts.json` | no |
+| Approve | a person writes `approval.json`, see below | no |
+| Install | `python edge_release.py install --package <kept>/<new-version> --before <kept>/before --facts facts.json --approval approval.json --memory-command "..."` | yes |
+| Check | `python edge_release.py check --package <kept>/<new-version> --before <kept>/before` | no |
+| Go back | `python edge_release.py back --package <kept>/<old-version> --before <kept>/before --replaces <kept>/<new-version>` | yes |
+
+~~~json
+{"by": "<name>", "device": "http://<edge-host>:8090", "package": "<what edge_release.py number --package <kept>/<new-version> prints>", "physical_outputs": false, "valid_until": "<date and time with zone>"}
+~~~
+
+Build the new package with the settings that the device has now, or add `"settings_change": true`. The look holds for one hour. The check compares every page file by content, the other apps with the look, and the settings of the edge service. It can not read hook files back.
+
+The twin server keeps its models and runs on its own computer. This procedure does not touch them; back them up as in [OPERATIONS.md](../../../energyplus-twin/OPERATIONS.md) when that server changes too.
+
 ## Approvals before you start
 
 Get each in writing from the person who owns it:

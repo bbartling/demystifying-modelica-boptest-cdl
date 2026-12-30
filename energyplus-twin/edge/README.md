@@ -8,6 +8,7 @@ The thermostat of the page works only while a tab is open. This service runs onc
 | [`service.js`](service.js) | One minute of work: claims the minute, holds the outputs, decides, switches, reads back, stores its status, then tells the twin server. |
 | [`nf_ports.js`](nf_ports.js) | Normal Framework: points, BACnet reads, commands, stored keys. The only file that knows its addresses. |
 | [`fake_outputs.js`](fake_outputs.js) | Simulated relays with 16 priorities and a lease. |
+| [`health.js`](health.js) | Free memory, load and temperature of the device, read once a minute from Linux files. What can not be read is reported as not known. |
 
 ## Modes
 
@@ -33,6 +34,23 @@ A failed real sensor is never replaced by the simulated temperature. Weather, a 
 - **Late and missed minutes** are counted and never made up for. After 30 s a minute may only switch off.
 
 Every change by a person names who asked, and the last 200 events are kept. The status is stored under `energyplus-twin/edge/status`; a page reads it without calling the service.
+
+## Events it goes through without help
+
+[`edge_unattended.test.js`](../../tests/js/edge_unattended.test.js) runs the real service and the real platform adapter on doubles with a made clock.
+
+| Event | What happens |
+| --- | --- |
+| No browser for 8 hours | It heats, stops and starts again. No minute is missed. |
+| The simulation host is gone for 40 minutes | Control goes on. Up to an hour of readings wait in memory and arrive later, each once and with its own time. In `bench` mode the simulator **is** the sensor, so there the simulated relays are released. |
+| The simulator restarts empty | Control does not notice. In `shadow` and `field` mode the service only sends to it and takes nothing back. |
+| The platform network is cut for 20 minutes | The outputs are released at the end of the lease. Missed minutes are counted. Afterwards it goes on. |
+| The sensor stops | Off after its allowed age, no start while it is silent, on again with fresh readings. |
+| A person switches it off | Both outputs are read as released. Nothing comes back by itself. |
+
+## Size
+
+Measured with [`edge_footprint.js`](../../tests/js/edge_footprint.js) on the packaged hook for one day of made minutes, in a container with 160 MB, Node 22 on x86-64: the JavaScript heap grows by 2 MB after the first hour and then stays, the whole process takes 37 MB more than Node with its HTTP client alone, and a minute needs about 10 ms of processor time. With 5 % of one core a minute takes 0.5 s in the middle and 3.4 s at most. **This is not a Raspberry Pi**: how much slower its processor is, and what Normal Framework itself needs, has to be measured there. The hook brings no database, no simulation and no package from outside.
 
 ## Not known about Normal Framework
 

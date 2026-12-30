@@ -18,9 +18,11 @@ const DEFAULT_CONFIG = {}; // deploy_nf.py fills in the points of the page: name
 const service = load('edge/service.js');
 const nf = load('edge/nf_ports.js');
 const { createFakeOutputs } = load('edge/fake_outputs.js');
+const { createHealth } = load('edge/health.js');
 const clock = { now: () => Date.now() };
 const fakeOutputs = createFakeOutputs({ clock }); // lives as long as this process, like the instance
 const instance = Math.random().toString(36).slice(2, 12);
+const health = createHealth({ clock });
 let twin = null;
 let twinFor = '';
 let points = null;
@@ -36,7 +38,7 @@ function build(sdk, config) {
   }
   const none = { read: async () => { throw new Error('twin_url is not set'); }, write: async () => {} };
   return service.create({
-    clock, instance, fakeOutputs, twin, store: nf.createStore(http), defaults: DEFAULT_CONFIG,
+    clock, instance, fakeOutputs, twin, health, fieldOutputs: FIELD_OUTPUTS, store: nf.createStore(http), defaults: DEFAULT_CONFIG,
     inputs: nf.createInputs(http, points), bench: twin ? nf.createBench(twin, clock, config.bench_start || 'now') : none,
     outputs: (c) => nf.createOutputs(http, points, c, { allowed: FIELD_OUTPUTS }),
     log: (event) => { if (typeof sdk.logEvent === 'function') sdk.logEvent(JSON.stringify(event)); },

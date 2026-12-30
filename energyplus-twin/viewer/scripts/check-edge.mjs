@@ -85,10 +85,30 @@ for (const [size, name] of [[WIDE, 'desktop'], [PHONE, 'phone']]) {
     quietAll(`${name}: wiring check, ${what}`);
     if (['heating', 'higher', 'silent', 'both', 'unreviewed', 'twice'].includes(what)) await shot(page, `wiring-${what}-${name}`);
   }
+  // The commissioning page around it: mode, evidence, made relay tests, and what stands before a real output.
+  const stateOf = (what) => id(page, what).getAttribute('data-state');
+  for (const [what, mode] of [['shadow', 'shadow'], ['bench', 'bench'], ['heating', 'field']]) {
+    await scene(what);
+    await page.reload();
+    await id(page, 'tab-wiring').click();
+    await page.waitForFunction((m) => document.querySelector('[data-testid="comm-modes"]')?.dataset.mode === m, mode, { timeout: 30000 });
+    ok(await page.locator('.comm-modes [aria-current]').count() === 1, `${name}: ${what} marks one mode`);
+    ok(await stateOf('tile-heartbeat') === 'ok' && await stateOf('tile-memory') === 'ok', `${name}: ${what} says heartbeat ${await stateOf('tile-heartbeat')}, memory ${await stateOf('tile-memory')}`);
+    ok(await page.locator('[data-testid="chain-heat"] li').count() === 6, `${name}: ${what} shows the six links`);
+    ok(await id(page, 'physical-test').isDisabled(), `${name}: ${what}: the real output can be pressed`);
+    ok(await page.locator('[data-guard="build"]').getAttribute('data-state') === 'block', `${name}: ${what}: the build says that it has real outputs`);
+    ok(await page.evaluate(() => { const m = document.querySelector('.comm'); return m.scrollWidth <= m.clientWidth + 1; }), `${name}: ${what}: the page is wider than the screen`);
+    await shot(page, `commissioning-${what}-${name}`);
+  }
   await id(page, 'simulate-heat').click();
   await page.getByText('Simulated, nothing was sent.').waitFor();
   await id(page, 'simulate-cool').click();
-  ok(/cooling call, the made relay reads on/.test(await id(page, 'simulated').innerText()), `${name}: simulated cooling says ${await id(page, 'simulated').innerText()}`);
+  await page.waitForFunction(() => /Cooling, .*every link followed/.test(document.querySelector('[data-testid=simulated]').innerText.replace(/\n/g, ' ')));
+  ok(await page.locator('[data-guard="tests"]').getAttribute('data-state') === 'ok', `${name}: two passed tests are not counted`);
+  await id(page, 'fault').selectOption('open_contact');
+  await id(page, 'simulate-heat').click();
+  await page.waitForFunction(() => document.querySelector('[data-testid=simulated]').dataset.passed === 'false');
+  ok(/equipment gets no signal/.test(await id(page, 'simulated').innerText()), `${name}: an open contact is explained as ${await id(page, 'simulated').innerText()}`);
   ok(await id(page, 'physical-test').isDisabled(), `${name}: the real output test can be pressed`);
   await id(page, 'simulated').scrollIntoViewIfNeeded();
   await shot(page, `simulated-call-${name}`);
@@ -183,7 +203,7 @@ for (const [size, name] of [[WIDE, 'desktop'], [PHONE, 'phone']]) {
   await shot(page, 'edge-stale-assets');
   await context.close();
   const lost = await (await browser.newContext({ viewport: WIDE })).newPage();
-  await lost.route('**/WiringCheck-*.js', (r) => r.fulfill({ status: 404, body: '' }));
+  await lost.route('**/Commissioning-*.js', (r) => r.fulfill({ status: 404, body: '' }));
   await lost.goto(address);
   await id(lost, 'tab-wiring').click();
   await id(lost, 'page-failed').waitFor();

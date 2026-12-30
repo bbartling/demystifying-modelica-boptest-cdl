@@ -81,7 +81,7 @@ export function StatusPanel({ e, unit, real, open, onCheck }: { e: Evidence; uni
           </div>
         ); })}
       </dl>
-      {onCheck && <button type="button" data-testid="open-wiring" onClick={onCheck}>Edge wiring check</button>}
+      {onCheck && <button type="button" data-testid="open-wiring" onClick={onCheck}>Open commissioning</button>}
     </details>
   );
 }

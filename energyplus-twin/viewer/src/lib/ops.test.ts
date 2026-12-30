@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { StatusPanel } from '../components/ops/StatusPanel';
 import { allPoints, type DevicePoint, pickPoint, type Pin, pinProblem } from './binding';
 import { gateText, missing, NO_CONTRACT } from './contract';
-import { type EdgeStatus, type Evidence, explain, simulateCall } from './ops';
+import { type EdgeStatus, type Evidence, explain } from './ops';
 import { readOnly, readPath } from './opsRead';
 import { newestOf } from './useRealPoints';
 
@@ -262,15 +262,6 @@ describe('points and devices', () => {
       { uuid: 'h', object: 'bo.401', device: { net: 0 } }, { uuid: 'h', object: 'bo.401', device: { net: 5, id: '11' } }, { uuid: 'h', object: 'bo.401', device: { id: '12' } }, { uuid: 'h', object: 'bo.401', device: { mac: '0b11' } }, { uuid: 'h', object: 'bo.401', device: { id: '11', adr: 'x' } }];
     for (const pin of pins) expect(pinProblem(p, pin as Pin)).toBe(ports.pinProblem(p, pin));
     expect(pins.filter((pin) => pinProblem(p, pin as Pin) === '')).toHaveLength(1);
-  });
-});
-
-describe('simulated call', () => {
-  it('goes through the real thermostat to a made relay, one at a time', async () => {
-    for (const role of ['heat', 'cool'] as const) {
-      const m = await simulateCall(role, { heat: 20, cool: 22 }, NOW);
-      expect([m.read.before.present, m.read.during.present, m.read.during.slot, m.read.after.present, m.writes]).toEqual([0, 1, 12, 0, 1]);
-    }
   });
 });
 

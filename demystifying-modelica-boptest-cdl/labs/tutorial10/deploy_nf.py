@@ -111,7 +111,7 @@ def bundle_controller(hook: Path) -> None:
     hook.write_text(source[:start] + bundled + source[stop:], encoding="utf-8", newline="\n")
 
 
-EDGE_FILES = ("controller/thermostat_core.js", "edge/sequence_core.js", "edge/service.js", "edge/fake_outputs.js", "edge/nf_ports.js")
+EDGE_FILES = ("controller/thermostat_core.js", "edge/sequence_core.js", "edge/service.js", "edge/fake_outputs.js", "edge/health.js", "edge/nf_ports.js")
 EDGE_BEGIN, EDGE_END = "// EDGE_MODULES_BEGIN", "// EDGE_MODULES_END"
 EDGE_DEFAULTS = "const DEFAULT_CONFIG = {};"
 
@@ -134,7 +134,7 @@ def bundle_edge(hook: Path, settings: dict | None = None) -> None:
     files = "".join(f"  {json.dumps(name)}: function (module, require) {{\n{(REPO / 'energyplus-twin' / name).read_text(encoding='utf-8').rstrip()}\n  }},\n" for name in EDGE_FILES)
     bundled = (f"{EDGE_BEGIN}: bundled from energyplus-twin by deploy_nf.py. Do not edit here.\nconst files = {{\n{files}}};\nconst loaded = {{}};\n"
                "function load(name) {\n  if (!loaded[name]) {\n    const module = { exports: {} };\n    loaded[name] = module;\n"
-               "    files[name](module, (path) => load(path.startsWith('./') ? name.replace(/[^/]*$/, '') + path.slice(2) : path.replace('../', '')));\n  }\n"
+               "    files[name](module, (path) => path.startsWith('node:') ? require(path) : load(path.startsWith('./') ? name.replace(/[^/]*$/, '') + path.slice(2) : path.replace('../', '')));\n  }\n"
                f"  return loaded[name].exports;\n}}\n{EDGE_END}")
     source = source[:start] + bundled + source[stop:]
     hook.write_text(source.replace(EDGE_DEFAULTS, f"const DEFAULT_CONFIG = {json.dumps(edge_defaults(settings), ensure_ascii=True)};"), encoding="utf-8", newline="\n")
@@ -457,16 +457,18 @@ class MemoryGuard:
 
 
 def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", settings: dict | None = None,
-           bindings: dict | None = None, from_dir: Path | None = None, replaces: Path | None = None, room=lambda last=False: None) -> dict:
+           bindings: dict | None = None, from_dir: Path | None = None, replaces: Path | None = None, room=lambda last=False: None,
+           way_back: bool = True) -> dict:
     """With from_dir, send that retained package unchanged and in full, without trusting the server's file list.
 
     replaces names the package whose install did not finish, so that the files only it has are removed too.
     room is asked before the first change, before every file and after the restart; it ends the install when the device has too little memory.
-    With from_dir it only warns, because a way back that is refused leaves the device with half a package.
+    With from_dir it only warns, because a way back that is refused leaves the device with half a package. way_back=False is for a reviewed
+    package that goes forward: then too little memory ends it.
     """
     if from_dir and (settings or bindings):
         raise SystemExit("FAIL: a retained package is sent as it is; it takes no new settings or bindings")
-    if from_dir:
+    if from_dir and way_back:
         ask = room
 
         def room(last: bool = False) -> None:

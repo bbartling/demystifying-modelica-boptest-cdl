@@ -12,7 +12,7 @@ export type RelayRead = { name?: string; object?: string; device?: string; array
 type State = { on: PerRole<boolean>; memory: { heating: boolean; cooling: boolean } } & Record<string, unknown>;
 type Seen = { state: State; call: PerRole<boolean>; want: PerRole<boolean>; steps: PerRole<Gate[]>; block: PerRole<Gate | null>; setpoints: { heat_c: number; cool_c: number; source: string } };
 type Outputs = {
-  kind: string; slot: number; writes: string[];
+  kind: string; slot: number; writes: string[]; arrays: PerRole<Slot[]>;
   start(seconds: number): Promise<string | null>; write(id: string, role: Role): Promise<void>; clear(id: string, role: Role): Promise<void>; cancel(id: string): Promise<void>; read(role: Role): Promise<RelayRead>;
 };
 const pick = <T>(m: unknown, name: string): T => ((m as { default?: T }).default ?? (globalThis as unknown as Record<string, T>)[name]) as T;

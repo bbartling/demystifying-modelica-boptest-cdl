@@ -6,7 +6,7 @@
 import type { Pin } from './binding';
 import { pinProblem } from './binding';
 import type { Gate, RelayRead } from './edgeCore';
-import { FakeOutputs, Sequence, Thermostat } from './edgeCore';
+import { Thermostat } from './edgeCore';
 import { OWN_SLOT, type Role } from './relay';
 import type { DevicePoint } from './binding';
 
@@ -222,23 +222,3 @@ export function explain(role: Role, e: Evidence, by = inCharge(e)): Explanation 
   return { role, by, steps, first: stop, answer: answer.replace(/\.\.$/, '.'), chain: { requested: called === null ? null : by === 'edge' ? !!e.edge!.want[role] || called : called, called, leased: e.host === 'engineering' ? null : leased, confirmed, physical }, simulated, doubt: { read: e.host === 'engineering' ? '' : wrong, physical: m.doubt } };
 }
 const lower = (s: string) => (/^[A-Z][a-z]/.test(s) && !/^(EnergyPlus|Slot)/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
-
-export type Made = { role: Role; zone_c: number; steps: Gate[]; read: { before: RelayRead; during: RelayRead; after: RelayRead }; writes: number };
-/** The path with a made temperature and a made relay, in this browser's memory. It is no check of an output. */
-export async function simulateCall(role: Role, sp: { heat: number; cool: number }, now = Date.now()): Promise<Made> {
-  let t = now;
-  const outputs = FakeOutputs.createFakeOutputs({ clock: { now: () => t } });
-  const zone_c = role === 'heat' ? sp.heat - Thermostat.BAND_K - 0.5 : sp.cool + Thermostat.BAND_K + 0.5;
-  const yes = { ok: true, code: 'made', text: 'Made for this simulation' };
-  const id = (await outputs.start(150))!;
-  const before = await outputs.read(role);
-  const other = role === 'heat' ? 'cool' : 'heat';
-  const relays = { [role]: before, [other]: await outputs.read(other) };
-  const config = { mode: 'bench', setpoints: { heat_c: sp.heat, cool_c: sp.cool } };
-  const seen = Sequence.step(Sequence.fresh(), { now: t, mode: 'bench', zone: { source: 'made', value_c: zone_c, at: t }, enable: yes, approval: yes, authority: yes, scheduler: yes, relays, ownSlot: outputs.slot }, config);
-  if (seen.want[role]) await outputs.write(id, role);
-  const during = await outputs.read(role);
-  t += 1000;
-  await outputs.cancel(id);
-  return { role, zone_c, steps: seen.steps[role], read: { before, during, after: await outputs.read(role) }, writes: outputs.writes.length };
-}

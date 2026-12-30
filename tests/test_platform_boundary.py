@@ -1,0 +1,63 @@
+"""Where code of one building platform may be. The list is what a later move to a repository of its own would take along; it may only shrink."""
+from __future__ import annotations
+
+import ast
+import re
+import subprocess
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+TWIN = ROOT / "energyplus-twin"
+PLATFORM_CALL = re.compile(r"/api/v[12]/(point|bacnet|command|apps)\b")
+PLATFORM_NAME = re.compile(r"normal ?framework|\bbacnet\b", re.I)
+ADAPTERS = {  # the only files of the core folder that call the platform
+    "edge/nf_ports.js", "viewer/src/lib/binding.ts", "viewer/src/lib/nfApi.ts", "viewer/src/lib/nfHook.ts", "viewer/src/lib/opsRead.ts", "viewer/src/lib/relay.ts",
+}
+PORTABLE = ("controller/thermostat_core.js", "edge/sequence_core.js", "edge/service.js", "edge/fake_outputs.js", "edge/health.js")
+
+
+def tracked(suffixes: tuple[str, ...]) -> list[Path]:
+    names = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "energyplus-twin"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.splitlines()
+    return [ROOT / n for n in names if n.endswith(suffixes) and (ROOT / n).is_file()]
+
+
+def code_of(path: Path) -> str:
+    """Without comments: a comment may name the platform."""
+    text = path.read_text(encoding="utf-8")
+    return re.sub(r"/\*.*?\*/|(?<![:'\"`])//[^\n]*", "", text, flags=re.S)
+
+
+class BoundaryTests(unittest.TestCase):
+    def test_the_simulation_server_does_not_know_the_platform(self):
+        for path in (TWIN / "twin_server").rglob("*.py"):
+            text = path.read_text(encoding="utf-8")
+            self.assertIsNone(PLATFORM_NAME.search(text), path.name)
+            self.assertIsNone(PLATFORM_CALL.search(text), path.name)
+            for node in ast.walk(ast.parse(text)):
+                names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""] if isinstance(node, ast.ImportFrom) else []
+                for name in names:
+                    self.assertFalse(name.startswith(("deploy_nf", "edge_release", "rehearse", "labs")), f"{path.name} imports {name}")
+
+    def test_only_the_adapters_call_the_platform(self):
+        found = {p.relative_to(TWIN).as_posix() for p in tracked((".js", ".ts", ".tsx", ".mjs"))
+                 if not re.search(r"\.test\.|/scripts/|/examples/|/dist/|/public/", p.as_posix()) and PLATFORM_CALL.search(code_of(p))}
+        self.assertEqual(found, ADAPTERS)
+
+    def test_portable_control_needs_only_portable_control(self):
+        for rel in PORTABLE:
+            text = code_of(TWIN / rel)
+            self.assertIsNone(PLATFORM_CALL.search(text), rel)
+            for name in re.findall(r"require\('([^']+)'\)", text):
+                self.assertIn(name.split("/")[-1], ("thermostat_core.js", "sequence_core.js", "node:fs", "node:os"), f"{rel} needs {name}")
+
+    def test_nothing_in_the_core_reaches_into_the_app(self):
+        for path in tracked((".js", ".ts", ".tsx", ".py")):
+            if "/examples/" in path.as_posix() or "/scripts/" in path.as_posix():
+                continue
+            for name in re.findall(r"(?:require\(|from |import\()\s*['\"]([^'\"]+)['\"]", path.read_text(encoding="utf-8")):
+                self.assertNotRegex(name, r"tutorial10|nf_app|boptest", f"{path.name} takes {name}")
+
+
+if __name__ == "__main__":
+    unittest.main()

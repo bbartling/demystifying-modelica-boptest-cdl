@@ -23,6 +23,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -239,7 +240,7 @@ class MockNF(ThreadingHTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), _Handler)
         self.token = "rehearsal-" + secrets.token_hex(12)
-        self.files, self.hooks, self.log = {}, {}, []
+        self.files, self.hooks, self.log, self.keys = {}, {}, [], {}
         self.die_after = self.full_after = self.corrupt = self.keep = None
         self.uploads, self.dead, self.no_content = 0, False, False
         self.url = f"http://127.0.0.1:{self.server_address[1]}"
@@ -283,6 +284,9 @@ class _Handler(BaseHTTPRequestHandler):
         if self.headers.get("Authorization") != "Bearer " + nf.token:
             return self.answer(401)
         nf.log.append((method, path))
+        if path == "/api/v1/point/configkeys" and method == "GET":
+            asked = urllib.parse.parse_qs(self.path.partition("?")[2]).get("keys", [])
+            return self.answer(200, json.dumps({"values": {k: nf.keys[k] for k in asked if k in nf.keys}}).encode())
         if path == "/api/v1/apps":
             if method == "POST":
                 nf.add_app(deploy_nf.nf_slug_from_name(json.loads(raw)["name"]), {})

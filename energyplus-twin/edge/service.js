@@ -4,6 +4,8 @@
 //   clock.now(), store.get(key) / store.set(key, value)          kept across restarts
 //   inputs.zone(), inputs.telemetry()                            measured values, reads only
 //   outputs                                                      null in shadow mode: then there is nothing to write with
+//   health.look()                                                memory, load and temperature of the device; not needed
+//   fieldOutputs                                                 true only in a program that is built with real outputs: said in the status
 //   twin.push(readings)                                          after the control work, and never needed for it
 //   bench.step(...)                                              bench mode: the simulated house
 //   log(event)
@@ -58,6 +60,8 @@ function create(ports) {
     const on = !!(grant && stop && stop.id && grant.over === stop.id && grant.revision === revision);
     return { enable: on ? { on, by: grant.by, at: grant.at } : { on, by: stop ? stop.by : '', at: stop ? stop.at : null }, stop, grant, hold: hold && hold.until ? hold : null, reset_at: reset ? reset.at : null };
   }
+  /** A device that can not be asked how it is, is no reason to stop. */
+  const look = () => { try { return ports.health ? ports.health.look() : null; } catch (e) { return { at: clock.now(), state: 'unknown', text: text(e) }; } };
   const newId = () => clock.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12);
   /** Off, for good: every enable that exists or is under way is void from here on. */
   async function switchOff(by, why) {
@@ -300,7 +304,7 @@ function create(ports) {
       format: FORMAT, mode, instance, tick: state.tick, tick_at: now, done_at: clock.now(), counts: state.counts, config_problems: wrong,
       setpoints: seen.setpoints, zone: { ...zone, value_c: zone.value_c === undefined ? null : zone.value_c }, call: seen.call, want: seen.want, on: state.on, steps: seen.steps, block: seen.block,
       relays: relays && { kind: outputs ? outputs.kind : 'read only', slot: outputs ? outputs.slot : null, ...relays }, changed_at: state.changed_at || null, lease_until: state.command ? state.command.until : null, release: state.release || null, enable: asked.enable, lockout: state.lockout,
-      run: state.run || null, twin: state.twin || null,
+      run: state.run || null, twin: state.twin || null, field_outputs: ports.fieldOutputs === true, health: look(),
     };
     // A restart in between leaves the claim of this minute and the command id: the outputs stay leased and the next minute goes on from there.
     if (await stillMine()) {

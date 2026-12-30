@@ -41,7 +41,7 @@ const CompareTab = lazy(() => import('./components/compare/Compare'));
 const OperatorTab = lazy(() => import('./components/operator/Operator'));
 const HeatTransfer = lazy(() => import('./components/HeatTransfer'));
 const HouseScene = lazy(() => import('./components/HouseScene').then((m) => ({ default: m.HouseScene }))); // the drawing is by far the largest part
-const WiringCheck = lazy(() => import('./components/ops/WiringCheck'));
+const Commissioning = lazy(() => import('./components/ops/Commissioning'));
 
 const onNf = document.querySelector('meta[name="twin-backend"]')?.getAttribute('content') === 'nf';
 const NO_RELAY: RelayState = { armed: false, release: '', relays: [], message: '', error: false };
@@ -66,7 +66,7 @@ export default function TwinApp() {
 }
 
 type Tab = 'live' | 'schematic' | 'wiring' | 'models' | 'heat' | 'gl14' | 'forecast' | 'compare' | 'operator';
-const EDGE_TABS: [Tab, string][] = [['live', 'Digital twin'], ['schematic', 'HVAC schematic'], ['wiring', 'Edge wiring check']];
+const EDGE_TABS: [Tab, string][] = [['live', 'Digital twin'], ['schematic', 'HVAC schematic'], ['wiring', 'Commissioning']];
 const ENGINEERING_TABS: [Tab, string][] = [['models', 'Models & sources'], ['gl14', '365 days · Guideline 14'], ['heat', 'Heat transfer'], ['forecast', 'Forecast'], ['compare', 'Side by side'], ['operator', 'Operator']];
 const NEEDS_OF: Partial<Record<Tab, Feature>> = { live: 'live', schematic: 'live', models: 'models', heat: 'heat', gl14: 'gl14', forecast: 'forecast', compare: 'compare', operator: 'operator' };
 
@@ -201,7 +201,7 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
   const stale = useStaleBuild();
 
   // What the edge service stored and who holds the outputs. Reads only, and only on the device.
-  const [edge, setEdge] = useState<{ status: EdgeStatus | null; error: string; owner: Evidence['owner'] }>({ status: null, error: '', owner: null });
+  const [edge, setEdge] = useState<{ status: EdgeStatus | null; error: string; owner: Evidence['owner']; at: number | null }>({ status: null, error: '', owner: null, at: null });
   useEffect(() => {
     if (!onNf) return;
     let off = false;
@@ -210,7 +210,8 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
     const look = async () => {
       const [status, owner] = await Promise.all([readEdge(get).catch((e: Error) => e), readOwner(get).catch(() => null)]);
       if (off) return;
-      setEdge(status instanceof Error ? { status: null, error: status.message, owner } : { status, error: '', owner });
+      const at = Date.now();
+      setEdge((old) => (status instanceof Error ? { status: null, error: status.message, owner, at: owner ? at : old.at } : { status, error: '', owner, at }));
       timer = window.setTimeout(look, 20000);
     };
     void look();
@@ -488,7 +489,8 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
       <Guarded key={tab}>
       {!closed && (tab === 'live' || tab === 'schematic') && <ModelLine identity={identity} failed={noIdentity}><ScoreBadge score={identity?.score} />{view === 'example' && <b>Example drawing, not the simulated building</b>}</ModelLine>}
       {tab === 'wiring' ? (
-        <Suspense fallback={null}><WiringCheck e={evidence} bindings={config.bindings} unit={unit} /></Suspense>
+        <Suspense fallback={null}><Commissioning e={evidence} bindings={config.bindings} unit={unit} zone={points.zone_temp}
+          links={{ platform: { at: edge.at, error: edge.at === null ? edge.error : '' }, simulator: { at: server.answeredAt, error: config.twin ? (contract.state === 'silent' ? contract.error : '') : 'no address is set', where } }} /></Suspense>
       ) : contract.state === 'waiting' && !(onNf && !config.twin) ? null : closed ? <><Closed text={closed} />{(tab === 'live' || tab === 'schematic') && status}</> : tab === 'heat' ? (
         <Suspense fallback={null}><HeatTransfer server={server} /></Suspense>
       ) : tab === 'forecast' ? (
