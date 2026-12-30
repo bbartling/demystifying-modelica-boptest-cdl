@@ -155,10 +155,11 @@ describe('simulated call', () => {
 });
 
 describe('what the server can serve', () => {
-  const old = { ...NO_CONTRACT, state: 'known' as const, version: '0.2.0', paths: new Set(['/api/runs', '/api/runs/{}', '/api/runs/{}/values', '/api/runs/{}/inputs', '/api/runs/{}/stop', '/api/config', '/api/calibration/guideline14']) };
+  const old = { ...NO_CONTRACT, state: 'known' as const, version: '0.2.0', paths: new Set(['GET /api/runs', 'POST /api/runs', 'GET /api/runs/{}', 'GET /api/runs/{}/values', 'POST /api/runs/{}/inputs', 'POST /api/runs/{}/stop', 'GET /api/config', 'GET /api/calibration/guideline14']) };
   it('closes only what the server lacks, and says what', () => {
     for (const f of ['live', 'models', 'gl14'] as const) expect(gateText(old, f, 'the server')).toBe('');
-    expect(missing(old, 'forecast')).toEqual(['/api/forecasts', '/api/traces']);
+    expect(missing(old, 'forecast')).toEqual(['GET /api/forecasts', 'POST /api/forecasts', 'GET /api/traces']);
+    expect(missing({ ...old, paths: new Set([...old.paths].filter((c) => c !== 'POST /api/runs')) }, 'live')).toEqual(['POST /api/runs']); // the path alone is not enough
     expect(gateText(old, 'operator', 'the server')).toMatch(/version 0\.2\.0.*\/api\/diagnosis\/references/);
   });
   it('never takes silence for health', () => {

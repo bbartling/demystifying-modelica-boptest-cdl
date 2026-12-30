@@ -390,14 +390,40 @@ def stop_session(call, app_id: str, hook: str = BOPTEST_HOOK, wait_s: float = 90
         return f"not stopped ({exc})"
 
 
+MIN_MEMORY_MB = 120
+
+
+class MemoryGuard:
+    """Asks the device how much memory is free with a command of yours, for example over SSH. An answer that can not be read counts as too little."""
+
+    def __init__(self, command: str, limit_mb: float = MIN_MEMORY_MB, every_s: float = 5.0):
+        self.command, self.limit, self.every, self.last, self.seen = command, limit_mb, every_s, 0.0, []
+
+    def __call__(self) -> None:
+        if self.last and time.monotonic() - self.last < self.every:
+            return
+        try:
+            done = subprocess.run(self.command, shell=True, capture_output=True, text=True, timeout=30)
+            free = float(done.stdout.strip()) if done.returncode == 0 else None
+        except (ValueError, subprocess.TimeoutExpired):
+            free = None
+        self.last = time.monotonic()
+        self.seen.append(free)
+        if free is None or not free >= self.limit:
+            raise SystemExit(f"FAIL: {'the free memory of the device could not be read' if free is None else f'the device has {free:g} MB of memory left'}, and {self.limit:g} MB are needed. "
+                             "Nothing more is sent. If files were already sent, roll back with --from-package")
+
+
 def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", settings: dict | None = None,
-           bindings: dict | None = None, from_dir: Path | None = None, replaces: Path | None = None) -> dict:
+           bindings: dict | None = None, from_dir: Path | None = None, replaces: Path | None = None, room=lambda: None) -> dict:
     """With from_dir, send that retained package unchanged and in full, without trusting the server's file list.
 
     replaces names the package whose install did not finish, so that the files only it has are removed too.
+    room is asked before the first change, before every file and after the restart; it ends the install when the device has too little memory.
     """
     if from_dir and (settings or bindings):
         raise SystemExit("FAIL: a retained package is sent as it is; it takes no new settings or bindings")
+    room()
     if from_dir and not (from_dir / "app.json").is_file():
         raise SystemExit(f"FAIL: {from_dir} is not a package folder (no app.json)")
     pack_engine = engine if engine != "all" else "energyplus"
@@ -487,6 +513,7 @@ def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", set
         upload(OWNED, json.dumps(sorted(known | set(local))).encode("utf-8"))  # before anything changes
         upload(MANIFEST, b"{}")  # an interrupted deploy must not leave a list that claims more than is there
     for rel in changed:
+        room()
         upload(rel, local[rel].read_bytes())
     for rel in served:
         if rel in changed and differs(rel):
@@ -520,6 +547,7 @@ def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", set
                 if exc.code not in (400, 404):
                     raise
     call("PATCH", f"/api/v1/apps/{app_id}/restart", {})
+    room()
     return {"app_id": app_id, "session_stop": stopped, "files_uploaded": len(changed), "files_unchanged": len(local) - len(changed),
             "old_files_removed": removed, "checked_by_size_only": by_size,
             "viewer": f"{base.rstrip('/')}/api/v1/apps/static/{app_id}/index.html"}
@@ -540,6 +568,7 @@ def main() -> int:
     ap.add_argument("--bindings", type=Path, help="bindings file with real_point filled in (energyplus-twin/bindings)")
     ap.add_argument("--from-package", type=Path, help="send this retained package as it is (rollback)")
     ap.add_argument("--replaces", type=Path, help="with --from-package: the package whose install failed; its extra files are removed")
+    ap.add_argument("--memory-command", help=f"command that prints the free memory of the device in MB; the install stops below {MIN_MEMORY_MB}")
     args = ap.parse_args()
     if args.replaces and not (args.from_package and args.replaces.is_dir()):
         raise SystemExit("FAIL: --replaces needs --from-package and an existing folder")
@@ -557,7 +586,8 @@ def main() -> int:
         return 0
     user, pw = os.environ.get("NF_USER", ""), os.environ.get("NF_PASS", "")
     print(json.dumps(deploy(args.url, os.environ.get("NF_TOKEN", ""), f"{user}:{pw}" if user and pw else "",
-                            args.engine, settings, bindings, args.from_package, args.replaces), indent=2))
+                            args.engine, settings, bindings, args.from_package, args.replaces,
+                            MemoryGuard(args.memory_command) if args.memory_command else lambda: None), indent=2))
     return 0
 
 

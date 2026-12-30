@@ -51,6 +51,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-29 | this change | `rehearse_upgrade.py` rehearses server and edge page together from the installed image and package, both ways, and refuses without a proven way back. `deploy_nf.py --memory-command` stops below 120 MB. The Compose image is `energyplus-twin:0.3`, so a build no longer replaces the installed 0.2. The page checks methods as well as paths (`needs.json`). |
 | 2026-12-29 | this change | `POST /api/annual` simulates a fresh year with the native controller or the CDL thermostat; the 365-day page keeps stored score, fresh year, fit and holdout apart. JavaScript, Python and an exported FMU are compared over one long made day (`test_fmu_parity.py`; the FMU is skipped by name when it is missing). |
 | 2026-12-29 | this change | Viewer: edge and engineering workspaces, status panel, read-only wiring check, simulated calls. Outputs need a reviewed `pin`; the page and the edge service share one command name. Pages an older twin server can not fill are closed with the reason. New `GET /api/whoami`; server version 0.3.0. |
 | 2026-12-29 | this change | Live predictions (`live.py`, `/api/live`): readings come in over HTTP, one prediction a minute is stored before its measurement and judged after it. See [LIVE.md](energyplus-twin/LIVE.md). |

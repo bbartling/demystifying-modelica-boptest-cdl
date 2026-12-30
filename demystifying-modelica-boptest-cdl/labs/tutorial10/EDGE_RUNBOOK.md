@@ -45,6 +45,8 @@ Get each in writing from the person who owns it:
 
 This procedure commands no equipment. Do not give `--heat-relay` or `--cool-relay`, and do not press **Arm relays**. A redeploy keeps the saved settings, so read `twin_config.json` first: if it names relay points, stop and ask.
 
+When the twin server changes too, first run the [paired rehearsal](../../../energyplus-twin/OPERATIONS.md#upgrade-from-020-together-with-the-page-on-an-edge-device).
+
 ## Preflight
 
 Collect these on the device. Write them into `facts.json` on your PC. Leave a value `null` when you could not read it: an unknown fact stops the install.
@@ -132,8 +134,10 @@ Also note the names of the other installed apps and that each one works.
 2. Install. `deploy_nf.py` packages again, and builds the viewer with `npm ci` when its build is older than its sources.
 
    ~~~bash
-   NF_URL=http://<edge-host>:8090 python deploy_nf.py --twin http://<twin-host>:5010
+   NF_URL=http://<edge-host>:8090 python deploy_nf.py --twin http://<twin-host>:5010 --memory-command "ssh <edge-host> \"free -m | awk '/^Mem:/ {print \\$7}'\""
    ~~~
+
+   The memory command runs on your PC and only reads. It is asked before the first change, at most every 5 s during the upload and after the restart. Below 120 MB, or without an answer, the install stops; then roll back.
 
 3. Copy `results/nf_app` to `<kept>/<new-version>` at once, also when the install failed.
 

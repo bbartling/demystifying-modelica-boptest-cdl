@@ -62,7 +62,7 @@ jobs:
       - name: Health, pages, Guideline 14 and one fast day
         run: python3 energyplus-twin/examples/smoke.py http://127.0.0.1:5010
       - name: Model revisions survive container replacement
-        run: python3 energyplus-twin/examples/persistence_check.py energyplus-twin:0.2
+        run: python3 energyplus-twin/examples/persistence_check.py energyplus-twin:0.3
       - name: Server log
         if: failure()
         working-directory: energyplus-twin
