@@ -65,7 +65,7 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, repo: Any, fail: Any,
         now = running()
         return {**doc, "decided_at": (stored or {}).get("decided_at"), "active_runs": now, "restart_needed": [r["run_id"] for r in now if doc["applies"] and r["surface_points"].get("id", "auto") != (doc["id"] if stored else "auto")]}
 
-    @app.post("/api/model/points/preview", tags=["models"])
+    @app.post("/api/model/points/preview", tags=["models"], dependencies=[may_propose])
     def model_points_preview(body: selection.Choice, version: str = Query("active", description=VERSION)):
         """What a choice would mean for a model. Nothing is stored."""
         return describe(version, body)
