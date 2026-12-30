@@ -39,7 +39,8 @@ class ForecastBody(RequestBody):
     intervals: int = Field(60, ge=1, le=forecast.MAX_INTERVALS)
     weather: Literal["persistence", "forecast", "retrospective", "weather_file"] = "persistence"
     weather_max_age_s: float = Field(3600, gt=0, le=86400)
-    correction_minutes: float = Field(5.0, ge=0, le=1440, description="How fast the correction follows the newest difference. It is no parameter of the building")
+    correction_minutes: float = Field(5.0, ge=0, le=1440, description="Only for correction 'recent': how fast it follows the newest difference. It is no parameter of the building")
+    correction: Literal["recent", "learned-v1"] = Field("learned-v1", description="learned-v1: the last reading and as much of the computed change as past minutes say. recent: EnergyPlus moved by the difference of the last minutes, as in earlier versions")
     targets: Optional[list[str]] = Field(None, max_length=60)
 
 

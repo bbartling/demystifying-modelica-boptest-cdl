@@ -34,7 +34,7 @@ import zlib
 from pathlib import Path
 from typing import Any, Mapping
 
-from . import comparison, forecast, graph, idf, inbox, live_storage, model, telemetry
+from . import blend, comparison, forecast, graph, idf, inbox, live_storage, model, telemetry
 from .forecast import STEP, UTC, iso
 
 WARM_MINUTES = 720  # simulated with recorded weather and commands before a prediction counts as warm
@@ -45,7 +45,9 @@ REVISE = dt.timedelta(hours=12)  # a correction of an older reading changes no s
 RULE = "minute-ending/v1"  # how readings and predictions are laid beside each other; part of the setup
 ROOM_MINUTES = 5  # so often the disk is looked at
 FRESH_S = 180.0  # newer than this counts as connected
-DEFAULTS = {"lead_in_minutes": WARM_MINUTES, "weather_max_age_s": 900.0, "correction_minutes": 5.0}
+LEAD_IN = 2880  # two days give floors and walls the heat they have; after half a day the house was still 0.3 K off (examples/forecast/ACCURACY.md)
+CARRIED_ROWS = 200_000  # readings that are written again for a new segment
+DEFAULTS = {"lead_in_minutes": LEAD_IN, "weather_max_age_s": 900.0, "correction_minutes": 5.0, "correction": blend.RULE}
 HEADER = {
     "format": telemetry.FORMAT, "origin": "recorded", "title": "Live readings", "tz": "UTC",
     "points": [
@@ -419,6 +421,16 @@ class Live:
             raise Waiting("around this midnight there is no minute to begin with; it begins in a few minutes")
         return first, lead, count
 
+    def _lead(self, asked: int, points: int, target: Mapping[str, Any]) -> int:
+        """As long as asked for, but no longer than EnergyPlus repeats in half of the start time, by the steps of this model that are stored.
+        A slow model keeps the lead-in that makes it warm, whatever that costs."""
+        found = self.book.rows("SELECT segment FROM segments WHERE json_extract(doc, '$.model.sha256') = ? ORDER BY rowid DESC LIMIT 1", target["sha256"])
+        ms = sorted(r[0] for r in self.book.rows("SELECT step_ms FROM steps WHERE segment = ? ORDER BY k DESC LIMIT 200", found[0][0]) if r[0]) if found else []
+        most = CARRIED_ROWS // max(1, points)
+        if ms:
+            most = min(most, int(self.start_s * 500 / ms[len(ms) // 2]))
+        return min(asked, max(WARM_MINUTES, most))
+
     def _need_room(self) -> None:
         if (s := self.room.state())["level"] == "paused":
             raise NoRoom(f"Predictions are paused: {'; '.join(s['why'])}. They go on when {s['resume_when']}. Nothing is deleted by itself")
@@ -433,13 +445,14 @@ class Live:
         begun = time.perf_counter()
         first = (now + dt.timedelta(seconds=self.start_s)).replace(second=0, microsecond=0) + STEP
         with self.gate:
-            rows = self._carried(first - max((options["lead_in_minutes"] + 5) * STEP, REVISE))
+            wanted = self._lead(options["lead_in_minutes"], len(cfg["header"]["points"]), target)
+            rows = self._carried(first - max((wanted + 5) * STEP, REVISE))
             outdoor = {p["point"] for p in cfg["header"]["points"] if p.get("twin") == "weather.dry_bulb_c"}
             seen = [r for r in rows if r["point"] in outdoor and isinstance(r.get("value"), (int, float)) and (r.get("quality") or "good") == "good"]
             if not seen or (now - max(telemetry.clock.parse_utc(r["event"]) for r in seen)).total_seconds() > options["weather_max_age_s"]:
                 raise Waiting("no fresh outdoor temperature has arrived")
             start = max(telemetry.clock.parse_utc(seen[0]["event"]), telemetry.clock.parse_utc(seen[0]["receipt"]))
-            lead = min(options["lead_in_minutes"], int((first - start) / STEP))
+            lead = min(wanted, int((first - start) / STEP))
             if lead < 1:
                 raise Waiting("the first readings have arrived; it begins in a minute")
             first, lead, count = self._span(first, lead, model.location(epw)[2])

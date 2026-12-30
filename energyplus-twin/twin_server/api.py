@@ -148,6 +148,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         finally:
             app.state.closing.set()
             app.state.conversions.close()
+            app.state.ahead.close()
             following.close()
             lab.close()
             if runner.close():

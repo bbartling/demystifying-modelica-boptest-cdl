@@ -9,6 +9,7 @@ made here and holds the same constants in every hour, because the real file of t
 """
 from __future__ import annotations
 
+import bisect
 import datetime as dt
 import hashlib
 import json
@@ -20,7 +21,7 @@ from typing import Any, Callable, Iterable, Mapping
 
 from adapter_contract import RunConfig
 
-from . import graph, idf, model, profiles, telemetry
+from . import blend, graph, idf, model, profiles, telemetry
 from .telemetry import Known, MemorySource
 
 FORMAT = "twin-forecast/v2"
@@ -46,6 +47,8 @@ MODES = {
     "weather_file": {"claim": "conditional", "text": "The weather file of the model. It holds later hours, so this is a simulation under assumed weather and no forecast."},
 }
 DEFAULTS = {"weather": "persistence", "lead_in_minutes": 720, "intervals": 60, "weather_max_age_s": 3600, "correction_minutes": 5.0, "targets": None}
+# How a prediction leans on the readings. Not named in the settings: the rule of the versions before, so that what they stored stays what it is.
+CORRECTIONS = {"recent": "EnergyPlus, moved by the usual difference of the last minutes (correction_minutes)", blend.RULE: "the last reading, and as much of the change that EnergyPlus computes as past minutes say (blend.py)"}
 
 
 def availability(counts: Mapping[str, tuple[int, int]]) -> dict[str, Any]:
@@ -116,6 +119,10 @@ def settings(body: Mapping[str, Any]) -> dict[str, Any]:
     out = {**DEFAULTS, **{k: v for k, v in body.items() if v is not None}}
     if out["weather"] not in MODES:
         raise ValueError(f"weather must be one of {', '.join(MODES)}")
+    if out.get("correction", "recent") not in CORRECTIONS:
+        raise ValueError(f"correction must be one of {', '.join(CORRECTIONS)}")
+    if out.get("correction") == "recent":
+        del out["correction"]
     if not 1 <= out["intervals"] <= MAX_INTERVALS or not 0 <= out["lead_in_minutes"] <= MAX_LEAD_IN:
         raise ValueError(f"intervals must be 1 to {MAX_INTERVALS} and lead_in_minutes 0 to {MAX_LEAD_IN}")
     return out
@@ -181,6 +188,9 @@ class Forecaster:
         self.offsets: dict[str, tuple[float, dt.datetime]] = {}
         self.learned: dict[str, list[tuple[dt.datetime, int, Any]]] = {}  # per target: event, minute and the correction after it, oldest first
         self.simulated: dict[str, list[float | None]] = {t: [] for t in p["targets"]}
+        self.blends = {t: blend.Blend() for t in p["targets"]} if self.cfg.get("correction") == blend.RULE else {}
+        self._new: dict[str, set[dt.datetime]] = {t: set() for t in self.blends}  # events of readings that arrived and are not in the blend yet
+        self._why: dict[str, str] = {}  # why the last reading that was taken back is not used
         self.oracle: Known | None = None
         self.chain = hashlib.sha256(json.dumps([FORMAT, p["config"], p["begin"], model.sha256(text), hashlib.sha256(epw).hexdigest()], sort_keys=True).encode()).hexdigest()
         self.latency: list[float] = []
@@ -299,8 +309,37 @@ class Forecaster:
                 entry["accepted"] = {**command, "age_s": (t - dt.datetime.fromisoformat(command["event"])).total_seconds()}
         return out
 
+    def accept(self, t: dt.datetime) -> None:
+        got = self.source.poll(t)
+        self.known.accept(got)
+        for r in got:
+            if r["point"] in self._new:
+                self._new[r["point"]].add(r["event"])
+
+    def _blend(self, t: dt.datetime) -> None:
+        """Hand each sensor's new, corrected and withdrawn readings over. Of several in one minute the newest good one counts."""
+        minute = lambda event: math.ceil((event - self.begin).total_seconds() / 60 - 1e-9)
+        for name, b in self.blends.items():
+            self.known.changed.pop(name, None)
+            for event in sorted(e for e in self._new[name] if e <= t):
+                self._new[name].discard(event)
+                m = minute(event)
+                if not 0 <= m < len(self.simulated[name]):
+                    continue
+                order, value = self.known.order[name], None
+                at = bisect.bisect_right(order, self.begin + m * STEP)
+                while at and minute(order[at - 1]) == m:
+                    if (row := self.known.at(name, order[at - 1]))["good"]:
+                        value = row["value"]
+                        break
+                    self._why[name] = row["why"]
+                    at -= 1
+                b.put(m, value)
+
     def learn(self, t: dt.datetime) -> None:
         """Move each correction towards the newest difference between a sensor and the simulation of the same minute."""
+        if self.blends:
+            return self._blend(t)
         for name in self.plan["targets"]:
             used = self.learned.setdefault(name, [])
             again = None
@@ -337,7 +376,7 @@ class Forecaster:
 
     # --- the loop ------------------------------------------------------------------------------
     def start(self, stop: Any = None) -> Any:
-        self.known.accept(self.source.poll(self.begin))
+        self.accept(self.begin)
         if self.cfg["weather"] == "retrospective":
             self.oracle = Known(self.source.header, self.known.units)
             self.oracle.accept(r for _, _, r in sorted(self.source._waiting, key=lambda w: w[:2]))
@@ -380,7 +419,7 @@ class Forecaster:
                 if stop is not None and stop.is_set():
                     raise Interrupted
                 t = self.begin + k * STEP
-                self.known.accept(self.source.poll(t))
+                self.accept(t)
                 self.learn(t)
                 old = stored.get(k)
                 if old:  # what was decided then is repeated, also when a reading has come in since
@@ -439,11 +478,15 @@ class Forecaster:
         for name in self.plan["targets"]:
             twin = self.bound[name]["twin"]
             now, last = sample.get(twin), self.known.newest(name, t)
-            shift = self.offsets.get(name)
+            shift, learned = self.offsets.get(name), None
+            if (b := self.blends.get(name)) and now is not None and (found := b.predict(self.simulated[name], len(self.simulated[name]) - 1)):
+                shift, learned = (found[0] - now, None), found[1]
             predictions[name] = {"simulated": now, "correction": round(shift[0], 4) if shift else None, "value": round(now + (shift[0] if shift else 0.0), 4) if now is not None else None,
                                  "last": round(last["value"], 4) if last else None, "last_event": iso(last["event"]) if last else None, "last_age_s": last["age_s"] if last else None,
                                  **({"last_receipt_assumed": True} if last and last.get("receipt_assumed") else {}),
-                                 **({"no_correction": f"every reading it was made from was withdrawn, the last one because: {self.known.at(name, self.learned[name][-1][0])['why']}"} if shift is None and self.learned.get(name) else {})}
+                                 **({"no_correction": f"every reading it was made from was withdrawn, the last one because: {self.known.at(name, self.learned[name][-1][0])['why']}"} if shift is None and self.learned.get(name) else {}),
+                                 **({"no_correction": f"every reading it was made from was withdrawn, the last one because: {self._why[name]}"} if name in self._why and b and shift is None else {}),
+                                 **({"learned": learned} if learned else {})}
         why = [f"{x} is older than {self.cfg['weather_max_age_s']:g} s" for x in stale]
         gone = [n for n in self.plan["targets"] if self.bound[n]["twin"] in missing]
         return {"format": FORMAT, "k": k, "issue_at": iso(t), "cutoff": iso(t), "target": iso(t + STEP), "status": "lead-in" if k < self.lead_in else "withheld" if why else "issued", "why": why + [f"EnergyPlus has no {self.bound[n]['twin']}" for n in gone],

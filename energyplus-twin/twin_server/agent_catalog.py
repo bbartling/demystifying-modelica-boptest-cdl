@@ -133,6 +133,8 @@ def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: b
             "forecast": "/api/forecasts/{forecast_id}",
             "forecast_zones": "/api/forecasts/{forecast_id}/zones?first=&limit=&zone=",
             "live_zones": "/api/live/zones?minutes=&zone=",
+            "live_ahead": "/api/live/ahead",
+            "live_look_ahead": "POST /api/live/ahead",
             "live_storage": "/api/live/storage",
             "live_segments": "/api/live/storage/segments?before=&limit=",
             "live_storage_policy": "PUT /api/live/storage/policy",

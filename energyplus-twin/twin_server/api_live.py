@@ -9,7 +9,7 @@ from typing import Any, Literal, Optional
 from fastapi import FastAPI, Query
 from pydantic import Field
 
-from . import comparison, forecast, inbox, live, live_storage, retention
+from . import ahead, comparison, forecast, horizon, inbox, live, live_storage, retention
 from .api_models import VERSION, resolver
 from .body import RequestBody
 
@@ -22,8 +22,35 @@ class LiveBody(RequestBody):
     header: Optional[dict[str, Any]] = Field(None, description="Points as in the first line of a trace, see FORECAST.md. Without it: zone_temp, outdoor_temp and the commands of the little house")
     lead_in_minutes: Optional[int] = Field(None, ge=1, le=forecast.MAX_LEAD_IN)
     weather_max_age_s: Optional[float] = Field(None, gt=0, le=86400)
-    correction_minutes: Optional[float] = Field(None, ge=0, le=1440)
+    correction_minutes: Optional[float] = Field(None, ge=0, le=1440, description="Only for correction 'recent'")
+    correction: Optional[Literal["recent", "learned-v1"]] = Field(None, description="How predictions lean on the readings; learned-v1 when nothing is said")
     by: str = Field("", max_length=80)
+
+
+class PlannedCommand(RequestBody):
+    at: str = Field(max_length=40, description="Time with UTC offset")
+    twin: str = Field(max_length=200)
+    value: Optional[float] = Field(None, allow_inf_nan=False, description="null: given back to the model")
+
+
+class Setpoints(RequestBody):
+    at: str = Field(max_length=40)
+    heat: float = Field(ge=5, le=30)
+    cool: float = Field(ge=15, le=40)
+
+
+class ThermostatPlan(RequestBody):
+    point: str = Field(max_length=200)
+    band: float = Field(0.5, gt=0, le=5)
+    setpoints: list[Setpoints] = Field(min_length=1, max_length=200)
+
+
+class AheadBody(RequestBody):
+    minutes: int = Field(240, ge=1, le=horizon.MOST_AHEAD)
+    weather: Literal["yesterday", "persistence"] = "yesterday"
+    plan: Optional[list[PlannedCommand]] = Field(None, max_length=2000, description="Setpoints that the controller will ask for. They are only assumed; nothing is sent")
+    thermostat: Optional[ThermostatPlan] = Field(None, description="Only for the bundled house: the unit goes on and off by the predicted temperature")
+    repeat_minutes: int = Field(0, ge=0, le=1440, description="Look again so often while live predictions run; 0: once")
 
 
 class StopBody(RequestBody):
@@ -67,6 +94,7 @@ def add_routes(app: FastAPI, adapter: Any, run_db: Path | None, fail: Any, may_r
     able, pick = hasattr(adapter, "prepare"), resolver(fail)
     service = live.Live(adapter, folder(run_db) if able else None)
     app.state.live = service
+    looks = app.state.ahead = ahead.LookAhead(service)
     comparison.stale()  # a setting that can not be used is told at the start
 
     @app.get("/api/live", tags=["live"])
@@ -106,10 +134,31 @@ def add_routes(app: FastAPI, adapter: Any, run_db: Path | None, fail: Any, may_r
             raise fail(501, "not supported", "this engine can not follow a building")
         snap = pick(body.version)
         try:
-            service.start(snap.text, snap.weather_bytes(adapter), snap.identity(), body.header, {k: getattr(body, k) for k in ("lead_in_minutes", "weather_max_age_s", "correction_minutes")}, body.by)
+            service.start(snap.text, snap.weather_bytes(adapter), snap.identity(), body.header, {k: getattr(body, k) for k in ("lead_in_minutes", "weather_max_age_s", "correction_minutes", "correction")}, body.by)
         except (ValueError, TypeError, AttributeError) as exc:
             raise fail(422, "invalid", str(exc)) from exc
         return service.status()
+
+    @app.get("/api/live/ahead", tags=["live"])
+    def live_ahead():
+        """The newest look ahead with what it assumed, and by horizon how the earlier ones compare with the last reading."""
+        return looks.status()
+
+    @app.post("/api/live/ahead", tags=["live"], status_code=202, dependencies=[may_run])
+    def live_look_ahead(body: AheadBody):
+        """Predict the coming hours from the readings that have arrived. Assumed weather and commands are named in the answer. Nothing is commanded."""
+        if body.plan and body.thermostat:
+            raise fail(422, "invalid", "give a plan or a thermostat, not both")
+        commands = body.thermostat.model_dump() if body.thermostat else [c.model_dump() for c in body.plan] if body.plan else "held"
+        try:
+            looks.start(body.minutes, body.weather, commands, body.repeat_minutes)
+        except live.Off as exc:
+            raise fail(409, "conflict", "live predictions are switched off; POST /api/live/start first") from exc
+        except (ahead.Busy, live.InputLost) as exc:
+            raise fail(409, "conflict", str(exc)) from exc
+        except (ValueError, KeyError) as exc:
+            raise fail(422, "invalid", str(exc).strip("'\"")) from exc
+        return looks.status()
 
     @app.post("/api/live/stop", tags=["live"], dependencies=[may_run])
     def live_stop(body: StopBody):

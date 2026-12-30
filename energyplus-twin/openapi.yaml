@@ -1551,6 +1551,26 @@ paths:
       responses:
         '200': {description: 'Follow a building from now on', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '422': {$ref: '#/components/responses/Invalid'}
+  /api/live/ahead:
+    get:
+      tags: [live]
+      operationId: getLookAhead
+      summary: The newest look ahead, what it assumed, and by horizon how earlier ones compare with the last reading
+      responses:
+        '200': {description: 'State, newest look and score by horizon', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+    post:
+      tags: [live]
+      operationId: lookAhead
+      summary: Predict the coming hours from the readings that have arrived; nothing is commanded
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {minutes: {type: integer, default: 240}, weather: {type: string, enum: [yesterday, persistence]}, plan: {type: array, items: {type: object}}, thermostat: {type: object}, repeat_minutes: {type: integer, default: 0}}}
+      responses:
+        '202': {description: 'It is being made', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
   /api/live/stop:
     post:
       tags: [live]
