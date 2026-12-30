@@ -430,6 +430,43 @@ paths:
       responses:
         '200': {description: 'Removed', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '404': {$ref: '#/components/responses/NotFound'}
+  /api/model/imports/{import_id}/geometry:
+    get:
+      tags: [models]
+      operationId: importGeometry
+      summary: The shape of an import before anything is staged, and whether each zone closes
+      parameters: [{name: import_id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '200': {description: 'As /api/model/geometry', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/imports/{import_id}/conversion:
+    get:
+      tags: [models]
+      operationId: importConversion
+      summary: The steps from the version of an import to that of this server, what is missing, the state of the work and its result
+      parameters: [{name: import_id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '200': {description: 'plan, job and result with the hash of every program, input and output', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [models]
+      operationId: convertImport
+      summary: Convert an import with the installed programs. The original stays, and the result is a proposal
+      parameters: [{name: import_id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '202': {description: Started, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+    delete:
+      tags: [models]
+      operationId: stopConversion
+      summary: Stop the conversion. Nothing of it is kept
+      parameters: [{name: import_id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '200': {description: Asked to stop, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/model/imports/{import_id}/files/{name}:
     get:
       tags: [models]
