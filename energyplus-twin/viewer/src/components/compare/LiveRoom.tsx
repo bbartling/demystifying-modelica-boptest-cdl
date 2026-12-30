@@ -10,12 +10,15 @@ export function Room({ s }: { s: Storage }) {
   if (s.level === 'ok') return size ? <p className="wb-muted" data-testid="live-room" data-level="ok">{size}</p> : null;
   return (
     <p className="wb-warn" role={s.level === 'paused' ? 'alert' : 'status'} data-testid="live-room" data-level={s.level}>
-      <b>{s.level === 'paused' ? 'Live predictions are paused.' : 'Room is getting short.'}</b> {s.why.join('; ')}.{s.resume_when && ` They go on by themselves when ${s.resume_when}.`}{s.readings_taken === false && ' Readings are not stored now either.'} Nothing is deleted by itself.
+      <b>{s.level === 'paused' ? 'Live predictions are paused.' : 'Room is getting short.'}</b> {s.why.join('; ').replace(/^./, (c) => c.toUpperCase())}.{s.resume_when && ` They go on by themselves when ${s.resume_when}.`}{s.readings_taken === false && ' Readings are not stored now either.'} Nothing is deleted by itself.
     </p>
   );
 }
 
-export function LiveRoom({ server }: { server: TwinServer }) {
+/** The title over stored predictions: while they are paused nothing about them is live. */
+export const modeTitle = (title: string, live: boolean, paused: boolean) => (live && paused ? 'Paused: stored predictions, nothing new' : title);
+
+export function LiveRoom({ server, onPaused }: { server: TwinServer; onPaused: (paused: boolean) => void }) {
   const [s, setS] = useState<Storage | null>(null);
   useEffect(() => {
     let off = false;
@@ -24,5 +27,7 @@ export function LiveRoom({ server }: { server: TwinServer }) {
     const t = setInterval(read, 60000);
     return () => { off = true; clearInterval(t); };
   }, [server]);
+  const paused = s?.level === 'paused';
+  useEffect(() => onPaused(paused), [paused, onPaused]);
   return s && <Room s={s} />;
 }

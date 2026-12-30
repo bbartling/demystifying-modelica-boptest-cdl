@@ -58,6 +58,7 @@ await id('tab-compare').click();
 await id('live-room').waitFor();
 ok(await id('live-room').getAttribute('data-level') === 'paused', 'the pause is not shown');
 ok((await id('live-room').innerText()).includes('Nothing is deleted by itself'), 'the pause does not say that nothing is deleted');
+ok((await id('cmp-mode').innerText()).startsWith('Paused'), 'the page says live while it is paused');
 await shot('paused');
 
 await id('tab-models').click();

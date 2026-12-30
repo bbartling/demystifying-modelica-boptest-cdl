@@ -8,7 +8,7 @@ import { valueText } from '../../lib/units';
 import { useUnits } from '../../lib/useUnits';
 import { UnitSwitch } from '../UnitSwitch';
 import { Problem, useDoc, useJob } from '../workbench/parts';
-import { LiveRoom } from './LiveRoom';
+import { LiveRoom, modeTitle } from './LiveRoom';
 import './compare.css';
 
 const FourViews = lazy(() => import('./FourViews'));
@@ -29,6 +29,7 @@ export default function Compare({ server }: { server: TwinServer }) {
   const { doc: list } = useDoc<{ forecasts: Row[] }>(server, '/api/forecasts');
   const { doc: runs } = useDoc<{ runs: Run[] } | Run[]>(server, '/api/runs');
   const { doc: live } = useDoc<{ on: boolean }>(server, '/api/live');
+  const [paused, setPaused] = useState(false);
   const [picked, setPicked] = useState('');
   const [file, setFile] = useState<{ name: string; pack: Pack } | null>(null);
   const [first, setFirst] = useState(0);
@@ -81,13 +82,13 @@ export default function Compare({ server }: { server: TwinServer }) {
         <button type="button" disabled={!doc || !fits || !!file} onClick={save} data-testid="cmp-save">Save for offline use</button>
       </div>
       <Problem failure={failure} />
-      <LiveRoom server={server} />
+      <LiveRoom server={server} onPaused={setPaused} />
       {(error || noShape) && !file && <p className="wb-warn" role="alert">{doc ? 'What you see is the last answer. ' : ''}{error || noShape}</p>}
       {!source && list && <p className="wb-muted">There is nothing to compare yet. Make a forecast from a recording on the Forecast page, or start a run.</p>}
       {busy === 'open' && <p role="status">Reading the file…</p>}
       {doc && (
         <>
-          <p className={`cmp-mode ${file ? 'file' : doc.mode}`} data-testid="cmp-mode"><b>{file ? 'Saved file, read only' : MODE[doc.mode]}</b> <span>{file ? `${MODE[doc.mode]}, saved ${file.pack.saved_at.slice(0, 16).replace('T', ' ')} UTC. ` : ''}{doc.mode_text}.{doc.origin === 'synthetic' ? ' The sensors are synthetic. No real building is shown.' : ''}{doc.claim === 'retrospective' ? ' The weather was measured later, so this is no forecast.' : doc.claim === 'conditional' ? ' The weather is assumed, so this is no forecast.' : ''}</span></p>
+          <p className={`cmp-mode ${file || (paused && doc.mode === 'live') ? 'file' : doc.mode}`} data-testid="cmp-mode"><b>{file ? 'Saved file, read only' : modeTitle(MODE[doc.mode], doc.mode === 'live', paused)}</b> <span>{file ? `${MODE[doc.mode]}, saved ${file.pack.saved_at.slice(0, 16).replace('T', ' ')} UTC. ` : ''}{doc.mode_text}.{doc.origin === 'synthetic' ? ' The sensors are synthetic. No real building is shown.' : ''}{doc.claim === 'retrospective' ? ' The weather was measured later, so this is no forecast.' : doc.claim === 'conditional' ? ' The weather is assumed, so this is no forecast.' : ''}</span></p>
           {verdictOf(doc) && <p className="wb-warn" role="status" data-testid="cmp-verdict">{verdictOf(doc)}</p>}
           {!!doc.other_setups?.length && !file && <p className="wb-muted" data-testid="cmp-setups">{setup ? <>These are predictions of an earlier configuration. <button type="button" onClick={() => setSetup('')}>Back to now</button></> : <>Earlier minutes belong to another model, weather file, list of points or options and are not mixed in. {doc.other_setups.filter((o) => o.setup).map((o) => <button key={o.setup} type="button" onClick={() => setSetup(o.setup!)}>{o.minutes} minutes until {o.last_target.slice(0, 16).replace('T', ' ')} UTC</button>)}</>}</p>}
           {doc.total > 1440 && <div className="wb-values"><button type="button" disabled={!first} onClick={() => setFirst(Math.max(0, first - 1440))}>Earlier</button><span>Minutes {doc.first + 1} to {doc.first + doc.minutes.length} of {doc.total}</span><button type="button" disabled={first + 1440 >= doc.total} onClick={() => setFirst(first + 1440)}>Later</button></div>}
