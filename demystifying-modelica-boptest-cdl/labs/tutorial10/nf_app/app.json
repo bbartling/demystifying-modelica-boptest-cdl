@@ -12,7 +12,8 @@
     }
   },
   "files": {
-    "/hooks/eplus_twin.js": "hooks/eplus_twin.js"
+    "/hooks/eplus_twin.js": "hooks/eplus_twin.js",
+    "/hooks/edge_twin.js": "hooks/edge_twin.js"
   },
   "hooks": [
     {
@@ -47,6 +48,23 @@
           { "label": "ept_seq", "attrs": { "description": "Sample number, written after every other point of the sample", "source": "eplus-twin" } }
         ]
       }
+    },
+    {
+      "id": "edge-twin",
+      "name": "edge-twin",
+      "entryPoint": "/hooks/edge_twin.js",
+      "mode": "MODE_SCHEDULED",
+      "schedule": { "rrule": "DTSTART:20260101T000000Z\nRRULE:FREQ=MINUTELY;INTERVAL=1" },
+      "invokeTimeout": "50s",
+      "status": "HOOK_STATUS_STARTED",
+      "runtimeConfig": {
+        "memoryLimit": 96,
+        "cpuLimit": 0,
+        "maxRequestsPerLifetime": 0,
+        "minInstances": 1,
+        "maxInstances": 1
+      },
+      "points": { "noPoints": true }
     }
   ]
 }

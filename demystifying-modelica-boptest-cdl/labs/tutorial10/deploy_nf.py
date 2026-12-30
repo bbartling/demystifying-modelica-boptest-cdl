@@ -75,7 +75,7 @@ UNITY_URL = "TwinUnityUrl(document.URL)"
 STREAMING = 'streamingAssetsUrl: "StreamingAssets"'
 LEGACY_MANIFEST = APP_DIR / "app.legacy-boptest.json"
 LEGACY_APP = "boptest-twin"
-EPLUS_APP, BOPTEST_HOOK, TWIN_HOOK = "energyplus-twin", "boptest-twin", "eplus-twin"
+EPLUS_APP, BOPTEST_HOOK, TWIN_HOOK, EDGE_HOOK = "energyplus-twin", "boptest-twin", "eplus-twin", "edge-twin"
 EPLUS_APP_SLUG_MISTAKE = "energyplus-digital-twin"  # NF 3.10.9 derived this from the old display name
 POINT_FLAGS = {"zoneTemp": "zone_temp", "ductTemp": "supply_air_temp", "heatRelay": "heat_call", "coolRelay": "cool_call"}  # flag -> id in energyplus-twin/bindings
 CONFIG = "twin_config.json"  # settings of the EnergyPlus page, so that its plain address works
@@ -107,6 +107,35 @@ def bundle_controller(hook: Path) -> None:
                "} = (function () {\n  const module = { exports: {} };\n" + core.rstrip("\n") + "\n  return module.exports;\n})();\n"
                + CONTROLLER_END)
     hook.write_text(source[:start] + bundled + source[stop:], encoding="utf-8", newline="\n")
+
+
+EDGE_FILES = ("controller/thermostat_core.js", "edge/sequence_core.js", "edge/service.js", "edge/fake_outputs.js", "edge/nf_ports.js")
+EDGE_BEGIN, EDGE_END = "// EDGE_MODULES_BEGIN", "// EDGE_MODULES_END"
+EDGE_DEFAULTS = "const DEFAULT_CONFIG = {};"
+
+
+def edge_defaults(settings: dict | None) -> dict:
+    """The points of the page for the edge service, by name. It watches with them; an output needs a reviewed configuration."""
+    rows = {r["id"]: r for r in (settings or {}).get("bindings", [])}
+    point = lambda name: {"name": rows[name]["real_point"], **({"real_unit": rows[name]["real_unit"]} if rows[name].get("real_unit") else {})}
+    out = {"mode": "shadow", **{key: point(name) for key, name in (("zone", "zone_temp"), ("heat", "heat_call"), ("cool", "cool_call")) if name in rows}}
+    weather = [{"id": name, **point(name)} for name in rows if name.startswith("outdoor_") or name in ("wind_speed", "solar")]
+    return {**out, **({"weather": weather} if weather else {}), **({"twin_url": settings["twin"]} if (settings or {}).get("twin") else {})}
+
+
+def bundle_edge(hook: Path, settings: dict | None = None) -> None:
+    """Put the files of the edge service into the packaged hook, each as it is, so that the device gets one self-contained file."""
+    source = hook.read_text(encoding="utf-8").replace("\r\n", "\n")
+    if any(source.count(mark) != 1 for mark in (EDGE_BEGIN, EDGE_END, EDGE_DEFAULTS)):
+        raise SystemExit("FAIL: edge_twin.js has no edge markers")
+    start, stop = source.index(EDGE_BEGIN), source.index(EDGE_END) + len(EDGE_END)
+    files = "".join(f"  {json.dumps(name)}: function (module, require) {{\n{(REPO / 'energyplus-twin' / name).read_text(encoding='utf-8').rstrip()}\n  }},\n" for name in EDGE_FILES)
+    bundled = (f"{EDGE_BEGIN}: bundled from energyplus-twin by deploy_nf.py. Do not edit here.\nconst files = {{\n{files}}};\nconst loaded = {{}};\n"
+               "function load(name) {\n  if (!loaded[name]) {\n    const module = { exports: {} };\n    loaded[name] = module;\n"
+               "    files[name](module, (path) => load(path.startsWith('./') ? name.replace(/[^/]*$/, '') + path.slice(2) : path.replace('../', '')));\n  }\n"
+               f"  return loaded[name].exports;\n}}\n{EDGE_END}")
+    source = source[:start] + bundled + source[stop:]
+    hook.write_text(source.replace(EDGE_DEFAULTS, f"const DEFAULT_CONFIG = {json.dumps(edge_defaults(settings), ensure_ascii=True)};"), encoding="utf-8", newline="\n")
 
 
 def point_settings(old: dict, given: dict, bindings: dict | None = None) -> dict:
@@ -224,6 +253,10 @@ def _build(out: Path, engine: str, settings: dict | None) -> None:
     twin_dist = ensure_twin_built()
     shutil.copytree(APP_DIR / "hooks", out / "hooks")
     bundle_controller(out / "hooks" / "eplus_twin.js")
+    if engine == "energyplus":
+        bundle_edge(out / "hooks" / "edge_twin.js", settings)
+    else:
+        (out / "hooks" / "edge_twin.js").unlink()
     # embed/ is the viewer as a library for other host pages; this page never asks for it, so the device does not get it.
     shutil.copytree(twin_dist, out / "static", ignore=shutil.ignore_patterns("embed"))
     twin_index = out / "static" / "index.html"
@@ -477,8 +510,8 @@ def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", set
             call("DELETE", f"/api/v1/apps/{app_id}/files/{OWNED}")
     for hook in manifest["hooks"]:
         call("POST", f"/api/v1/apps/{app_id}/hooks", hook)
-    if eplus:
-        for old_hook in (BOPTEST_HOOK,):
+    if eplus:  # a hook of ours that this package does not have, for example the scheduled one after a rollback
+        for old_hook in {BOPTEST_HOOK, EDGE_HOOK} - {h["id"] for h in manifest["hooks"]}:
             try:
                 call("DELETE", f"/api/v1/apps/{app_id}/hooks/{old_hook}")
             except urllib.error.HTTPError as exc:

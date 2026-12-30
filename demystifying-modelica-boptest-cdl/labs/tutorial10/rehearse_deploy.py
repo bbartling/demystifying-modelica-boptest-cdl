@@ -212,8 +212,13 @@ def build_package(out: Path, viewer_dist: Path | None = None) -> Path:
 
 
 def make_previous(package: Path, out: Path) -> Path:
-    """A made-up earlier version of a package: another hook, another page, one file more and one file less."""
+    """A made-up earlier version of a package: another hook, no scheduled hook, another page, one file more and one file less."""
     shutil.copytree(package, out)
+    (out / "hooks" / "edge_twin.js").unlink(missing_ok=True)
+    manifest = json.loads((out / "app.json").read_text(encoding="utf-8"))
+    manifest["hooks"] = [h for h in manifest["hooks"] if h["id"] != deploy_nf.EDGE_HOOK]
+    manifest["files"].pop("/hooks/edge_twin.js", None)
+    (out / "app.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     hook, page = out / "hooks" / "eplus_twin.js", out / "static" / "index.html"
     hook.write_bytes(hook.read_bytes() + b"\n// earlier version\n")
     page.write_bytes(page.read_bytes().replace(b"</body>", b'<script src="./earlier.js"></script></body>') + b"<!-- earlier -->\n")

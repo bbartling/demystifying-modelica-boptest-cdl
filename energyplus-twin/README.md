@@ -80,6 +80,7 @@ The **twin host** is a computer that runs Docker and the `twin` service (EnergyP
 | --- | --- | --- |
 | Building physics, heat pump, fans | Twin host: EnergyPlus in the `twin` container | [`twin_server/eplus_worker.py`](twin_server/eplus_worker.py), [`model/house.idf`](model/house.idf) |
 | Weather | Twin host: Chicago O'Hare TMY3 EPW bundled with EnergyPlus in the image | [`data/guideline14.json`](data/guideline14.json) (`USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw`), [`Dockerfile`](Dockerfile) |
+| Unattended control on the edge device, simulated outputs only | Normal Framework schedule | [`edge/`](edge/README.md) |
 | Control logic (CDL, timers, FMU, BACnet) | Edge or any host that can reach the twin API | [`examples/edge_client.py`](examples/edge_client.py), [`controller/thermostat_core.js`](controller/thermostat_core.js) + [`eplus_twin.js`](../demystifying-modelica-boptest-cdl/labs/tutorial10/nf_app/hooks/eplus_twin.js) |
 | React 3D house page | Browser on edge or on the twin host (`/viewer/`) | [`viewer/`](viewer/README.md); Normal Framework app via [`deploy_nf.py`](../demystifying-modelica-boptest-cdl/labs/tutorial10/deploy_nf.py) |
 | Optional CDL or FMU **HTTP sidecars** | Separate containers (`--profile cdl` / `fmu`) | [`controller/controller_service.py`](controller/controller_service.py), [`docker-compose.yml`](docker-compose.yml), [`fmu/README.md`](fmu/README.md) |

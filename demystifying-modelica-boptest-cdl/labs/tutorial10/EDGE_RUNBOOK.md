@@ -170,7 +170,7 @@ Stop and roll back when any of these happens:
 NF_URL=http://<edge-host>:8090 python deploy_nf.py --from-package <kept>/<old-version> --replaces <kept>/<new-version>
 ~~~
 
-It sends every file of the old package again, registers its hooks, removes the files that only the new one has, and restarts the app. It takes no new settings. Then do the checks above against `<old-version>`. If the failure was a full disk, free space first: the rollback must write too.
+Use the newer deployer for this: it also removes the scheduled hook `edge-twin`, which an earlier version does not know. It sends every file of the old package again, registers its hooks, removes the files that only the new one has, and restarts the app. It takes no new settings. Then do the checks above against `<old-version>`. If the failure was a full disk, free space first: the rollback must write too.
 
 After a **first** install there is no old version. A person removes the app in the Normal Framework console. That step was not rehearsed.
 

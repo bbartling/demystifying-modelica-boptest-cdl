@@ -1,0 +1,45 @@
+# Edge service: control without a browser
+
+The thermostat of the page works only while a tab is open. This service runs once a minute on the edge device itself. It is simulator-first: **real outputs are switched off in the code** (`FIELD_OUTPUTS` in [`edge_twin.js`](../../demystifying-modelica-boptest-cdl/labs/tutorial10/nf_app/hooks/edge_twin.js)), and no setting can change that. Everything below was tested against doubles, never on equipment.
+
+| File | What it does |
+| --- | --- |
+| [`sequence_core.js`](sequence_core.js) | One decision from one set of values: setpoints by schedule, sensor checks, thermostat, minimum times, never both outputs. No clock, network or platform in it. |
+| [`service.js`](service.js) | One minute of work: claims the minute, holds the outputs, decides, switches, reads back, stores its status, then tells the twin server. |
+| [`nf_ports.js`](nf_ports.js) | Normal Framework: points, BACnet reads, commands, stored keys. The only file that knows its addresses. |
+| [`fake_outputs.js`](fake_outputs.js) | Simulated relays with 16 priorities and a lease. |
+
+## Modes
+
+| Mode | Temperature | Outputs |
+| --- | --- | --- |
+| `shadow` (default) | the real sensor | none. It reads the relays and shows what it would do |
+| `bench` | the simulated house of the twin server | simulated relays |
+| `field` | the real sensor | BACnet outputs. **Not available in this version** |
+
+A failed real sensor is never replaced by the simulated temperature. Weather, a forecast, the twin server and the browser are not needed for a decision.
+
+## What it guarantees, and how
+
+- **One owner.** The outputs are held with one named command (`eplus-twin-output`) with a lease of 150 s. The platform gives a name to one program only. An instance uses only a command that it started, so one that was replaced can not write any more.
+- **It stops, the outputs are released.** Nothing renews the lease, and the platform takes the command back. This is the watchdog. The safeties of the equipment and of its own controller stay in charge.
+- **Bad input releases at once.** No, old, future or impossible readings, a point on another device, a missing priority array, or another program in any priority slot. A slot of somebody else is never cleared.
+- **Equipment protection.** At least 3 min on, 5 min off, 10 min between heating and cooling. These are defaults to check against the unit, not values of a maker. After a lost memory or a new configuration the longest wait applies.
+- **Read-back.** An output counts as on only when its present value says so. Three failures in a row lock the service until a person resets it. A BACnet value is **not** proof that a relay contact closed: only a separate physical measurement is.
+- **Late and missed minutes** are counted and never made up for. After 30 s a minute may only switch off.
+
+Every change by a person names who asked, and the last 200 events are kept. The status is stored under `energyplus-twin/edge/status`; a page reads it without calling the service.
+
+## Not known about Normal Framework
+
+Its documentation does not say what happens with overlapping scheduled runs, minutes missed during a restart, or the smallest interval. The service does not rely on any of it, but someone has to observe these on a spare device: two runs in one minute, a restart of the app and of the device, a command that ends while nothing runs, and that one process stays alive between two minutes. **If every minute starts a new process, the service stays on standby** and holds nothing.
+
+## Before a real output
+
+This needs a version with real outputs, which needs its own review. Then, with a person at the equipment and the unit isolated: record each point with its UUID, object and device, set the schedule and time zone, note who reviewed it and until when (`approval`), and watch shadow mode for some days. Without all of that the service names the missing part and writes nothing.
+
+## Back to the earlier setup
+
+1. `{"action": "disable", "by": "<you>"}` releases the outputs and stays switched off after a restart.
+2. Check that the command `eplus-twin-output` is gone and that slot 12 of both outputs is empty.
+3. Only then arm the page, or roll back the package. The deployer removes the scheduled hook on a rollback.
