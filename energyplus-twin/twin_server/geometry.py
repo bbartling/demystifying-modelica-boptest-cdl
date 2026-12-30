@@ -11,7 +11,7 @@ import math
 from collections import defaultdict
 from typing import Any
 
-from . import graph, idf
+from . import enclosure, graph, idf
 from .idf import Item, Model
 from .validate import newell, vertices
 
@@ -89,6 +89,7 @@ class _Reader:
         self.world_rect = word(4, "Relative") in ("world", "worldcoordinatesystem", "absolute")
         building = model.one("Building")
         self.building = building.get(0) if building else None
+        self.solar = model.value(building, "solar_distribution", "FullExterior").casefold() if building else ""
         self.north = self.number(building, "north_axis", 0.0) if building else 0.0
         extra = model.one("Compliance:Building")
         self.rotation = self.number(extra, "building_rotation_for_appendix_g", 0.0) if extra else 0.0
@@ -206,22 +207,23 @@ class _Reader:
                 boundary = "Zone" if other.casefold() in self.zones else "Surface"
             sun = "SunExposed" if boundary == "Outdoors" else "NoSun"
             points = self.rectangle(item, zone, self.world_rect, "height" if kind.startswith("wall") else "width", 90.0 if type_ == "Wall" else 180.0 if type_ == "Floor" else 0.0)
-            lower_left = 1
+            lower_left, over = 1, None
         else:
             type_ = DETAILED[kind] or self.model.value(item, "surface_type").title()
             boundary = self.model.value(item, "outside_boundary_condition")
             other = self.model.value(item, "outside_boundary_condition_object")
             sun = self.model.value(item, "sun_exposure", "SunExposed")
             points = [self.place(p, zone, self.world) for p in self.written(item)]
-            lower_left = self.corner(len(points))
+            lower_left, over = self.corner(len(points)), None
             _, _, tilt = facing(points)
             if (type_ == "Floor" and tilt < 5) or (type_ in ("Roof", "Ceiling") and tilt > 175):
                 points, lower_left = points[::-1], len(points) - 1 - lower_left  # EnergyPlus turns these over and says so in its error file
+                over = True
         if item.get(0).casefold() in self.surfaces:
             raise _Refused("another surface has the same name")
         self.surfaces[item.get(0).casefold()] = {
             "name": item.get(0), "type": type_, "zone": zone["name"], "space": space, "construction": self.model.value(item, "construction_name"),
-            "boundary": boundary, "boundary_object": other or None, "sun": sun, "points": points, "lower_left": lower_left, "object": item.kind}
+            "boundary": boundary, "boundary_object": other or None, "sun": sun, "points": points, "lower_left": lower_left, "object": item.kind, "turned_over": over}
 
     def frame(self, host: dict[str, Any]) -> tuple[Vector, Vector, Vector]:
         """(lower left corner, unit vector to the right, unit vector up) of a surface seen from outside."""
@@ -323,47 +325,22 @@ class _Reader:
 
 
 # --- zones -------------------------------------------------------------------------------------
-def enclosed_volume(polygons: list[list[Vector]]) -> float | None:
-    """Volume inside polygons that close up, edge against edge. None when they leave a gap."""
-    corners: list[Vector] = []
-    cells: dict[tuple[int, int, int], list[int]] = defaultdict(list)
-
-    def corner(p: Vector) -> int:
-        key = tuple(int(math.floor(v / (2 * TOLERANCE))) for v in p)
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                for dz in (-1, 0, 1):
-                    for i in cells.get((key[0] + dx, key[1] + dy, key[2] + dz), ()):
-                        if math.dist(corners[i], p) <= TOLERANCE:
-                            return i
-        corners.append(p)
-        cells[key].append(len(corners) - 1)  # type: ignore[index]
-        return len(corners) - 1
-
-    rings = [[corner(p) for p in polygon] for polygon in polygons]
-    if len(rings) < 4 or len(corners) > 600:  # the edge search grows with the square of the corners
-        return None
-    edges: dict[tuple[int, int], int] = defaultdict(int)
-    for ring in rings:
-        for a, b in zip(ring, ring[1:] + ring[:1]):
-            if a == b:
-                continue
-            along = _sub(corners[b], corners[a])
-            length = _dot(along, along)
-            between = []
-            for i, p in enumerate(corners):
-                if i in (a, b):
-                    continue
-                t = _dot(_sub(p, corners[a]), along) / length
-                if 0 < t < 1 and math.dist(p, _along(corners[a], (t, along))) <= TOLERANCE:
-                    between.append((t, i))  # a neighbour meets this edge in its middle
-            chain = [a, *(i for _, i in sorted(between)), b]
-            for c, d in zip(chain, chain[1:]):
-                edges[c, d] += 1
-    if any(n != 1 or edges.get((b, a)) != 1 for (a, b), n in list(edges.items())):
-        return None
-    base = corners[0]
-    return abs(sum(_dot(_sub(polygon[0], base), newell(polygon)) for polygon in polygons)) / 6
+def _enclosure(zone: dict[str, Any], faces: list[dict[str, Any]], floor_m2: float, solar: str) -> dict[str, Any]:
+    """What the surfaces say about the volume and floor of a zone, beside what was entered, and what a person should look at."""
+    seen = enclosure.look([(s["name"], s["points"]) for s in faces], TOLERANCE)
+    found = seen.pop("volume_m3")
+    over = [s["name"] for s in faces if s.get("turned_over")]
+    seen["problems"] += [{"surface": name, "kind": "turned", "edges": None, "of": None, "nearest_corner_m": None, "why": "it is upside down in the text. EnergyPlus turns a floor or roof over by itself and warns, and so does this drawing"} for name in over]
+    if over and seen["status"] == "closed":
+        seen.update(status="turned", why=f"{len(over)} floor or roof surfaces are upside down in the text")
+    is_convex = enclosure.convex([s["points"] for s in faces]) if seen["status"] == "closed" or over and found else None
+    advice = []
+    if seen["status"] in ("open", "turned"):
+        advice.append("Correct the listed surfaces in the source of the model. Nothing is repaired here. While a zone is open, EnergyPlus takes a volume that you enter, or estimates one and warns.")
+    if is_convex is False and solar.startswith("fullinterior"):
+        advice.append("The zone is not convex, and the solar distribution of this model follows the sun into the room, which EnergyPlus supports for convex zones only. Use FullExterior, or split the zone. See Building, Solar Distribution, in the Input Output Reference of EnergyPlus 26.1.")
+    return {**seen, "volume": enclosure.difference(zone["volume"], found), "floor": enclosure.difference(zone["floor_area"], floor_m2), "convex": is_convex,
+            "method": "edges of the surfaces paired within the tolerance, volume by the divergence theorem", "confidence": {"closed": "high", "turned": "medium, after turning the listed surfaces in thought"}.get(seen["status"], "none"), "advice": advice}
 
 
 def _zones(reader: _Reader) -> list[dict[str, Any]]:
@@ -389,12 +366,14 @@ def _zones(reader: _Reader) -> list[dict[str, Any]]:
     out = []
     for key, zone in reader.zones.items():
         all_ = own[key] + mirrored[key]
-        area = zone["floor_area"] if zone["floor_area"] > 0 else sum(facing(s["points"])[0] - holes.get(s["name"].casefold(), 0.0) for s in all_ if s["type"] == "Floor")
-        volume, source = (zone["volume"], "model") if zone["volume"] > 0 else (area * zone["height"], "ceiling height") if zone["height"] > 0 and area > 0 else (enclosed_volume([s["points"] for s in all_]), "surfaces")
+        drawn = sum(facing(s["points"])[0] - holes.get(s["name"].casefold(), 0.0) for s in all_ if s["type"] == "Floor")
+        area = zone["floor_area"] if zone["floor_area"] > 0 else drawn
+        shape = _enclosure(zone, all_, drawn, reader.solar)
+        volume, source = (zone["volume"], "model") if zone["volume"] > 0 else (area * zone["height"], "ceiling height") if zone["height"] > 0 and area > 0 else (shape["volume"]["calculated"], "surfaces")
         out.append({"name": zone["name"], "origin": zone["origin"], "relative_north": zone["relative_north"], "multiplier": zone["multiplier"],
                     "list_multiplier": zone["list_multiplier"], "floor": max(i for i, z in enumerate(levels) if z <= floors[key] + 1e-9), "floor_height_m": round(floors[key], 3),
                     "floor_area_m2": round(area, 2) or None, "volume_m3": None if volume is None else round(volume, 2),
-                    "volume_source": None if volume is None else source, "terminals": [], "air_loops": []})
+                    "volume_source": None if volume is None else source, "enclosure": shape, "terminals": [], "air_loops": []})
     return out
 
 
@@ -442,6 +421,8 @@ def build(model: Model) -> dict[str, Any]:
             other = reader.surfaces.get((row["boundary_object"] or "").casefold())
             if other is not None and other is not row:  # one way is enough for EnergyPlus, so it is enough here
                 row["pair"] = other["name"]
+            back = (other or {}).get("boundary_object") or ""
+            row["pairing"] = "missing" if other is None else "itself" if other is row else "one_way" if back.casefold() != key else "size_differs" if abs(facing(other["points"])[0] - area) > 0.01 * area else "paired"
     for row in reader.shading:
         row["area_m2"] = round(facing(row["points"])[0], 3)
     notes = _links(model, zones)
@@ -449,7 +430,7 @@ def build(model: Model) -> dict[str, Any]:
     for name, rows in (("surfaces", list(reader.surfaces.values())), ("fenestration", list(reader.openings.values())), ("shading", reader.shading)):
         groups[name] = [_public(r) for r in rows[:left]]
         left -= len(groups[name])
-    shape = [[{k: v for k, v in z.items() if k not in ("terminals", "air_loops")} for z in zones], *groups.values()]
+    shape = [[{k: v for k, v in z.items() if k not in ("terminals", "air_loops", "enclosure")} for z in zones], *groups.values()]
     return {"format": FORMAT, "building": reader.building, "north_axis": reader.north,
             "rules": {"starting_corner": reader.start, "entry": "clockwise" if reader.clockwise else "counterclockwise",
                       "coordinates": "world" if reader.world else "relative", "rectangles": "world" if reader.world_rect else "relative"},

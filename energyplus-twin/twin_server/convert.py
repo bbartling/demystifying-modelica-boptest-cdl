@@ -278,17 +278,20 @@ def compare(before: str, old: Definition, after: str, new: Definition) -> dict[s
             for x, y in zip(left, right):
                 b[x] = b.pop(y)
     label = lambda item: {"object": item.kind, "name": item.get(0)}
-    changed = []
+    changed, relabelled = [], 0
     for key in a:
         if key not in b or key[0] == "version":
             continue
         fields = [{"field": f, "before": a[key][1].get(f) or None, "after": b[key][1].get(f) or None} for f in {**a[key][1], **b[key][1]}
                   if not same(a[key][1].get(f) or "", b[key][1].get(f) or "")]
-        if fields:
+        filled = lambda values: [v.casefold() for v in values.values() if v]
+        if fields and filled(a[key][1]) == filled(b[key][1]):
+            relabelled += 1  # the same values in the same order; only the version calls a field differently
+        elif fields:
             changed.append({**label(b[key][0]), "fields": fields[:20], "field_count": len(fields)})
     gone, added = [label(a[k][0]) for k in a if k not in b], [label(b[k][0]) for k in b if k not in a]
     return {"objects_before": len(a), "objects_after": len(b), "changed": changed[:MAX_LISTED], "removed": gone[:MAX_LISTED], "added": added[:MAX_LISTED],
-            "counts": {"changed": len(changed), "removed": len(gone), "added": len(added)}}
+            "counts": {"changed": len(changed), "removed": len(gone), "added": len(added), "relabelled": relabelled}}
 
 
 def chain(text: str, wanted: str, root: Path | None, stop: threading.Event | None = None, tell: Any = None) -> tuple[str, dict[str, Any]]:

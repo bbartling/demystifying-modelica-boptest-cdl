@@ -140,12 +140,13 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_run: A
     @app.get("/api/model/imports/{import_id}/conversion", tags=["models"])
     def conversion(import_id: uuid.UUID):
         """The steps from the version of the import to the version of this service, what is missing here, the job that runs, and the last result with its differences."""
+        job = jobs.of(str(import_id))  # before the record: a job that is done has stored its result already
         doc = find(import_id)
         try:
             way = imports.conversion_plan(revisions, adapter, doc)
         except ValueError as exc:
             raise fail(422, "invalid", str(exc)) from exc
-        return {"plan": way, "job": jobs.of(str(import_id)), "result": doc.get("conversion")}
+        return {"plan": way, "job": job, "result": doc.get("conversion")}
 
     @app.post("/api/model/imports/{import_id}/conversion", tags=["models"], status_code=202, dependencies=[may_propose])
     def start_conversion(import_id: uuid.UUID):
