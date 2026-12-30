@@ -126,7 +126,7 @@ Measured with `examples/buildings/measure.py` on 2026-12-30: Windows 11, 8 cores
 - **The start** grows with the number of surfaces, because EnergyPlus repeats the first day until it settles. A check before publishing takes 1, 23, 43 and 68 s. Publish between runs.
 - **Memory** is the first limit. Give a computer 2 GB for one building of 300 zones, and for each comparison with several cases as much for every case that runs at the same time.
 - **Reading** the stress building for the first time takes 0.6 s for its shape (896 kB), 2.0 s for its physics and 2.7 s for the engineering report. Shape and physics come from memory after that; the report is made anew each time.
-- **In the browser** the first picture of four linked views of 32 zones came after 2.3 s, and while time runs a frame takes 17.7 ms (p95 18.2 ms) on the graphics of the processor.
+- **In the browser** the shape of a building appears after 1.5, 2.0, 2.1 and 2.7 s, in the order of the table, and after 1.3 to 1.7 s when the page was open before. While somebody turns it a frame takes 17.7 ms (p95 18.6 ms at most); twice a single frame took 0.35 and 0.39 s. The first picture of four linked views of 32 zones came after 2.3 s, and while time runs a frame takes 17.7 ms (p95 18.2 ms) on the graphics of the processor.
 - **Not measured:** more than 320 zones, large air and water systems with 300 zones, several runs at once, Linux and a slower computer. A Raspberry Pi 3 is not a place for the server.
 
 ## Room for traces and forecasts

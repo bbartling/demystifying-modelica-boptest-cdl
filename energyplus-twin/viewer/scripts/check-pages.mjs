@@ -72,7 +72,10 @@ for (const [name, size] of [['desktop', { width: 1440, height: 900 }], ['phone',
   await id(page, 'changes').scrollIntoViewIfNeeded();
   await inspect(page, `${name}-physics-difference`);
   await id(page, 'section-experiments').click();
-  await id(page, 'experiment-start').click();
+  const [started] = await Promise.all([page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/api/experiments')), id(page, 'experiment-start').click()]);
+  const mine = (await started.json()).id; // the page of the size before left a result, which goes when this one comes
+  await page.waitForFunction(async (key) => (await (await fetch(`/api/experiments/${key}`)).json()).state === 'done', mine, { timeout: 60000, polling: 500 });
+  await page.waitForTimeout(3000);
   await id(page, 'experiment-result').waitFor({ timeout: 30000 });
   await page.getByText('All numbers').click();
   await id(page, 'experiment-result').scrollIntoViewIfNeeded();
@@ -145,10 +148,10 @@ for (const [name, size] of [['desktop', { width: 1440, height: 900 }], ['phone',
     await inspect(page, `${name}-model-house`);
     if (!other || !(await publishSelf('/api/model/revert', { version_id: other }))) await say('could not switch the model for the test');
     await id(page, 'building-view').waitFor({ timeout: 15000 });
-    if (await page.locator('canvas').count()) await say('the drawing of the house stayed on another building');
+    if (await page.locator('canvas').count() !== await id(page, 'building-view').locator('canvas').count()) await say('the drawing of the house stayed on another building');
     await inspect(page, `${name}-model-switched`);
     await id(page, 'tab-schematic').click();
-    await id(page, 'building-view').waitFor();
+    await id(page, 'flow').waitFor(); // its own air and water, from its text
     if (await id(page, 'schematic-tab').count()) await say('the schematic of the house stayed on another building');
     await id(page, 'tab-live').click();
     await id(page, 'start').click();

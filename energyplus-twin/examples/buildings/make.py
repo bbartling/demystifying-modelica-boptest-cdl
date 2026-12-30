@@ -3,7 +3,7 @@
 
     python make.py workshop out.idf [--version 9.5]     two zones, ideal loads, one zone turned by 30 degrees; runs from version 9.5 on
     python make.py office out.idf [--floors 4]          16 zones on each floor, two air loops, one chilled water plant; needs the installed EnergyPlus
-    python make.py stress out.idf [--floors 20]         only for readers: thousands of surfaces, and nobody has simulated it
+    python make.py stress out.idf [--floors 20]         for limits: 320 zones and 1,923 surfaces with 20 floors, without equipment for air or water
 
 The same seed gives the same bytes. Names and the order of the objects are random, so that no reader can depend on them.
 """
@@ -223,7 +223,7 @@ def stress(seed: int = 1, floors: int = 20, columns: int = 8, version: str = "26
     new = Names(rng).new
     items, _ = rooms(rng, new, columns, floors)
     items += [*common(), ("Building", new("Tower"), 0, "City", 0.04, 0.4, "FullExterior", 25, 6), ("GlobalGeometryRules", "UpperLeftCorner", "Counterclockwise", "Relative", "Relative", "Relative")]
-    return write(items, version, rng, f"Made by examples/buildings/make.py: stress, seed {seed}, {floors} floors. Only for readers; nobody has simulated it.")
+    return write(items, version, rng, f"Made by examples/buildings/make.py: stress, seed {seed}, {floors} floors.")
 
 
 BREAKS = ("missing_wall", "moved_corner", "turned_roof", "inside_out", "split_wall", "wrong_volume", "floor_on_itself", "lost_neighbour", "wrong_version")
