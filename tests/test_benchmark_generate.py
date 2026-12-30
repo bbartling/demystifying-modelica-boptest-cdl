@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import isolated_twin  # noqa: E402,F401
@@ -56,6 +57,8 @@ class Made(unittest.TestCase):
     def setUpClass(cls):
         folder = tempfile.TemporaryDirectory(prefix="bench-")
         cls.addClassCleanup(folder.cleanup)
+        # The worker processes look for "generate" by name, and examples/two_zone has one too. Another test may have put that folder first.
+        cls.enterClassContext(mock.patch.object(sys, "path", [str(Path(generate.__file__).parent), *sys.path]))
         cls.out, cls.again = Path(folder.name) / "a", Path(folder.name) / "b"
         cls.index = generate.generate(cls.out, "development", SEED, 3, TIMES, PLAN, say=lambda *a, **k: None)
         generate.generate(cls.again, "development", SEED, 2, TIMES, PLAN, say=lambda *a, **k: None)
