@@ -225,17 +225,17 @@ class TwinViewerBuildTests(unittest.TestCase):
         index = dist / "index.html"
         if not index.is_file():
             self.skipTest("energyplus-twin/viewer/dist missing (run npm run build once)")
-        source = deploy_nf.TWIN / "src" / "components" / "ModelsTab.tsx"
-        if not source.is_file():
-            self.skipTest("ModelsTab.tsx missing")
-        old = index.stat().st_mtime
-        try:
-            import os
+        import os
 
-            os.utime(source, (old + 120, old + 120))
-            self.assertTrue(deploy_nf.twin_viewer_dist_stale(dist))
-        finally:
-            os.utime(source, None)
+        # An older copy of the build, and not a newer source: a test beside this one may be packaging these files.
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "index.html"
+            copy.write_bytes(index.read_bytes())
+            newest = deploy_nf._viewer_source_mtime()
+            os.utime(copy, (newest + 1, newest + 1))
+            self.assertFalse(deploy_nf.twin_viewer_dist_stale(Path(tmp)))
+            os.utime(copy, (newest - 120, newest - 120))
+            self.assertTrue(deploy_nf.twin_viewer_dist_stale(Path(tmp)))
 
 
 class PointSettingsTests(unittest.TestCase):

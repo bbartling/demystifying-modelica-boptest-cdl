@@ -638,6 +638,22 @@ paths:
       summary: Settings, room air models, weather inputs, clocks and profiles
       responses:
         '200': {description: 'Catalog', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/annual:
+    post:
+      tags: [physics]
+      operationId: startAnnual
+      summary: Simulate one year now with the native controller, the CDL thermostat, or both. It is no score and no fit
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {version: {type: string, default: active}, controllers: {type: array, minItems: 1, maxItems: 2, items: {type: string, enum: [native, cdl_thermostat]}}, steps_per_hour: {type: integer, nullable: true, description: Native run only. Empty means those of the model}}}
+      responses:
+        '202': {description: 'Accepted. Read it at /api/experiments/{experiment_id}', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '501': {description: This engine does not read EnergyPlus models}
   /api/experiments:
     get:
       tags: [physics]

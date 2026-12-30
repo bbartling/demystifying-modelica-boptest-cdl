@@ -86,7 +86,46 @@ def series_of(text: str) -> dict[str, list[str]]:
     return out
 
 
-def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, series: dict[str, list[str]]) -> None:
+class _Thermostats:
+    """The shared CDL thermostat for every controlled zone, once in each zone step, with the setpoints of the model's own schedules."""
+
+    def __init__(self, ex: Any, shared: Any, control: Mapping[str, Any]):
+        self.ex, self.shared, self.zones, self.enable = ex, shared, control["zones"], control["enable"]
+        self.memory = [dict(shared.IDLE) for _ in self.zones]
+        self.handles: list[dict[str, int]] = []
+        self.switch, self.count = -1, 0
+
+    def _find(self, s: Any) -> None:
+        for z in self.zones:
+            h = {"zone": self.ex.get_variable_handle(s, "Zone Mean Air Temperature", z["zone"]), "heat": self.ex.get_variable_handle(s, "Schedule Value", z["heating_schedule"]),
+                 "cool": self.ex.get_variable_handle(s, "Schedule Value", z["cooling_schedule"]), "to_heat": self.ex.get_actuator_handle(s, "Zone Temperature Control", "Heating Setpoint", z["zone"]),
+                 "to_cool": self.ex.get_actuator_handle(s, "Zone Temperature Control", "Cooling Setpoint", z["zone"])}
+            missing = [k for k, v in h.items() if v < 0]
+            if missing:
+                raise ValueError(f"EnergyPlus has no {', '.join(missing)} for the thermostat of {z['zone']}")
+            self.handles.append(h)
+        if self.enable:
+            self.switch = self.ex.get_actuator_handle(s, *self.enable)
+            if self.switch < 0:
+                raise ValueError(f"EnergyPlus has no actuator {self.enable[2]}")
+
+    def __call__(self, s: Any, warmup: bool) -> None:
+        if not self.handles:
+            self._find(s)
+        read, on = self.ex.get_variable_value, 0
+        for n, h in enumerate(self.handles):
+            heat, cool = read(s, h["heat"]), read(s, h["cool"])
+            self.memory[n] = self.shared.thermostat(self.memory[n], heat, cool, read(s, h["zone"]))
+            sent = self.shared.commands(self.memory[n], heat, cool)
+            self.ex.set_actuator_value(s, h["to_heat"], sent["heating_setpoint_c"])
+            self.ex.set_actuator_value(s, h["to_cool"], sent["cooling_setpoint_c"])
+            on |= sent["unit_enable"]
+        if self.switch >= 0:
+            self.ex.set_actuator_value(s, self.switch, on)
+        self.count += not warmup
+
+
+def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, series: dict[str, list[str]], control: Mapping[str, Any] | None = None) -> None:
     for name in [n for n in os.environ if n.startswith("TWIN_")]:
         del os.environ[name]
     sys.path.insert(0, energyplus)
@@ -98,6 +137,17 @@ def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, series: di
     api.runtime.set_console_output_status(state, False)
     for variable, key in series.values():
         ex.request_variable(state, variable, key)
+    decide = None
+    if control:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("shared_thermostat", control["file"])
+        shared = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(shared)
+        for z in control["zones"]:
+            for variable, key in (("Zone Mean Air Temperature", z["zone"]), ("Schedule Value", z["heating_schedule"]), ("Schedule Value", z["cooling_schedule"])):
+                ex.request_variable(state, variable, key)
+        decide = _Thermostats(ex, shared, control)
     handles: dict[str, Any] = {}
     hourly: dict[str, list[float]] = {}
     monthly = {name: [0.0] * 12 for name in METERS}
@@ -142,17 +192,28 @@ def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, series: di
             problem[0] = f"{type(exc).__name__}: {exc}"
             api.runtime.stop_simulation(s)
 
+    def begin(s) -> None:
+        try:
+            if ex.api_data_fully_ready(s) and ex.kind_of_sim(s) == 3:
+                decide(s, ex.warmup_flag(s))
+        except Exception as exc:  # noqa: BLE001 - an exception must not cross into EnergyPlus
+            problem[0] = f"{type(exc).__name__}: {exc}"
+            api.runtime.stop_simulation(s)
+
     api.runtime.callback_end_zone_timestep_after_zone_reporting(state, end)
+    if decide:
+        api.runtime.callback_begin_zone_timestep_after_init_heat_balance(state, begin)
     code = api.runtime.run_energyplus(state, ["-w", epw, "-d", out, idf_path])
     present = list(handles.get("meters", ()))
     conn.send({"code": code, "error": problem[0], "hourly": hourly, "monthly_kwh": {n: [round(v / J_PER_KWH, 6) for v in monthly[n]] for n in present},
                "peak_w": {n: {"w": round(p[0], 2), "step": p[1]} for n, p in peaks.items()}, "steps": count[0], "steps_per_hour": count[1],
-               "hvac_starts": starts[0] if "hvac" in present else None, "memory_mb": peak_memory_mb()})
+               "hvac_starts": starts[0] if "hvac" in present else None, "memory_mb": peak_memory_mb(), "decisions": decide.count if decide else None})
     conn.close()
 
 
-def simulate(text: str, weather: bytes, root: Path, timeout: float = TIMEOUT_S, stop: threading.Event | None = None) -> dict[str, Any]:
-    """Run a prepared text to its end. The answer holds hourly series, monthly energy, peaks, messages and the time it took."""
+def simulate(text: str, weather: bytes, root: Path, timeout: float = TIMEOUT_S, stop: threading.Event | None = None,
+             control: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Run a prepared text to its end. With `control` the shared CDL thermostat decides instead of the model (see annual.py). The answer holds hourly series, monthly energy, peaks, messages and the time it took."""
     validate.require_safe(text)
     series = series_of(text)
     began = time.perf_counter()
@@ -161,7 +222,7 @@ def simulate(text: str, weather: bytes, root: Path, timeout: float = TIMEOUT_S, 
         (work / "weather.epw").write_bytes(weather)
         context = multiprocessing.get_context("spawn")
         ours, theirs = context.Pipe(duplex=False)
-        process = context.Process(target=_engine, daemon=True, args=(theirs, str(root), str(work / "model.idf"), str(work / "weather.epw"), str(work / "out"), series))
+        process = context.Process(target=_engine, daemon=True, args=(theirs, str(root), str(work / "model.idf"), str(work / "weather.epw"), str(work / "out"), series, control))
         process.start()
         theirs.close()
         answer, ended = None, False

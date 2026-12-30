@@ -2,6 +2,20 @@
 
 Use this guide with [Tutorial 0](../demystifying-modelica-boptest-cdl/labs/tutorial00/README.md), the [offline SciPy example](examples/calibration/README.md) and the [machine-readable parameter catalog](data/calibration_policy.json). The catalog is also returned under `calibration` by `GET /api/agent`. The viewer's **Calibration & VAV lab** opens at `/viewer/?lab=calibration`. Fit plan exports a proposal for human and agent review. It never runs or edits a field model.
 
+
+## Four things that are easily mixed up
+
+| Name on the page | What happens | Changes the model? | Where |
+| --- | --- | --- | --- |
+| Stored score | A file is read. Nothing is simulated. | no | `GET /api/calibration/guideline14` |
+| A fresh year | EnergyPlus simulates 365 days now. | no | `POST /api/annual`, then `GET /api/experiments/{id}` |
+| Fit | Parameters are changed until the energy meets the bills used for it. | makes a candidate, on request | `POST /api/calibration/plans/{plan_id}/fit` |
+| Holdout | The fitted model is compared with bills that the fit did not see. | no | part of the answer of the fit |
+
+A fresh year names its controller, time step, weather file, setpoint schedules, model revision, physics settings and EnergyPlus build. With the model's own controller the bundled house repeats the stored months to 0.01 kWh.
+
+EnergyPlus runs a year with the schedules and thermostats of the model file. No FMU is needed. `"controllers": ["native", "cdl_thermostat"]` adds a second year in which the shared CDL thermostat decides once a minute from the same setpoint schedules. It needs a plain dual setpoint in every controlled zone, and refuses other models by name. In the bundled house the two differ by 0.7 % in electricity and 0.2 K RMS in zone temperature. The CDL year uses less for the fan and for cooling, and more for heating. It has no minimum on and off times, which the edge service adds, so its number of starts is not that of a real unit.
+
 ## Start with a question the meter can answer
 
 For a first office with only monthly utility data, start with one effective internal electrical load and one weather-sensitive parameter such as a leakage multiplier. Only use that pair if the sensitivities are distinguishable. If you have an audited lighting inventory, lock it and use plug loads. With measured leakage, fix leakage too. An optimizer cannot create evidence for a missing schedule.

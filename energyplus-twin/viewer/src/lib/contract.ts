@@ -1,7 +1,7 @@
 /** Which parts of this page the connected twin server can serve, by the list of calls it publishes. Older servers publish fewer. */
 import type { TwinServer } from './twinServer';
 
-export type Feature = 'live' | 'operator' | 'models' | 'edit' | 'heat' | 'gl14' | 'forecast' | 'following';
+export type Feature = 'live' | 'operator' | 'models' | 'edit' | 'heat' | 'gl14' | 'annual' | 'fits' | 'forecast' | 'following';
 /** Without these calls the page of the feature would fail on a click. */
 export const NEEDS: Record<Feature, string[]> = {
   live: ['/api/runs', '/api/runs/{run_id}', '/api/runs/{run_id}/values', '/api/runs/{run_id}/inputs', '/api/runs/{run_id}/stop'],
@@ -10,6 +10,8 @@ export const NEEDS: Record<Feature, string[]> = {
   edit: ['/api/model/history', '/api/model/candidates', '/api/model/imports'],
   heat: ['/api/model/physics', '/api/model/physics/preview'],
   gl14: ['/api/calibration/guideline14'],
+  annual: ['/api/annual', '/api/experiments/{experiment_id}'],
+  fits: ['/api/calibration/fits', '/api/calibration/plans'],
   forecast: ['/api/forecasts', '/api/traces'],
   following: ['/api/live', '/api/live/trend'],
 };

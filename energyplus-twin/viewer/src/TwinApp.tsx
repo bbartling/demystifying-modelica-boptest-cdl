@@ -519,7 +519,7 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
       ) : tab === 'operator' ? (
         <Suspense fallback={null}><OperatorTab server={server} onOpen={(page) => { if (page === 'forecast') return setTab('forecast'); setTab('models'); setPane(page); }} /></Suspense>
       ) : tab === 'gl14' ? (
-        <Suspense fallback={null}><Guideline14 server={server} /></Suspense>
+        <Suspense fallback={null}><Guideline14 server={server} contract={contract} where={where} onOperator={() => setTab('operator')} /></Suspense>
       ) : tab === 'models' ? (
         <Suspense fallback={null}>
           <ModelsTab

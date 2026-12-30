@@ -181,6 +181,12 @@ for (const [name, size] of [['desktop', { width: 1440, height: 900 }], ['phone',
   await id(page, 'models-topology').click();
   await inspect(page, `${name}-topology`);
   await id(page, 'tab-gl14').click();
+  if (name === 'desktop') { // a year is simulated once; the other sizes show the same answer
+    await id(page, 'fresh-choice').selectOption('both');
+    await id(page, 'fresh-start').click();
+  }
+  await id(page, 'fresh-result').waitFor({ timeout: 300000 });
+  if (!/repeats the stored score: every month/.test(await id(page, 'fresh-repeats').innerText())) problems.push(`${name}: the fresh year does not repeat the stored score`);
   await page.waitForTimeout(500);
   await inspect(page, `${name}-guideline14`);
   await id(page, 'theme-toggle').click();

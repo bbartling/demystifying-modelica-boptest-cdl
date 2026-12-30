@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import type { Guideline14 as Doc, TwinServer } from '../lib/twinServer';
+import type { Contract } from '../lib/contract';
+import { FitsAndHoldouts, FreshYear } from './FreshYear';
 import { ScoreBadge } from './ScoreBadge';
 import { signed } from '../lib/twinView';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const n0 = (x: number) => Math.round(x).toLocaleString('en-US');
 
-export default function Guideline14({ server }: { server: TwinServer }) {
+export default function Guideline14({ server, contract, where, onOperator }: { server: TwinServer; contract: Contract; where: string; onOperator?: () => void }) {
   const [doc, setDoc] = useState<Doc | null>(null);
   const [error, setError] = useState('');
   useEffect(() => void server.guideline14().then(setDoc).catch((e) => setError(String(e.message))), [server]);
@@ -23,6 +25,13 @@ export default function Guideline14({ server }: { server: TwinServer }) {
           <a href="?lab=calibration">Explore calibration &amp; sensitivity →</a>
           <a href="?lab=physics">Explore heat balance →</a>
         </div>
+        <ol className="gl14-parts">
+          <li><b>Stored score</b> A file with the result of one earlier year. Opening this page simulates nothing.</li>
+          <li><b>A fresh year</b> EnergyPlus runs 365 days now. No parameter is changed.</li>
+          <li><b>Fit</b> Changes parameters until the simulated energy meets the bills used for it.</li>
+          <li><b>Holdout</b> Compares the fitted model with bills that the fit has never seen.</li>
+        </ol>
+        <h2>1. Stored score</h2>
         <p>Monthly limits shown below assess aggregate energy agreement. Hourly performance requires hourly observations. A monthly pass does not establish minute-level temperature accuracy.</p>
       </header>
       {doc.score_of_active ? <div role="status"><h2>What this means for the active model</h2><ScoreBadge score={doc.score_of_active} detail /></div>
@@ -64,6 +73,8 @@ export default function Guideline14({ server }: { server: TwinServer }) {
           <p>Fitted infiltration {doc.model.inputs.infiltration_ach.toFixed(3)} ACH, lighting {doc.model.inputs.lighting_w_per_m2.toFixed(2)} W/m². <a href={server.artifact(doc.model_id)}>Download calibrated model</a> <code>{doc.model.idf_sha256.slice(0, 12)}</code>.</p>
         </div>
       </div>
+      <section><h2>2. A fresh year</h2><FreshYear server={server} contract={contract} where={where} /></section>
+      <section><h2>3 and 4. Fit and holdout</h2><FitsAndHoldouts server={server} contract={contract} where={where} onOperator={onOperator} /></section>
     </main>
   );
 }

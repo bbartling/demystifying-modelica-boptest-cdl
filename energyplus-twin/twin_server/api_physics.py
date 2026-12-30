@@ -8,9 +8,9 @@ from functools import lru_cache
 from typing import Annotated, Any, Literal, Optional, Union
 
 from fastapi import FastAPI, Query
-from pydantic import Field
+from pydantic import Field, field_validator
 
-from . import advice, checks, clock, experiments, identifiability, idf, model_workspace, physics, uncertainty
+from . import annual, advice, checks, clock, experiments, identifiability, idf, model_workspace, physics, uncertainty
 from .api_models import VERSION, resolver
 from .body import RequestBody
 from .snapshot import Snapshot
@@ -67,6 +67,19 @@ class Parameter(RequestBody):
     low: float
     high: float
     prior_sd: Optional[float] = Field(None, gt=0, description="Left out: even distribution between low and high")
+
+
+class AnnualBody(RequestBody):
+    version: str = Field("active", max_length=80)
+    controllers: list[Literal["native", "cdl_thermostat"]] = Field(["native"], min_length=1, max_length=2, description="native: the schedules and thermostats of the model. cdl_thermostat: the shared CDL thermostat once a minute, with the same setpoint schedules")
+    steps_per_hour: Optional[int] = Field(None, description="Zone steps of the native run. Empty: those of the model")
+
+    @field_validator("steps_per_hour")
+    @classmethod
+    def divides_an_hour(cls, v: Optional[int]) -> Optional[int]:
+        if v is not None and (v < 4 or v > 60 or 60 % v):
+            raise ValueError("must be 4, 5, 6, 10, 12, 15, 20, 30 or 60")
+        return v
 
 
 class IdentifyBody(RequestBody):
@@ -220,6 +233,20 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_propos
         """Simulate variants of a model over the same period in the background. The active model and live runs are not touched."""
         snap = pick(body.version)
         return submit(lambda: lab.start(snap.text, snap.weather_bytes(adapter), body.model_dump(), snap.identity()))
+
+    @app.post("/api/annual", tags=["physics"], status_code=202, dependencies=[may_propose])
+    def start_annual(body: AnnualBody):
+        """Simulate one year now, in the background. This is no score and no fit. Read it at GET /api/experiments/{id}. The active model and live runs are not touched."""
+        snap = pick(body.version)
+
+        def work():
+            data = snap.weather_bytes(adapter)
+            cases = annual.plan(snap.text, body.controllers, body.steps_per_hour, idf.schema(adapter.root))
+            decision = model_workspace.score_of(snap, adapter)
+            labels = {"weather": annual.weather(data), "physics": annual.methods(idf.Model(snap.text))}
+            doc = {"kind": "annual", "title": "A fresh year", "model_sha256": snap.sha256, "weather_sha256": labels["weather"]["sha256"], "source": snap.identity(), "total": len(cases)}
+            return lab.submit(doc, lambda _doc, stop, progress: annual.run(cases, snap, data, adapter, decision, labels, stop, progress))
+        return submit(work)
 
     @app.post("/api/calibration/identifiability", tags=["physics"], status_code=202, dependencies=[may_propose])
     def start_identifiability(body: IdentifyBody):

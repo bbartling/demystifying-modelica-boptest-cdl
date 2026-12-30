@@ -313,3 +313,17 @@ figcaption i.before { height: 0; border-top: 2px dashed var(--bad); vertical-ali
 .building-view td { text-align: right; white-space: nowrap; }
 .building-view button { min-height: 44px; padding: 8px 14px; }
 @media (max-width: 760px) { .building-view { inset: calc(var(--twin-bar) + 84px) 0 0; } }
+
+.gl14 section { margin-top: 26px; }
+.gl14 h2 { margin: 18px 0 6px; font-size: 20px; }
+.gl14-parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 14px 0; padding: 0; list-style-position: inside; color: var(--muted); }
+.gl14-parts li { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; line-height: 1.45; }
+.gl14-parts b { color: var(--text); }
+.fresh-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0; }
+.fresh-row select { max-width: 100%; }
+.fresh-scroll { overflow-x: auto; }
+.fresh-scroll table { min-width: 820px; }
+.fresh-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 12px 0; }
+.fresh-facts dt { color: var(--muted); }
+.fresh-facts dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .fresh-facts { grid-template-columns: 1fr; } }
