@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import ast
 import re
-import subprocess
 import unittest
 from pathlib import Path
 
@@ -17,9 +16,17 @@ ADAPTERS = {  # the only files of the core folder that call the platform
 PORTABLE = ("controller/thermostat_core.js", "edge/sequence_core.js", "edge/service.js", "edge/fake_outputs.js", "edge/health.js")
 
 
-def tracked(suffixes: tuple[str, ...]) -> list[Path]:
-    names = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "energyplus-twin"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.splitlines()
-    return [ROOT / n for n in names if n.endswith(suffixes) and (ROOT / n).is_file()]
+def sources(suffixes: tuple[str, ...]) -> list[Path]:
+    """Of the working folder, without what is installed or built. It needs no git, so it also works in an export."""
+    found, open_ = [], [TWIN]
+    while open_:
+        for path in open_.pop().iterdir():
+            if path.is_dir():
+                if path.name not in ("node_modules", "dist", "static", "results", "__pycache__") and not path.name.startswith("."):
+                    open_.append(path)
+            elif path.name.endswith(suffixes):
+                found.append(path)
+    return found
 
 
 def code_of(path: Path) -> str:
@@ -40,7 +47,7 @@ class BoundaryTests(unittest.TestCase):
                     self.assertFalse(name.startswith(("deploy_nf", "edge_release", "rehearse", "labs")), f"{path.name} imports {name}")
 
     def test_only_the_adapters_call_the_platform(self):
-        found = {p.relative_to(TWIN).as_posix() for p in tracked((".js", ".ts", ".tsx", ".mjs"))
+        found = {p.relative_to(TWIN).as_posix() for p in sources((".js", ".ts", ".tsx", ".mjs"))
                  if not re.search(r"\.test\.|/scripts/|/examples/|/dist/|/public/", p.as_posix()) and PLATFORM_CALL.search(code_of(p))}
         self.assertEqual(found, ADAPTERS)
 
@@ -52,7 +59,7 @@ class BoundaryTests(unittest.TestCase):
                 self.assertIn(name.split("/")[-1], ("thermostat_core.js", "sequence_core.js", "node:fs", "node:os"), f"{rel} needs {name}")
 
     def test_nothing_in_the_core_reaches_into_the_app(self):
-        for path in tracked((".js", ".ts", ".tsx", ".py")):
+        for path in sources((".js", ".ts", ".tsx", ".py")):
             if "/examples/" in path.as_posix() or "/scripts/" in path.as_posix():
                 continue
             for name in re.findall(r"(?:require\(|from |import\()\s*['\"]([^'\"]+)['\"]", path.read_text(encoding="utf-8")):

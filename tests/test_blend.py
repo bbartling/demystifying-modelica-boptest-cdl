@@ -6,7 +6,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "energyplus-twin"))
-from twin_server import blend
+import isolated_twin  # noqa: E402,F401
+from twin_server import blend  # noqa: E402
 
 
 def rmse(e):
