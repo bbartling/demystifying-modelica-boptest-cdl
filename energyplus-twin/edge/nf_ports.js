@@ -162,7 +162,10 @@ function createInputs(http, points) {
   };
 }
 
-const scalar = (v) => { const x = [v.enumerated, v.unsigned, v.real, v.boolean].find((y) => y !== undefined && y !== null); return x === undefined ? null : Number(x); };
+const scalar = (v) => { const x = [v.enumerated, v.unsigned, v.real, v.boolean].find((y) => y !== undefined && y !== null); return x === undefined || !Number.isFinite(Number(x)) ? null : Number(x); };
+/** One slot of a priority array: null only when the device says that it is empty. What can not be read is not empty. */
+const UNREADABLE = 'unreadable';
+const slotValue = (v) => (v && v.null === true ? null : v && typeof v === 'object' && scalar(v) !== null ? scalar(v) : UNREADABLE);
 
 async function readRelay(http, p) {
   const object = /^bo\.(\d+)$/.exec(p.protocolId || '');
@@ -181,7 +184,7 @@ async function readRelay(http, p) {
     }
     throw fault('communication', p.name + ' could not be read: ' + why);
   };
-  const array = ((await property('PROP_PRIORITY_ARRAY')).array || []).map((v) => (v.null ? null : scalar(v)));
+  const array = ((await property('PROP_PRIORITY_ARRAY')).array || []).map(slotValue);
   const present = scalar(await property('PROP_PRESENT_VALUE'));
   const at = array.findIndex((v) => v !== null);
   return { name: p.name, object: p.protocolId, device: deviceText(deviceOf(p)), array, slot: at < 0 ? null : at + 1, present, at: Date.now() };
@@ -288,4 +291,4 @@ function createBench(twin, clock, startAt = 'now') {
   };
 }
 
-module.exports = { COMMAND_NAME, createStore, createPoints, createInputs, createOutputs, createTwin, createBench, deviceOf, deviceText, pinProblem, toC };
+module.exports = { COMMAND_NAME, UNREADABLE, createStore, createPoints, createInputs, createOutputs, createTwin, createBench, deviceOf, deviceText, pinProblem, toC };

@@ -25,12 +25,14 @@ export type RelayView = {
   device: string;
   point: DevicePoint;
   /** The 16 slots of the last read. */
-  array: (number | null)[] | null;
+  array: Slot[] | null;
+  /** What the last read showed of the slot that we use, whichever slot wins. Null while nothing was read. */
+  own: 'empty' | 'held' | 'unreadable' | null;
   /** '' when this is the reviewed output on the reviewed device, else why it can not be armed. */
   review: string;
   /** Read back from the device, not assumed from the write. */
   on: boolean | null;
-  /** BACnet priority slot (1-16) that holds the output, or null when it is not commanded. */
+  /** BACnet priority slot (1-16) that wins, or null when none is in use. It says nothing about the slots behind it. */
   slot: number | null;
   leased: boolean;
   /** What the last command came to: confirmed only after the device reads back what was asked. */
@@ -42,7 +44,7 @@ export type RelayView = {
   /** The platform releases the output at this time (ms), whether or not this page can reach it. */
   until?: number;
 };
-/** What is known after a release was asked for. Only `confirmed` means: our commands have ended and the device showed our slot empty. */
+/** What is known after a release was asked for. Only `confirmed` means: our commands have ended and the device showed our slot empty, whoever else commands the output. */
 export type Release = '' | 'pending' | 'confirmed' | 'unknown';
 export type RelayState = { armed: boolean; release: Release; relays: RelayView[]; message: string; error: boolean; /** Outputs that were asked for and not found, or found more than once. */ problems?: Partial<Record<Role, { code: string; text: string }>> };
 
@@ -103,13 +105,22 @@ export const scalar = (v: BacnetValue): number | null => {
   return x === undefined ? null : Number(x);
 };
 
+/** One slot: null only when the device says that it is empty. What can not be read is not empty. The same rule is in edge/nf_ports.js. */
+export type Slot = number | null | 'unreadable';
+export const slotValue = (v: BacnetValue | null | undefined): Slot => {
+  if (!v || typeof v !== 'object') return 'unreadable';
+  if (v.null === true) return null;
+  const x = scalar(v);
+  return x === null || !Number.isFinite(x) ? 'unreadable' : x;
+};
+
 /** Highest-priority occupied slot of a BACnet priority array. */
 export function activeSlot(array: BacnetValue[]): { slot: number; value: number | null } | null {
   const i = array.findIndex((v) => !v.null);
   return i < 0 ? null : { slot: i + 1, value: scalar(array[i]) };
 }
 
-type Item = Pick<RelayView, 'role' | 'on' | 'slot' | 'phase' | 'readAt' | 'review' | 'array' | 'changedAt'> & { point: RelayPoint; commandId: string | null; expires: number; /** A release was asked for and nobody saw it yet. */ unseen: boolean };
+type Item = Pick<RelayView, 'role' | 'on' | 'slot' | 'phase' | 'readAt' | 'review' | 'array' | 'own' | 'changedAt'> & { point: RelayPoint; commandId: string | null; expires: number; /** A release was asked for and nobody saw it yet. */ unseen: boolean };
 
 /** Whether the lease of this page can still hold the output. After its end the platform has released it, even when nobody could be asked. */
 export const holds = (r: Pick<RelayView, 'leased' | 'until'>, at = nfNow()): boolean => r.leased && (r.until === undefined || at < r.until);
@@ -150,7 +161,7 @@ export class RelayController {
       error: this.error,
       problems: this.problems,
       relays: this.items.map((i) => ({
-        role: i.role, name: i.point.name, label: i.point.label, object: i.point.object, device: i.point.device, point: i.point.point, array: i.array, review: i.review, on: i.on, slot: i.slot, leased: i.commandId !== null, until: i.expires, phase: i.phase, changedAt: i.changedAt, readAt: i.readAt,
+        role: i.role, name: i.point.name, label: i.point.label, object: i.point.object, device: i.point.device, point: i.point.point, array: i.array, own: i.own, review: i.review, on: i.on, slot: i.slot, leased: i.commandId !== null, until: i.expires, phase: i.phase, changedAt: i.changedAt, readAt: i.readAt,
       })),
     };
   }
@@ -200,11 +211,15 @@ export class RelayController {
     item.on = null;
     item.slot = null;
     item.array = null;
+    item.own = null;
     const array = (await this.property(item.point, 'PROP_PRIORITY_ARRAY')).array || [];
     if (array.length !== 16) throw new Error(`${item.point.name}: no priority array`);
     const present = scalar(await this.property(item.point, 'PROP_PRESENT_VALUE'));
-    item.array = array.map((v) => (v.null ? null : scalar(v)));
-    item.slot = activeSlot(array)?.slot ?? null;
+    item.array = array.map(slotValue);
+    const mine = item.array[OWN_SLOT - 1];
+    item.own = mine === null ? 'empty' : mine === 'unreadable' ? mine : 'held';
+    const first = item.array.findIndex((v) => v !== null);
+    item.slot = first < 0 ? null : first + 1;
     item.on = present === null ? null : present === 1;
     item.readAt = nfNow();
   }
@@ -246,7 +261,7 @@ export class RelayController {
           this.problems[role] = { code: (e as { code?: string }).code ?? 'point_type', text: (e as Error).message };
         }
       }
-      const items = found.map(({ role, point }): Item => ({ role, point, review: pinProblem(point.point, this.wanted[role]!.pin), commandId: null, expires: 0, unseen: false, on: null, slot: null, array: null, phase: 'idle', readAt: null, changedAt: null }));
+      const items = found.map(({ role, point }): Item => ({ role, point, review: pinProblem(point.point, this.wanted[role]!.pin), commandId: null, expires: 0, unseen: false, on: null, slot: null, array: null, own: null, phase: 'idle', readAt: null, changedAt: null }));
       if (new Set(items.map((i) => i.point.uuid)).size !== items.length) throw new Error('heat and cool need two different relays');
       this.items = items;
       for (const i of items) await this.readBack(i);
@@ -362,7 +377,10 @@ export class RelayController {
       item.changedAt = nfNow();
       item.commandId = null; // 404: the lease already ended. From here on the platform refuses every write with it, also one under way
     }
-    if (!(await this.settle(item, () => item.slot !== OWN_SLOT))) throw new Error(`${item.point.name} is still held at priority ${item.slot}`);
+    if (!(await this.settle(item, () => item.own === 'empty'))) {
+      const over = item.slot !== null && item.slot < OWN_SLOT ? `. Priority ${item.slot} commands the output meanwhile and is left alone` : '';
+      throw new Error(item.own === 'held' ? `${item.point.name} is still held at priority ${OWN_SLOT}${over}` : `${item.point.name}: priority ${OWN_SLOT} could not be read, so nobody knows whether it is empty${over}`);
+    }
     item.unseen = false;
     this.say(`${item.point.name} released.`);
   }
@@ -377,3 +395,19 @@ export class RelayController {
     if (failed.length) throw new Error(failed.join('; '));
   }
 }
+
+/** What a page says about a release, and who else commands an output. */
+export function releaseText(s: RelayState): string {
+  if (s.armed) return 'Armed';
+  const others = s.relays.filter((r) => r.slot !== null && r.own === 'empty').map((r) => `priority ${r.slot} commands ${r.name}`);
+  return s.release === 'pending' ? 'Releasing, not confirmed yet'
+    : s.release === 'confirmed' ? `Disarmed, our slot ${OWN_SLOT} seen empty${others.length ? `. Somebody else at ${others.join(' and ')}` : ''}`
+      : s.release === 'unknown' ? 'Disarmed, release not confirmed' : 'Disarmed';
+}
+/** The slots of one output in words: the one that wins and, when that is another one, ours. */
+export const slotText = (r: Pick<RelayView, 'slot' | 'own' | 'array'>): string => {
+  if (!r.array) return 'not read';
+  if (r.slot === null) return 'not held';
+  const v = r.array[r.slot - 1];
+  return `priority ${r.slot}: ${v === 1 ? 'on' : v === 0 ? 'off' : v}` + (r.slot === OWN_SLOT || r.own === 'empty' ? '' : `, ours at ${OWN_SLOT} ${r.own === 'held' ? 'still set' : 'not readable'}`);
+};

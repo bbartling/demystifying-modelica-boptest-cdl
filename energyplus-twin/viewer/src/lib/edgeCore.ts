@@ -3,10 +3,12 @@ import * as thermostat from '../../../controller/thermostat_core.js';
 import * as sequence from '../../../edge/sequence_core.js';
 import * as fake from '../../../edge/fake_outputs.js';
 
+import type { Slot } from './relay';
+
 type Role = 'heat' | 'cool';
 type PerRole<T> = Record<Role, T>;
 export type Gate = { id: string; state: 'ok' | 'idle' | 'block'; code: string; text: string };
-export type RelayRead = { name?: string; object?: string; device?: string; array?: (number | null)[]; slot?: number | null; present?: number | null; at?: number; problem?: string; code?: string; holding?: boolean };
+export type RelayRead = { name?: string; object?: string; device?: string; array?: Slot[]; slot?: number | null; present?: number | null; at?: number; problem?: string; code?: string; holding?: boolean };
 type State = { on: PerRole<boolean>; memory: { heating: boolean; cooling: boolean } } & Record<string, unknown>;
 type Seen = { state: State; call: PerRole<boolean>; want: PerRole<boolean>; steps: PerRole<Gate[]>; block: PerRole<Gate | null>; setpoints: { heat_c: number; cool_c: number; source: string } };
 type Outputs = {

@@ -9,6 +9,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createDouble } = require('./nf_edge_double.js');
+const { enable } = require('./edge_device.js');
 const twin = path.join(__dirname, '..', '..', 'energyplus-twin', 'edge');
 const service = require(path.join(twin, 'service.js'));
 const ports = require(path.join(twin, 'nf_ports.js'));
@@ -42,7 +43,7 @@ function createPage(folder, { config = {} } = {}) {
       const s = edge(true);
       nf.see('u-zone', 60);
       await s.operate({ action: 'configure', by: 'made', config: { mode: 'field', tz: 'UTC', schedule: [{ days: [0, 1, 2, 3, 4, 5, 6], at: '00:00', heat_c: 20, cool_c: 24 }], ...named, limits: { min_off_s: 0, changeover_s: 0 }, approval: { by: 'made', valid_until: new Date(clock.now() + 86400000).toISOString() } } });
-      await s.operate({ action: 'enable', by: 'made' });
+      await enable(s, 'made');
       await s.tick();
     },
     both: async () => { await page.scenes.clean(); nf.array('u-heat')[11] = 1; nf.array('u-cool')[11] = 1; },

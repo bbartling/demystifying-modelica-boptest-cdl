@@ -3,7 +3,7 @@ import { allPoints, pickPoint } from './binding';
 import type { RelayRead } from './edgeCore';
 import { nfNow } from './nfApi';
 import type { EdgeStatus, Evidence, RelayEvidence } from './ops';
-import { type BacnetValue, COMMAND_NAME, resolveRelay, scalar, type Role } from './relay';
+import { type BacnetValue, COMMAND_NAME, resolveRelay, type Role, scalar, slotValue } from './relay';
 import type { PointBinding } from './twinConfig';
 
 export type Get = (url: string) => Promise<Response>;
@@ -41,7 +41,7 @@ export async function readRelay(query: string, get: Get): Promise<RelayRead> {
     return body.value;
   };
   try {
-    const array = ((await property('PROP_PRIORITY_ARRAY')).array ?? []).map((v) => (v.null ? null : scalar(v)));
+    const array = ((await property('PROP_PRIORITY_ARRAY')).array ?? []).map(slotValue);
     const present = scalar(await property('PROP_PRESENT_VALUE'));
     return { array, present, at: nfNow() };
   } catch (e) {

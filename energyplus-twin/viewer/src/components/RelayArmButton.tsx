@@ -1,5 +1,5 @@
 import type { Clock } from '../lib/controllers';
-import type { RelayState } from '../lib/relay';
+import { type RelayState, releaseText } from '../lib/relay';
 
 type Props = { state: RelayState; clock: Clock; onArm: () => void; onRelease: () => void };
 
@@ -17,7 +17,7 @@ export function RelayArmButton({ state, clock, onArm, onRelease }: Props) {
       >
         {state.armed ? 'Disarm relays' : 'Arm relays'}
       </button>
-      {state.error ? <span className="bad">{state.message}</span> : <span className="note" data-testid="relay-armed">{state.armed ? 'Armed' : state.release === 'pending' ? 'Releasing, not confirmed yet' : state.release === 'confirmed' ? 'Disarmed, outputs seen free' : state.release === 'unknown' ? 'Disarmed, release not confirmed' : 'Disarmed'}</span>}
+      {state.error ? <span className="bad">{state.message}</span> : <span className="note" data-testid="relay-armed">{releaseText(state)}</span>}
     </span>
   );
 }

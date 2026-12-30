@@ -12,42 +12,7 @@ const nfPorts = require(path.join(edge, 'nf_ports.js'));
 const { createFakeOutputs } = require(path.join(edge, 'fake_outputs.js'));
 const { createDouble } = require('./nf_edge_double.js');
 
-const START = Date.UTC(2026, 0, 12, 12, 0, 5);
-const MIN = 60000;
-const toF = (c) => (c * 9) / 5 + 32;
-const pin = (uuid, object) => ({ uuid, object, device: { id: '11', mac: '0b0b011' } });
-const REVIEWED = {
-  mode: 'field', tz: 'America/Chicago', schedule: [{ days: [0, 1, 2, 3, 4, 5, 6], at: '00:00', heat_c: 20, cool_c: 24 }],
-  zone: { name: 'MADE ZONE TEMP', pin: pin('u-zone', 'ai.301') }, heat: { name: 'MADE HEAT', pin: pin('u-heat', 'bo.401') }, cool: { name: 'MADE COOL', pin: pin('u-cool', 'bo.402') },
-  approval: { by: 'a reviewer', valid_until: '2026-02-01T00:00:00Z' },
-};
-
-/** A device: the platform double, a clock that only the test moves, and any number of instances of the service. */
-function device({ config = REVIEWED, allowed = true } = {}) {
-  const clock = { t: START, now() { return this.t; } };
-  const nf = createDouble({ clock });
-  const d = { clock, nf, zone: 21, logs: [], twin: null, made: 0, fake: createFakeOutputs({ clock }) };
-  const points = nfPorts.createPoints(nf.http, clock);
-  const store = nfPorts.createStore(nf.http);
-  d.instance = (more = {}) => service.create({
-    clock, store, instance: 'i' + (++d.made), fakeOutputs: d.fake, inputs: nfPorts.createInputs(nf.http, points), twin: d.twin, bench: d.bench,
-    outputs: (c) => nfPorts.createOutputs(nf.http, points, c, { allowed, pause: async () => {} }), log: (e) => d.logs.push(e), ...more,
-  });
-  d.edge = d.instance();
-  d.see = (at = clock.t) => nf.see('u-zone', toF(d.zone), at);
-  d.minute = async (n = 1, { sensor = true, by = d.edge } = {}) => { let got; for (let i = 0; i < n; i++) { clock.t += MIN; if (sensor) d.see(); got = await by.tick(); } return got.status || got; };
-  d.on = () => ({ heat: nf.array('u-heat')[11] === 1, cool: nf.array('u-cool')[11] === 1 });
-  d.ready = async () => {
-    await d.edge.operate({ action: 'configure', by: 'test', config });
-    if (config.mode !== 'shadow') await d.edge.operate({ action: 'enable', by: 'test' });
-    clock.t += 700000; // longer than every waiting time
-    d.see();
-    await d.edge.tick();
-    clock.t += 700000;
-    return d;
-  };
-  return d;
-}
+const { START, MIN, toF, pin, REVIEWED, device, enable } = require('./edge_device.js');
 const block = (s, role = 'heat') => s.block[role] && s.block[role].code;
 
 test('heats and cools without any browser, inside the band it does nothing', async () => {
@@ -213,11 +178,11 @@ test('an output that does not answer is given up after three tries, also with wa
   assert.equal(block(s), 'lockout');
   assert.equal(d.nf.log.filter((l) => l[1] === '/api/v2/command/write').length, 3);
   assert.deepEqual([d.on().heat, d.nf.commands.size], [false, 0]);
-  await assert.rejects(d.edge.operate({ action: 'enable', by: 'Ann' }), /reset/);
+  await assert.rejects(enable(d.edge, 'Ann'), /reset/);
   d.nf.stuck.clear();
   await d.edge.operate({ action: 'reset', by: 'Ann' });
   assert.equal(block(await d.minute()), 'disabled'); // a reset does not switch on
-  await d.edge.operate({ action: 'enable', by: 'Ann' });
+  await enable(d.edge, 'Ann');
   await d.minute(6);
   assert.equal(d.on().heat, true);
 });
@@ -229,7 +194,7 @@ test('switched off acts at once, also while a minute is at work', async () => {
   await d.edge.operate({ action: 'disable', by: 'Ann' });
   assert.deepEqual([d.on().heat, d.nf.commands.size], [false, 0]);
   assert.equal(block(await d.minute()), 'disabled');
-  await d.edge.operate({ action: 'enable', by: 'Ann' });
+  await enable(d.edge, 'Ann');
   await d.minute(3);
   const other = d.instance(); // the request arrives in another process, just before the write
   let done = false;
@@ -261,7 +226,7 @@ for (const [name, order] of Object.entries(STOPS)) for (const same of [true, fal
   test('a writer that stalls before its ' + what + ' switches nothing on after ' + name + ', asked in ' + (same ? 'the same' : 'another') + ' instance', async () => {
     const d = await device().ready();
     await d.edge.operate({ action: 'disable', by: 'test' }); // nothing is held, so this minute has to start a command
-    await d.edge.operate({ action: 'enable', by: 'test' });
+    await enable(d.edge, 'test');
     d.clock.t += 700000; // the first instance is silent for long, the stalled one takes over
     const slow = stalled(d, what);
     d.zone = 19.4;
@@ -334,7 +299,7 @@ test('an instance that takes over ends the command of the silent one', async () 
   const d = await device().ready();
   const slow = stalled(d);
   await d.edge.operate({ action: 'disable', by: 'test' });
-  await d.edge.operate({ action: 'enable', by: 'test' });
+  await enable(d.edge, 'test');
   d.clock.t += 700000;
   d.zone = 19;
   d.see();
@@ -429,7 +394,7 @@ test('a minute that took too long switches nothing on', async () => {
   d.zone = 19;
   d.nf.faults['POST /api/v2/command'] = (body) => { if (body.name) d.clock.t += 45000; };
   await d.edge.operate({ action: 'disable', by: 'test' }); // so that a new command has to be asked for
-  await d.edge.operate({ action: 'enable', by: 'test' });
+  await enable(d.edge, 'test');
   const s = await d.minute();
   assert.deepEqual([block(s), d.on().heat], ['command_failed', false]);
   assert.match(s.steps.heat.find((r) => r.id === 'owner').text, /too long/);
@@ -447,7 +412,7 @@ test('a renewal that fails, and a program that holds the outputs', async () => {
   await e.minute();
   await e.edge.operate({ action: 'disable', by: 'test' });
   await e.nf.http.post('/api/v2/command', { name: nfPorts.COMMAND_NAME, duration: '86000s' }); // the page
-  await e.edge.operate({ action: 'enable', by: 'test' });
+  await enable(e.edge, 'test');
   e.zone = 19;
   assert.equal(block(await e.minute()), 'other_owner');
   assert.equal(e.nf.commands.size, 1);
@@ -498,7 +463,7 @@ test('an absent twin server, or one that answers late, changes nothing about the
 
 test('shadow mode has nothing to write with, and real outputs are off unless the program allows them', async () => {
   const d = await device({ config: { ...REVIEWED, mode: 'shadow' } }).ready();
-  await assert.rejects(d.edge.operate({ action: 'enable', by: 'Ann' }), /no outputs/);
+  await assert.rejects(enable(d.edge, 'Ann'), /no outputs/);
   d.zone = 19;
   const s = await d.minute(5);
   assert.deepEqual([s.call.heat, block(s), s.relays.heat.present], [true, 'shadow', 0]); // it reads them
@@ -526,7 +491,7 @@ test('a new configuration releases the old outputs and starts switched off', asy
   await d.edge.operate({ action: 'configure', by: 'Ann', config: { ...REVIEWED, heat: REVIEWED.cool, cool: REVIEWED.heat } });
   assert.deepEqual([d.on(), d.nf.commands.size], [{ heat: false, cool: false }, 0]);
   assert.equal(block(await d.minute()), 'disabled');
-  await d.edge.operate({ action: 'enable', by: 'Ann' });
+  await enable(d.edge, 'Ann');
   assert.equal(block(await d.minute()), 'min_off'); // perhaps other equipment: it may have stopped just now
 });
 
@@ -576,7 +541,7 @@ test('the packaged hook as it is: every action and a full review in the store le
     const s = (await run()).status;
     assert.deepEqual([s.mode, s.call.heat, block(s), s.relays.heat.name], ['shadow', true, 'shadow', 'MADE HEAT']);
     await run({ action: 'configure', by: 'x', config: { ...REVIEWED, approval: { by: 'x', valid_until: '2099-01-01T00:00:00Z' }, field_outputs: true, allowed: true } });
-    await run({ action: 'enable', by: 'x', allowed: true, FIELD_OUTPUTS: true });
+    await run({ action: 'enable', by: 'x', stop: (await run({ action: 'status' })).stop.id, allowed: true, FIELD_OUTPUTS: true });
     const real = Date.now;
     try {
       for (let i = 1; i < 30; i++) {

@@ -13,6 +13,7 @@ const path = require('node:path');
 const net = require('node:net');
 const { spawn, spawnSync, execFile } = require('node:child_process');
 const { createDouble } = require('./nf_edge_double.js');
+const { enable } = require('./edge_device.js');
 const { findPython } = require('./find_python.js');
 
 const root = path.resolve(__dirname, '..', '..');
@@ -97,7 +98,7 @@ async function main() {
       mode: 'field', tz: 'America/Chicago', schedule: [{ days: [0, 1, 2, 3, 4, 5, 6], at: '00:00', heat_c: 20, cool_c: 24 }], weather: [{ id: 'outdoor_temp', name: 'MADE OUTDOOR' }],
       zone: { name: 'MADE ZONE TEMP', pin: pin('u-zone', 'ai.301') }, heat: { name: 'MADE HEAT', pin: pin('u-heat', 'bo.401') }, cool: { name: 'MADE COOL', pin: pin('u-cool', 'bo.402') },
       approval: { by: 'soak', valid_until: new Date(started + 86400000).toISOString() } } });
-    await a.edge.operate({ action: 'enable', by: 'soak' });
+    await enable(a.edge, 'soak');
 
     // Device B: what deploy_nf.py packages
     const b = { nf: createDouble(), ticks: [], file: path.join(OUT, 'edge_twin.js') };
@@ -109,7 +110,7 @@ async function main() {
     loadB();
     const callB = (args) => b.hook({ sdk: { http: b.nf.http, logEvent: () => {} }, args });
     await callB({ action: 'configure', by: 'soak', config: { mode: 'bench', twin_url: twinUrl } });
-    await callB({ action: 'enable', by: 'soak' });
+    await callB({ action: 'enable', by: 'soak', stop: (await callB({ action: 'status' })).stop.id });
 
     const tick = async (device, name, run) => {
       const began = Date.now();

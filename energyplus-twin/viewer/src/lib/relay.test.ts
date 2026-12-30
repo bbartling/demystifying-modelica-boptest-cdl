@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { activeSlot, gateCalls, holds, LEASE_S, relayConfig, RelayController, resolveRelay } from './relay';
+import { activeSlot, gateCalls, holds, LEASE_S, relayConfig, RelayController, releaseText, resolveRelay, slotText } from './relay';
 
 const point = (name: string, object: string) => ({
   name,
@@ -19,7 +19,7 @@ function fakeNf() {
   const late: { reads: number; apply: () => void }[] = [];
   const later = (apply: () => void) => late.push({ reads: 3, apply });
   const tick = () => late.splice(0).forEach((x) => (x.reads-- > 0 ? late.push(x) : x.apply()));
-  const nf = { slots, commands, log, nextId: 1, failWrite: false, failDelete: false, stuck: false, lostReads: 0 };
+  const nf = { slots, commands, log, nextId: 1, failWrite: false, failDelete: false, stuck: false, keep: false, lostReads: 0 };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
   const fetcher = async (url: string, init?: RequestInit) => {
     const u = new URL(url, 'http://nf');
@@ -54,7 +54,7 @@ function fakeNf() {
     if (method === 'POST') return json({});
     if (nf.failDelete) return new Response('', { status: 503 });
     if (!commands.has(id)) return new Response('', { status: 404 });
-    commands.get(id)!.objects.forEach((o) => later(() => (slots[o][11] = null)));
+    if (!nf.keep) commands.get(id)!.objects.forEach((o) => later(() => (slots[o][11] = null)));
     commands.delete(id);
     return json({});
   };
@@ -292,6 +292,57 @@ describe('relay controller', () => {
     expect([relay.state().armed, relay.state().release, nf.commands.size]).toEqual([false, 'confirmed', 0]);
     expect((await late()).status).toBe(404);
     expect(nf.slots['bo.1'][11]).toBeNull();
+  });
+  it('checks the released slot even under an override', async () => {
+    await relay.arm();
+    await relay.sync(HEAT);
+    nf.slots['bo.1'][4] = 0;
+    await relay.release();
+    expect(relay.state().release === 'confirmed' && nf.slots['bo.1'][11] !== null).toBe(false);
+    expect([relay.state().release, nf.slots['bo.1'][11], nf.slots['bo.1'][4]]).toEqual(['confirmed', null, 0]); // it waited for the device, and left the other alone
+    expect(releaseText(relay.state())).toMatch(/slot 12 seen empty.*priority 5 commands RELAY 1/);
+  });
+  it('a slot that stays set behind an override is not confirmed, also when the override goes', async () => {
+    await relay.arm();
+    await relay.sync(HEAT);
+    nf.keep = true; // the command ends, the value stays in the device
+    nf.slots['bo.1'][4] = 0;
+    await relay.release();
+    expect(relay.state()).toMatchObject({ armed: false, release: 'unknown', error: true });
+    expect(relay.state().relays[0]).toMatchObject({ slot: 5, own: 'held', on: false });
+    expect(relay.state().message).toMatch(/still held at priority 12. Priority 5/);
+    expect(slotText(relay.state().relays[0])).toBe('priority 5: off, ours at 12 still set');
+    nf.slots['bo.1'][4] = null;
+    await relay.sync(OFF);
+    expect(relay.state()).toMatchObject({ release: 'unknown' });
+    expect(relay.state().relays[0]).toMatchObject({ slot: 12, own: 'held', on: true });
+    nf.slots['bo.1'][11] = null;
+    await relay.sync(OFF);
+    expect(relay.state()).toMatchObject({ release: 'confirmed' });
+  });
+  it('a slot that can not be read, or an array that is not whole, proves nothing', async () => {
+    for (const spoil of [(a: unknown[]) => { a[11] = {}; }, (a: unknown[]) => { a[11] = { enumerated: 'x' }; }, (a: unknown[]) => { a[11] = null; }, (a: unknown[]) => a.pop()]) {
+      nf = fakeNf();
+      let bad = false;
+      relay = new RelayController(REVIEWED, () => undefined, async (url, init) => {
+        const r = await nf.fetcher(url, init);
+        if (!bad || !url.includes('PROP_PRIORITY_ARRAY')) return r;
+        const body = await r.json();
+        spoil(body.value.array);
+        return new Response(JSON.stringify(body));
+      }, async () => undefined);
+      await relay.load();
+      await relay.arm();
+      await relay.sync(HEAT);
+      bad = true;
+      await relay.release();
+      expect(relay.state()).toMatchObject({ armed: false, release: 'unknown' });
+      await relay.arm(); // and what can not be read is not armed
+      expect(relay.state().armed).toBe(false);
+      bad = false;
+      await relay.sync(OFF);
+      expect(relay.state().release).toBe('confirmed');
+    }
   });
   it('releases when the page goes away', async () => {
     await relay.arm();
