@@ -4,7 +4,7 @@ The server can replay a recording of a building minute by minute. At each minute
 
 **Nothing here has been compared with a real building.** All recordings in this repository are synthetic. The server only reads recordings. It writes to no building system.
 
-For a building that sends its readings while the server runs, see [Live predictions](LIVE.md).
+For a building that sends its readings while the server runs, see [Live predictions](LIVE.md). How good the predictions are from one minute to four hours, and where they are not better than the last reading, is in [ACCURACY.md](examples/forecast/ACCURACY.md). The numbers further down on this page were made with the earlier correction (`"correction": "recent"`).
 
 ## Try it
 

@@ -23,6 +23,25 @@ The branch took a merge at 16:48 local time, while the hospital was being measur
 ran on the merged code, everything else on the code before it. Routes that write once (publish, the first import) have few samples;
 simulated checks have 3 because each takes 30 to 100 s. With 30 samples p99 is the largest.
 
+## Looks 4 hours ahead for the hospital
+
+`hospital_ahead.py`, six looks from one made day in July, three at a time while a soak ran beside them. The measured building is the same hospital whose rooms hold 4 times the heat, with noise on 55 zone sensors. It is one made building in one season, so this shows that it works at this size and is no evidence of accuracy.
+
+| Quantity | Result |
+| --- | --- |
+| One look, from the request to the answer | 63 to 74 s |
+| of it start of the engine | 51 to 60 s |
+| One simulated minute with the correction of 55 sensors | p50 9 ms, p95 11 ms, largest 317 ms |
+| The correction alone, 100 sensors | 3 ms a minute, largest 11 ms |
+
+| rmse, K | 1 min | 5 min | 15 min | 30 min | 1 h | 2 h | 4 h |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| twin | 0.07 | 0.10 | 0.08 | 0.07 | 0.15 | 0.21 | 0.48 |
+| EnergyPlus alone | 0.15 | 0.11 | 0.11 | 0.11 | 0.16 | 0.18 | 0.44 |
+| last reading | 0.09 | 0.17 | 0.18 | 0.20 | 0.28 | 0.40 | 0.60 |
+
+At 2 and 4 hours EnergyPlus alone was a little better than the corrected value. A longer lead-in than the 12 hours used here adds about 0.6 s an hour. To make looks faster, start the engine faster: the steps are already a small part.
+
 ## Soak of the live loop
 
 Made two-zone building, 24 points a minute, `soak.py`. Both ran on the computer above while other work ran on it (CPU of the whole

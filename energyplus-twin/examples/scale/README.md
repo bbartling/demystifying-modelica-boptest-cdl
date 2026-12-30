@@ -49,3 +49,7 @@ The soak drives `inbox.Follower` and `inbox.LiveForecaster` as library calls, wi
 point a minute). The HTTP service has no route for live sources.
 
 The test of these tools is `tests/test_scale_tools.py`.
+
+## Hours ahead for a hospital
+
+`hospital_ahead.py --out FILE` measures looks 4 hours ahead for the EnergyPlus hospital: time, cost of the correction, and errors beside the last reading. About 3 minutes. Results are in [RESULTS.md](RESULTS.md#looks-4-hours-ahead-for-the-hospital).

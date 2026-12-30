@@ -33,13 +33,17 @@ Differences are **measured minus predicted**. `GET /api/live/trend` lists every 
 
 ## What the numbers say
 
-`score` covers the last day, per point: how many could be judged (`compared`), why the others were not (`not_scored`), the mean difference (`bias`) and its size (`rmse`). **Compare `rmse` with `rmse_of_no_change`**, which simply repeats the last reading. A room changes little in a minute, so that is hard to beat. If the model is worse, it does not fit this building yet.
+`score` covers the last day, per point: how many could be judged (`compared`), why the others were not (`not_scored`), the mean difference (`bias`) and its size (`rmse`). **Compare `rmse` with `rmse_of_no_change`**, which simply repeats the last reading. A room changes little in a minute, so that is hard to beat. If the model is worse, it does not fit this building yet, or commands arrive late. [ACCURACY.md](examples/forecast/ACCURACY.md) says in which made buildings and how far ahead the twin was better.
 
 - `withheld`: the outdoor temperature was too old, or the minute was reached more than 60 s late. Such a minute is not made up for.
 - `not_predicted`: the server was off, or a new day began.
-- `warming`: EnergyPlus needs the recorded weather and commands of 12 hours before walls and floor are right. Predictions of that time are shown and not scored.
+- `warming`: EnergyPlus needs the recorded weather and commands of at least 12 hours before walls and floor are right. Predictions of that time are shown and not scored.
 
 A command holds for 5 minutes. After that nobody knows what the equipment does, and the schedules of the model take over until a new one arrives.
+
+## Hours ahead
+
+`POST /api/live/ahead` predicts each sensor 1, 5, 15, 30, 60, 120 and 240 minutes ahead from what has arrived. It is a run of its own beside the live one and says what it assumed: the weather of the coming hours as the day before (or as now), and the commands as held, as a plan of setpoints, or as a thermostat with a dead band. `GET /api/live/ahead` shows the last looks and, once the readings are there, their errors by distance beside persistence. A distance is judged after 20 looks. It controls nothing.
 
 ## When room runs out
 
@@ -47,6 +51,6 @@ A command holds for 5 minutes. After that nobody knows what the equipment does, 
 
 ## Restart, new day, new year
 
-EnergyPlus ends after a bounded time, so once a day, and after a restart of the server, it starts again and is warmed with the stored readings of the last 12 hours. This costs one or two minutes. At the end of the year it starts in the new one. 29 February is not in the weather year: no predictions on that day.
+EnergyPlus ends after a bounded time, so once a day, and after a restart of the server, it starts again and is warmed with the stored readings of the last 48 hours, or of fewer when there are fewer or the building is too large for that ([why](examples/forecast/ACCURACY.md#heat-in-walls-and-floors)). This costs one or two minutes. At the end of the year it starts in the new one. 29 February is not in the weather year: no predictions on that day.
 
 The model that was active at the start stays in use until somebody starts the service again. If the sender's clock is more than 2 s ahead of the server, its readings are refused and `sender_ahead_s` shows it: correct the clock, not the data.
