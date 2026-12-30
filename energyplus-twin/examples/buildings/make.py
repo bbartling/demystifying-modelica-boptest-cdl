@@ -227,6 +227,29 @@ def stress(seed: int = 1, floors: int = 20, columns: int = 8, version: str = "26
 BREAKS = ("missing_wall", "moved_corner", "turned_roof", "inside_out", "split_wall", "wrong_volume", "floor_on_itself", "lost_neighbour", "wrong_version")
 
 
+def panels(text: str, surfaces: int) -> str:
+    """The workshop with exactly this many surfaces: plain walls are cut into panels side by side. Each zone still closes, and it still runs."""
+    items = idf.parse(text)
+    walls = [i for i in items if i.kind == "BuildingSurface:Detailed"]
+    plain = [i for i in walls if i.get(1) == "Wall" and not any(o.kind == "FenestrationSurface:Detailed" and o.get(3) == i.get(0) for o in items)]
+    extra = surfaces - len(walls)
+    if extra < 0:
+        raise ValueError(f"the workshop has {len(walls)} surfaces already")
+    parts = {id(w): 1 + extra // len(plain) + (n < extra % len(plain)) for n, w in enumerate(plain)}
+    rows = []
+    for i in items:
+        count = parts.get(id(i), 1)
+        if count == 1:
+            rows.append((i.kind, i.fields))
+            continue
+        a, b, c, d = ([float(v) for v in i.fields[11 + 3 * n:14 + 3 * n]] for n in range(4))
+        at = lambda p, q, k: [repr(round(x + (y - x) * k / count, 6)) for x, y in zip(p, q)]
+        for k in range(count):
+            ring = [at(a, d, k), at(b, c, k), at(b, c, k + 1), at(a, d, k + 1)]
+            rows.append((i.kind, [f"{i.get(0)} panel {k + 1}", *i.fields[1:11], *[v for p in ring for v in p]]))
+    return f"! Made by examples/buildings/make.py: workshop with {surfaces} surfaces.\n\n" + "\n".join(idf.render(k, f).rstrip("\n") for k, f in rows) + "\n"
+
+
 def broken(text: str, how: str) -> tuple[str, str]:
     """The workshop with one fault, and the name of the surface or zone it is in. `split_wall` is no fault: a wall in two parts still closes."""
     items = idf.parse(text)

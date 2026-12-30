@@ -28,7 +28,7 @@ import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator
+from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from . import snapshot
 
@@ -579,6 +579,18 @@ class ModelStore:
             db.execute("DELETE FROM candidate_inputs WHERE candidate_id = ?", (candidate_id,))
 
     # --- checks and imports ----------------------------------------------------------------------
+    def surface_choice(self) -> dict[str, Any] | None:
+        """The surfaces that get points in the next run (selection.py), and when that was decided."""
+        with self._open() as db:
+            row = db.execute("SELECT value FROM meta WHERE key = 'surface_points'").fetchone()
+        return json.loads(row[0]) if row else None
+
+    def set_surface_choice(self, choice: Mapping[str, Any]) -> dict[str, Any]:
+        with self._open(write=True) as db:
+            doc = {"choice": dict(choice), "decided_at": utc(), "model_sha256": self._active(db)["sha256"]}
+            db.execute("INSERT INTO meta VALUES ('surface_points', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", (json.dumps(doc),))
+        return doc
+
     def report(self, sha: str, weather: str, engine: str) -> dict[str, Any] | None:
         with self._open() as db:
             row = db.execute("SELECT doc FROM reports WHERE sha256 = ? AND weather = ? AND engine = ?", (sha, weather, engine)).fetchone()

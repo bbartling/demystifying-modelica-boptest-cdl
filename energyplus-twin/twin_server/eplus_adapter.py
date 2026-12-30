@@ -53,7 +53,7 @@ class EnergyPlusAdapter:
         offset = model.location(weather)[2]
         begin = model.parse_start(config.get("start_at"), offset)
         validate.require_safe(text)
-        table = profiles.for_model(text, self.root)
+        table = profiles.for_model(text, self.root, config.get("surface_points"))
         return {"start_at": begin.strftime("%m-%dT%H:%M"), "utc_offset_h": offset, "table": profiles.Table(table), "artifacts": {
             "model.idf": text.encode("utf-8"), "effective.idf": model.live_idf(text, begin.date()).encode("utf-8"), "weather.epw": weather,
             "points.json": (json.dumps(table, indent=1) + "\n").encode("utf-8")}}

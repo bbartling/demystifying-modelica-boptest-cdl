@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Mapping
 
-from . import control_run, graph, idf, model
+from . import control_run, graph, idf, model, selection
 
 HOUSE = "little-house"
 GRAPH = "building-graph"
@@ -42,19 +42,28 @@ def house_missing(m: idf.Model) -> list[str]:
     return sorted(k for k in keys - {"Environment", "Whole Building"} if k.casefold() not in names)
 
 
-def for_model(text: str, root: Path) -> dict[str, Any]:
-    """The point table of a model. It is stored with every run."""
-    return _for_model(text, str(root))
+def for_model(text: str, root: Path, choice: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The point table of a model, with the surfaces that were chosen. It is stored with every run."""
+    return _for_model(text, str(root), json.dumps(dict(choice), sort_keys=True) if choice else "")
 
 
 @lru_cache(maxsize=8)
-def _for_model(text: str, root: str) -> dict[str, Any]:
+def _for_model(text: str, root: str, choice: str) -> dict[str, Any]:
     m = idf.Model(text, idf.schema(Path(root)))
     missing = house_missing(m)
     if not missing:
         return {"format": FORMAT, "profile": HOUSE, "points": house_points(), "notes": []}
-    doc = graph.build(m)
-    return {"format": FORMAT, "profile": GRAPH, "points": doc["points"], "notes": [*doc["notes"], "not the house, because these names are missing: " + ", ".join(missing[:6])]}
+    if not choice:
+        doc, asked = graph.build(m), None
+    else:
+        asked = selection.resolve(m, selection.read(json.loads(choice)))
+        if not asked["fits"]:
+            raise ValueError(asked["why"])
+        doc = graph.build(m, asked["faces"])
+        doc["notes"] += [asked["why"]] if "why" in asked else []
+        doc["notes"] += [f"the choice of points names {key} that this model does not have: {', '.join(names[:5])}" + (f" and {len(names) - 5} more" if len(names) > 5 else "") for key, names in asked["missing"].items()]
+    chosen = {"surface_points": {k: asked[k] for k in ("choice", "surfaces", "points", "missing", "id")}} if asked else {}
+    return {"format": FORMAT, "profile": GRAPH, "points": doc["points"], **chosen, "notes": [*doc["notes"], "not the house, because these names are missing: " + ", ".join(missing[:6])]}
 
 
 class Table:

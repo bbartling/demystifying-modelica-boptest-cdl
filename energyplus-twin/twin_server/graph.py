@@ -9,13 +9,13 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import defaultdict
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 from .idf import Item, Model
 from .validate import SURFACES, newell, vertices
 
 FORMAT = "twin-graph/v1"
-MAX_SURFACE_POINTS = 60
+AUTO_SURFACES = 60  # up to here every surface has points without a choice (selection.py)
 NOT_EQUIPMENT = ("zonehvac:equipmentlist", "zonehvac:equipmentconnections", "airloophvac:controllerlist", "airloophvac:outdoorairsystem:equipmentlist")
 CATEGORIES = (("coilsystem:cooling", "cooling coil system"), ("coilsystem:heating", "heating coil system"), ("coil:cooling", "cooling coil"), ("coil:heating", "heating coil"), ("fan:", "fan"),
               ("airterminal:", "air terminal"), ("outdoorair:mixer", "outdoor air mixer"), ("airloophvac:outdoorairsystem", "outdoor air system"),
@@ -38,8 +38,8 @@ def category(kind: str) -> str | None:
 
 
 class _Builder:
-    def __init__(self, model: Model):
-        self.model = model
+    def __init__(self, model: Model, faces: Iterable[Mapping[str, Any]] | None = None):
+        self.model, self.faces = model, faces
         self.nodes = {i.get(0).casefold(): [f for f in i.fields[1:] if f] for i in model.all("NodeList")}
         self.ids: dict[tuple[str, str], str] = {}  # (type, name) -> id
         self.equipment: dict[str, dict[str, Any]] = {}
@@ -309,12 +309,15 @@ class _Builder:
                     kind = next((k for k in ("cooling", "heating") if k in item.get(0).casefold()), slug(item.get(0)))
                     self.write(ident, f"{kind}_supply_setpoint_c", "degC", act, f"{item.get(0)}", 5, 50)
         surfaces = [s for z in self.zones.values() for s in z["surfaces"]]
-        if len(surfaces) <= MAX_SURFACE_POINTS:
-            for s in surfaces:
-                for side in ("inside", "outside"):
-                    self.read(f"surface:{slug(s)}", f"{side}_temp_c", "degC", f"Surface {side.title()} Face Temperature", s, f"{s} {side} face")
-        else:
-            self.notes.append(f"{len(surfaces)} surfaces have no points; the limit is {MAX_SURFACE_POINTS}")
+        faces = self.faces
+        if faces is None:
+            faces = [{"name": s, "sides": ("inside", "outside")} for s in surfaces] if len(surfaces) <= AUTO_SURFACES else []
+            if not faces and surfaces:
+                self.notes.append(f"{len(surfaces)} surfaces are more than {AUTO_SURFACES}, so none has points until somebody chooses")
+        for face in faces:
+            owner = self.ident("surface", face["name"])
+            for side in face["sides"]:
+                self.read(owner, f"{side}_temp_c", "degC", f"Surface {side.title()} Face Temperature", face["name"], f"{face['name']} {side} face")
 
     def root(self, ident: str) -> str:
         while (up := self.equipment[ident]["parent"]) is not None:
@@ -329,10 +332,11 @@ class _Builder:
                 self.read(owner, f"{name}_humidity_ratio", "kg/kg", "System Node Humidity Ratio", nodes[0], f"{label} {name} humidity ratio")
 
 
-def build(model: Model) -> dict[str, Any]:
+def build(model: Model, faces: Iterable[Mapping[str, Any]] | None = None) -> dict[str, Any]:
+    """faces: the surfaces with points, from selection.resolve(). None is the choice `auto`."""
     if model.sch is None:
         raise ValueError("the building graph needs Energy+.schema.epJSON of the installed EnergyPlus")
-    b = _Builder(model)
+    b = _Builder(model, faces)
     for step in (b.add_zones, b.add_thermostats, b.add_equipment, b.add_zone_links, b.add_loops, b.add_points):
         step()
     building: Item | None = model.one("Building")

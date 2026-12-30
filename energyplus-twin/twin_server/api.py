@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field, model_validator
 
-from . import agent_catalog, api_calibration, api_diagnosis, api_forecast, api_geometry, api_live, api_models, api_physics, api_storage, auth, calibration_metrics, checks, clock, heat_transfer, manifest, model, model_workspace, profiles, project_config, recovery, score, snapshot, sources
+from . import agent_catalog, api_calibration, api_diagnosis, api_forecast, api_geometry, api_live, api_models, api_physics, api_points, api_storage, auth, calibration_metrics, checks, clock, heat_transfer, manifest, model, model_workspace, profiles, project_config, recovery, score, snapshot, sources
 from .eplus_adapter import EnergyPlusAdapter
 from .guard import RequestGuard
 from . import workdir
@@ -59,7 +59,7 @@ class RunCreate(RequestBody):
     inputs: dict[str, Any] = Field({}, description="Generic inputs from model/io_map.json; null releases an override to the IDF")
     control_owner: Optional[str] = Field(None, max_length=120, description="Optional client id; mutating calls must send matching X-Control-Owner")
     config: dict[str, Any] = Field({}, description="start_at: now, MM-DD or MM-DDTHH:MM · speed (realtime): simulated seconds per second, default 1 · "
-                                                   "steps_per_second (batch): default as fast as possible")
+                                                   "steps_per_second (batch): default as fast as possible · surface_points: a choice as in PUT /api/model/points, for this run only")
     model_config = {"json_schema_extra": {"examples": [{"clock_mode": "batch", "duration_s": 86400, "controller_id": "energyplus_builtin",
                                                        "config": {"start_at": "12-24"}}]}}
 
@@ -456,6 +456,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
 
     api_models.add_routes(app, adapter, revisions, fail, may_run, may_propose)
     api_geometry.add_routes(app, adapter, revisions, fail)
+    api_points.add_routes(app, adapter, revisions, repo, fail, may_propose, table_of)
     lab = api_physics.add_routes(app, adapter, revisions, fail, may_propose)
     api_forecast.add_routes(app, adapter, repo, lab, fail, may_run, may_propose)
     api_calibration.add_routes(app, adapter, revisions, repo, lab, fail, may_propose)
@@ -543,7 +544,8 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
                     check_inputs(body.inputs)
                     return enrich_run(runner.create(doc, "sha256:" + pinned["sha256"], once))
                 weather = revisions.blob(pinned["weather_sha256"]) if pinned.get("weather_sha256") else None
-                ready = adapter.prepare(revisions.content(pinned["sha256"]), weather, body.config)
+                chosen = body.config.get("surface_points") or (revisions.surface_choice() or {}).get("choice")
+                ready = adapter.prepare(revisions.content(pinned["sha256"]), weather, {**body.config, "surface_points": chosen})
                 check_inputs(body.inputs, ready["table"])
                 return enrich_run(launch(doc, ready["artifacts"], ready["table"], ready["start_at"], ready["utc_offset_h"], once))
             except ValueError as exc:
