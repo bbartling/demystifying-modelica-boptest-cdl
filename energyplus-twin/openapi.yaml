@@ -396,6 +396,53 @@ paths:
         '200': {description: 'places', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {$ref: '#/components/responses/Invalid'}
+  /api/forecasts/{forecast_id}/zones:
+    get:
+      tags: [forecast]
+      operationId: forecastZones
+      summary: Sensor, simulation, prediction and difference of every zone, with states and scores by mode
+      parameters:
+        - {name: forecast_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: first, in: query, schema: {type: integer, minimum: 0, default: 0}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 1440, default: 240}}
+        - {name: zone, in: query, description: 'Also the commands and the equipment of this zone', schema: {type: string}}
+      responses:
+        '200': {description: 'twin-zone-comparison/v1', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/forecasts/{forecast_id}/geometry:
+    get:
+      tags: [forecast]
+      operationId: forecastGeometry
+      summary: The shape of the model that made this forecast
+      parameters:
+        - {name: forecast_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'As /api/model/geometry', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/live/zones:
+    get:
+      tags: [live]
+      operationId: liveZones
+      summary: The same comparison for the live predictions of the last minutes
+      parameters:
+        - {name: minutes, in: query, schema: {type: integer, minimum: 2, maximum: 1440, default: 180}}
+        - {name: zone, in: query, description: 'Also the commands and the equipment of this zone', schema: {type: string}}
+      responses:
+        '200': {description: 'twin-zone-comparison/v1', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/runs/{run_id}/zones:
+    get:
+      tags: [runs]
+      operationId: runZones
+      summary: Zone temperatures of a plain run in the same form, without any measurement
+      parameters:
+        - {name: run_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: first, in: query, schema: {type: integer, minimum: 0, default: 0}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 1440, default: 240}}
+      responses:
+        '200': {description: 'twin-zone-comparison/v1', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/model/engineering-report:
     get:
       tags: [physics]

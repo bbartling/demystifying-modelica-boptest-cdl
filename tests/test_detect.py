@@ -559,7 +559,7 @@ class LimitTests(unittest.TestCase):
     def test_the_states_follow_the_setpoints_of_the_model(self):
         record = lambda t, sat: {"commands": {"zone_b.cooling_setpoint_c": {"used": 24.0}, "zone_b.heating_setpoint_c": {"used": 21.0}, "ahu.cooling_supply_setpoint_c": {"used": 13.0}}, "predictions": {"T": {"simulated": t}, "SAT": {"simulated": sat}}}
         rows = [record(24.0, 13.0)] * 40 + [record(22.5, 13.0)] * 40 + [record(21.0, 9.0)] * 40 + [record(26.0, 9.0)] * 40
-        states = detect._states(rows, {"T": "zone_b.temp_c", "SAT": "ahu.supply_temp_c", "DAT": "zone_b_vav_reheat.outlet_temp_c"})
+        states = detect.states_of(rows, {"T": "zone_b.temp_c", "SAT": "ahu.supply_temp_c", "DAT": "zone_b_vav_reheat.outlet_temp_c"})
         self.assertEqual([states["T"][i] for i in (39, 40, 69, 70, 119, 159)], ["cooling", "turning", "turning", "free", "heating", "too warm"])
         self.assertEqual([states["SAT"][i] for i in (79, 80, 119)], ["cooling", "turning", "free"])
         self.assertEqual([states["DAT"][i] for i in (79, 119)], ["free / cooling", "heating / free"])

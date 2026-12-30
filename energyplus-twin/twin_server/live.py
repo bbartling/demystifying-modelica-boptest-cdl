@@ -27,7 +27,7 @@ import zlib
 from pathlib import Path
 from typing import Any, Mapping
 
-from . import forecast, inbox, model, telemetry
+from . import forecast, graph, idf, inbox, model, telemetry
 from .forecast import STEP, UTC, iso
 
 WARM_MINUTES = 720  # simulated with recorded weather and commands before a prediction counts as warm
@@ -372,6 +372,24 @@ class Live:
             out.append({"segment": s, "issue_at": issue, "target": target, "stored_at": stored, "stored_after_s": after, "status": status, "warm": bool(warm), "predicted": p["value"], "simulated": p["simulated"], "last_known": p["last"],
                         "measured": measured, "measured_at": event, "arrived_at": receipt, "compared_at": compared, "revision": revision, "error": round(measured - p["value"], 4) if measured is not None and p["value"] is not None else None})
         return out
+
+    def comparison(self, minutes: int) -> dict[str, Any]:
+        """Stored predictions of the last minutes, with every reading that is on disk now, for comparison.py. Only for judging."""
+        s = self.settings
+        if not s or self.book is None:
+            raise Off
+        since = self.base.now() - minutes * STEP
+        rows = self.book.rows("SELECT k, doc FROM steps WHERE target >= ? AND status != 'lead-in' ORDER BY target, issue", iso(since))
+        records = list({r["target"]: r for r in (json.loads(zlib.decompress(doc)) for _, doc in rows)}.values())  # after a restart the newer segment counts
+        text = (self.folder / f"model-{s['model']['sha256'][:16]}.idf").read_text(encoding="utf-8")
+        table = forecast.point_table(text, self.adapter.root)["points"]
+        built = graph.build(idf.Model(text, idf.schema(self.adapter.root)))
+        with self.gate:
+            source = telemetry.MemorySource(s["header"], self._carried(since - dt.timedelta(minutes=35)))
+        bound = telemetry.bind(source.header, table, built)
+        known = telemetry.Known(source.header, {b["point"]: b["twin_unit"] for b in bound if b["status"] == "ok"})
+        known.accept(source.poll(self.base.now().astimezone(UTC) + STEP))
+        return {"built": built, "bindings": bound, "records": records, "known": known, "origin": source.header.doc["origin"], "tz": source.header.tz}
 
     def score(self, minutes: int = SEGMENT_MINUTES) -> dict[str, Any]:
         """Per point, over the last day: how many predictions there are, how many could be judged, and how far off they were."""

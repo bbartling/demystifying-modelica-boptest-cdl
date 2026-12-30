@@ -8,7 +8,7 @@ from typing import Any, Optional
 from fastapi import FastAPI, Query
 from pydantic import Field
 
-from . import forecast, inbox, live
+from . import comparison, forecast, inbox, live
 from .api_models import VERSION, resolver
 from .body import RequestBody
 
@@ -50,6 +50,19 @@ def add_routes(app: FastAPI, adapter: Any, run_db: Path | None, fail: Any, may_r
     def live_trend(point: str = Query("zone_temp", max_length=200), minutes: int = Query(180, ge=1, le=4320)):
         """Each prediction as it was stored, and what was measured afterwards. error is measured minus predicted."""
         return {"point": point, "sign": "measured minus predicted", "rows": service.trend(point, minutes)}
+
+    @app.get("/api/live/zones", tags=["live"])
+    def live_zones(minutes: int = Query(180, ge=2, le=1440), zone: Optional[str] = Query(None, max_length=200, description="Also the commands and the equipment of this zone")):
+        """Every zone over the last minutes: sensor, EnergyPlus alone, prediction as it was stored, and difference. Same form as of a replay."""
+        try:
+            got = service.comparison(minutes)
+        except live.Off as exc:
+            raise fail(409, "conflict", "there is no live prediction; POST /api/live/start first") from exc
+        try:
+            doc = comparison.build("live", got.pop("built"), got.pop("bindings"), got.pop("records"), got.pop("known"), limit=minutes, zone=zone, **got)
+        except KeyError as exc:
+            raise fail(404, "not found", str(exc).strip("'\"")) from exc
+        return {"id": "live", "model": service.settings["model"], "claim": "causal", **doc}
 
     @app.post("/api/live/start", tags=["live"], dependencies=[may_run])
     def live_start(body: LiveBody):

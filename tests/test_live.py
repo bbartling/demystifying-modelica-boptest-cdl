@@ -18,7 +18,7 @@ from repo_paths import APP
 
 sys.path.insert(0, str(APP))
 from adapter_contract import RunConfig  # noqa: E402
-from twin_server import api, forecast, live, model  # noqa: E402
+from twin_server import api, comparison, forecast, live, model  # noqa: E402
 from twin_server.eplus_adapter import EnergyPlusAdapter  # noqa: E402
 
 ADAPTER = EnergyPlusAdapter()
@@ -149,6 +149,14 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(s.score()["not_predicted"], 0)
         self.assertEqual(s.score()["issued_warm"], 0)  # 70 minutes are no 12 hours
         self.assertIn("warming", s.text)
+
+        got = s.comparison(60)  # the same minutes zone by zone, from the readings on disk
+        doc = comparison.build("live", got["built"], got["bindings"], got["records"], got["known"], origin=got["origin"], tz=got["tz"])
+        zone = doc["zones"][0]
+        self.assertEqual((doc["mode"], doc["origin"], zone["point"]), ("live", "recorded", "zone_temp"))
+        self.assertEqual(zone["corrected"], [r["predicted"] if r["status"] == "issued" else None for r in rows][-len(zone["corrected"]):])
+        self.assertGreater(zone["score"]["all"]["scored"], 30)
+        self.assertEqual(set(zone["state"]) - {"ok", "stale"}, set())
 
     def test_warm_predictions_are_scored_with_their_sign(self):
         with mock.patch.object(live, "WARM_MINUTES", 60):

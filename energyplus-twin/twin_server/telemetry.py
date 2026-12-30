@@ -28,6 +28,7 @@ ORIGINS = ("synthetic", "recorded")
 MAX_READINGS = 500_000
 MAX_HEADER = 1_000_000  # characters
 LONGEST_INTERVAL_S = 86400 * 31
+OUTSIDE = "outside the range of the sensor"
 SKEW_S = 2.0  # an arrival may lie this much before its event, because two clocks never agree exactly
 # (from, to): value * a + b
 UNITS = {("degF", "degC"): (5 / 9, -160 / 9), ("K", "degC"): (1, -273.15), ("kW", "W"): (1000, 0), ("%", "1"): (0.01, 0), ("1", "%"): (100, 0), ("mph", "m/s"): (0.44704, 0), ("kt", "m/s"): (0.514444, 0),
@@ -98,6 +99,8 @@ class Header:
                 raise ValueError(f"{name}: a mean value needs interval_s, at most {LONGEST_INTERVAL_S}")
             if p.get("expires_s") is not None and not (_finite(p["expires_s"]) and 0 <= p["expires_s"] <= LONGEST_INTERVAL_S):
                 raise ValueError(f"{name}: expires_s is a number of seconds, at most {LONGEST_INTERVAL_S}")
+            if (span := p.get("range")) is not None and not (isinstance(span, list) and len(span) == 2 and all(map(_finite, span)) and span[0] < span[1]):
+                raise ValueError(f"{name}: range is two numbers in the unit of the point, the lower one first")
             self.points[name] = {"twin": None, "unit": None, "interval": "instant", **p}
         if not self.points:
             raise ValueError("the trace has no points")
@@ -226,6 +229,10 @@ class Known:
         self.excluded: dict[str, int] = {}
         self.changed: dict[str, dt.datetime] = {}  # the first event of a point that got another version; whoever built on it takes it out
 
+    def _limit(self, name: str, value: float) -> float:
+        unit = self.header.points[name]["unit"]
+        return convert(float(value), unit, self.units.get(name, unit))
+
     def exclude(self, why: str) -> None:
         self.excluded[why] = self.excluded.get(why, 0) + 1
 
@@ -243,6 +250,10 @@ class Known:
                     row["value"] = convert(float(row["value"]), row["unit"], self.units.get(name, row["unit"]))
                 except ValueError as exc:
                     row["good"], row["why"] = False, str(exc)
+                else:
+                    span = self.header.points[name].get("range")
+                    if span and not self._limit(name, span[0]) <= row["value"] <= self._limit(name, span[1]):
+                        row["good"], row["why"] = False, OUTSIDE
             if not row["good"]:
                 self.exclude(row["why"])
             same = self.rows.setdefault(name, {}).setdefault(row["event"], [])

@@ -15,7 +15,8 @@ from typing import Any, Literal, Optional
 from fastapi import FastAPI, Header, HTTPException, Query
 from pydantic import Field
 
-from . import experiments, forecast, graph, idf, model_workspace, telemetry
+from . import comparison, experiments, forecast, graph, idf, model_workspace, telemetry
+from .api_geometry import _built as drawn
 from .api_models import VERSION, resolver
 from .body import RequestBody
 from .store import utc_now
@@ -408,6 +409,22 @@ def add_routes(app: FastAPI, adapter: Any, repo: Any, lab: experiments.Lab, fail
         """Zones, equipment and air connections of the model that made this forecast, also when another model is active now."""
         doc = forecast_of(forecast_id)
         return {"model": doc["model"], **doc["graph"], "bindings": doc["bindings"]}
+
+    @app.get("/api/forecasts/{forecast_id}/zones", tags=["forecast"])
+    def forecast_zones(forecast_id: uuid.UUID, first: int = Query(0, ge=0), limit: int = Query(240, ge=1, le=1440), zone: Optional[str] = Query(None, max_length=200, description="Also the commands and the equipment of this zone")):
+        """Every zone over time: sensor, EnergyPlus alone, prediction and difference, each with its state. Scores cover all minutes, by mode."""
+        doc = forecast_of(forecast_id)
+        try:
+            got = comparison.build("replay", doc["graph"], doc["bindings"], store.steps(str(forecast_id)), known_for(doc), origin=doc["origin"], tz=doc["tz"], first=first, limit=limit, zone=zone)
+        except KeyError as exc:
+            raise fail(404, "not found", str(exc).strip("'\"")) from exc
+        return {"id": str(forecast_id), "model": doc["model"], "claim": doc["claim"], **got}
+
+    @app.get("/api/forecasts/{forecast_id}/geometry", tags=["forecast"])
+    def forecast_geometry(forecast_id: uuid.UUID):
+        """The shape of the model that made this forecast, also when another model is active now."""
+        doc = forecast_of(forecast_id)
+        return {"selector": f"forecast:{forecast_id}", "version_id": doc["model"].get("version_id"), "sha256": doc["model"]["sha256"], **drawn(store.file(doc["files"]["model.idf"]).decode("utf-8"), adapter.root)}
 
     @app.get("/api/forecasts/{forecast_id}/series", tags=["forecast"])
     def forecast_series(forecast_id: uuid.UUID, point: str = Query(max_length=200)):

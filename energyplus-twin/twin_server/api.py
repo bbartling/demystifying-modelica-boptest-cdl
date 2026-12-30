@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Callable, Literal, Optional
 
-from . import airside, catalog, graph, idf
+from . import airside, catalog, comparison, graph, idf
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -646,6 +646,16 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         latest = repo.values(run["run_id"], source="engine", limit=10000)
         text = model_workspace.resolve(f"run:{run['run_id']}").text
         return {"run_id": run["run_id"], "ts": max((v["ts"] for v in latest), default=None), **airside.describe(graph.build(idf.Model(text, idf.schema(adapter.root))), {v["point_name"]: v["value"] for v in latest})}
+
+    @app.get("/api/runs/{run_id}/zones", tags=["runs"])
+    def run_zones(run: dict = Depends(get_run), first: int = Query(0, ge=0), limit: int = Query(240, ge=1, le=1440)):
+        """Zone temperatures of a plain run in the form of a comparison. Nothing is measured here, and it says so."""
+        if not hasattr(adapter, "prepare"):
+            raise fail(501, "not supported", "this engine does not read EnergyPlus models")
+        snap, table = model_workspace.resolve(f"run:{run['run_id']}"), table_of(run["run_id"])
+        built = graph.build(idf.Model(snap.text, idf.schema(adapter.root)))
+        records = comparison.of_run(built, list(table.points.values()) if table else [], repo.samples(run["run_id"]))
+        return {"id": run["run_id"], "model": snap.identity(), "claim": None, **comparison.build("simulation", built, [], records, None, origin=None, tz=None, first=first, limit=limit)}
 
     @app.get("/api/runs/{run_id}", tags=["runs"])
     def run_status(run: dict = Depends(get_run)):

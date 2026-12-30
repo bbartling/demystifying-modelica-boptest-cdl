@@ -43,7 +43,7 @@ LEAST_OPENING = 0.05  # below this the noise of the position is as large as the 
 Day = dict[str, Any]
 
 
-def _states(kept: Sequence[Mapping[str, Any]], twins: Mapping[str, str]) -> dict[str, list[str]]:
+def states_of(kept: Sequence[Mapping[str, Any]], twins: Mapping[str, str]) -> dict[str, list[str]]:
     """What the model controls at each minute, for every point: does it hold a setpoint of the zone and of the supply air, or does the
     temperature float? The model errs by little where a setpoint is held and by much where nothing is controlled."""
     point_of = {t: n for n, t in twins.items()}
@@ -94,7 +94,7 @@ def day(records: Iterable[Mapping[str, Any]], known: Any, bindings: Iterable[Map
             rows = [known.newest(n, t, t - forecast.STEP) for t in (dt.datetime.fromisoformat(r["target"]) for r in kept)]
             points[n] = {"twin": b["twin"], "simulated": [(r["predictions"].get(n) or {}).get("simulated") for r in kept], "measured": [r["value"] if r else None for r in rows], "arrived": [forecast.iso(r["receipt"]) if r else None for r in rows],
                          "assumed": [bool(r and r.get("receipt_assumed")) for r in rows]}
-    return {"targets": [r["target"] for r in kept], "withheld": [r["status"] == "withheld" for r in kept], "modes": modes, "states": _states(kept, {n: p["twin"] for n, p in points.items()}),
+    return {"targets": [r["target"] for r in kept], "withheld": [r["status"] == "withheld" for r in kept], "modes": modes, "states": states_of(kept, {n: p["twin"] for n, p in points.items()}),
             "outdoor": [(r["weather"].get("dry_bulb_c") or {}).get("value") for r in kept], "points": points}
 
 
