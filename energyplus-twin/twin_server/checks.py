@@ -23,7 +23,7 @@ from .validate import check, read_epw
 FORMAT = "twin-validation/v1"
 CASES = (("winter", "01-21T06:00"), ("summer", "07-21T14:00"))
 MINUTES = 60
-PLAUSIBLE_C = (-60.0, 90.0)
+PLAUSIBLE_C = (-60.0, 90.0)  # air and surfaces; water has the limits that its own loop states
 _one = threading.Semaphore(1)  # a check uses two engine processes; a second check waits
 _line = threading.BoundedSemaphore(4)  # the one at work and three that wait. A waiting request holds a thread of the server
 _year = threading.BoundedSemaphore(1)
@@ -133,14 +133,14 @@ def _case(text: str, adapter: Any, weather: bytes | None, name: str, start: str)
         state = adapter.start(RunConfig(f"check-{name}", "", adapter.engine, adapter.engine_version, 60, "external", {"start_at": start}, ready["artifacts"]))
         state.data["keep_eio"] = ask
         out["missing_points"] = list(state.data["missing"])
-        temperatures = [n for n, p in ready["table"].points.items() if p["direction"] == "output" and p["unit"] == "degC"]
+        temperatures = {n: p.get("limits_c") or PLAUSIBLE_C for n, p in ready["table"].points.items() if p["direction"] == "output" and p["unit"] == "degC"}
         for _ in range(MINUTES):
             values = adapter.advance(state, 60, {}).points
             out["minutes"] += 1
             for n, v in values.items():
                 if isinstance(v, float) and not math.isfinite(v):
                     out["implausible"][n] = str(v)
-            out["implausible"].update({n: values[n] for n in temperatures if n in values and not PLAUSIBLE_C[0] <= values[n] <= PLAUSIBLE_C[1]})
+            out["implausible"].update({n: values[n] for n, (low, high) in temperatures.items() if n in values and not low <= values[n] <= high})
         out["values"] = {n: v for n, v in values.items() if v is not None and not n.startswith("surface")}
     except (RuntimeError, ValueError, KeyError, OSError) as exc:
         out["error"] = str(exc).strip("'\"")[:600]

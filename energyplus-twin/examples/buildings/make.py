@@ -187,7 +187,7 @@ def office(root: Path, seed: int = 1, floors: int = 4, columns: int = 8) -> str:
     for room in grid:
         zone, loop = room["zone"], loops[room["at"][2] % 2]
         room["reheat"] = "None" if rng.random() < 0.25 else "HotWater" if rng.random() < 0.6 else "Electric"
-        add("HVACTemplate:Zone:VAV", f"T {zone}", zone_name=zone, template_vav_system_name=loop, template_thermostat_name="Rooms", reheat_coil_type=room["reheat"], constant_minimum_air_flow_fraction=0.3,
+        add("HVACTemplate:Zone:VAV", f"T {zone}", zone_name=zone, template_vav_system_name=loop, template_thermostat_name="Rooms", reheat_coil_type=room["reheat"], constant_minimum_air_flow_fraction=0.3, maximum_reheat_air_temperature=35,
             outdoor_air_method="Flow/Area", outdoor_air_flow_rate_per_zone_floor_area=0.0004)
         items.append(("ElectricEquipment", new("Plug load"), zone, "Office hours", "Watts/Area", "", room["load"], "", 0, 0.3, 0, "Plugs"))
     add("HVACTemplate:Plant:ChilledWaterLoop", "Cold water", chilled_water_design_setpoint=7.0, condenser_water_design_setpoint=29.0)

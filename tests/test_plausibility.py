@@ -87,6 +87,12 @@ class DesignTests(unittest.TestCase):
         self.assertEqual(self.look(m, "operating_hours", self.always)["state"], "fine")
 
     # --- the rest ---
+    def test_a_terminal_without_a_limit_for_its_coil(self):
+        self.assertEqual(self.look(self.m, "reheat_limit")["state"], "fine")
+        item = next(iter(self.m.all("AirTerminal:SingleDuct:VAV:Reheat")))
+        got = self.look(self.set(self.m, item, "maximum_reheat_air_temperature", ""), "reheat_limit")
+        self.assertEqual((got["state"], got["evidence"][0]["name"]), ("attention", item.get(0)))
+
     def test_free_cooling(self):
         self.assertEqual((self.look(self.m, "free_cooling", self.day)["state"], self.look(self.m, "free_cooling", self.always)["state"]), ("fine", "attention"))
 

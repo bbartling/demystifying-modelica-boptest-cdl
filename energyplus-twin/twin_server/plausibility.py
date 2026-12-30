@@ -16,6 +16,7 @@ AUTO = ("autosize", "autocalculate")
 HEATERS = ("coil:heating", "zonehvac:baseboard", "zonehvac:lowtemperatureradiant", "zonehvac:hightemperatureradiant", "zonehvac:ventilatedslab", "coilsystem:heating", "coil:userdefined")
 WARMEST = ("setpointmanager:warmest", "setpointmanager:warmesttemperatureflow", "setpointmanager:multizone:cooling:average", "setpointmanager:singlezone:cooling", "setpointmanager:singlezone:reheat", "setpointmanager:coldest", "setpointmanager:followoutdoorairtemperature", "setpointmanager:outdoorairpretreat")
 CURVE_TOLERANCE = 0.10  # EnergyPlus itself warns outside 10 % for most of these
+HOT_C = 45.0  # as in airside.py: hotter air stays at the ceiling in most rooms
 COLD_K, FLOW_KG_S, HEAT_W, SAMPLES_MIN = 1.0, 0.01, 50.0, 60
 
 
@@ -234,6 +235,19 @@ class _Reader:
             self.add("heating_and_cooling", loop["id"], "unknown", f"{len(warm)} zones can warm air that the central coil has cooled" + (f" to {supply[0]:g} °C" if supply else "") + (f", with at least {percent(parts)} of the design flow" if parts else "") + ". Whether both happen in the same minute only a run shows.",
                      proof, ["Drying the air needs both for a while", "The outdoor air can be cold enough, so that the central coil is off"], "A design that allows it does not prove it." + (f" {why.capitalize()}." if why else ""), "In the same minute: valve or stage of the central coil and of the reheat coils", warm)
 
+    def reheat(self) -> None:
+        """A coil in a terminal without a highest air temperature can blow very hot air at a small flow."""
+        for loop in self.loops():
+            rows = [self.item(t) for z in loop.get("serves", ()) for t in self.terminals(z)]
+            rows = [i for i in rows if "maximum_reheat_air_temperature" in self.m.sch.props(i.kind)]
+            open_, hot = [i for i in rows if value(self.m, i, "maximum_reheat_air_temperature") is None], [i for i in rows if (value(self.m, i, "maximum_reheat_air_temperature") or 0) > HOT_C]
+            if not rows:
+                continue
+            bad = open_ + hot
+            self.add("reheat_limit", loop["id"], "attention" if bad else "fine", f"{len(open_)} of {len(rows)} terminals have no limit for the temperature after their coil" + (f", and {len(hot)} allow more than {HOT_C:g} °C" if hot else "") + ". At a small flow the coil can then make air that no room gets." if bad
+                     else f"All {len(rows)} terminals limit the temperature after their coil.", [shown(self.m, i, "maximum_reheat_air_temperature", "blank means no limit") for i in (bad or rows)[:5]], ["A small coil, or its control, can keep the air cool enough"] if bad else (),
+                     "The text does not hold the size of the coil in every model." if bad else "", "Air temperature after the coil at the least flow" if bad else "")
+
     def flows(self) -> None:
         for e in (e for e in self.equipment.values() if e["category"] == "air terminal"):
             item = self.item(e)
@@ -369,7 +383,7 @@ POLYNOMIALS = {"fan:variablevolume": [f"fan_power_coefficient_{n}" for n in rang
 
 def design(m: Model) -> dict[str, Any]:
     r = _Reader(m)
-    for step in (r.cold_supply, r.hours, r.both_ways, r.flows, r.economizer, r.enable, r.plant, r.curves):
+    for step in (r.cold_supply, r.hours, r.both_ways, r.reheat, r.flows, r.economizer, r.enable, r.plant, r.curves):
         step()
     order = {"attention": 0, "unknown": 1, "fine": 2}
     r.found.sort(key=lambda f: order[f["state"]])

@@ -4,7 +4,7 @@ import { Problem, useDoc } from './parts';
 import { show } from '../../lib/physics';
 
 type Point = { name: string; direction: 'input' | 'output'; unit: string | null; writable: boolean; object: string; label: string; low?: number | null; high?: number | null; variable?: string; actuator?: string[]; key?: string };
-type Item = { id: string; category: string; type: string; name: string; parent: string | null; serves: string[]; inlets: string[]; outlets: string[] };
+type Item = { id: string; category: string; type: string; name: string; parent?: string | null; serves?: string[] }; // the server leaves out what is empty, for example what a pump serves
 type Graph = { building: string; zones: { id: string; name: string; floor_area_m2: number | null; surfaces: string[]; equipment: string[] }[]; equipment: Item[]; connections: { from: string; to: string; node: string }[]; points: Point[]; notes: string[]; run_profile: string };
 
 /** The building as its text describes it: nothing here is written for one house. */
@@ -18,7 +18,7 @@ export function Equipment({ server }: { server: TwinServer }) {
   const name = (id: string) => doc.equipment.find((e) => e.id === id)?.name ?? doc.zones.find((z) => z.id === id)?.name ?? id;
   const known = new Set(doc.equipment.map((e) => e.id));
   const tops = doc.equipment.filter((e) => !e.parent || !known.has(e.parent));
-  const shared = tops.filter((e) => e.serves.length !== 1);
+  const shared = tops.filter((e) => e.serves?.length !== 1);
   const points = doc.points.filter((p) => !open || p.object === open);
   const button = (id: string, text: string, sub: string) => <button type="button" className="wb-node" aria-pressed={open === id} onClick={() => setOpen(open === id ? null : id)}><b>{text}</b><small>{sub}{of(id) ? ` · ${of(id)} points` : ''}</small></button>;
   const branch = (e: Item) => {
@@ -34,7 +34,7 @@ export function Equipment({ server }: { server: TwinServer }) {
           {shared.length > 0 && <div><h3>Shared</h3><ul className="wb-tree">{shared.map(branch)}</ul></div>}
           <div className="wb-zones">
             {doc.zones.map((z) => (
-              <div key={z.id} className="wb-zone">{button(z.id, z.name, `zone${z.floor_area_m2 ? ` · ${z.floor_area_m2} m²` : ''}`)}<ul className="wb-tree">{tops.filter((e) => e.serves.length === 1 && e.serves[0] === z.id).map(branch)}</ul></div>
+              <div key={z.id} className="wb-zone">{button(z.id, z.name, `zone${z.floor_area_m2 ? ` · ${z.floor_area_m2} m²` : ''}`)}<ul className="wb-tree">{tops.filter((e) => e.serves?.length === 1 && e.serves[0] === z.id).map(branch)}</ul></div>
             ))}
           </div>
         </div>

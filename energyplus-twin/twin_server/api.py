@@ -544,7 +544,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
                     check_inputs(body.inputs)
                     return enrich_run(runner.create(doc, "sha256:" + pinned["sha256"], once))
                 weather = revisions.blob(pinned["weather_sha256"]) if pinned.get("weather_sha256") else None
-                chosen = body.config.get("surface_points") or (revisions.surface_choice() or {}).get("choice")
+                chosen = body.config.get("surface_points") or (revisions.setting("surface_points") or {}).get("choice")
                 ready = adapter.prepare(revisions.content(pinned["sha256"]), weather, {**body.config, "surface_points": chosen})
                 check_inputs(body.inputs, ready["table"])
                 return enrich_run(launch(doc, ready["artifacts"], ready["table"], ready["start_at"], ready["utc_offset_h"], once))

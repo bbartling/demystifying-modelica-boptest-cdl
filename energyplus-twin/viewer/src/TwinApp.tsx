@@ -10,6 +10,7 @@ import { sameModel, viewOf } from './lib/identity';
 import { useIdentity } from './lib/useIdentity';
 import { readAddress } from './lib/operator';
 import { ProgressBar } from './components/ProgressBar';
+import { FlowDiagrams } from './components/hvac/FlowDiagram';
 import { SchematicTab } from './components/schematic/SchematicTab';
 import { SetpointStepper } from './components/SetpointStepper';
 import { RelayArmButton } from './components/RelayArmButton';
@@ -531,7 +532,9 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
             activeControllerLabel={active && run?.controller ? run.controller.label : controller.label}
           />
         </Suspense>
-      ) : view === 'waiting' ? null : view === 'equipment' && identity ? (
+      ) : view === 'waiting' ? null : view === 'equipment' && identity && tab === 'schematic' ? (
+        <main className="models-tab under-line"><FlowDiagrams server={server} version={run ? `run:${run.run_id}` : 'active'} sample={shownSample} from={run ? `run ${run.run_id.slice(0, 8)}, simulated` : ''} /></main>
+      ) : view === 'equipment' && identity ? (
         <BuildingView identity={identity} run={run} sample={shownSample} onEquipment={() => setTab('models')} />
       ) : tab === 'schematic' ? (
         <>

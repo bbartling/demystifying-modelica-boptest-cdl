@@ -32,6 +32,13 @@ The check does not replace the messages of EnergyPlus. For the made-up buildings
 
 The Docker image has the converters (95 MB of it). An installation without the `PreProcess/IDFVersionUpdater` folder can not convert, and the plan says what is missing.
 
+## Points, systems and questions of a large building
+
+- **Which surfaces have points.** A building with up to 60 surfaces has both faces of all of them. A larger one has none until somebody chooses, and the server says so. Choose by zone, type, orientation, construction, only the outside, or by name in **Equipment & points** (`/api/model/points`). The number of points and the storage of a simulated day are shown before the choice. A choice above 4000 faces is refused and never shortened. An active run keeps the points that it started with, and nothing is restarted by itself. The manifest of a run holds its choice.
+- **After an edit.** `GET /api/model/graph/changes?before=&after=` lists what kept its id, what is gone, and which new objects share a node or neighbour with it. With two or more it asks and does not choose. No BACnet object is found by a name.
+- **Air and water.** `GET /api/model/flow` reads each air loop and each water loop. Every link has its proof: the same node, a splitter or mixer, or the loop object. A node that nothing answers is listed as an open end and never joined. Equal branches are folded in the drawing and the table has all of them. Moved boxes belong to one model text.
+- **Is it plausible?** `GET /api/model/plausibility` asks about heat for every room, hours, air for people, heating and cooling at once, limits of terminals, flows, free cooling, capacity, curves and peaks. With `run_id` it adds what that run did, minute by minute at the same time. The two stay separate statements. `unknown` is an answer: a size that EnergyPlus calculates is not in the text. Outdoor air flows of the design are never called a violation of a code. Nothing is changed or tuned.
+
 ## Questions about a building
 
 `GET /api/model/physics/answers`, or `physics-answers` on the command line, answers for one model:

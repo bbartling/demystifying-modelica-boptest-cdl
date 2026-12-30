@@ -4,14 +4,16 @@ import type { TwinServer } from '../lib/twinServer';
 import { MODE_LABEL, RUNS_ON_LABEL, STATUS_CLASS, type TwinProjectBundle } from '../lib/projectConfig';
 import { CodePanel } from './CodePanel';
 import { DiagramPane } from './DiagramPane';
+import { PointChoice } from './hvac/PointChoice';
+import { AirAndWater } from './hvac/Questions';
 import { Equipment } from './workbench/Equipment';
 import { ModelHistory } from './workbench/ModelHistory';
 import { ModelImport } from './workbench/ModelImport';
 import { RunHistory } from './workbench/RunHistory';
 
-type Pane = 'topology' | 'import' | 'history' | 'runs' | 'equipment' | 'idf' | 'modelica' | 'cdl';
+type Pane = 'topology' | 'import' | 'history' | 'runs' | 'equipment' | 'hvac' | 'idf' | 'modelica' | 'cdl';
 const PANES: Record<Pane, string> = {
-  topology: 'Where it runs', import: 'Import & check', history: 'History', runs: 'Runs', equipment: 'Equipment & points', idf: 'IDF', modelica: 'Modelica house', cdl: 'CDL thermostat',
+  topology: 'Where it runs', import: 'Import & check', history: 'History', runs: 'Runs', equipment: 'Equipment & points', hvac: 'Air & water', idf: 'IDF', modelica: 'Modelica house', cdl: 'CDL thermostat',
 };
 
 type Props = {
@@ -200,7 +202,8 @@ export default function ModelsTab({ server, first = 'topology', activeController
       {pane === 'import' && <ModelImport server={server} />}
       {pane === 'history' && <ModelHistory server={server} />}
       {pane === 'runs' && <RunHistory server={server} />}
-      {pane === 'equipment' && <Equipment server={server} />}
+      {pane === 'equipment' && <><PointChoice server={server} /><Equipment server={server} /></>}
+      {pane === 'hvac' && <AirAndWater server={server} onIdf={() => setPane('idf')} />}
       {pane === 'idf' && <CodePanel code={idf || 'Loading…'} language="idf" label="EnergyPlus IDF (working copy on twin host)" />}
       {pane === 'modelica' && (
         <>

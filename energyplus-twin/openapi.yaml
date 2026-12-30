@@ -317,6 +317,85 @@ paths:
         '200': {description: 'twin-graph/v1 with stable ids', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/graph/changes:
+    get:
+      tags: [models]
+      operationId: modelGraphChanges
+      summary: Which ids of an earlier model still exist, and what a gone one could be now
+      parameters:
+        - {name: before, in: query, required: true, schema: {type: string}}
+        - {name: after, in: query, schema: {type: string, default: active}}
+      responses:
+        '200': {description: 'kept, gone with a question and its options, new, moved, points_gone. Nothing is mapped by itself', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/points:
+    get:
+      tags: [models]
+      operationId: modelPoints
+      summary: The surfaces with points in the next run, their cost, and runs that still have an older choice
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+      responses:
+        '200': {description: 'choice, surfaces, points, cost, missing and restart_needed', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+    put:
+      tags: [models]
+      operationId: chooseModelPoints
+      summary: Keep a choice of surfaces for later runs. Active runs keep theirs
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+      responses:
+        '200': {description: 'As GET', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/points/preview:
+    post:
+      tags: [models]
+      operationId: previewModelPoints
+      summary: What a choice of surfaces would mean. Nothing is stored
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+      responses:
+        '200': {description: 'As GET', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/plausibility:
+    get:
+      tags: [models]
+      operationId: modelPlausibility
+      summary: Questions about the HVAC with evidence, exceptions and the next measurement
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+        - {name: run_id, in: query, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'findings with the state attention, unknown or fine. With run_id also what that run did', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/flow:
+    get:
+      tags: [models]
+      operationId: modelFlow
+      summary: Air and water of a model as networks, with the node or connector that proves each link
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+      responses:
+        '200': {description: 'networks with parts, links, open ends and groups, and the saved places', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/flow/layout:
+    put:
+      tags: [models]
+      operationId: setModelFlowLayout
+      summary: Keep where parts stand in the drawing of one model. No connection changes
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+      responses:
+        '200': {description: 'places', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
   /api/model/check:
     post:
       tags: [models]

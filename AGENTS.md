@@ -51,6 +51,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-29 | this change | Lesson 14: a person chooses which surfaces of a large building have points, with the cost first. Air and water are drawn from the nodes of the model (`flow.py`), and `plausibility.py` asks about the HVAC with evidence, from the text and from a run. The points page no longer fails for a building with pumps. |
 | 2026-12-29 | this change | Lesson 14: models of EnergyPlus 9.0 and later are converted with the installed converters after a check of their layout, and stay proposals. Zones are checked for closure by edges, with the faults drawn. `examples/buildings/make.py` makes a workshop, a 64-zone office and a stress case. |
 | 2026-12-29 | this change | Lessons 10 and 14: the upgrade rehearsal compares the kept package with the file list of the device and never says ready after an error. The page keeps old checks at their own time, says when an output was not read, reports a measured off behind a command, and keeps Disarm in reach when the twin server is silent. |
 | 2026-12-29 | this change | `rehearse_upgrade.py` rehearses server and edge page together from the installed image and package, both ways, and refuses without a proven way back. `deploy_nf.py --memory-command` stops below 120 MB. The Compose image is `energyplus-twin:0.3`, so a build no longer replaces the installed 0.2. The page checks methods as well as paths (`needs.json`). |

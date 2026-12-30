@@ -11,7 +11,7 @@ import re
 from collections import defaultdict
 from typing import Any, Iterable, Mapping
 
-from .idf import Item, Model
+from .idf import Item, Model, number
 from .validate import SURFACES, newell, vertices
 
 FORMAT = "twin-graph/v1"
@@ -277,6 +277,8 @@ class _Builder:
                     self.read(ident, "power_w", "W", "Heating Coil Electricity Rate", name, f"{name} electric power")
             elif e["category"] == "cooling coil":
                 for part, text in (("total", "heat from the air"), ("sensible", "sensible heat from the air"), ("latent", "latent heat from the air")):
+                    if part == "latent" and "water" in item.kind.casefold():
+                        continue  # EnergyPlus has no such output for a water coil
                     self.read(ident, f"{part}_cooling_w", "W", f"Cooling Coil {part.title()} Cooling Rate", name, f"{name} {text}")
                 if "water" not in item.kind.casefold():
                     self.read(ident, "power_w", "W", "Cooling Coil Electricity Rate", name, f"{name} electric power")
@@ -309,6 +311,17 @@ class _Builder:
                     kind = next((k for k in ("cooling", "heating") if k in item.get(0).casefold()), slug(item.get(0)))
                     self.write(ident, f"{kind}_supply_setpoint_c", "degC", act, f"{item.get(0)}", 5, 50)
         surfaces = [s for z in self.zones.values() for s in z["surfaces"]]
+        for item in self.model.all("PlantLoop", "CondenserLoop"):
+            row, name, ident = self.model.row(item), item.get(0), self.ident("plant loop", item.get(0), item.kind)
+            side = "plant_side" if item.kind.casefold() == "plantloop" else "condenser_side"
+            self.equipment[ident] = {"id": ident, "category": "plant loop", "type": item.kind, "name": name, "parent": None, "serves": [], "inlets": [], "outlets": []}
+            low, high = (number(row.get(f"{end}_loop_temperature", "")) for end in ("minimum", "maximum"))
+            for leaf, text, node in (("supply", "water to the building", row[f"{side}_outlet_node_name"]), ("return", "water from the building", row[f"{side}_inlet_node_name"])):
+                if node:
+                    point = self.read(ident, f"{leaf}_temp_c", "degC", "System Node Temperature", node, f"{name} {text}, temperature")
+                    if low is not None and high is not None:
+                        self.points[point]["limits_c"] = [float(low), float(high)]
+                    self.read(ident, f"{leaf}_flow_kg_s", "kg/s", "System Node Mass Flow Rate", node, f"{name} {text}, flow")
         faces = self.faces
         if faces is None:
             faces = [{"name": s, "sides": ("inside", "outside")} for s in surfaces] if len(surfaces) <= AUTO_SURFACES else []
