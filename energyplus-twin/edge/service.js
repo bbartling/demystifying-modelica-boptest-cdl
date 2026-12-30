@@ -251,7 +251,8 @@ function create(ports) {
       let twin;
       try {
         const readings = await ports.inputs.telemetry(config, { now, zone, relays, setpoints: seen.setpoints, mode });
-        twin = { at: clock.now(), ok: true, error: '', ...(await ports.twin.push(readings)) };
+        const answer = await ports.twin.push(readings);
+        twin = { at: clock.now(), ok: answer.sent === 0 ? null : true, error: '', ...answer }; // null: nothing was sent, so nothing is known
       } catch (e) {
         twin = { ...(state.twin || {}), at: clock.now(), ok: false, error: text(e) };
       }
