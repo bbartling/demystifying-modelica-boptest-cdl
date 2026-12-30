@@ -8,6 +8,7 @@ import { valueText } from '../../lib/units';
 import { useUnits } from '../../lib/useUnits';
 import { UnitSwitch } from '../UnitSwitch';
 import { Problem, useDoc, useJob } from '../workbench/parts';
+import { LiveRoom } from './LiveRoom';
 import './compare.css';
 
 const FourViews = lazy(() => import('./FourViews'));
@@ -80,6 +81,7 @@ export default function Compare({ server }: { server: TwinServer }) {
         <button type="button" disabled={!doc || !fits || !!file} onClick={save} data-testid="cmp-save">Save for offline use</button>
       </div>
       <Problem failure={failure} />
+      <LiveRoom server={server} />
       {(error || noShape) && !file && <p className="wb-warn" role="alert">{doc ? 'What you see is the last answer. ' : ''}{error || noShape}</p>}
       {!source && list && <p className="wb-muted">There is nothing to compare yet. Make a forecast from a recording on the Forecast page, or start a run.</p>}
       {busy === 'open' && <p role="status">Reading the file…</p>}

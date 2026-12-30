@@ -78,9 +78,10 @@ It prints the token once, and an entry with its hash for the tokens file. `X-Con
 | `TWIN_IDLE_STOP_S` | 1800 | An external run without a client ends after this time |
 | `TWIN_INPUT_STALE_S` | 3 steps | A client that stops writing loses control after this time |
 | `TWIN_STEP_SECONDS` | 60 | Default communication interval |
-| `TWIN_ARCHIVE_DIR` | `archives` beside `TWIN_DB` | Folder for exported forecasts |
+| `TWIN_ARCHIVE_DIR` | `archives` beside `TWIN_DB` | Folder for exported forecasts, and `live` in it for live predictions |
 | `TWIN_INBOX` | none | Files with readings of live sources, separated like the folders in `PATH`. Storage reports and paired backups include them |
 | `TWIN_OLD_READING_MINUTES` | 30 | How long the last good zone temperature is still shown, with its age. 0 to 30. Never for a score |
+| `TWIN_LAB_SURFACE_POINTS` | none | For a test only: more than 2,000 surface points in one run, at most 4,000 |
 | `TWIN_LIVE_DIR` | `live` beside `TWIN_DB` | Readings and predictions of the live service |
 | `TWIN_DB`, `TWIN_MODEL_DB` | `/data` in the container | Run database and model store. Only one server may own them |
 
@@ -108,13 +109,15 @@ An imported model can bring its own EPW. Later edits keep it. `"weather": "bundl
 | Candidates | published or discarded |
 | Imports with evidence | `DELETE /api/model/imports/{id}`. There is no limit on their number yet |
 | Experiments | the server ends, at most twenty |
+| Live predictions and their readings | you remove them, see below. At the budget they pause |
+| Repeated calibration years | always, at most 500 |
 | Traces and forecasts | you remove them, see below. At 2 GB new ones are refused |
 
 Take a paired backup before any repair. `503` with `"error": "model store"` means damaged, missing or exchanged data; see [Model revisions and recovery](README.md#model-revisions-and-recovery).
 
 ## How large a building may be
 
-Measured with `examples/buildings/measure.py` on 2026-12-30: Windows 11, 8 cores of 3 GHz, 32 GB, Python 3.14, nothing else running. Each run had 240 simulated minutes, one call for each. All buildings are made by `make.py`.
+Measured with `examples/buildings/measure.py` on 2026-12-30: Windows 11, 8 cores of 3 GHz, 32 GB, Python 3.14, with the usual containers of a workstation running beside it. Each run had 240 simulated minutes, one call for each. All buildings are made by `make.py`.
 
 | Building | Zones | Surfaces | Points | Start | Minute p50 / p95 / max | Later than 1 s | Engine memory | Store, a minute |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -158,6 +161,6 @@ An export works in a hidden folder `.export-…` of its own in the archive folde
 
 `verify` checks every byte and every chain. `read` makes a new run database; start a second server with `TWIN_DB` on it and `TWIN_MODEL_DB` on a new file to see the same series. On the command line, `apply --yes-delete <plan hash>` needs the server stopped.
 
-**Live predictions.** About 3 MB a day for five points, never deleted by itself, and not part of a paired backup: stop the service with `POST /api/live/stop` and copy the folder. It stops with a message when less than 200 MB are free.
+**Live predictions** have a budget of their own, see [below](#room-for-live-predictions).
 
 **Backup.** A paired backup (`model-backup --with-runs`) holds traces, forecasts, attempts, minutes, references, policy and tombstones, and the files in `TWIN_INBOX`. After a restore, a forecast that was running is `interrupted` and does not start again by itself. An inbox that is still there is never replaced: it stays when it goes on from the one in the backup, and otherwise the restore is refused. A program that collects readings holds `<inbox>.lock` while it runs, and a restore that puts an inbox in place needs it alone: stop the collector first. **Programs of an older version know no lock, so stop all of them before a restore.** If a restore of the databases fails, an inbox that was already put in place stays, with every reading that came in since, and the message says so. The next restore goes on from it. On Windows at most 64 programs can have one inbox open for writing.

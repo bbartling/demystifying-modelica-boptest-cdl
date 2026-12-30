@@ -41,6 +41,10 @@ Differences are **measured minus predicted**. `GET /api/live/trend` lists every 
 
 A command holds for 5 minutes. After that nobody knows what the equipment does, and the schedules of the model take over until a new one arrives.
 
+## When room runs out
+
+`GET /api/live` has `storage` with `level`. **warning**: the budget is 80 % used or less than 5 GB are free. **paused**: the budget is used up or less than 1 GB is free. Then no prediction is made, the page says why, and the stored readings begin the warm-up again as soon as there is room. Readings are still taken for a while; when the disk is really short they are refused with `507`. Nothing is deleted by itself. See [Room for live predictions](OPERATIONS.md#room-for-live-predictions).
+
 ## Restart, new day, new year
 
 EnergyPlus ends after a bounded time, so once a day, and after a restart of the server, it starts again and is warmed with the stored readings of the last 12 hours. This costs one or two minutes. At the end of the year it starts in the new one. 29 February is not in the weather year: no predictions on that day.

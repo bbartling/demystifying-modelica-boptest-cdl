@@ -3,16 +3,19 @@
 Use this guide with [Tutorial 0](../demystifying-modelica-boptest-cdl/labs/tutorial00/README.md), the [offline SciPy example](examples/calibration/README.md) and the [machine-readable parameter catalog](data/calibration_policy.json). The catalog is also returned under `calibration` by `GET /api/agent`. The viewer's **Calibration & VAV lab** opens at `/viewer/?lab=calibration`. Fit plan exports a proposal for human and agent review. It never runs or edits a field model.
 
 
-## Four things that are easily mixed up
+## Five things that are easily mixed up
 
 | Name on the page | What happens | Changes the model? | Where |
 | --- | --- | --- | --- |
 | Stored score | A file is read. Nothing is simulated. | no | `GET /api/calibration/guideline14` |
 | A fresh year | EnergyPlus simulates 365 days now. | no | `POST /api/annual`, then `GET /api/experiments/{id}` |
+| A repeated calibration | The year of a calibrated import is simulated again, with the text, weather and bills of its stored check. | no | `GET` and `POST /api/calibration/imports/{import_id}/repeat` |
 | Fit | Parameters are changed until the energy meets the bills used for it. | makes a candidate, on request | `POST /api/calibration/plans/{plan_id}/fit` |
 | Holdout | The fitted model is compared with bills that the fit did not see. | no | part of the answer of the fit |
 
 A fresh year names its controller, time step, weather file, setpoint schedules, model revision, physics settings and EnergyPlus build. With the model's own controller the bundled house repeats the stored months to 0.01 kWh.
+
+**Repeat a calibrated import.** The preview names the text, engine, weather bytes, calendar, schedules, time step, the bills with the request they came from, and the time that earlier repeats took. Nothing runs yet. Its `preview_sha256` starts one simulation, once: a second click gives the same one, and when an input changed the start is refused. The days are counted while it runs, and `DELETE /api/calibration/repeats/{repeat_id}` stops it without a result. The answer is kept for good beside the import. It never changes the stored check, the score or the model. A repetition shows that the result can be had again. It says nothing about bills that a fit did not see, and nobody told the server whether the model was fitted to those of the check. If it differs, look at the engine first. In the viewer: **Guideline 14**, part 2.
 
 EnergyPlus runs a year with the schedules and thermostats of the model file. No FMU is needed. `"controllers": ["native", "cdl_thermostat"]` adds a second year in which the shared CDL thermostat decides once a minute from the same setpoint schedules. It needs a plain dual setpoint in every controlled zone, and refuses other models by name. In the bundled house the two differ by 0.7 % in electricity and 0.2 K RMS in zone temperature. The CDL year uses less for the fan and for cooling, and more for heating. It has no minimum on and off times, which the edge service adds, so its number of starts is not that of a real unit.
 

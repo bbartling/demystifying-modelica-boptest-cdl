@@ -47,6 +47,16 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(c["stricter"], [{"call": "POST /api/runs", "now_required": ["a"], "no_longer_accepted": ["b"]}])
         self.assertFalse(up.pairs(c)[1]["ok"])
 
+    def test_bodies_are_compared_and_not_only_routes(self):
+        old = {"properties": {"a": {"type": "integer"}, "b": {"type": "string"}}, "additionalProperties": False}
+        new = {"properties": {"a": {"type": "string"}, "b": {"type": "string"}, "c": {"type": "string"}}, "additionalProperties": False}
+        c = up.contract(api("1", get_runs=None, post_runs=old, get_forecasts=None), api("2", get_runs=None, post_runs=new, get_forecasts=None), self.needs)
+        self.assertEqual((c["removed"], c["stricter"]), ([], []))  # the routes alone say nothing
+        self.assertEqual(c["bodies_to_read"], [{"call": "POST /api/runs", "unknown_to_the_installed_server": ["c"], "other_values": ["a"]}])
+        self.assertIn("refuses a new field in: POST /api/runs", up.pairs(c)[2]["why"])
+        same = up.contract(api("1", get_runs=None, post_runs=new), api("2", get_runs=None, post_runs=new), self.needs)
+        self.assertEqual(same["bodies_to_read"], [])
+
     def test_a_path_without_its_method_is_missing(self):
         c = up.contract(api("1", get_runs=None), api("2", get_runs=None, post_runs=None, get_forecasts=None), self.needs)
         self.assertEqual(c["features"]["live"]["missing_in_old"], ["POST /api/runs"])

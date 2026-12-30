@@ -55,7 +55,7 @@ function Shape({ zone }: { zone: Zone }) {
       {e.problems.length > 0 && <ul>{e.problems.map((p) => <li key={`${p.surface} ${p.kind}`}><b>{p.surface}</b>: {p.why}</li>)}</ul>}
       {e.open_edge_count > e.open_edges.length && <p>{e.open_edge_count - e.open_edges.length} more open edges are not drawn.</p>}
       {e.advice.map((a) => <p key={a}>{a}</p>)}
-      <details><summary>How this is found</summary><p>{e.method}. Corners within {(e.tolerance_m * 1000).toFixed(1)} mm count as one. Confidence: {e.confidence}. A surface has no thickness in EnergyPlus, so the volume is that between the entered planes. Planes at the outside of the walls give more air than the room has.</p></details>
+      <details><summary>How this is found</summary><p>{e.method}. Corners within {(e.tolerance_m * 1000).toFixed(1)} mm count as one. Confidence: {e.confidence}. A surface has no thickness in EnergyPlus, so the volume is that between the entered planes. Planes at the outside of the walls give more air than the room has. That a shape closes says nothing about whether it is that of the building, or whether its constructions are right.</p></details>
     </div>
   );
 }

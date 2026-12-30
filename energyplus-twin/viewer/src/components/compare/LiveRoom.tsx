@@ -1,0 +1,28 @@
+import { useEffect, useState } from 'react';
+import type { TwinServer } from '../../lib/twinServer';
+
+export type Storage = { level: 'ok' | 'warning' | 'paused'; why: string[]; used_bytes?: number; free_bytes?: number; budget_bytes?: number | null; readings_taken?: boolean; resume_when: string | null };
+const mb = (v: number) => (v >= 1e9 ? `${(v / 1e9).toFixed(1)} GB` : `${Math.round(v / 1e6)} MB`);
+
+/** Room of the live predictions. A pause is told loudly, because the building goes on while its predictions do not. */
+export function Room({ s }: { s: Storage }) {
+  const size = s.used_bytes === undefined ? '' : `Live predictions use ${mb(s.used_bytes)}${s.budget_bytes ? ` of ${mb(s.budget_bytes)}` : ''}; ${mb(s.free_bytes ?? 0)} are free on the disk.`;
+  if (s.level === 'ok') return size ? <p className="wb-muted" data-testid="live-room" data-level="ok">{size}</p> : null;
+  return (
+    <p className="wb-warn" role={s.level === 'paused' ? 'alert' : 'status'} data-testid="live-room" data-level={s.level}>
+      <b>{s.level === 'paused' ? 'Live predictions are paused.' : 'Room is getting short.'}</b> {s.why.join('; ')}.{s.resume_when && ` They go on by themselves when ${s.resume_when}.`}{s.readings_taken === false && ' Readings are not stored now either.'} Nothing is deleted by itself.
+    </p>
+  );
+}
+
+export function LiveRoom({ server }: { server: TwinServer }) {
+  const [s, setS] = useState<Storage | null>(null);
+  useEffect(() => {
+    let off = false;
+    const read = () => void server.request<{ on: boolean; storage?: Storage }>('/api/live').then((d) => { if (!off) setS(d.on ? d.storage ?? null : null); }).catch(() => undefined); // an older server has no such field
+    read();
+    const t = setInterval(read, 60000);
+    return () => { off = true; clearInterval(t); };
+  }, [server]);
+  return s && <Room s={s} />;
+}

@@ -51,23 +51,29 @@ def _body(doc: dict, op: dict) -> dict:
         if "$ref" in s:
             s = doc["components"]["schemas"][s["$ref"].rsplit("/", 1)[1]]
         if "properties" in s:
-            return {"fields": set(s["properties"]), "required": set(s.get("required", ())), "closed": s.get("additionalProperties") is False}
-    return {"fields": set(), "required": set(), "closed": False}
+            types = {n: json.dumps({k: p[k] for k in ("type", "enum", "const", "anyOf", "format") if k in p}, sort_keys=True) for n, p in s["properties"].items() if isinstance(p, dict)}
+            return {"fields": set(s["properties"]), "types": types, "required": set(s.get("required", ())), "closed": s.get("additionalProperties") is False}
+    return {"fields": set(), "types": {}, "required": set(), "closed": False}
 
 
 def contract(old: dict, new: dict, needs: dict[str, list[str]] | None = None) -> dict:
     """Calls that went away or ask for more, and which feature of the page works with which server."""
     needs = needs or json.loads(NEEDS.read_text(encoding="utf-8"))
     a, b = _calls(old), _calls(new)
-    stricter = []
+    plain = lambda c: re.sub(r"\{[^}]+\}", "{}", c)
+    asked = {plain(call) for calls in needs.values() for call in calls}
+    stricter, newer = [], []
     for name in sorted(set(a) & set(b)):
         x, y = _body(old, a[name]), _body(new, b[name])
         more, gone = sorted(y["required"] - x["required"]), sorted(x["fields"] - y["fields"]) if y["closed"] else []
+        other = sorted(n for n in x["types"].keys() & y["types"].keys() if x["types"][n] != y["types"][n])
         if more or gone:
             stricter.append({"call": name, "now_required": more, "no_longer_accepted": gone})
-    plain = lambda c: re.sub(r"\{[^}]+\}", "{}", c)
+        added = sorted(y["fields"] - x["fields"]) if x["closed"] else []
+        if other or (added and name in asked):
+            newer.append({"call": name, "unknown_to_the_installed_server": added if name in asked else [], "other_values": other})
     return {"old_version": old.get("info", {}).get("version"), "new_version": new.get("info", {}).get("version"), "old_paths": len(old.get("paths", {})), "new_paths": len(new.get("paths", {})),
-            "removed": sorted(set(a) - set(b)), "added": sorted(set(b) - set(a)), "stricter": stricter,
+            "removed": sorted(set(a) - set(b)), "added": sorted(set(b) - set(a)), "stricter": stricter, "bodies_to_read": newer,
             "features": {f: {"missing_in_old": [c for c in calls if plain(c) not in a], "missing_in_new": [c for c in calls if plain(c) not in b]} for f, calls in needs.items()}}
 
 
@@ -75,9 +81,10 @@ def pairs(c: dict) -> list[dict]:
     """The four combinations that an upgrade can pass through. `ok` means that the pages in KEEP work; the others say why they are closed."""
     lost = lambda side: sorted(f for f, m in c["features"].items() if m[side])
     old_page = not c["removed"] and not c["stricter"]
+    unknown = [b for b in c["bodies_to_read"] if b["unknown_to_the_installed_server"]]
     rows = [{"page": "installed", "server": "installed", "ok": True, "closed": [], "why": "as it is now"},
             {"page": "installed", "server": "proposed", "ok": old_page, "closed": [], "why": "no call went away or asks for more" if old_page else "calls went away or ask for more: " + ", ".join([*c["removed"], *(s["call"] for s in c["stricter"])])},
-            {"page": "proposed", "server": "installed", "ok": not set(lost("missing_in_old")) & set(KEEP), "closed": lost("missing_in_old"), "why": "pages without data are closed and name the missing calls"},
+            {"page": "proposed", "server": "installed", "ok": not set(lost("missing_in_old")) & set(KEEP), "closed": lost("missing_in_old"), "why": "pages without data are closed and name the missing calls" + (". The installed server refuses a new field in: " + ", ".join(b["call"] for b in unknown) if unknown else "")},
             {"page": "proposed", "server": "proposed", "ok": not lost("missing_in_new"), "closed": lost("missing_in_new"), "why": "every page has its calls" if not lost("missing_in_new") else "calls are missing"}]
     return rows
 
