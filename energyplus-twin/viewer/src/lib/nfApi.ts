@@ -4,10 +4,10 @@
  */
 
 import { emptySignals, type TwinSignals } from './liveTypes';
-import { allPoints } from './binding';
+import { allPoints, type DevicePoint } from './binding';
 import { cFromRaw } from './units';
 
-type PointRow = { uuid: string; name: string; latestValue?: Record<string, unknown>; units?: string; protocolId?: string };
+type PointRow = DevicePoint & { latestValue?: Record<string, unknown> };
 type Sample = { value: number; at: number } | null;
 
 const SAMPLE_KEYS = [
@@ -135,8 +135,8 @@ export async function layerPoints(layer = BENCH_LAYER_DEFAULT): Promise<PointRow
 export type HistoryPoint = { t: number; c: number };
 export type RawPoint = { t: number; v: number };
 
-/** GET /api/v1/point/data in the unit of the point — returns empty array on failure (no fabricated points). */
-export async function fetchPointData(uuid: string, fromIso: string, toIso: string): Promise<RawPoint[]> {
+/** GET /api/v1/point/data in the unit of the point. No point is fabricated: a failure is an empty list, or an error with `strict`. */
+export async function fetchPointData(uuid: string, fromIso: string, toIso: string, strict = false): Promise<RawPoint[]> {
   const q = new URLSearchParams({
     uuids: uuid,
     from: fromIso,
@@ -145,7 +145,10 @@ export async function fetchPointData(uuid: string, fromIso: string, toIso: strin
   });
   const r = await fetch(`/api/v1/point/data?${q}`, { cache: 'no-store' });
   noteDate(r);
-  if (!r.ok) return [];
+  if (!r.ok) {
+    if (strict) throw new Error(`history HTTP ${r.status}`);
+    return [];
+  }
   const body = await r.json();
   const vec = (body.data || []).find((d: { uuid: string }) => d.uuid === uuid) || body.data?.[0];
   if (!vec?.values?.length) return [];

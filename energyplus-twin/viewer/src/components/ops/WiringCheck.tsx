@@ -2,6 +2,7 @@ import './ops.css';
 import { useRef, useState } from 'react';
 import { pinOf, pinProblem } from '../../lib/binding';
 import { type Evidence, explain, type Made, simulateCall } from '../../lib/ops';
+import { nfNow } from '../../lib/nfApi';
 import { readOnly, readPath } from '../../lib/opsRead';
 import type { PointBinding } from '../../lib/twinConfig';
 import { formatTemp, inUnit, type UnitMode } from '../../lib/units';
@@ -24,7 +25,7 @@ export default function WiringCheck({ e, bindings, unit }: { e: Evidence; bindin
     setBusy(true);
     const next = await readPath(bindings, readOnly());
     const now = Date.now();
-    const all: Evidence = { ...e, ...next, now };
+    const all: Evidence = { ...e, ...next, now, deviceNow: nfNow() };
     for (const role of ROLES) for (const s of explain(role, all).steps) if (s.state === 'block') last.current[role][s.id] = { at: now, text: s.text };
     setChecked(all);
     setBusy(false);
@@ -45,7 +46,7 @@ export default function WiringCheck({ e, bindings, unit }: { e: Evidence; bindin
             <section key={role} className="card" data-testid={`path-${role}`} data-first={x.first?.id ?? ''} data-code={x.first?.code ?? ''}>
               <h2>{NAME[role]}</h2>
               <p className={x.first?.state === 'block' ? 'warn' : ''}>{inUnit(x.answer, unit)}</p>
-              <Steps steps={x.steps} first={x.first} now={seen.now} unit={unit} last={last.current[role]} />
+              <Steps steps={x.steps} first={x.first} now={seen.now} device={seen.deviceNow} unit={unit} last={last.current[role]} />
               {r?.point && pinProblem(r.point, r.pin) && (
                 <details>
                   <summary>What a review would record</summary>

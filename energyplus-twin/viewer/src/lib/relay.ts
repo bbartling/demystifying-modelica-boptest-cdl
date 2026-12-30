@@ -35,6 +35,8 @@ export type RelayView = {
   leased: boolean;
   /** What the last command came to: confirmed only after the device reads back what was asked. */
   phase: 'idle' | 'pending' | 'confirmed' | 'error';
+  /** When this page last switched it, on the clock of the device. Null while it never did. */
+  changedAt?: number | null;
   /** When the device was last read. */
   readAt: number | null;
   /** The platform releases the output at this time (ms), whether or not this page can reach it. */
@@ -107,7 +109,7 @@ export function activeSlot(array: BacnetValue[]): { slot: number; value: number 
   return i < 0 ? null : { slot: i + 1, value: scalar(array[i]) };
 }
 
-type Item = Pick<RelayView, 'role' | 'on' | 'slot' | 'phase' | 'readAt' | 'review' | 'array'> & { point: RelayPoint; commandId: string | null; expires: number; /** A release was asked for and nobody saw it yet. */ unseen: boolean };
+type Item = Pick<RelayView, 'role' | 'on' | 'slot' | 'phase' | 'readAt' | 'review' | 'array' | 'changedAt'> & { point: RelayPoint; commandId: string | null; expires: number; /** A release was asked for and nobody saw it yet. */ unseen: boolean };
 
 /** Whether the lease of this page can still hold the output. After its end the platform has released it, even when nobody could be asked. */
 export const holds = (r: Pick<RelayView, 'leased' | 'until'>, at = nfNow()): boolean => r.leased && (r.until === undefined || at < r.until);
@@ -148,7 +150,7 @@ export class RelayController {
       error: this.error,
       problems: this.problems,
       relays: this.items.map((i) => ({
-        role: i.role, name: i.point.name, label: i.point.label, object: i.point.object, device: i.point.device, point: i.point.point, array: i.array, review: i.review, on: i.on, slot: i.slot, leased: i.commandId !== null, until: i.expires, phase: i.phase, readAt: i.readAt,
+        role: i.role, name: i.point.name, label: i.point.label, object: i.point.object, device: i.point.device, point: i.point.point, array: i.array, review: i.review, on: i.on, slot: i.slot, leased: i.commandId !== null, until: i.expires, phase: i.phase, changedAt: i.changedAt, readAt: i.readAt,
       })),
     };
   }
@@ -244,7 +246,7 @@ export class RelayController {
           this.problems[role] = { code: (e as { code?: string }).code ?? 'point_type', text: (e as Error).message };
         }
       }
-      const items = found.map(({ role, point }): Item => ({ role, point, review: pinProblem(point.point, this.wanted[role]!.pin), commandId: null, expires: 0, unseen: false, on: null, slot: null, array: null, phase: 'idle', readAt: null }));
+      const items = found.map(({ role, point }): Item => ({ role, point, review: pinProblem(point.point, this.wanted[role]!.pin), commandId: null, expires: 0, unseen: false, on: null, slot: null, array: null, phase: 'idle', readAt: null, changedAt: null }));
       if (new Set(items.map((i) => i.point.uuid)).size !== items.length) throw new Error('heat and cool need two different relays');
       this.items = items;
       for (const i of items) await this.readBack(i);
@@ -337,6 +339,7 @@ export class RelayController {
     if (!reply || reply.errors?.length || !reply.writes?.length) {
       throw new Error(`${item.point.name}: write failed (${reply?.errors?.[0]?.error?.message || `HTTP ${write.status}`})`);
     }
+    item.changedAt = nfNow();
     if (!(await this.settle(item, () => item.on === true && item.slot === OWN_SLOT))) throw new Error(`${item.point.name}: write accepted, but the output does not read back active`);
     this.say(`${item.role === 'heat' ? 'Heating' : 'Cooling'} call: ${item.point.name} energized.`);
   }
@@ -356,6 +359,7 @@ export class RelayController {
     if (item.commandId) {
       const r = await this.call('DELETE', `/api/v2/command/${item.commandId}`);
       if (!r.ok && r.status !== 404) throw new Error(`${item.point.name}: release failed (HTTP ${r.status}); the lease ends within ${LEASE_S} s`);
+      item.changedAt = nfNow();
       item.commandId = null; // 404: the lease already ended. From here on the platform refuses every write with it, also one under way
     }
     if (!(await this.settle(item, () => item.slot !== OWN_SLOT))) throw new Error(`${item.point.name} is still held at priority ${item.slot}`);

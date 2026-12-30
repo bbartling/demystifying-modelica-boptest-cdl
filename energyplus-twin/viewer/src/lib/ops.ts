@@ -21,6 +21,9 @@ export type EdgeStatus = {
   call: Record<Role, boolean>; want: Record<Role, boolean>; on: Record<Role, boolean>;
   steps: Record<Role, Gate[]>; block: Record<Role, Gate | null>;
   relays: ({ kind: string; slot: number | null } & Partial<Record<Role, RelayRead>>) | null;
+  /** When the service last switched each output, by the clock of the device. Older services do not say. */
+  changed_at?: Partial<Record<Role, number>> | null;
+  release?: { state: 'confirmed' | 'pending' | 'unknown' | 'other_holder'; at: number; text: string; ended?: boolean } | null;
   lease_until: number | null; enable: { on: boolean; by?: string }; lockout: string;
   twin: { at: number; ok: boolean | null; error: string } | null;
 };
@@ -31,12 +34,13 @@ export type PageEvidence = {
   /** The page's thermostat reads the simulated house, on Normal Framework and on the twin server. */
   simZone: { c: number | null; at: number | null }; stepSeconds: number;
   decidedAt: number | null; call: { heating: boolean; cooling: boolean } | null; error: string;
-  armed: boolean; relayMessage: string; relayError: boolean; leased: Record<Role, boolean>;
+  armed: boolean; relayMessage: string; relayError: boolean; leased: Record<Role, boolean>; changedAt?: Partial<Record<Role, number | null>>;
 };
 export type RelayEvidence = { wanted: string; pin?: Pin; point: DevicePoint | null; problem: string; code: string; read: RelayRead | null };
-export type FeedbackEvidence = { name: string; value: number | null; at: number | null; error: string };
+/** The last observation of a separate measurement, however old. `error`: the newest try to read it failed. */
+export type FeedbackEvidence = { name: string; value: number | null; at: number | null; error: string; point?: DevicePoint; pin?: Pin };
 export type Evidence = {
-  now: number; host: 'edge' | 'engineering'; page: PageEvidence; edge: EdgeStatus | null; edgeError: string;
+  now: number; /** The same moment by the clock of the device, which stamps reads, samples and commands. */ deviceNow?: number; host: 'edge' | 'engineering'; page: PageEvidence; edge: EdgeStatus | null; edgeError: string;
   owner: { held: boolean; id?: string; until?: number } | null; // the command that holds the outputs, whoever started it
   relays: Partial<Record<Role, RelayEvidence>>; feedback: Partial<Record<Role, FeedbackEvidence>>;
 };
@@ -44,6 +48,8 @@ export type Explanation = {
   role: Role; by: 'page' | 'edge'; steps: OpsStep[]; first: OpsStep | null; answer: string;
   /** Five different things that are easily taken for one. */
   chain: { requested: boolean | null; called: boolean | null; leased: boolean | null; confirmed: boolean | null; physical: boolean | null };
+  /** The relay of the simulated-house mode is no BACnet object. */ simulated: boolean;
+  /** Why the read or the measurement says nothing about now. '' when it does. */ doubt: { read: string; physical: string };
 };
 
 export const TICK_LATE_MS = 150000;
@@ -54,15 +60,29 @@ export function ago(ms: number | null | undefined, now: number): string {
   if (s < -5) return `${-s} s in the future`;
   return s < 120 ? `${Math.max(0, s)} s ago` : s < 7200 ? `${Math.round(s / 60)} min ago` : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
 }
+const dev = (e: Evidence) => e.deviceNow ?? e.now;
+
+export const FRESH_MS = 150000; // a read or a sample that is older says nothing about now
+const AHEAD_MS = 5000; // clocks that differ by less are taken for the same
+const SWITCH_MS = 10000; // a contact and a measurement need a moment to follow a command
+/** Why an observation proves nothing about the present command, or ''. `since` is when the output was last switched. */
+export function doubtOf(at: number | null | undefined, now: number, since: number | null | undefined, commanded: boolean, settle = 0): string {
+  if (at === null || at === undefined || !Number.isFinite(at)) return 'it has no time';
+  if (at - now > AHEAD_MS) return 'its time is in the future, so a clock is wrong';
+  if (now - at > FRESH_MS) return `it is too old, from ${ago(at, now)}`;
+  if (since === null || since === undefined) return commanded ? 'nobody knows whether it is from before or after the command' : '';
+  return at >= since + settle ? '' : settle && at >= since ? 'it is from the moment of switching' : 'it is from before the output was last switched';
+}
+const sinceOf = (role: Role, e: Evidence, by: 'page' | 'edge') => (by === 'edge' ? e.edge?.changed_at?.[role] : e.page.changedAt?.[role]);
 export const edgeAlive = (s: EdgeStatus | null, now: number) => !!s && now - s.tick_at < TICK_LATE_MS && now - s.tick_at > -TICK_LATE_MS;
 
 /** The edge service is in charge when it is switched on in a mode with outputs and still runs. Otherwise the page is, or nobody. */
-export const inCharge = (e: Evidence): 'page' | 'edge' => (e.page.active && e.page.controls && !(edgeAlive(e.edge, e.now) && e.edge!.enable.on && e.edge!.mode === 'field') ? 'page' : e.edge ? 'edge' : 'page');
+export const inCharge = (e: Evidence): 'page' | 'edge' => (e.page.active && e.page.controls && !(edgeAlive(e.edge, dev(e)) && e.edge!.enable.on && e.edge!.mode === 'field') ? 'page' : e.edge ? 'edge' : 'page');
 
 const row = (id: string, title: string, state: StepState, code: string, text: string, source: string, at: number | null = null): OpsStep => ({ id, title, state, code, text, source, at });
 
 /** From the BACnet point to the terminal: the same for both controllers, from reads that this page made itself. */
-function terminal(role: Role, e: Evidence): OpsStep[] {
+function terminal(role: Role, e: Evidence, by: 'page' | 'edge', leased: boolean): OpsStep[] {
   const r = e.relays[role];
   const name = WORD[role].toLowerCase();
   if (e.host === 'engineering') return [row('point', 'Platform point', 'unknown', 'simulation_only', 'This workspace has no field points. It simulates', 'this page')];
@@ -82,9 +102,11 @@ function terminal(role: Role, e: Evidence): OpsStep[] {
     return [...out, row('priority', 'Priority array', read ? 'block' : 'unknown', read?.code || 'communication', why, 'BACnet read'), row('present', 'Present value', 'unknown', 'communication', 'Not known without a read', 'BACnet read')];
   }
   const at = read.at ?? null;
+  const doubt = doubtOf(at, dev(e), sinceOf(role, e, by), leased);
+  if (doubt) return [...out, row('priority', 'Priority array', 'unknown', 'read_not_current', `The last read says nothing about now: ${doubt}`, 'BACnet read', at), row('present', 'Present value', 'unknown', 'read_not_current', `The last read says nothing about now: ${doubt}`, 'BACnet read', at)];
   const array = read.array ?? [];
   const taken = array.map((v, i) => (v === null ? 0 : i + 1)).filter(Boolean);
-  const mine = e.page.leased[role] || !!(edgeAlive(e.edge, e.now) && e.edge!.on[role] && e.edge!.mode === 'field');
+  const mine = e.page.leased[role] || !!(edgeAlive(e.edge, dev(e)) && e.edge!.on[role] && e.edge!.mode === 'field');
   const other = taken.filter((s) => !(mine && s === OWN_SLOT));
   out.push(array.length !== 16 ? row('priority', 'Priority array', 'block', 'no_priority_array', 'The object has no priority array of 16 slots, so nobody could see who commands it', 'BACnet read', at)
     : other.length ? row('priority', 'Priority array', 'block', mine && other[0] < OWN_SLOT ? 'higher_priority' : 'slot_occupied', `Slot ${other[0]} holds ${array[other[0] - 1] === 1 ? 'on' : array[other[0] - 1] === 0 ? 'off' : array[other[0] - 1]}. It belongs to somebody else and is never cleared from here`, 'BACnet read', at)
@@ -95,13 +117,31 @@ function terminal(role: Role, e: Evidence): OpsStep[] {
 }
 const describe = (p: DevicePoint) => { const a = p.hpldata?.deviceAddress; const id = a?.deviceId || p.attrs?.device_id; return id ? `device ${id}` : a?.mac ? `address ${a.mac}` : 'an unknown device'; };
 
-/** `commanded`: this controller holds the output and the device reads it as on. A measurement that says off is a fault then. */
-function feedback(role: Role, e: Evidence, commanded: boolean): OpsStep {
+/** What a separate measurement proves about now. Without a review, a time after the command and a value of on or off it proves nothing. */
+function measured(role: Role, e: Evidence, by: 'page' | 'edge', leased: boolean): { is: boolean | null; code: string; doubt: string } {
+  const f = e.feedback[role];
+  const no = (code: string, doubt: string) => ({ is: null, code, doubt });
+  if (!f) return no('no_feedback', 'no separate measurement is mapped');
+  if (f.error) return no('feedback_missing', `the last try to read it failed: ${f.error}`);
+  if (f.value === null) return no('feedback_missing', 'it gave no value');
+  const output = e.relays[role]?.point;
+  if (f.point && output && f.point.uuid === output.uuid) return no('feedback_not_separate', 'it is the output itself and no separate measurement');
+  const pin = f.point ? pinProblem(f.point, f.pin) : 'where it comes from is not known';
+  if (pin) return no('feedback_not_reviewed', `nobody has confirmed what it measures: ${pin}`);
+  if (f.value !== 0 && f.value !== 1) return no('feedback_not_binary', `its value ${f.value} is neither on nor off`);
+  const doubt = doubtOf(f.at, dev(e), sinceOf(role, e, by), leased, SWITCH_MS);
+  return doubt ? no('feedback_not_current', doubt) : { is: f.value === 1, code: '', doubt: '' };
+}
+export const lastSeen = (f: FeedbackEvidence) => (f.value === null ? 'no value' : f.value === 1 ? 'on' : f.value === 0 ? 'off' : String(f.value));
+
+/** `confirmed`: what the device says about its output now. A measurement that contradicts it is a fault. */
+function feedback(role: Role, e: Evidence, m: ReturnType<typeof measured>, leased: boolean, confirmed: boolean | null): OpsStep {
   const f = e.feedback[role];
   if (!f) return row('physical', 'Physical feedback', 'unknown', 'no_feedback', 'No separate measurement is mapped. A BACnet value does not prove that a relay contact closed', 'bindings');
-  if (f.value === null) return row('physical', 'Physical feedback', 'unknown', 'feedback_missing', `${f.name}: ${f.error || 'no new value'}`, f.name, f.at);
-  if (commanded && !f.value) return row('physical', 'Physical feedback', 'block', 'not_proved', `Commanded and reads on, but ${f.name} measures off. Look at the relay, its contact and the wiring`, f.name, f.at);
-  return row('physical', 'Physical feedback', 'ok', f.value ? 'proved_on' : 'proved_off', `${f.name} says ${f.value ? 'on' : 'off'}`, f.name, f.at);
+  if (m.is === null) return row('physical', 'Physical feedback', 'unknown', m.code, `${f.name} proves nothing about now: ${m.doubt}.${f.value === null ? '' : ` Its last value was ${lastSeen(f)}`}`, f.name, f.at);
+  if (leased && confirmed && !m.is) return row('physical', 'Physical feedback', 'block', 'not_proved', `Commanded and reads on, but ${f.name} measures off. Look at the relay, its contact and the wiring`, f.name, f.at);
+  if (confirmed === false && m.is) return row('physical', 'Physical feedback', 'block', 'measures_on', `The device reads its output as off, but ${f.name} measures on. Something else drives the equipment, or a contact sticks`, f.name, f.at);
+  return row('physical', 'Physical feedback', 'ok', m.is ? 'proved_on' : 'proved_off', `${f.name} measures ${m.is ? 'on' : 'off'}`, f.name, f.at);
 }
 
 function pagePath(role: Role, e: Evidence): OpsStep[] {
@@ -148,36 +188,38 @@ function edgePath(role: Role, e: Evidence): OpsStep[] {
   const s = e.edge!;
   const when: Record<string, number | null> = { sensor: s.zone.at ?? null };
   const rows = s.steps[role].map((g) => row(g.id, TITLES[g.id] ?? g.id, g.state, g.code, g.text, g.id === 'sensor' ? `${s.zone.source}${s.zone.name ? `, ${s.zone.name}` : ''}` : 'edge service', when[g.id] ?? s.tick_at));
-  if (edgeAlive(s, e.now)) return rows;
+  if (edgeAlive(s, dev(e))) return rows;
   // Everything the service said is history now, so its silence comes first and nothing of it counts as checked.
-  return [row('scheduler', 'Scheduler', 'block', 'scheduler_silent', `The edge service last ran ${ago(s.tick_at, e.now)}. ${!e.owner ? 'Whether a command of it is still held was not read' : e.owner.held ? 'A command is still held on the platform. It ends with its lease' : 'Nobody holds an output now'}`, 'edge service', s.tick_at),
-    ...rows.filter((r) => r.id !== 'scheduler').map((r) => ({ ...r, state: 'unknown' as const, text: `${ago(s.tick_at, e.now)}: ${r.text}` }))];
+  return [row('scheduler', 'Scheduler', 'block', 'scheduler_silent', `The edge service last ran ${ago(s.tick_at, dev(e))}. ${!e.owner ? 'Whether a command of it is still held was not read' : e.owner.held ? 'A command is still held on the platform. It ends with its lease' : 'Nobody holds an output now'}`, 'edge service', s.tick_at),
+    ...rows.filter((r) => r.id !== 'scheduler').map((r) => ({ ...r, state: 'unknown' as const, text: `${ago(s.tick_at, dev(e))}: ${r.text}` }))];
 }
 
 export function explain(role: Role, e: Evidence, by = inCharge(e)): Explanation {
   const first = by === 'edge' && e.edge ? edgePath(role, e) : pagePath(role, e);
-  const alive = by === 'edge' ? edgeAlive(e.edge, e.now) : e.page.active;
+  const alive = by === 'edge' ? edgeAlive(e.edge, dev(e)) : e.page.active;
   const called = !alive ? null : by === 'edge' ? e.edge!.call[role] : e.page.call && e.page.decidedAt !== null && e.now - e.page.decidedAt <= TICK_LATE_MS ? (role === 'heat' ? e.page.call.heating : e.page.call.cooling) : null;
   const leased = by === 'edge' ? (alive ? !!e.edge!.relays?.[role]?.holding : false) : e.page.leased[role];
   const simulated = by === 'edge' && e.edge?.mode === 'bench';
   const read = simulated ? e.edge!.relays?.[role] ?? null : e.relays[role]?.read ?? null;
-  const confirmed = e.host === 'engineering' || !read || read.problem || read.present === null || read.present === undefined ? null : read.present === 1;
-  const f = e.feedback[role];
-  const physical = simulated || !f || f.value === null ? null : f.value !== 0;
-  const field = simulated ? [] : [...terminal(role, e), feedback(role, e, !!confirmed && leased)];
+  const wrong = !read ? 'it was not read' : read.problem ? `the read failed: ${read.problem}` : read.present !== 0 && read.present !== 1 ? 'the device gave no value of on or off' : doubtOf(read.at, dev(e), sinceOf(role, e, by), leased);
+  const confirmed = e.host === 'engineering' || wrong ? null : read!.present === 1;
+  const m = simulated || e.host === 'engineering' ? { is: null, code: '', doubt: 'nothing real is connected' } : measured(role, e, by, leased);
+  const physical = m.is;
+  const field = simulated ? [] : [...terminal(role, e, by, leased), feedback(role, e, m, leased, confirmed)];
   const steps = [...first, ...(e.host === 'engineering' ? [] : field)];
   const stop = steps.find((s) => s.state === 'block' || s.state === 'idle') ?? null;
   const word = WORD[role];
   // Off is a statement about the device, so it needs a read. Without one only the call is known.
   const unread = e.host === 'edge' && !simulated && confirmed === null;
-  const answer = confirmed && leased && physical === false ? `${word} is commanded and the device reads it as on, but the measurement at the terminal says off.`
-    : confirmed && leased ? `${word} is commanded and ${simulated ? 'the simulated relay' : 'the device'} reads it as on.${physical ? '' : simulated ? ' Nothing real is connected.' : ' Whether the contact closed is not measured.'}`
+  const answer = confirmed === false && physical ? `The device reads its ${word.toLowerCase()} output as off, but the measurement at the terminal says on.`
+    : confirmed && leased && physical === false ? `${word} is commanded and the device reads it as on, but the measurement at the terminal says off.`
+    : confirmed && leased ? `${word} is commanded and ${simulated ? 'the simulated relay' : 'the device'} reads it as on.${physical ? '' : simulated ? ' Nothing real is connected.' : ` Whether the contact closed is not ${e.feedback[role] ? 'proved' : 'measured'}.`}`
     : confirmed ? `${word} reads on, and not because of this controller.`
-      : unread && stop ? `${called ? `${word} is called for. ` : ''}Whether the output is on is not known, it was not read. ${called === null ? 'This controller decides nothing' : called ? 'In the way' : 'No call'}: ${lower(stop.text)}.`
+      : unread ? `${leased ? `${word} is commanded. ` : called ? `${word} is called for. ` : ''}Whether the output is on is not known: ${wrong}.${stop ? ` ${called === null ? 'This controller decides nothing' : called ? 'In the way' : 'No call'}: ${lower(stop.text)}.` : ''}`
       : called && stop ? `${word} is called for and stays off: ${lower(stop.text)}.`
         : stop ? `${word} is off: ${lower(stop.text)}.`
           : called ? `${word} is called for.` : `${word}: not enough evidence. See the steps marked unknown.`;
-  return { role, by, steps, first: stop, answer: answer.replace(/\.\.$/, '.'), chain: { requested: called === null ? null : by === 'edge' ? !!e.edge!.want[role] || called : called, called, leased: e.host === 'engineering' ? null : leased, confirmed, physical } };
+  return { role, by, steps, first: stop, answer: answer.replace(/\.\.$/, '.'), chain: { requested: called === null ? null : by === 'edge' ? !!e.edge!.want[role] || called : called, called, leased: e.host === 'engineering' ? null : leased, confirmed, physical }, simulated, doubt: { read: e.host === 'engineering' ? '' : wrong, physical: m.doubt } };
 }
 const lower = (s: string) => (/^[A-Z][a-z]/.test(s) && !/^(EnergyPlus|Slot)/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
 

@@ -28,6 +28,7 @@ import { formatTemp, type UnitMode } from './lib/units';
 import { useRealPoints, useZoneOf } from './lib/useRealPoints';
 import { type Contract, type Feature, gateText, missing, NO_CONTRACT, readContract } from './lib/contract';
 import { edgeAlive, type EdgeStatus, type Evidence, type RelayEvidence } from './lib/ops';
+import { nfNow } from './lib/nfApi';
 import { readEdge, readOnly, readOwner } from './lib/opsRead';
 import { Closed, Guarded, NextStep, useStaleBuild, WorkspaceHead } from './components/ops/Shell';
 import { StatusPanel } from './components/ops/StatusPanel';
@@ -411,19 +412,20 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
       const lost = relays.problems?.[role];
       relayEvidence[role] = { wanted: b.real_point, pin: b.pin, point: seen?.point ?? null, problem: lost?.text ?? (relays.error ? relays.message : ''), code: lost?.code ?? '', read: seen?.readAt ? { array: seen.array ?? [], slot: seen.slot, present: seen.on === null ? null : Number(seen.on), at: seen.readAt } : seen && relays.error ? { problem: relays.message, code: 'communication' } : null } satisfies RelayEvidence;
     }
-    const measured = (id: string) => { const p = points[id]; return p ? { name: p.name, value: p.value, at: p.at, error: p.error } : undefined; };
+    const measured = (id: string) => { const p = points[id]; return p ? { name: p.name, value: p.last, at: p.at, error: p.failed ? p.error : '', point: p.point, pin: config.bindings.find((b) => b.id === id)?.pin } : undefined; };
     return {
-      now, host: onNf ? 'edge' : 'engineering', edge: edge.status, edgeError: edge.error, owner: edge.owner, relays: relayEvidence,
+      now, deviceNow: nfNow(), host: onNf ? 'edge' : 'engineering', edge: edge.status, edgeError: edge.error, owner: edge.owner, relays: relayEvidence,
       feedback: Object.fromEntries((['heat', 'cool'] as const).flatMap((r) => { const m = measured(`${r}_feedback`); return m ? [[r, m]] : []; })),
       page: {
         runId: run?.run_id ?? null, runText: active ? `running, step ${run!.step_index}` : !run ? 'No run. Press Start to simulate' : `The run is over: ${run.finished ? 'finished' : run.status}`, active, clock, controls: controls && controller.drivesFastClock, watching: !controls, house: view === 'house', controller: controller.label,
         requested: sp, applied: applied === key, band: true, simZone: { c: houseSample?.zone_temp_c ?? null, at: stepAt }, stepSeconds: sampleSeconds, decidedAt: decidedAt || null, call: decision.call, error,
         armed: relays.armed, relayMessage: relays.message, relayError: relays.error, leased: { heat: relays.relays.some((r) => r.role === 'heat' && holds(r)), cool: relays.relays.some((r) => r.role === 'cool' && holds(r)) },
+        changedAt: Object.fromEntries(relays.relays.map((r) => [r.role, r.changedAt])),
       },
     };
   }, [now, edge, relays, config.bindings, points, run, active, clock, controls, controller, view, sp, applied, key, houseSample, stepAt, sampleSeconds, decidedAt, decision, error]);
   const where = config.twin || (onNf ? 'no server' : 'this computer');
-  const edgeRuns = edgeAlive(edge.status, now);
+  const edgeRuns = edgeAlive(edge.status, nfNow());
   const mode = !relays.armed && (relays.release === 'pending' || relays.release === 'unknown') ? 'Outputs switched off, release not confirmed' : relays.armed ? `Outputs armed${silentSince ? ', simulation disconnected' : ''}` : silentSince ? 'Disconnected from the simulation' : active ? 'Simulation only' : onNf && edgeRuns ? `Page stopped, edge service in ${edge.status!.mode} mode` : 'Stopped';
   const holder = relays.relays.some((r) => holds(r)) ? 'this page' : edge.owner?.held ? 'the edge service or another page' : edge.owner ? 'nobody' : 'owner not known';
   const combined = onNf && config.combined;

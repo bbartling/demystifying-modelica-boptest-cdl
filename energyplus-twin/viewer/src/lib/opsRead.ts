@@ -1,6 +1,7 @@
 /** Everything the wiring check and the status panel read on the device. A request that is not a GET is refused here, before it leaves the page. */
 import { allPoints, pickPoint } from './binding';
 import type { RelayRead } from './edgeCore';
+import { nfNow } from './nfApi';
 import type { EdgeStatus, Evidence, RelayEvidence } from './ops';
 import { type BacnetValue, COMMAND_NAME, resolveRelay, scalar, type Role } from './relay';
 import type { PointBinding } from './twinConfig';
@@ -42,7 +43,7 @@ export async function readRelay(query: string, get: Get): Promise<RelayRead> {
   try {
     const array = ((await property('PROP_PRIORITY_ARRAY')).array ?? []).map((v) => (v.null ? null : scalar(v)));
     const present = scalar(await property('PROP_PRESENT_VALUE'));
-    return { array, present, at: Date.now() };
+    return { array, present, at: nfNow() };
   } catch (e) {
     return { problem: (e as Error).message, code: 'communication' };
   }

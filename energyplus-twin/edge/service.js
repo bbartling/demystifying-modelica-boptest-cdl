@@ -38,6 +38,11 @@ function create(ports) {
   let working = false;
 
   const empty = () => ({ ...core.fresh(), instance: null, claimed_at: null, command: null, failures: 0, lockout: '', lockout_at: null, configured: null, counts: { ticks: 0, missed: 0 } });
+  /** The state after an output was switched. `changed_at` is the moment after the write itself, so that a page can tell a measurement from before it. */
+  const switched = (state, role, on, now) => {
+    const next = core.confirm(state, role, on, now);
+    return next === state ? state : { ...next, changed_at: { ...state.changed_at, [role]: clock.now() } };
+  };
   const outputsFor = (mode, config) => (mode === 'bench' ? ports.fakeOutputs : ports.outputs(config));
   const NO_ORDERS = { enable: { on: false, by: '', at: null }, hold: null, reset_at: null, configured: null };
   const orders = async () => ({ ...NO_ORDERS, ...((await store.get(KEYS.orders)) || {}) });
@@ -130,7 +135,7 @@ function create(ports) {
       }
       state = { ...state, release: got };
     } else if (state.release && state.release.state !== 'confirmed') state = { ...state, release: await release(outputs, []) }; // look again
-    if (!state.command) for (const role of core.ROLES) state = core.confirm(state, role, false, now);
+    if (!state.command) for (const role of core.ROLES) state = switched(state, role, false, now);
     return state;
   }
 
@@ -142,7 +147,7 @@ function create(ports) {
       } catch (e) {
         return { state, gate: no('renewal_failed', 'The lease was not renewed: ' + text(e)), lost: true };
       }
-      for (const role of core.ROLES) state = core.confirm(state, role, false, now); // it had ended, so the platform took everything back
+      for (const role of core.ROLES) state = switched(state, role, false, now); // it had ended, so the platform took everything back
       state = { ...state, command: null };
     }
     try {
@@ -198,8 +203,8 @@ function create(ports) {
     if (mine.took) { // the instance before is silent, not certainly gone: end what it holds, so that a late write of it is refused
       const left = (await store.get(KEYS.claim)) || (state.command && { ...state.command, mode: state.command_mode, heat: config.heat, cool: config.cool });
       if (left) state = { ...(await letGo({ ...state, command: { id: left.id, until: left.until } }, outputsFor(left.mode, left), now, 'the instance before was silent', rows)), command: null };
-      for (const role of core.ROLES) state = core.confirm(state, role, false, now);
-      if (left && left.wrote) state = { ...state, off_at: { ...state.off_at, [left.wrote]: Math.max(state.off_at[left.wrote] || 0, Math.min(now, left.until)) } }; // switched on perhaps, and never stored
+      for (const role of core.ROLES) state = switched(state, role, false, now);
+      if (left && left.wrote) state = { ...state, off_at: { ...state.off_at, [left.wrote]: Math.max(state.off_at[left.wrote] || 0, Math.min(now, left.until)) }, changed_at: { ...state.changed_at, [left.wrote]: clock.now() } }; // switched on perhaps, and never stored
     }
     // Left over from another mode: given back before anything else.
     const changed = state.configured !== asked.configured;
@@ -240,7 +245,7 @@ function create(ports) {
             const after = await outputs.settle(role, false);
             relays[role] = { ...after, holding: false };
             if (core.occupied(after.array).includes(outputs.slot)) throw new Error(role + ' is still held after its release');
-            state = core.confirm(state, role, false, now);
+            state = switched(state, role, false, now);
             rows.push({ at: now, what: role + ' off', why: (seen.block[role] || {}).text || '' });
           }
         }
@@ -249,7 +254,7 @@ function create(ports) {
             await store.set(KEYS.claim, { id: state.command.id, until: state.command.until, instance, mode, heat: config.heat, cool: config.cool, wrote: role });
             await mayWrite(now, asked.enable.at);
             await outputs.write(state.command.id, role);
-            state = core.confirm(state, role, true, now); // from here on it may be on, whatever the read-back says
+            state = switched(state, role, true, now); // from here on it may be on, whatever the read-back says
             const after = await outputs.settle(role, true);
             relays[role] = { ...after, holding: true };
             if (after.present !== 1) throw new Error(role + ' was accepted, and the output does not read back active');
@@ -273,7 +278,7 @@ function create(ports) {
     const status = {
       format: FORMAT, mode, instance, tick: state.tick, tick_at: now, done_at: clock.now(), counts: state.counts, config_problems: wrong,
       setpoints: seen.setpoints, zone: { ...zone, value_c: zone.value_c === undefined ? null : zone.value_c }, call: seen.call, want: seen.want, on: state.on, steps: seen.steps, block: seen.block,
-      relays: relays && { kind: outputs ? outputs.kind : 'read only', slot: outputs ? outputs.slot : null, ...relays }, lease_until: state.command ? state.command.until : null, release: state.release || null, enable: asked.enable, lockout: state.lockout,
+      relays: relays && { kind: outputs ? outputs.kind : 'read only', slot: outputs ? outputs.slot : null, ...relays }, changed_at: state.changed_at || null, lease_until: state.command ? state.command.until : null, release: state.release || null, enable: asked.enable, lockout: state.lockout,
       run: state.run || null, twin: state.twin || null,
     };
     // A restart in between leaves the claim of this minute and the command id: the outputs stay leased and the next minute goes on from there.

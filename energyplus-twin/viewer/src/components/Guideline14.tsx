@@ -87,12 +87,12 @@ export default function Guideline14({ server, contract, where, onOperator }: { s
 }
 
 /** The stored score of the bundled house. With another model active it is folded, so nobody takes its numbers for those of that model. */
-function Box({ closed, children }: { closed: boolean; children: React.ReactNode }) {
+export function Box({ closed, children }: { closed: boolean; children: React.ReactNode }) {
   return closed ? <details className="gl14-example" data-testid="gl14-example"><summary>Example: the stored score of the bundled house. It says nothing about the active model.</summary>{children}</details> : <>{children}</>;
 }
 
 /** What this server found when it repeated the year of a model that was brought in. */
-function OwnScore({ server, score, limits: usual }: { server: TwinServer; score: Judged; limits: { nmbe_pct: number; cvrmse_pct: number } }) {
+export function OwnScore({ server, score, limits: usual }: { server: TwinServer; score: Judged; limits: { nmbe_pct: number; cvrmse_pct: number } }) {
   const v = score.evidence?.verified;
   const { doc } = useDoc<{ calibration: { verified: null | { checked_at: string; fuel: string; measured_kwh?: number[]; modeled_kwh?: number[] } } }>(server, v && score.evidence?.import_id ? `/api/model/imports/${score.evidence.import_id}` : null);
   const last = doc?.calibration.verified;
