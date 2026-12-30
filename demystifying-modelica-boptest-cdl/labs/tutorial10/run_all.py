@@ -14,6 +14,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -65,7 +66,8 @@ def report_tier() -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    files = deploy_nf.package(RESULTS / "nf_app_check")  # never the folder of a package that somebody means to install
+    with tempfile.TemporaryDirectory() as folder:  # never the folder of a package that somebody means to install
+        files = deploy_nf.package(Path(folder) / "package")
     print(f"Lesson 10: packaged {len(files)} NF app files (eplus-twin hook + React viewer, app id energyplus-twin)")
     nf = os.environ.get("NF_URL", "")
     state, detail = preflight(nf)

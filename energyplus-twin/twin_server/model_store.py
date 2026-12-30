@@ -174,15 +174,6 @@ def _place_new_folder(temp: Path, target: Path) -> None:
     sync_dir(target.parent)
 
 
-def file_id(path: Path) -> tuple[int, int] | None:
-    """Which file has this name now, None if nobody can say. On most disks it stays the same when a file gets another name."""
-    try:
-        found = os.stat(path)
-    except OSError:
-        return None
-    return (found.st_dev, found.st_ino) if found.st_ino else None  # some network drives give no number
-
-
 class ModelStore:
     def __init__(self, path: Path | str, expected_id: str | None = None, backup: bool = False):
         """expected_id: refuse any other store found at the path later. backup: also accept a file made by backup()."""

@@ -51,7 +51,8 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
-| 2026-12-29 | this change | Lesson 10: tests, the lesson runner and the BOPTEST teaching package use folders of their own, so `results/nf_app` stays the package that you mean to install (`deploy_nf.py --out`). Lesson 14: an inbox or archive is kept when the disk gives no file numbers. |
+| 2026-12-29 | this change | Lesson 14: an archive or inbox that has its name is never deleted by a failure; `unlisted_archive_files` names what is left. Lesson 10: a package is built apart and never replaces a folder with files; the one before stays as `nf_app.before-NNN`. |
+| 2026-12-29 | this change | Lesson 10: tests, the lesson runner and the BOPTEST teaching package use folders of their own, so `results/nf_app` stays the package that you mean to install (`deploy_nf.py --out`). |
 | 2026-12-29 | this change | Lesson 14: an archive is read back in a folder of its own and never over a file that appears meanwhile; a restore locks its inboxes against every writer; a cleanup compares every stored byte with the archive; the benchmark report counts repeated events. |
 | 2026-12-29 | this change | Lesson 14: a corrected or withdrawn reading is taken out of the next forecasts, and changes no earlier uncertainty band. |
 | 2026-12-29 | this change | Lesson 14: a new file gets its name in one step that never replaces one, or the command refuses (`_place_new`, tested by `test_publication.py` on Windows and Linux). A copy for an older server is changed before it gets its name. |

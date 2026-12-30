@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from . import forecast, model_workspace, recovery
-from .model_store import ModelStore, StoreError, _place_new, file_id, sync_file
+from .model_store import ModelStore, StoreError, _place_new, sync_file
 from .store import SqliteRepository, utc_now
 
 FORMAT = "twin-archive/v1"
@@ -96,7 +96,6 @@ def signature(created_at: str, state: str, doc: str, attempts: Iterable, answers
 
 
 # --- archive: reading ------------------------------------------------------------------------------
-DRAFT = re.compile(r"\.forecasts-\d{8}-[0-9a-f]{8}\.zip\.part")
 
 
 def _plain(exc: Exception) -> str:
@@ -427,7 +426,7 @@ class Keeper:
                     "note": "The database file does not become smaller after a cleanup. SQLite uses the reusable part again. Other users of the disk are not counted."}
         reached = self._when(limit - used, growth, now)
         return {"at": now.isoformat(), "kinds": kinds, "inboxes": self._inboxes(now), "limit": {"bytes": limit, "used_bytes": used, "left_bytes": max(0, limit - used), "share": round(used / limit, 4), "full": used > limit},
-                "disk": disk, "growth": growth, "limit_reached_on": reached or "not known", "policy": self.policy(), "archives": len(self.archives())}
+                "disk": disk, "growth": growth, "limit_reached_on": reached or "not known", "policy": self.policy(), "archives": len(self.archives()), "unlisted_archive_files": self.unlisted()}
 
     # --- policy ----------------------------------------------------------------------------------
     def policy(self) -> dict[str, Any]:
@@ -474,6 +473,14 @@ class Keeper:
         out = [json.loads(d) for (d,) in self._rows("storage_archives", "SELECT doc FROM storage_archives ORDER BY created_at, archive_id")]
         return [{**a, "present": bool(self.folder and (self.folder / a["name"]).is_file())} for a in out]
 
+    def unlisted(self) -> list[dict[str, Any]]:
+        """Files in the archive folder that no list names: from an export that failed or was killed, or put there by somebody. None is ever deleted."""
+        if self.folder is None or not self.folder.is_dir():
+            return []
+        known = {a["name"] for a in self.archives()}
+        found = [p for pattern in ("*.zip", ".export-*/*", ".forecasts-*.part") for p in self.folder.glob(pattern) if p.is_file() and p.name not in known or p.parent != self.folder]
+        return [{"name": p.relative_to(self.folder).as_posix(), "bytes": p.stat().st_size} for p in sorted(found) if p.is_file()]
+
     def tombstone(self, kind: str, key: str) -> dict[str, Any] | None:
         rows = self._rows("storage_tombstones", "SELECT doc FROM storage_tombstones WHERE kind = ? AND id = ?", (kind, key))
         return json.loads(rows[0][0]) if rows else None
@@ -502,10 +509,6 @@ class Keeper:
             if self._parts(key)["open"]:
                 raise Refused(f"forecast {key} is waiting or running; export it when it has ended")
         with self._alone() as folder:
-            for left in folder.glob(".forecasts-*.part"):  # of an export that was killed; other files here belong to somebody
-                if DRAFT.fullmatch(left.name) and left.is_file():
-                    with contextlib.suppress(OSError):
-                        left.unlink()
             marks = ",".join("?" * len(keys))
             need = self.repo._all(f"SELECT COALESCE(SUM(LENGTH(doc)), 0) FROM forecast_steps WHERE forecast_id IN ({marks})", keys)[0][0] + \
                 self.repo._all(f"SELECT COALESCE(SUM(LENGTH(body)), 0) FROM traces WHERE trace_id IN (SELECT json_extract(doc, '$.trace_id') FROM forecasts WHERE forecast_id IN ({marks}))", keys)[0][0]
@@ -513,20 +516,13 @@ class Keeper:
                 raise forecast.Overfull(f"the archive may need {need} bytes, and {SPARE_BYTES} must stay free; the disk has {free}")
             began, archive_id, created = time.perf_counter(), str(uuid.uuid4()), (now or dt.datetime.now(dt.timezone.utc)).isoformat()
             name = f"forecasts-{created[:10].replace('-', '')}-{archive_id[:8]}.zip"
-            draft, final, made, ours = folder / f".{name}.part", folder / name, False, None
+            final = folder / name
+            work = Path(tempfile.mkdtemp(prefix=".export-", dir=folder))  # only this export works in here
+            draft, made, tried = work / name, False, False
 
-            def undo() -> str:
-                """Remove what this export made and nothing else. Says what is left."""
-                left = ""
-                if ours and os.path.lexists(final):
-                    now = file_id(final)
-                    if ours[0] is None or now is None:  # two unknown numbers say nothing, also not that they are equal
-                        left = f"; {final.name} is not listed, and was kept because on this disk it can not be told whether this export made it"
-                    elif now == ours[0]:
-                        final.unlink(missing_ok=True)
-                if made:
-                    draft.unlink(missing_ok=True)
-                return left or "; nothing was kept of it"
+            def left() -> str:
+                """What a failure leaves. A file that has its name stays: nobody can check and delete it in one step."""
+                return f"{final.name} is in the archive folder and not listed. It was kept. Look at it with 'verify', and export again" if tried and os.path.lexists(final) else "nothing was kept of it"
 
             try:
                 try:
@@ -547,21 +543,22 @@ class Keeper:
                 if [f["signature"] for f in seen["forecasts"]] != [self._parts(key)["signature"] for key in keys]:
                     raise Refused("a forecast changed while it was exported; nothing was kept")
                 self.fault("verified")
-                ours = (file_id(draft),)
+                tried = True
                 try:
                     _place_new(draft, final)
                 except FileExistsError as exc:
-                    ours = None
+                    tried = False
                     raise Refused(f"another program has made {final.name}; it stays as it is, try again") from exc
                 doc = {"archive_id": archive_id, "name": name, "sha256": seen["sha256"], "bytes": seen["bytes"], "format": FORMAT, "created_at": created, "verified_at": utc_now(), "forecasts": seen["forecasts"],
                        "write_s": round(wrote, 3), "verify_s": round(time.perf_counter() - began, 3)}
                 self.repo._all("INSERT INTO storage_archives VALUES (?, ?, ?)", (archive_id, created, json.dumps(doc)))
             except (OSError, sqlite3.OperationalError) as exc:
-                raise forecast.Overfull(f"the archive could not be written ({_plain(exc)}){undo()}. No forecast was deleted") from exc
-            except BaseException:
-                undo()
-                raise
-            draft.unlink(missing_ok=True)
+                raise forecast.Overfull(f"the archive could not be written ({_plain(exc)}); {left()}. No forecast was deleted") from exc
+            finally:
+                with contextlib.suppress(OSError):
+                    if made:
+                        draft.unlink(missing_ok=True)
+                    work.rmdir()  # stays when somebody else put something in it
         return doc
 
     def _entries(self, key: str, p: Mapping[str, Any]) -> Iterator[tuple[str, Callable[[], Iterable[bytes]]]]:

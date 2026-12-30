@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-from .model_store import ModelStore, StoreError, _place_new, _place_new_folder, copy_database, file_id, sync_dir, sync_file
+from .model_store import ModelStore, StoreError, _place_new, _place_new_folder, copy_database, sync_dir, sync_file
 from .store import RunLinks, check_run_db
 
 SIDE_FILES = ("-journal", "-wal", "-shm")
@@ -167,12 +167,12 @@ def _plan_inboxes(source: Path, manifest: dict[str, Any] | None) -> list[dict[st
 
 @contextlib.contextmanager
 def _with_inboxes(plan: list[dict[str, Any]], store: Path) -> Iterator[None]:
-    """Missing inboxes go in place first; they disappear again when the restore of the databases was not decided.
+    """Missing inboxes go in place first. One that has its name is never deleted again, also when the restore of the databases fails: it holds
+    everything of the backup, and nobody can compare a file and delete it in one step. The next restore finds it and goes on from it.
 
-    From before that until the end nobody else can open such an inbox for writing: a program that collects readings holds the same lock as long
-    as it runs. A program of an older version does not, so an inbox that is not exactly the copy any more is never deleted.
+    Until the end nobody else can open such an inbox for writing: a program that collects readings holds the same lock as long as it runs.
     """
-    made: list[tuple[Path, str, tuple[int, int] | None]] = []
+    made: list[Path] = []
     locks: list[StoreLock] = []
     try:
         for row in plan:
@@ -186,46 +186,26 @@ def _with_inboxes(plan: list[dict[str, Any]], store: Path) -> Iterator[None]:
                     shutil.copyfile(row["from"], draft)
                     give_to_owner(draft, target.parent)
                     sync_file(draft)
-                    copied = _file_sha(draft)
-                    made.append((target, copied, file_id(draft)))  # before it has its name: an error can also come right after that
                     try:
                         _place_new(draft, target)
                     except FileExistsError as exc:
-                        made.pop()
                         raise StoreError(f"{target} was made while the restore began; try again") from exc
+                    except OSError:
+                        if os.path.lexists(target):  # the error came after the name was given
+                            made.append(target)
+                        raise
+                    made.append(target)
                 finally:
                     draft.unlink(missing_ok=True)
         yield
-    except BaseException as exc:
-        kept = []
-        if not _intent(store).exists():
-            for path, copied, which in made:
-                if not os.path.lexists(path):
-                    continue
-                now = file_id(path)
-                if which is None or now is None:  # two unknown numbers say nothing, also not that they are equal
-                    kept.append(f"{path} was kept, because on this disk it can not be told whether it is still the same file")
-                elif now != which or not _take_back(path, copied):
-                    kept.append(f"{path} changed meanwhile, for example by new readings, so it was kept with all of them")
-        if kept and isinstance(exc, Exception):
-            raise StoreError(f"{exc}. The databases were not restored. The inbox {'; the inbox '.join(kept)}. Restore again: an inbox that holds everything of the backup stays") from exc
+    except Exception as exc:
+        if made and not _intent(store).exists():
+            raise StoreError(f"{exc}. The databases were not restored. The inbox {' and '.join(map(str, made))} was put in place and stays, with everything that is in it now. "
+                             "Restore again: an inbox that holds everything of the backup is used as it is") from exc
         raise
     finally:
         for lock in locks:
             lock.release()
-
-
-def _take_back(path: Path, copied: str) -> bool:
-    """Delete an inbox that was just put in place, unless it is not that file any more or somebody has it open."""
-    try:
-        if any(Path(f"{path}{s}").exists() for s in SIDE_FILES) or _file_sha(path) != copied:
-            return False
-        path.unlink()
-    except FileNotFoundError:
-        return True
-    except OSError:
-        return False
-    return True
 
 
 # --- backup ----------------------------------------------------------------------------------------
