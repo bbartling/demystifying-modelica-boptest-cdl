@@ -39,6 +39,14 @@ The Docker image has the converters (95 MB of it). An installation without the `
 - **Air and water.** `GET /api/model/flow` reads each air loop and each water loop. Every link has its proof: the same node, a splitter or mixer, or the loop object. A node that nothing answers is listed as an open end and never joined. Equal branches are folded in the drawing and the table has all of them. Moved boxes belong to one model text.
 - **Is it plausible?** `GET /api/model/plausibility` asks about heat for every room, hours, air for people, heating and cooling at once, limits of terminals, flows, free cooling, capacity, curves and peaks. With `run_id` it adds what that run did, minute by minute at the same time. The two stay separate statements. `unknown` is an answer: a size that EnergyPlus calculates is not in the text. Outdoor air flows of the design are never called a violation of a code. Nothing is changed or tuned.
 
+## What to change, and what to leave alone
+
+`GET /api/model/engineering-report` puts every step in one form, for a person and for an AI: object ids, reason, evidence with lines, confidence, the engine it applies to, assumptions, units, sources, the change, what is needed first, the way back and what would prove an effect. `decision` is `leave`, `try_in_a_copy` or `ask`. `kind` keeps physics methods, numerical steps, equipment and calibration parameters apart. It covers conduction (transfer functions and finite differences), moisture (EMPD and HAMT), convection, sun, zone air in time, the zone step and the step used for sizing. It never proposes a solver because a bill then fits better, and it changes nothing. In the viewer it is at the end of **Heat transfer**.
+
+`POST /api/experiments/timesteps` compares the time step of a model with 6 and 60 per hour, or others, for a week in winter and in summer or for days you name, up to a year. It does so twice: once with the same equipment sizes in every case, copied from the first and proven to repeat it, and once with equipment sized again. Without that, a change of the design looks like a change of physics. Limits in the answer say what counts as large. With an `experiment_id` the report shows the result as evidence. A shorter step is also a faster thermostat, and it is not more measured. The accepted calibration belongs to its step and stays as it is.
+
+ANNUAL
+
 ## Questions about a building
 
 `GET /api/model/physics/answers`, or `physics-answers` on the command line, answers for one model:

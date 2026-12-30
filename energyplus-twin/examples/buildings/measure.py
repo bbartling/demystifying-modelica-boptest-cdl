@@ -13,12 +13,14 @@ import json
 import os
 import platform
 import socket
+import sqlite3
 import statistics
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -95,7 +97,10 @@ def timed(call: Any) -> tuple[Any, float]:
 
 
 def stored(folder: Path) -> int:
-    return sum(p.stat().st_size for p in folder.glob("runs.db*"))
+    """Bytes in use in the store. The size of its files says less: SQLite keeps free pages and a log of changes."""
+    with closing(sqlite3.connect(folder / "runs.db", timeout=30)) as db:
+        pages, free, size = (db.execute(f"PRAGMA {n}").fetchone()[0] for n in ("page_count", "freelist_count", "page_size"))
+    return (pages - free) * size
 
 
 def minutes_of(s: Server, count: int) -> dict[str, Any]:

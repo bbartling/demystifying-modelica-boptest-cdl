@@ -37,11 +37,11 @@ def _shape(text: str) -> tuple:
 
 @lru_cache(maxsize=32)
 def of(text: str) -> dict[str, Any]:
-    """`kind` is bundled_house or None. None means: show equipment and points, and no picture of another building."""
+    """`kind` is bundled_house or None. None means: show the shape from GET /api/model/geometry, never the picture of the house."""
     try:
         same = _shape(text) == _shape(model.calibrated_idf())
         zones = [i.fields[0] for i in idf.parse(text) if i.kind.casefold() == "zone" and i.fields]
     except ValueError as exc:
         return {"kind": None, "zones": [], "reason": f"the model could not be read: {exc}"}
     return {"kind": HOUSE if same else None, "zones": zones,
-            "reason": "zones and surfaces are those of the bundled house" if same else "zones or surfaces differ from the bundled house, and this server makes no drawing of another building"}
+            "reason": "zones and surfaces are those of the bundled house" if same else "zones or surfaces differ from the bundled house, so the furnished drawing of the house does not fit. GET /api/model/geometry has the shape of any building"}

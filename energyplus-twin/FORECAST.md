@@ -94,6 +94,27 @@ Tests change later measurements, later weather and later commands, and every ear
 
 The days ran much faster than the clock. How the server behaves over weeks is not known.
 
+## Side by side, zone by zone
+
+**Side by side** in the viewer draws a building four times with one camera and one clock: sensor, EnergyPlus alone, prediction, and sensor minus prediction. The first three share one scale. The fourth has zero in the middle, red for warmer than predicted and blue for colder. A difference of 1 K is 1.8 °F, without the 32. A click on a zone, in a view or in the table, shows its course. The page names its mode: replay, live or simulation only. A saved comparison opens without a server and can only be read.
+
+`GET /api/forecasts/{id}/zones` has the same numbers, `/api/live/zones` those of the live twin and `/api/runs/{id}/zones` those of a plain run, which has no sensors. Every reading has a state:
+
+| State | Meaning | Counts in the score |
+| --- | --- | --- |
+| `ok` | A reading of this minute | yes |
+| `stale` | The newest reading is at most 30 minutes old | no |
+| `imputed` | The source filled it in | no |
+| `bad` | The source refused it | no |
+| `out_of_range` | Outside the optional `range: [low, high]` of the point in the header | no |
+| `missing` | No reading | no |
+| `unmapped` | The zone has no sensor in this recording | no |
+| `unavailable` | The model has no value for it | no |
+
+Scores are given for each zone and mode with their coverage, the average difference and the RMSE. The sign is measured minus predicted, which is the reverse of `metrics` above; `sign` says so. A reading that came later never changes the prediction made before it. With `?zone=` the answer also has the commands of that zone and what its equipment did, apart from each other. A difference alone does not say that a device is broken.
+
+To try it with many zones: `examples/buildings/make.py` makes a building and `examples/buildings/record.py` a recording with bad sensors on purpose.
+
 ## Finding a deviation, and naming its cause
 
 [`detect.py`](twin_server/detect.py) keeps these apart. It is a library without a route of the server so far.

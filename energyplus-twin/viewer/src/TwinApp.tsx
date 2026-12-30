@@ -538,7 +538,7 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
       ) : view === 'waiting' ? null : view === 'equipment' && identity && tab === 'schematic' ? (
         <main className="models-tab under-line"><FlowDiagrams server={server} version={run ? `run:${run.run_id}` : 'active'} sample={shownSample} from={run ? `run ${run.run_id.slice(0, 8)}, simulated` : ''} /></main>
       ) : view === 'equipment' && identity ? (
-        <BuildingView identity={identity} run={run} sample={shownSample} onEquipment={() => setTab('models')} />
+        <BuildingView key={server.url} server={server} identity={identity} run={run} sample={shownSample} onEquipment={() => setTab('models')} />
       ) : tab === 'schematic' ? (
         <>
           <SchematicTab values={values}>

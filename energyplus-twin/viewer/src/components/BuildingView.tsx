@@ -1,6 +1,8 @@
+import { lazy, Suspense, useState } from 'react';
 import type { Identity } from '../lib/identity';
-import type { Run, Sample } from '../lib/twinServer';
+import type { Run, Sample, TwinServer } from '../lib/twinServer';
 
+const ModelGeometry = lazy(() => import('./geometry/ModelGeometry').then((m) => ({ default: m.ModelGeometry })));
 const short = (sha: string | null) => (sha ? sha.slice(0, 12) : 'of the bundled house');
 
 /** Model, weather file and score, on every page that shows values. */
@@ -16,17 +18,22 @@ export function ModelLine({ identity, failed, children }: { identity: Identity |
   );
 }
 
-/** For a building without a drawing: its zones and the simulated values by name. */
-export function BuildingView({ identity, run, sample, onEquipment }: { identity: Identity; run: Run | null; sample: Sample | null; onEquipment: () => void }) {
-  const rows = Object.entries(sample ?? {});
+/** For any building but the bundled house: its shape from the text, and the simulated values by name. */
+export function BuildingView({ server, identity, run, sample, onEquipment }: { server: TwinServer; identity: Identity; run: Run | null; sample: Sample | null; onEquipment: () => void }) {
+  const [zone, setZone] = useState<string | null>(null);
+  const start = zone && `${zone.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')}.`;
+  const all = Object.entries(sample ?? {});
+  const rows = start && all.some(([k]) => k.startsWith(start)) ? all.filter(([k]) => k.startsWith(start)) : all;
   return (
     <main className="building-view" data-testid="building-view">
-      <h1>{identity.drawing.zones.length} {identity.drawing.zones.length === 1 ? 'zone' : 'zones'}: {identity.drawing.zones.join(', ')}</h1>
-      <p>There is no drawing of this building: {identity.drawing.reason}.</p>
+      <h1>{identity.drawing.zones.length} {identity.drawing.zones.length === 1 ? 'zone' : 'zones'}</h1>
+      <Suspense fallback={<p role="status">Loading the drawing…</p>}>
+        <ModelGeometry server={server} version={identity.kind === 'run' && run ? `run:${run.run_id}` : 'active'} sha256={identity.sha256 ?? undefined} selected={zone} onSelect={setZone} />
+      </Suspense>
       <button type="button" onClick={onEquipment}>Show zones, equipment and points</button>
       {rows.length > 0 ? (
         <table>
-          <caption>Simulated by EnergyPlus in run {run?.run_id.slice(0, 8)}. No value here was measured.</caption>
+          <caption>Simulated by EnergyPlus in run {run?.run_id.slice(0, 8)}. No value here was measured.{rows.length < all.length ? ` Only ${zone}; choose it again to see all.` : ' Choose a zone to see only its values.'}</caption>
           <thead><tr><th>Point</th><th>Simulated</th></tr></thead>
           <tbody>{rows.map(([k, v]) => <tr key={k}><th><code>{k}</code></th><td>{v === null ? 'missing' : Number(v.toFixed(3))}</td></tr>)}</tbody>
         </table>
