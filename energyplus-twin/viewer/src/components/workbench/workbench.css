@@ -113,3 +113,12 @@
 .wb-verdict.good { border-color: var(--ok); }
 .wb-verdict.bad { border-color: var(--warn); }
 .wb-answer td small, .wb-box section td small { display: block; }
+.eng { display: grid; gap: 12px; }
+.eng details > summary { cursor: pointer; }
+.eng-step { border-top: 1px solid var(--line); padding: 9px 0; font-size: 13px; }
+.eng-step > summary { line-height: 1.5; overflow-wrap: anywhere; }
+.eng-kind { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; font-size: 11px; color: var(--muted); }
+.eng-step dl { display: grid; grid-template-columns: minmax(110px, auto) minmax(0, 1fr); gap: 5px 14px; margin: 8px 0 4px; }
+.eng-step dt { color: var(--muted); }
+.eng-step dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .eng-step dl { grid-template-columns: minmax(0, 1fr); } .eng-step dt { margin-top: 4px; } }

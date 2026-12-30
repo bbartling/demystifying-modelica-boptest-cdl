@@ -1,0 +1,41 @@
+@import '../forecast/forecast.css';
+.cmp-mode { margin: 0; padding: 9px 14px; border-radius: 10px; border: 1px solid; border-left-width: 6px; font-size: 13px; }
+.cmp-mode.simulation { border-color: var(--sim); border-style: dashed; border-left-style: solid; }
+.cmp-mode.replay { border-color: var(--warn); }
+.cmp-mode.live { border-color: var(--ok); }
+.cmp-mode.file { border-color: var(--muted); border-style: dotted; border-left-style: solid; }
+.cmp-time { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.cmp .cmp-time input[type='range'] { flex: 1 1 200px; width: auto; min-width: 0; }
+.cmp-time b { font-variant-numeric: tabular-nums; }
+.cmp-stage { position: relative; height: min(68vh, 640px); min-height: 380px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--panel); }
+.cmp-stage::before, .cmp-stage::after { content: ''; position: absolute; background: var(--line); z-index: 1; pointer-events: none; }
+.cmp-stage::before { left: 50%; top: 0; bottom: 0; width: 1px; }
+.cmp-stage::after { top: 50%; left: 0; right: 0; height: 1px; }
+.cmp-canvas { position: absolute; inset: 0; }
+.cmp-canvas canvas { touch-action: none; }
+.cmp-name { position: absolute; z-index: 2; pointer-events: none; display: grid; gap: 1px; padding: 8px 12px; font-size: 12px; max-width: 50%; }
+.cmp-name b { font-size: 13px; }
+.cmp-name span { color: var(--muted); }
+.cmp-name.measured, .cmp-name.corrected { left: 0; }
+.cmp-name.simulated, .cmp-name.residual { left: 50%; }
+.cmp-name.measured, .cmp-name.simulated { top: 0; }
+.cmp-name.corrected, .cmp-name.residual { top: 50%; }
+.cmp-legend { display: flex; flex-wrap: wrap; gap: 10px 28px; align-items: center; }
+.cmp-scale { display: grid; grid-template-columns: auto minmax(90px, 180px) auto; gap: 2px 8px; align-items: center; font-size: 12px; }
+.cmp-scale i { height: 12px; border-radius: 3px; }
+.cmp-scale small { grid-column: 1 / -1; color: var(--muted); }
+.cmp-states { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; padding: 0; list-style: none; font-size: 12px; }
+.cmp-states li { display: flex; align-items: center; gap: 6px; }
+.cmp-mark { --k: rgb(20 23 28 / 0.8); width: 26px; height: 16px; border: 1px solid var(--muted); border-radius: 3px; background-color: #8d949c; }
+.cmp-mark.stale { background-image: repeating-linear-gradient(135deg, var(--k) 0 2px, transparent 2px 7px); }
+.cmp-mark.imputed { background-image: repeating-linear-gradient(135deg, var(--k) 0 1px, transparent 1px 7px), repeating-linear-gradient(45deg, var(--k) 0 1px, transparent 1px 7px); }
+.cmp-mark.out_of_range { background-image: radial-gradient(circle, var(--k) 2px, transparent 2.6px); background-size: 8px 8px; }
+.cmp-mark.bad { background-image: repeating-linear-gradient(45deg, var(--k) 0 4px, transparent 4px 9px); }
+.cmp-mark.missing, .cmp-mark.none { background-image: repeating-linear-gradient(0deg, var(--k) 0 1px, transparent 1px 8px); }
+.cmp-mark.unmapped { background: repeating-linear-gradient(90deg, #8d949c 0 1px, transparent 1px 7px); }
+.cmp-mark.unavailable { background-image: repeating-linear-gradient(90deg, var(--k) 0 2px, transparent 2px 7px); }
+.cmp-mark.withheld { background-image: repeating-linear-gradient(0deg, var(--k) 0 4px, transparent 4px 8px); }
+.cmp tr.on { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.cmp .cmp-zone { min-height: 24px; background: none; border: 0; padding: 0; color: var(--text); font: inherit; text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.cmp-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 12px; }
+@media (max-width: 760px) { .cmp-stage { height: 440px; } .cmp-name { padding: 6px 8px; font-size: 11px; } }

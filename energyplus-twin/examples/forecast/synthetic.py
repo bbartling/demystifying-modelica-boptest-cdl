@@ -90,10 +90,10 @@ FAULTS = {"fault.coil_capacity": ["Curve", "Curve Result", "AHU DX COIL CAP-FT"]
 
 
 def simulate(adapter: Any, text: str, epw: bytes, begin: dt.datetime, minutes: int, weather: list[Mapping[str, float]], commands: Callable[[dt.datetime], Mapping[str, float | None]],
-             plant: Callable[[dt.datetime, dict[str, Any]], Mapping[str, float | None]] = lambda *_: {}) -> list[dict[str, Any]]:
+             plant: Callable[[dt.datetime, dict[str, Any]], Mapping[str, float | None]] = lambda *_: {}, faults: Mapping[str, list[str]] = FAULTS) -> list[dict[str, Any]]:
     """The state at the end of every minute. plant changes what the equipment does, unknown to the building system."""
     table = forecast.point_table(text, adapter.root)
-    table["points"] = table["points"] + [{"name": n, "direction": "input", "unit": "1", "value_type": "number", "writable": True, "low": 0, "high": 10, "required": True, "actuator": a} for n, a in FAULTS.items()]
+    table["points"] = table["points"] + [{"name": n, "direction": "input", "unit": "1", "value_type": "number", "writable": True, "low": 0, "high": 10, "required": True, "actuator": a} for n, a in faults.items()]
     local = begin.astimezone(STANDARD)
     files = {"model.idf": text.encode(), "effective.idf": model.live_idf(text, local.date()).encode(), "weather.epw": forecast.made_weather(epw, weather[0]), "points.json": json.dumps(table).encode()}
     state = adapter.start(RunConfig("made-building", "synthetic", adapter.engine, adapter.engine_version, 60, config={"start_at": local.strftime("%m-%dT%H:%M")}, artifacts=files))

@@ -76,7 +76,11 @@ export const ramp = (panel: Panel, s: ReturnType<typeof scales>, n = 9) => Array
 
 /** A temperature has an offset between the units, a difference has none. */
 export const degrees = (v: number | null | undefined, mode: UnitMode, digits = 1) => (v == null ? '—' : `${(mode === 'F' ? v * 1.8 + 32 : v).toFixed(digits)} °${mode}`);
-export const difference = (v: number | null | undefined, mode: UnitMode, digits = 2) => (v == null ? '—' : `${v > 0 ? '+' : ''}${(mode === 'F' ? v * 1.8 : v).toFixed(digits)} ${mode === 'F' ? '°F' : 'K'}`);
+export function difference(v: number | null | undefined, mode: UnitMode, digits = 2): string {
+  if (v == null) return '—';
+  const text = (mode === 'F' ? v * 1.8 : v).toFixed(digits), zero = Number(text) === 0; // no sign on a rounded zero
+  return `${zero ? text.replace('-', '') : v > 0 ? `+${text}` : text} ${mode === 'F' ? '°F' : 'K'}`;
+}
 export const spread = (v: number | null | undefined, mode: UnitMode) => (v == null ? '—' : difference(Math.abs(v), mode).replace('+', ''));
 
 /** 2026-11-01T01:30-05:00 as the building's clock shows it, with the offset, because one hour comes twice in autumn. */

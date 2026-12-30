@@ -35,7 +35,7 @@ describe('scales', () => {
 
 describe('text', () => {
   it('converts a difference without an offset', () => {
-    expect([degrees(20, 'F'), difference(1, 'F'), difference(-1, 'C'), difference(null, 'C')]).toEqual(['68.0 °F', '+1.80 °F', '-1.00 K', '—']);
+    expect([degrees(20, 'F'), difference(1, 'F'), difference(-1, 'C'), difference(null, 'C'), difference(-0.001, 'C'), difference(0.001, 'C')]).toEqual(['68.0 °F', '+1.80 °F', '-1.00 K', '—', '0.00 K', '0.00 K']);
   });
   it('tells the two hours of the clock change apart', () => {
     expect(localText('2026-11-01T01:30-05:00')).not.toBe(localText('2026-11-01T01:30-06:00'));

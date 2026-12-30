@@ -35,6 +35,7 @@ import { StatusPanel } from './components/ops/StatusPanel';
 const Guideline14 = lazy(() => import('./components/Guideline14'));
 const ModelsTab = lazy(() => import('./components/ModelsTab'));
 const ForecastTab = lazy(() => import('./components/forecast/Forecast'));
+const CompareTab = lazy(() => import('./components/compare/Compare'));
 const OperatorTab = lazy(() => import('./components/operator/Operator'));
 const HeatTransfer = lazy(() => import('./components/HeatTransfer'));
 const HouseScene = lazy(() => import('./components/HouseScene').then((m) => ({ default: m.HouseScene }))); // the drawing is by far the largest part
@@ -63,10 +64,10 @@ export default function TwinApp() {
   return config ? <Twin key={session} config={config} onConfig={(c) => { setConfig(c); setSession((n) => n + 1); }} tab={tab} setTab={setTab} /> : null;
 }
 
-type Tab = 'live' | 'schematic' | 'wiring' | 'models' | 'heat' | 'gl14' | 'forecast' | 'operator';
+type Tab = 'live' | 'schematic' | 'wiring' | 'models' | 'heat' | 'gl14' | 'forecast' | 'compare' | 'operator';
 const EDGE_TABS: [Tab, string][] = [['live', 'Digital twin'], ['schematic', 'HVAC schematic'], ['wiring', 'Edge wiring check']];
-const ENGINEERING_TABS: [Tab, string][] = [['models', 'Models & sources'], ['gl14', '365 days · Guideline 14'], ['heat', 'Heat transfer'], ['forecast', 'Forecast'], ['operator', 'Operator']];
-const NEEDS_OF: Partial<Record<Tab, Feature>> = { live: 'live', schematic: 'live', models: 'models', heat: 'heat', gl14: 'gl14', forecast: 'forecast', operator: 'operator' };
+const ENGINEERING_TABS: [Tab, string][] = [['models', 'Models & sources'], ['gl14', '365 days · Guideline 14'], ['heat', 'Heat transfer'], ['forecast', 'Forecast'], ['compare', 'Side by side'], ['operator', 'Operator']];
+const NEEDS_OF: Partial<Record<Tab, Feature>> = { live: 'live', schematic: 'live', models: 'models', heat: 'heat', gl14: 'gl14', forecast: 'forecast', compare: 'compare', operator: 'operator' };
 
 function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; onConfig: (c: TwinConfig) => void; tab: Tab; setTab: (t: Tab) => void }) {
   const [pane, setPane] = useState<'topology' | 'import' | 'history'>('topology');
@@ -518,6 +519,8 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
         <Suspense fallback={null}><HeatTransfer server={server} /></Suspense>
       ) : tab === 'forecast' ? (
         <Suspense fallback={null}><ForecastTab server={server} /></Suspense>
+      ) : tab === 'compare' ? (
+        <Suspense fallback={null}><CompareTab server={server} /></Suspense>
       ) : tab === 'operator' ? (
         <Suspense fallback={null}><OperatorTab server={server} onOpen={(page) => { if (page === 'forecast') return setTab('forecast'); setTab('models'); setPane(page); }} /></Suspense>
       ) : tab === 'gl14' ? (

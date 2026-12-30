@@ -1,4 +1,5 @@
 import type { TwinServer } from '../lib/twinServer';
+import { EngineeringReport } from './workbench/EngineeringReport';
 import { PhysicsSettings } from './workbench/PhysicsSettings';
 import './heat-transfer.css';
 
@@ -21,6 +22,10 @@ export default function HeatTransfer({ server }: { server: TwinServer }) {
     <section className="heat-section">
       <h2>Active model settings</h2>
       <PhysicsSettings key={server.url} server={server} />
+    </section>
+    <section className="heat-section">
+      <h2>What to change, and what to leave alone</h2>
+      <EngineeringReport key={server.url} server={server} />
     </section>
     <section className="heat-section heat-note">
       <h2>Time steps and interpretation</h2>

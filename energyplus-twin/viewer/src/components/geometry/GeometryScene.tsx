@@ -12,7 +12,7 @@ const buffer = (positions: Float32Array) => {
   return g;
 };
 
-function useBuffer(positions: Float32Array) {
+export function useBuffer(positions: Float32Array) {
   const made = useMemo(() => buffer(positions), [positions]);
   useEffect(() => () => made.dispose(), [made]);
   return made;
@@ -63,14 +63,18 @@ function Faults({ faults, color }: { faults: ReturnType<typeof faultsOf>; color:
 }
 
 /** Looks at the whole building once for each shape; turning and zooming are kept while one floor or zone is picked. */
-function Fit({ center, radius, shape }: { center: [number, number, number]; radius: number; shape: string }) {
+export function Fit({ center, radius, shape, corners }: { center: [number, number, number]; radius: number; shape: string; corners?: [number, number, number][] }) {
   const { camera, size, invalidate } = useThree();
   const controls = useThree((s) => s.controls) as unknown as { target: THREE.Vector3; update: () => void } | null;
   useLayoutEffect(() => {
     const view = camera as THREE.PerspectiveCamera;
     const half = Math.tan(THREE.MathUtils.degToRad(view.fov) / 2) * Math.min(1, size.width / size.height);
-    const distance = (radius / Math.sin(Math.atan(half))) * 1.02;
     const direction = new THREE.Vector3(0.55, 0.6, 0.75).normalize();
+    let distance = (radius / Math.sin(Math.atan(half))) * 1.02;
+    if (corners) { // as near as the corners allow, for a small picture
+      const side = new THREE.Vector3(0, 1, 0).cross(direction).normalize(), up = direction.clone().cross(side), tall = Math.tan(THREE.MathUtils.degToRad(view.fov) / 2);
+      distance = 1.08 * Math.max(...corners.map((c) => { const p = new THREE.Vector3(...c).sub(new THREE.Vector3(...center)); return p.dot(direction) + Math.max(Math.abs(p.dot(up)) / tall, Math.abs(p.dot(side)) / (tall * size.width / size.height)); }));
+    }
     view.position.set(...center).addScaledVector(direction, distance);
     view.near = distance / 100;
     view.far = distance * 10;

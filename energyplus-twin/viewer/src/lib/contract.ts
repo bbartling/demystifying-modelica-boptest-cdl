@@ -2,7 +2,7 @@
 import needs from './needs.json';
 import type { TwinServer } from './twinServer';
 
-export type Feature = 'live' | 'operator' | 'models' | 'edit' | 'heat' | 'gl14' | 'annual' | 'fits' | 'forecast' | 'following';
+export type Feature = 'live' | 'operator' | 'models' | 'edit' | 'heat' | 'gl14' | 'annual' | 'fits' | 'forecast' | 'compare' | 'following';
 /** Without these calls the page of the feature would fail on a click. The upgrade rehearsal of Lesson 10 reads the same file. */
 export const NEEDS: Record<Feature, string[]> = needs;
 export type Contract = { state: 'waiting' | 'known' | 'silent' | 'unknown'; version: string; paths: Set<string>; error: string; at: number | null };
