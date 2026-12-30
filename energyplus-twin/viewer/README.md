@@ -7,6 +7,16 @@ One build, two pages. They share the 3D house.
 | **EnergyPlus twin** | Normal Framework (`energyplus-twin` static app), local `npm run dev` with `?twin=<server>`, or any static host of this build | Lesson 0 house in EnergyPlus on the **twin host** (Docker) | **Edge:** CDL in the `eplus-twin` hook or any client posting `/api/runs/{id}/inputs` (see [`examples/edge_client.py`](../examples/edge_client.py)) |
 | **BOPTEST twin** | On the Lesson 9 Flask server, or with `?boptest=<server>` | BOPTEST heat pump case on the BOPTEST host | Native case thermostat or CDL through the hook (Lesson 9/10) |
 
+
+## Two workspaces, one code
+
+| Opened from | Heading | Pages | Can it reach outputs? |
+| --- | --- | --- | --- |
+| Normal Framework | Edge · Live operations | digital twin, schematic, wiring check | only after a person arms reviewed outputs |
+| Twin server, `/viewer/` | Engineering · Simulation only | models, calibration, heat transfer, forecast, operator, 3D preview, schematic | no |
+
+The page asks the twin server which calls it has. A page that the server can not fill is closed and names what is missing. `build.json` holds the build of the package: when it differs from the build of the open page, the page asks for a reload.
+
 ## EnergyPlus twin
 
 Blue round letters are the simulator. Amber typewriter letters are a real BACnet device. Callouts are fixed to the house and turn with it; those behind it fade. **Orbit** turns the house slowly.
@@ -121,6 +131,7 @@ Normal Framework writes at its own BACnet priority (`BACNET_PRIORITY`, 12 by def
 ```bash
 npm test                                            # setpoints, units, session states, relay logic
 ARTIFACTS=/tmp/shots node scripts/headless-screenshots.mjs   # ten checked screenshots against a mock; CHROME_PATH=... to use an installed Chrome
+node scripts/check-edge.mjs <package folder> http://127.0.0.1:<test server> - shots   # the packaged edge page against a made platform; fails when a page or a check sends anything but a read
 python scripts/make-operator-days.py days          # three healthy days and one with a made fault, needs EnergyPlus
 node scripts/check-operator.mjs 5091 shots days -- <command that serves an empty store on 5091>   # walks the Operator page on both sizes and restarts that server; FIT=1 fits the bills too
 ```

@@ -41,12 +41,14 @@ async function open(size, theme = 'dark') {
   page.on('response', async (r) => { if (r.status() >= 400) problems.push(`${r.status()} ${r.request().method()} ${r.url().replace(base, '')}: ${(await r.text().catch(() => '')).slice(0, 200)}`); });
   await page.goto(`${base}/viewer/`);
   await page.getByTestId('tab-live').waitFor();
+  await page.getByTestId('unit-toggle').waitFor();
   return page;
 }
 const id = (page, name) => page.getByTestId(name);
 
 for (const [name, size] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844 }]].filter(([n]) => !only || n === only)) {
   const page = await open(size);
+  await id(page, 'tab-live').click(); // the engineering workspace opens with its models
   await page.waitForTimeout(1500);
   await inspect(page, `${name}-live`);
   await id(page, 'tab-schematic').click();

@@ -97,6 +97,8 @@ export const newKey = () => `${Date.now()}-${Math.random().toString(36).slice(2)
 export class TwinServer {
   readonly url: string;
   readonly controlOwner: string;
+  /** When this server last gave any answer, an error included. */
+  answeredAt: number | null = null;
   constructor(url: string, controlOwner = '') {
     this.url = url;
     this.controlOwner = controlOwner;
@@ -132,6 +134,7 @@ export class TwinServer {
       const late = (e as Error).name === 'TimeoutError' && body !== undefined;
       throw new Error(late ? `No answer from ${where} in time. It may still finish the work, so reload this page before you try again.` : `No answer from ${where}`);
     }
+    this.answeredAt = Date.now();
     const answer = await r.json().catch(() => ({}));
     if (!r.ok) {
       const text = typeof answer.detail === 'string' ? answer.detail : answer.error || `HTTP ${r.status}`;

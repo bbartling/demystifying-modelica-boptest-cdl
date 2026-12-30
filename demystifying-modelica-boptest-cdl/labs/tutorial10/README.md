@@ -56,7 +56,11 @@ The default deploy packages the EnergyPlus React viewer and the `eplus-twin` hoo
 - **Fast 24 h** runs one day. Relays never follow the fast clock, and no difference is shown, because the two times of day do not match.
 - **App description:** Normal Framework takes it from `app.json` at the first install only. Its API has no call to change it later.
 - **HVAC schematic** shows the same run as return duct, furnace and discharge duct. It is drawn from `schematic.json`, so another system is another file.
-- **Relays** do nothing until **Arm relays** is pressed. Then a call writes priority 12, the page reads value and priority back from the device and shows **confirmed** with the time. Stop, Disarm, a closed page or a lost network releases them. The simulated house is light, so in cold weather its calls can change every few minutes; do not connect a real compressor to these relays.
+- **Status** answers "why is the heating off?" beside the thermostat and beside the schematic. It keeps five things apart: requested, called, leased output, BACnet value, and a separate physical measurement. A BACnet value alone never counts as proof that a contact closed.
+- **Edge wiring check** follows the path from the setpoint to the terminal and marks the first step that stops it. It only reads. **Simulate heat** and **Simulate cool** use a made temperature and a made relay in the browser. A test of a real output is not available.
+- **Models, calibration and forecasts** are on the engineering page of the twin server, `http://<twin-server>:5010/viewer/`. Put `"combined": true` into `twin_config.json` to show them on the device as well.
+- After a reload the page only watches its run. Press **Resume control** to let it decide again.
+- **Relays** do nothing until **Arm relays** is pressed, and only outputs with a reviewed [`pin`](../../../energyplus-twin/bindings/README.md) can be armed. Then a call writes priority 12, the page reads value and priority back from the device and shows **confirmed** with the time. Stop, Disarm, a closed page or a lost network releases them. The simulated house is light, so in cold weather its calls can change every few minutes; do not connect a real compressor to these relays.
 
 The rest of this lesson is about the BOPTEST engine.
 

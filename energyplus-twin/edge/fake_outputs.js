@@ -30,4 +30,5 @@ function createFakeOutputs({ clock, slot = 12 } = {}) {
   };
 }
 
-module.exports = { createFakeOutputs };
+if (typeof module === 'object' && module.exports) module.exports = { createFakeOutputs };
+else globalThis.FakeOutputs = { createFakeOutputs };

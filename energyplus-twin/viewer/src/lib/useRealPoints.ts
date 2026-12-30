@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { fetchPointData, type HistoryPoint, layerPoints, nfNow, pickPoint, type RawPoint } from './nfApi';
+import { fetchPointData, type HistoryPoint, layerPoints, nfNow, type RawPoint } from './nfApi';
+import { pickPoint } from './binding';
 import type { PointBinding } from './twinConfig';
 import { type Quantity, quantityOf, toSi } from './units';
 
 /** Newest value of a field sensor in SI (°C, Pa); null when it is missing or older than ten minutes. */
-export type RealPoint = { value: number | null; at: number | null; name: string; quantity: Quantity; error: string; history: RawPoint[] };
+export type RealPoint = { value: number | null; at: number | null; name: string; quantity: Quantity; unit?: string; error: string; history: RawPoint[] };
 export type RealZone = { c: number | null; at: number | null; name: string; error: string; history: HistoryPoint[] };
 type Found = { uuid: string; name: string; unit: string };
 
@@ -34,7 +35,7 @@ export function useRealPoints(bindings: PointBinding[]): Record<string, RealPoin
       const history = [...old, ...more.map(({ t, v }) => ({ t, v: toSi(v, p.unit) }))].filter((q) => q.t > now - KEEP_MS);
       const last = history[history.length - 1];
       const fresh = last && now - last.t < STALE_MS;
-      seen[b.id] = { value: fresh ? last.v : null, at: last?.t ?? null, name: p.name, quantity: quantityOf(p.unit), error: fresh ? '' : 'no new value', history };
+      seen[b.id] = { value: fresh ? last.v : null, at: last?.t ?? null, name: p.name, quantity: quantityOf(p.unit), unit: p.unit, error: fresh ? '' : 'no new value', history };
     };
     const look = async () => {
       try {

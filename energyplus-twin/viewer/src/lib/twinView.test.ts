@@ -19,7 +19,8 @@ describe('page choice', () => {
 
 describe('settings', () => {
   it('takes the page address first, then the file, then the last server', () => {
-    expect(mergeConfig('', {}, null)).toEqual({ twin: '', zoneTemp: '', zoneTempUnit: '', heatRelay: '', coolRelay: '', startAt: 'now', bindings: [] });
+    expect(mergeConfig('?combined=true', { combined: 'yes' as never }, null)).toMatchObject({ combined: false }); // only the file on the device says so
+    expect(mergeConfig('', {}, null)).toEqual({ combined: false, twin: '', zoneTemp: '', zoneTempUnit: '', heatRelay: '', coolRelay: '', startAt: 'now', bindings: [] });
     const file = { twin: 'http://file:5010/', zoneTemp: 'ai.1', heatRelay: 'bo.1' };
     expect(mergeConfig('', file, 'http://last:5010')).toMatchObject({ twin: 'http://file:5010', zoneTemp: 'ai.1', heatRelay: 'bo.1', coolRelay: '' });
     expect(mergeConfig('?twin=http://url:5010/&bench=ZN-T&bench_unit=f', file, null)).toMatchObject({ twin: 'http://url:5010', zoneTemp: 'ZN-T', zoneTempUnit: 'F' });

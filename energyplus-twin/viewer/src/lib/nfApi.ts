@@ -4,6 +4,7 @@
  */
 
 import { emptySignals, type TwinSignals } from './liveTypes';
+import { allPoints } from './binding';
 import { cFromRaw } from './units';
 
 type PointRow = { uuid: string; name: string; latestValue?: Record<string, unknown>; units?: string; protocolId?: string };
@@ -116,27 +117,19 @@ export function viewFromSelected(selected: Record<string, Sample>, last: TwinSig
 }
 
 export async function findBenchPoint(name: string, layer: string): Promise<PointRow | null> {
-  const r = await fetch(`/api/v1/point/points?page_size=500&layer=${encodeURIComponent(layer)}`, { cache: 'no-store' });
-  noteDate(r);
-  if (!r.ok) return null;
-  const pts = ((await r.json()).points || []) as PointRow[];
+  const pts: PointRow[] | null = await layerPoints(layer).catch(() => null);
+  if (!pts) return null;
   const hits = pts.filter((p) => p.name === name);
   return hits.length === 1 ? hits[0] : null;
 }
 
 /** All points of a layer. The list is large, so a page asks for it once and then picks its points from it. */
 export async function layerPoints(layer = BENCH_LAYER_DEFAULT): Promise<PointRow[]> {
-  const r = await fetch(`/api/v1/point/points?page_size=500&layer=${encodeURIComponent(layer)}`, { cache: 'no-store' });
-  noteDate(r);
-  if (!r.ok) throw new Error(`points HTTP ${r.status}`);
-  return (await r.json()).points || [];
-}
-
-/** One point by name, BACnet object (ai.12) or UUID. */
-export function pickPoint(points: PointRow[], wanted: string): PointRow {
-  const hits = points.filter((p) => p.uuid === wanted || p.name === wanted || p.protocolId === wanted);
-  if (hits.length !== 1) throw new Error(`${hits.length} points match "${wanted}"`);
-  return hits[0];
+  return allPoints(layer, async (url, init) => {
+    const r = await fetch(url, init);
+    noteDate(r);
+    return r;
+  });
 }
 
 export type HistoryPoint = { t: number; c: number };

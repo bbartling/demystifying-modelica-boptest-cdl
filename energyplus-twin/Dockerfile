@@ -8,6 +8,8 @@ ENV STREAMING_ASSETS_SRC=/course/StreamingAssets
 COPY energyplus-twin/viewer ./
 COPY energyplus-twin/examples/two_zone/sample_day.json /build/examples/two_zone/sample_day.json
 COPY energyplus-twin/data/calibration_policy.json /build/data/calibration_policy.json
+COPY energyplus-twin/controller/thermostat_core.js energyplus-twin/controller/thermostat_core.d.ts /build/controller/
+COPY energyplus-twin/edge/sequence_core.js energyplus-twin/edge/sequence_core.d.ts energyplus-twin/edge/fake_outputs.js energyplus-twin/edge/fake_outputs.d.ts /build/edge/
 RUN npm run build
 
 FROM python:3.12-slim AS energyplus

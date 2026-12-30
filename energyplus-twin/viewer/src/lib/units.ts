@@ -1,5 +1,8 @@
 export type UnitMode = 'C' | 'F';
 
+/** Texts of the thermostat and the edge service say °C. Shown in the unit of the page; differences in K stay as they are. */
+export const inUnit = (text: string, mode: UnitMode) => (mode === 'C' ? text : text.replace(/(-?\d+(?:\.\d+)?) ?°C/g, (_, c) => formatTemp(Number(c), 'F')));
+
 export function formatTemp(c: number | null | undefined, mode: UnitMode, digits = 1): string {
   if (c === null || c === undefined || !Number.isFinite(c)) return '—';
   if (mode === 'F') return `${((c * 9) / 5 + 32).toFixed(digits)}°F`;

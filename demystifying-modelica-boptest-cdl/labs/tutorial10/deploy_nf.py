@@ -117,7 +117,7 @@ EDGE_DEFAULTS = "const DEFAULT_CONFIG = {};"
 def edge_defaults(settings: dict | None) -> dict:
     """The points of the page for the edge service, by name. It watches with them; an output needs a reviewed configuration."""
     rows = {r["id"]: r for r in (settings or {}).get("bindings", [])}
-    point = lambda name: {"name": rows[name]["real_point"], **({"real_unit": rows[name]["real_unit"]} if rows[name].get("real_unit") else {})}
+    point = lambda name: {"name": rows[name]["real_point"], **{k: rows[name][k] for k in ("real_unit", "pin") if rows[name].get(k)}}
     out = {"mode": "shadow", **{key: point(name) for key, name in (("zone", "zone_temp"), ("heat", "heat_call"), ("cool", "cool_call")) if name in rows}}
     weather = [{"id": name, **point(name)} for name in rows if name.startswith("outdoor_") or name in ("wind_speed", "solar")]
     return {**out, **({"weather": weather} if weather else {}), **({"twin_url": settings["twin"]} if (settings or {}).get("twin") else {})}
@@ -149,7 +149,7 @@ def point_settings(old: dict, given: dict, bindings: dict | None = None) -> dict
         rows["zone_temp"]["real_unit"] = old["zoneTempUnit"]
     for row in [*old.get("bindings", []), *(bindings or {}).get("bindings", [])]:
         if row.get("real_point"):
-            rows[row["id"]] = {k: row[k] for k in ("id", "real_point", "real_unit") if row.get(k)}
+            rows[row["id"]] = {k: row[k] for k in ("id", "real_point", "real_unit", "pin") if row.get(k)}  # pin: the reviewed point and device
     for flag, name in POINT_FLAGS.items():
         if given.get(flag):
             rows[name] = {"id": name, "real_point": given[flag]}
@@ -169,6 +169,8 @@ def _viewer_source_mtime() -> float:
         path = TWIN / name
         if path.is_file():
             latest = max(latest, path.stat().st_mtime)
+    for path in (REPO / "energyplus-twin" / name for name in EDGE_FILES):  # the page simulates a call with the same files
+        latest = max(latest, path.stat().st_mtime)
     for folder in ("src", "public"):
         root = TWIN / folder
         if not root.is_dir():

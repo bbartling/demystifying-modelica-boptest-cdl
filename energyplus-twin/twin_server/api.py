@@ -34,7 +34,7 @@ from .store import Conflict, Repository, SqliteRepository, utc_now
 
 STATIC = Path(__file__).parent / "static"
 VIEWER = Path(os.environ.get("TWIN_VIEWER_DIR", model.LAB / "viewer" / "dist"))
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 
 class ModelCreate(RequestBody):
@@ -475,6 +475,14 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
     def demo():
         """One answer for agents: models, controller choices, weather, engine health and active runs."""
         return catalog.demo_bundle(adapter, default, (VIEWER / "index.html").is_file(), len(runner.threads), runner.max_runs, VERSION)
+
+    @app.get("/api/whoami", tags=["service"])
+    def whoami(authorization: Optional[str] = auth_header):
+        """What this caller may do here. A page hides what would be refused; the refusal itself stays with each call."""
+        caller = gate.identify(authorization)
+        everything = gate.is_open
+        return {"mode": gate.public()["mode"], "role": None if everything or caller is None else caller.role,
+                "may": list(auth.ROLES["admin"]) if everything else list(auth.ROLES[caller.role]) if caller else [] if gate.protect_reads else ["read"]}
 
     @app.get("/api/agent", tags=["service"])
     def agent_entry(request: Request):

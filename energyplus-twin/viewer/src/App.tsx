@@ -40,6 +40,7 @@ import {
   type Phase,
   type SessionInfo,
 } from './lib/session';
+import { loadConfig, type PointBinding } from './lib/twinConfig';
 import { gateCalls, relayConfig, RelayController, type RelayState } from './lib/relay';
 
 type HookResult = {
@@ -118,11 +119,17 @@ export default function App() {
   const [fanPending, setFanPending] = useState(false);
   const [url, setUrl] = useState(() => new URLSearchParams(location.search).get('boptest') || saved('boptest_url') || '');
   const [reach, setReach] = useState<Reach>('unknown');
+  const [bindings, setBindings] = useState<PointBinding[] | null>(null);
+  useEffect(() => void loadConfig().then((c) => setBindings(c.bindings)), []);
   const [relayState, setRelayState] = useState<RelayState>({ armed: false, relays: [], message: '', error: false });
   const relay = useMemo(() => {
     const wanted = relayConfig(location.search);
-    return backend === 'nf' && (wanted.heat || wanted.cool) ? new RelayController(wanted, setRelayState) : null;
-  }, [backend]);
+    for (const [role, id] of [['heat', 'heat_call'], ['cool', 'cool_call']] as const) { // an address is no approval: that comes from the file on the device
+      const reviewed = bindings?.find((b) => b.id === id && b.real_point === wanted[role]?.point);
+      if (wanted[role] && reviewed?.pin) wanted[role]!.pin = reviewed.pin;
+    }
+    return bindings && backend === 'nf' && (wanted.heat || wanted.cool) ? new RelayController(wanted, setRelayState) : null;
+  }, [backend, bindings]);
   const [resets, setResets] = useState(0);
   const [playing, setPlaying] = useState(false);
   const { mode: unit } = useUnits();

@@ -22,6 +22,8 @@ Nothing here knows a building platform. An adapter outside this folder reads the
 - `id` is unique, `role` repeats: `vav_3_zone_temp` has the role `zone_temp`.
 - `null` is an honest answer. A device point without a simulator twin, or the other way round, stays `null`.
 - `unit` belongs to the simulator. The device unit comes from its platform; set `real_unit` only if the platform has none.
+- `pin` names the reviewed point, object and device of an output. Without it the page shows the output and never writes it. The wiring check of the page prints the text; add it only after you saw the terminal switch.
+- `heat_feedback` and `cool_feedback` are optional: a measurement at the terminal that does not come from the output itself.
 - `tags` can hold Haystack, Brick or ASHRAE 223P names for automatic matching. Check matched commands by hand before anything is written.
 
 ## Schematic

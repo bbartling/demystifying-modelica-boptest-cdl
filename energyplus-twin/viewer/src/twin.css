@@ -240,7 +240,7 @@ figcaption i.before { height: 0; border-top: 2px dashed var(--bad); vertical-ali
 .code-panel-pre .token.punctuation { color: var(--code-fg); opacity: 0.85; }
 
 /* HVAC schematic. Classes sim and real set the text colour; drawings use it as currentColor. */
-.plant { display: flex; flex-direction: column; padding: 12px 16px 56px; overflow: hidden; }
+.plant { display: flex; flex-direction: column; padding: 44px 16px 56px; overflow: hidden; } /* the model line is above the controls */
 .strip { flex: 0 0 auto; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 22px; min-height: 38px; padding-bottom: 4px; }
 .strip .note { min-width: 52px; }
 .schematic { flex: 1; min-height: 0; width: 100%; }

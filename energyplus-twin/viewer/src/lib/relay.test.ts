@@ -60,6 +60,8 @@ function fakeNf() {
   return Object.assign(nf, { fetcher });
 }
 
+const pin = (object: string) => ({ point: object, pin: { uuid: `uuid-${object}`, object, device: { net: 7, adr: 'Bw==' } } });
+const REVIEWED = { heat: pin('bo.1'), cool: pin('bo.2') };
 const HEAT = { heat: true, cool: false };
 const COOL = { heat: false, cool: true };
 const OFF = { heat: false, cool: false };
@@ -67,7 +69,7 @@ const OFF = { heat: false, cool: false };
 describe('relay configuration', () => {
   it('has no default', () => {
     expect(relayConfig('')).toEqual({});
-    expect(relayConfig('?heatRelay=bo.1&coolRelay=RELAY%202')).toEqual({ heat: 'bo.1', cool: 'RELAY 2' });
+    expect(relayConfig('?heatRelay=bo.1&coolRelay=RELAY%202')).toEqual({ heat: { point: 'bo.1' }, cool: { point: 'RELAY 2' } });
   });
   it('accepts exactly one binary output', () => {
     expect(resolveRelay(points, 'bo.1').uuid).toBe('uuid-bo.1');
@@ -99,7 +101,7 @@ describe('relay controller', () => {
   let relay: RelayController;
   beforeEach(async () => {
     nf = fakeNf();
-    relay = new RelayController({ heat: 'bo.1', cool: 'bo.2' }, () => undefined, nf.fetcher, async () => undefined);
+    relay = new RelayController(REVIEWED, () => undefined, nf.fetcher, async () => undefined);
     await relay.load();
   });
 
@@ -113,7 +115,7 @@ describe('relay controller', () => {
     await relay.sync(HEAT);
     expect(relay.state().relays[0]).toMatchObject({ on: true, slot: 12 });
     expect(nf.log.map((l) => `${l.method} ${l.path}`)).toEqual(['POST /api/v2/command', 'POST /api/v2/command/write']);
-    expect(nf.log[0].body).toEqual({ name: 'eplus-twin-heat-relay', duration: `${LEASE_S}s` });
+    expect(nf.log[0].body).toEqual({ name: 'eplus-twin-output', duration: `${LEASE_S}s` });
     expect(nf.log[1].body).toEqual({
       command_id: '1', cancel_on_conflict: true, writes: [{ point: { uuid: 'uuid-bo.1', layer: 'default' }, value: { real: 1 } }],
     });
@@ -187,11 +189,52 @@ describe('relay controller', () => {
     expect(nf.commands.size).toBe(0);
   });
   it('refuses a relay that another page drives', async () => {
-    nf.commands.set('99', { name: 'eplus-twin-heat-relay', objects: [] });
+    nf.commands.set('99', { name: 'eplus-twin-output', objects: [] });
     await relay.arm();
     await relay.sync(HEAT);
     expect(relay.state().message).toMatch(/another page/);
     expect([...nf.commands.keys()]).toEqual(['99']);
+  });
+  it('arms only what was reviewed, on the device it was reviewed on', async () => {
+    const wrong = [
+      { heat: { point: 'bo.1' }, cool: REVIEWED.cool },
+      { ...REVIEWED, heat: { ...REVIEWED.heat, pin: { ...REVIEWED.heat.pin, device: { net: 8, adr: 'Bw==' } } } },
+      { ...REVIEWED, heat: { ...REVIEWED.heat, pin: { ...REVIEWED.heat.pin, uuid: 'other' } } },
+      { ...REVIEWED, heat: { ...REVIEWED.heat, pin: { ...REVIEWED.heat.pin, device: {} } } },
+    ];
+    for (const w of wrong) {
+      const r = new RelayController(w, () => undefined, nf.fetcher, async () => undefined);
+      await r.load();
+      expect(r.state().relays[0].on).toBe(false); // it is shown
+      await r.arm();
+      await r.sync(HEAT);
+      expect(r.state().message).toMatch(/not approved/);
+    }
+    expect(nf.log).toEqual([]);
+  });
+  it('gives up an output that somebody else takes over, and leaves the other slot alone', async () => {
+    await relay.arm();
+    await relay.sync(HEAT);
+    nf.slots['bo.1'][4] = 0;
+    (relay as unknown as { lastRead: number }).lastRead = 0; // the next look is due
+    await relay.sync(HEAT);
+    expect(relay.state()).toMatchObject({ armed: false, error: true });
+    expect(relay.state().message).toMatch(/taken over at priority 5/);
+    expect(nf.commands.size).toBe(0);
+    expect(nf.slots['bo.1'][4]).toBe(0);
+  });
+  it('gives the command back when it was released while the command started', async () => {
+    await relay.arm();
+    const plain = nf.fetcher;
+    (relay as unknown as { fetcher: typeof plain }).fetcher = async (url, init) => {
+      const r = await plain(url, init);
+      if (init?.method === 'POST' && url === '/api/v2/command') void relay.release();
+      return r;
+    };
+    await relay.sync(HEAT);
+    await relay.release();
+    expect(nf.commands.size).toBe(0);
+    expect(nf.log.some((l) => l.path.endsWith('/write'))).toBe(false);
   });
   it('releases when the page goes away', async () => {
     await relay.arm();

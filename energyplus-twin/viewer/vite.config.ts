@@ -1,8 +1,24 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+
+/** The same sources give the same name, on every computer: line ends do not count. */
+const here = import.meta.dirname;
+const SOURCES = ['src', 'public', 'index.html', 'package-lock.json', 'vite.config.ts', '../controller/thermostat_core.js', '../edge/sequence_core.js', '../edge/fake_outputs.js'];
+function buildName(): string {
+  const files = SOURCES.flatMap((s) => (statSync(path.join(here, s)).isDirectory() ? readdirSync(path.join(here, s), { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.relative(here, path.join(f.parentPath, f.name))) : [s]));
+  const hash = createHash('sha256');
+  for (const f of files.map((x) => x.replaceAll('\\', '/')).filter((x) => !x.startsWith('public/streaming/')).sort()) hash.update(`${f}\0`).update(readFileSync(path.join(here, f), 'latin1').replaceAll('\r\n', '\n')).update('\0');
+  return hash.digest('hex').slice(0, 12);
+}
+const BUILD = buildName();
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), { name: 'build-name', generateBundle() { this.emitFile({ type: 'asset', fileName: 'build.json', source: `${JSON.stringify({ build: BUILD })}\n` }); } }],
+  define: { __TWIN_BUILD__: JSON.stringify(BUILD) },
+  server: { fs: { allow: ['..'] } },
   base: './',
   build: {
     target: 'es2022',

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Generic digital-twin API (Lesson 14)
-  version: 0.2.0
+  version: 0.3.0
   description: >-
     Engine-agnostic control and data plane for digital-twin runs backed by
     Postgres. engine and engine_version are opaque labels that route jobs to a
@@ -1253,6 +1253,13 @@ paths:
           description: Job finished
         '409':
           description: Lease lost; result rejected
+  /api/whoami:
+    get:
+      tags: [service]
+      operationId: whoAmI
+      summary: What this caller may do on this server
+      responses:
+        '200': {description: 'What this caller may do on this server', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
   /api/live:
     get:
       tags: [live]
