@@ -69,8 +69,8 @@ class Damaged(Exception):
 class Partly(Exception):
     """A cleanup that ended early. What is in `done` is gone and has its tombstones; everything else is as it was."""
 
-    def __init__(self, why: str, done: list[str]):
-        super().__init__(f"{why}. {len(done)} forecasts were removed before that and have their tombstones; everything else is as it was. Make a new plan to go on")
+    def __init__(self, why: str, done: list[str], what: str = "forecasts"):
+        super().__init__(f"{why}. {len(done)} {what} were removed before that and have their tombstones; everything else is as it was. Make a new plan to go on")
         self.done = done
 
 
@@ -285,6 +285,24 @@ def read_back(path: Path, target: Path) -> dict[str, Any]:
     return {**checked, "into": str(target)}
 
 
+def exercise(path: Path, work: Path, forecasts: list[dict[str, Any]]) -> dict[str, Any]:
+    """Restore an archive into a new database and compare every forecast with what was exported."""
+    read_back(path, work / "runs.db")
+    repo = SqliteRepository(str(work / "runs.db"))
+    try:
+        keeper, steps = Keeper(repo, None, work), 0
+        for want in forecasts:
+            got = keeper._parts(want["forecast_id"])
+            if (got["signature"], got["steps"], got["head"]) != (want["signature"], want["steps"], want["chain_head"]):
+                raise Damaged(f"forecast {want['forecast_id']} came back other than it was exported")
+            steps += got["steps"]
+        return {"forecasts": len(forecasts), "steps": steps}
+    except KeyError as exc:
+        raise Damaged(f"{exc.args[0]} is not in the restored database") from exc
+    finally:
+        repo.close()
+
+
 # --- archive: writing ------------------------------------------------------------------------------
 class _Writer:
     def __init__(self, path: Path):
@@ -469,9 +487,28 @@ class Keeper:
                [k for (k,) in self._rows("forecast_attempts", "SELECT forecast_id FROM forecast_attempts WHERE ended_at IS NULL")]
 
     # --- archives --------------------------------------------------------------------------------
+    @property
+    def copies(self) -> Path | None:
+        from . import second_copy
+        return second_copy.folder("forecasts")
+
+    def _copy_missing(self, archive: Mapping[str, Any], check: Callable[[Path], dict[str, Any]] | None = None) -> str:
+        from . import second_copy
+        return second_copy.why_not(archive, self.copies, [self.folder, *([self.path.parent] if self.path else [])], check)
+
+    def copy_archive(self, archive_id: str, where: str, by: str) -> dict[str, Any]:
+        """A second copy on another disk, and a test that every forecast can be had back from it."""
+        from . import second_copy
+        row = next((a for a in self.archives() if a["archive_id"] == archive_id), None)
+        if row is None:
+            raise KeyError("no such archive")
+        with self._alone() as folder:
+            return second_copy.make(row, folder, self.copies, [self.path.parent] if self.path else [], where=where, by=by, now=utc_now(), verify=verify, restore=lambda path, work: exercise(path, work, row["forecasts"]))
+
     def archives(self) -> list[dict[str, Any]]:
         out = [json.loads(d) for (d,) in self._rows("storage_archives", "SELECT doc FROM storage_archives ORDER BY created_at, archive_id")]
-        return [{**a, "present": bool(self.folder and (self.folder / a["name"]).is_file())} for a in out]
+        from . import second_copy
+        return [{**a, "present": bool(self.folder and (self.folder / a["name"]).is_file()), "second_copy": second_copy.short(a, self.copies)} for a in out]
 
     def unlisted(self) -> list[dict[str, Any]]:
         """Files in the archive folder that no list names: from an export that failed or was killed, or put there by somebody. None is ever deleted."""
@@ -649,7 +686,7 @@ class Keeper:
                 if path and path.stat().st_size == a["bytes"]:
                     with _opened(path) as (r, whole):
                         if whole == a["sha256"]:
-                            out[a["archive_id"]] = {**a, "entries": r.manifest["entries"]}
+                            out[a["archive_id"]] = {**a, "entries": r.manifest["entries"], "copy_missing": self._copy_missing(a)}
         return out
 
     def plan(self, now: dt.datetime | None = None, good: Mapping[str, dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -682,9 +719,10 @@ class Keeper:
                 why += links.get(key, [])
                 if (sha := (doc.get("model") or {}).get("sha256")) in candidates:
                     why.append(f"its model is the open candidate {candidates[sha]}")
-                archive = next((a for a in exported.get(p["signature"], ()) if why or self._held(key, p, a, seen)), None)  # what stays for another reason is not compared
+                holds = [a for a in exported.get(p["signature"], ()) if why or self._held(key, p, a, seen)]  # what stays for another reason is not compared
+                archive = next((a for a in holds if not a["copy_missing"]), None)
                 if not archive:
-                    why.append("no verified archive holds it as it is now")
+                    why.append(f"no archive with a second copy holds it: {holds[0]['copy_missing']}" if holds else "no verified archive holds it as it is now")
                 row = {"forecast_id": key, "title": doc.get("title"), "state": p["state"], "created_at": p["created_at"], "steps": p["steps"], "chain_head": p["head"], "signature": p["signature"]}
                 if why:
                     protected.append({"kind": "forecast", "id": key, "title": doc.get("title"), "why": why})
@@ -738,6 +776,8 @@ class Keeper:
                     raise Refused(f"{exc}. Export its forecasts again") from exc
                 if (seen["sha256"], seen["forecasts"]) != (a["sha256"], a["forecasts"]):
                     raise Refused(f"{a['name']} is not the archive that was listed; export its forecasts again")
+                if why := self._copy_missing(a, verify):
+                    raise Refused(f"{a['name']} is not enough: {why}")
             self.fault("verified")
             done: list[str] = []
             with self.repo.lock:  # nobody starts, resumes or stores anything until the last transaction
@@ -828,6 +868,9 @@ def main(argv: list[str] | None = None) -> int:
     back = sub.add_parser("read", help="read an archive into a new run database")
     back.add_argument("archive", type=Path)
     back.add_argument("--into", type=Path, required=True)
+    copy = sub.add_parser("copy", help="put a second copy on another disk (TWIN_ARCHIVE_COPY_DIR) and restore it for a test")
+    copy.add_argument("archive_id")
+    copy.add_argument("--where", required=True, help="where that disk is, in words")
     sub.add_parser("plan", help="what a cleanup would delete, and what it would not")
     sub.add_parser("apply", help="delete what a plan listed; the server must be stopped").add_argument("--yes-delete", required=True, metavar="PLAN_HASH")
     args = parser.parse_args(argv)
@@ -837,8 +880,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "read":
             doc = read_back(args.archive, args.into)
         else:
-            with _at_hand(write=args.cmd in ("export", "apply"), alone=args.cmd == "apply") as keeper:
-                doc = {"report": keeper.report, "plan": keeper.plan, "export": lambda: keeper.export(args.forecast_ids), "apply": lambda: keeper.apply(args.yes_delete, None, "command line")}[args.cmd]()
+            with _at_hand(write=args.cmd in ("export", "copy", "apply"), alone=args.cmd == "apply") as keeper:
+                doc = {"report": keeper.report, "plan": keeper.plan, "export": lambda: keeper.export(args.forecast_ids), "copy": lambda: keeper.copy_archive(args.archive_id, args.where, "command line"), "apply": lambda: keeper.apply(args.yes_delete, None, "command line")}[args.cmd]()
         print(json.dumps(doc, indent=2))
         return 0
     except (Refused, Damaged, Partly, forecast.Overfull, StoreError, KeyError, ValueError, OSError, sqlite3.Error) as exc:

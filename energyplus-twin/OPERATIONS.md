@@ -79,6 +79,7 @@ It prints the token once, and an entry with its hash for the tokens file. `X-Con
 | `TWIN_INPUT_STALE_S` | 3 steps | A client that stops writing loses control after this time |
 | `TWIN_STEP_SECONDS` | 60 | Default communication interval |
 | `TWIN_ARCHIVE_DIR` | `archives` beside `TWIN_DB` | Folder for exported forecasts, and `live` in it for live predictions |
+| `TWIN_ARCHIVE_COPY_DIR` | not set | Folder on another disk for second copies. Without it nothing can be deleted |
 | `TWIN_INBOX` | none | Files with readings of live sources, separated like the folders in `PATH`. Storage reports and paired backups include them |
 | `TWIN_OLD_READING_MINUTES` | 30 | How long the last good zone temperature is still shown, with its age. 0 to 30. Never for a score |
 | `TWIN_LAB_SURFACE_POINTS` | none | For a test only: more than 2,000 surface points in one run, at most 4,000 |
@@ -129,11 +130,22 @@ Live predictions write every minute for as long as they are on. Decide how much 
 After a pause it goes on by itself when 5 % of the budget, or a tenth more than the free limit, is there again. The first hours of stored readings are then the warm-up. The minutes without predictions stay missing. **Nothing is ever deleted by itself.**
 
 1. **Set the budget.** `PUT /api/live/storage/policy` with the `expected_version` that you saw, `budget_mb`, and the free limits. Every change is kept with its time and author.
-2. **Copy.** `POST /api/live/storage/export` puts finished segments, one from start to stop or to a new model, in one file in the folder `live` of `TWIN_ARCHIVE_DIR`. The file is written, read back and compared before it counts. Copy it to another disk.
-3. **Plan.** Set `keep` to `recent` with `older_than_days`. `POST /api/live/storage/cleanup/plan` lists what would go. Only segments with an intact archive can be on it. The one that runs never is.
-4. **Delete.** `POST /api/live/storage/cleanup/apply` needs the hash of that plan and its sentence, typed by a person with the `reset` permission. The archive is checked again first. If anything changed, make a new plan. A line stays for each deleted segment, with the hash of its archive.
+2. **Export.** `POST /api/live/storage/export` puts finished segments in one file in the folder `live` of `TWIN_ARCHIVE_DIR`. The file is written, read back and compared before it counts.
+3. **Second copy.** Set `TWIN_ARCHIVE_COPY_DIR` to a folder that exists on **another disk**. `POST /api/live/storage/archives/{id}/copy` with `{"where": "USB disk in the office"}` copies the archive, reads it there, restores it into a new folder and compares every row and reading. Then it writes a receipt beside the copy.
+4. **Plan.** Set `keep` to `recent` with `older_than_days`. `POST /api/live/storage/cleanup/plan` lists what would go and why the rest stays. It reads both files again. A segment stays without an archive that is the same as the store now, without a restored second copy, or while its file still takes readings.
+5. **Delete.** `POST /api/live/storage/cleanup/apply` needs the hash of that plan and its sentence, typed by a person with the `reset` permission. Each segment is looked at once more right before. If anything changed, make a new plan. A line stays for each deleted segment, with the hash of its archive.
 
-A segment that has run for months cannot be copied in part: stop and start the predictions now and then, for example at each change of the model. To read an archive without a server:
+**Which disk is another disk?** A folder on the same volume, or on the same physical disk, is refused. The server can not tell a network drive or a volume of a container apart, so it keeps your words in the receipt. They are then all that anybody knows. Two disks in one computer can still burn together.
+
+**The budget is a pause, not a largest size.** Predictions look at it every five minutes. Readings are taken to 5 % over it. The free disk is what the system reports. Pages that the database can use again are shown as `reusable_bytes` and are not counted as free disk.
+
+**You are told before it is full.** `alerts` in `GET /api/live`, the page and the log of the server name what to do, 14 days ahead when the growth is known.
+
+A segment ends after one day at most. It can be exported 13 hours later. To end one now, use `POST /api/live/segment/close`; the next one begins by itself, and a few minutes have no prediction.
+
+**Changed weather or model file.** Before each segment both stored files are compared with their hashes. When one was changed or is gone, nothing is predicted: `state` is `failed` and `reason` says `weather_changed`, `weather_missing`, `model_changed` or `model_missing`. Put the original back, and it goes on by itself. Or start again with the file you want, which is a new setup. The changed file is kept as `replaced-…`.
+
+To read an archive without a server:
 
 ~~~powershell
 python -m twin_server.live_storage verify <archive>
@@ -172,9 +184,10 @@ Stored predictions are evidence, so nothing removes them by itself. `GET /api/st
 To make room:
 
 1. **Allow it.** `PUT /api/storage/policy` with `{"expected_version": 0, "keep": "recent", "older_than_days": 90, "keep_newest": 10}`. The default keeps everything. A policy only says what a plan may list.
-2. **Export.** `POST /api/storage/export` with `{"forecast_ids": [...]}`. The archive holds each forecast with its recording, model, weather, minutes, attempts, idempotency keys and the diagnosis references that were learned from it. It is read again before it counts. **Copy it to another disk.** A paired backup does not contain the archives.
-3. **Look.** `POST /api/storage/cleanup/plan` lists what would go, the bytes, and what stays and why.
-4. **Apply.** `POST /api/storage/cleanup/apply` with the `plan_hash` and the `confirm` text of the plan. It needs the permission `reset`.
+2. **Export.** `POST /api/storage/export` with `{"forecast_ids": [...]}`. The archive holds each forecast with its recording, model, weather, minutes, attempts, idempotency keys and the diagnosis references that were learned from it. It is read again before it counts. A paired backup does not contain the archives.
+3. **Second copy.** `POST /api/storage/archives/{id}/copy` with `where`, or `python -m twin_server.retention copy <id> --where "…"`. It works as for live predictions above, and without it a plan lists nothing.
+4. **Look.** `POST /api/storage/cleanup/plan` lists what would go, the bytes, and what stays and why.
+5. **Apply.** `POST /api/storage/cleanup/apply` with the `plan_hash` and the `confirm` text of the plan. It needs the permission `reset`.
 
 A forecast stays when it waits or runs, is a reference for diagnosis, has the model of an open candidate, is named by anything else in the databases, is newer than the policy allows, or is not in a checked archive exactly as it is now. A recording stays while a forecast uses it, and also when none does, because no archive holds it then. Apply is refused when anything differs from the plan. If it stops half way, each forecast is either there or has a tombstone.
 

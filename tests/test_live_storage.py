@@ -23,6 +23,7 @@ import test_publication as tp  # noqa: E402
 from repo_paths import APP  # noqa: E402
 
 sys.path.insert(0, str(APP))
+import other_disk  # noqa: E402
 
 from fastapi.testclient import TestClient  # noqa: E402
 from twin_server import api, forecast, inbox, live, live_storage, retention  # noqa: E402
@@ -54,6 +55,7 @@ class Made(unittest.TestCase):
         self.root = Path(tmp.name)
         self.folder = self.root / "live"
         self.folder.mkdir()
+        self.second = other_disk.connect(self, self.root) / "live"
         (self.folder / f"model-{MODEL['sha256'][:16]}.idf").write_bytes(TEXT)
         (self.folder / f"weather-{MODEL['weather_sha256'][:16]}.epw").write_bytes(EPW)
         self.s = self.open()
@@ -87,6 +89,12 @@ class Made(unittest.TestCase):
 
     def recent(self, days=30):
         return self.room.set_policy(self.room.policy()["version"], "Ann", keep="recent", older_than_days=days)
+
+    def keep(self, names):
+        """Archive and second copy."""
+        doc = self.room.export(names)
+        self.room.copy_archive(doc["archive_id"], "a made-up disk", "Ann")
+        return doc
 
     def go(self):
         plan = self.room.plan()
@@ -137,7 +145,7 @@ class RoomTests(Made):
         name = self.segment(40, 400)
         self.segment(1)
         self.recent()
-        self.room.export([name])
+        self.keep([name])
         before = self.room.usage()
         self.go()
         after = self.room.usage()
@@ -329,14 +337,16 @@ class CleanupTests(Made):
         self.assertEqual(why(), {old: "no archive that is present holds it", new: "it is newer than 30 days"})
         with self.assertRaisesRegex(retention.Refused, "nothing to delete"):
             self.go()
-        self.room.export([old, new])
+        doc = self.room.export([old, new])
+        self.assertRegex(why()[old], "no second copy|not there")
+        self.room.copy_archive(doc["archive_id"], "a made-up disk", "Ann")
         self.assertEqual(why(), {new: "it is newer than 30 days"})
         self.assertEqual((self.count("steps", old), self.count("steps", new)), (30, 30))  # a plan deletes nothing
 
     def test_apply_deletes_exactly_the_plan(self):
         old, new = self.segment(40, setup="gone"), self.segment(5)
         self.recent()
-        archive = self.room.export([old])
+        archive = self.keep([old])
         plan = self.room.plan()
         self.assertEqual([r["segment"] for r in plan["segments"]], [old])
         with self.assertRaisesRegex(retention.Refused, "type exactly"):
@@ -367,7 +377,7 @@ class CleanupTests(Made):
     def test_a_missing_damaged_or_older_archive_protects_the_segment(self):
         old = self.segment(40)
         self.recent()
-        path = self.room.archives_folder / self.room.export([old])["name"]
+        path = self.room.archives_folder / self.keep([old])["name"]
         data = path.read_bytes()
         path.write_bytes(data[:100] + b"x" + data[101:])
         self.assertIn("can not be trusted", self.room.plan()["stays_first"][0]["why"])
@@ -385,7 +395,7 @@ class CleanupTests(Made):
     def test_a_stop_between_rows_and_files_is_finished_by_the_next_plan(self):
         old = self.segment(40)
         self.recent()
-        self.room.export([old])
+        self.keep([old])
         with mock.patch.object(Path, "unlink", side_effect=PermissionError):
             kept = self.go()["files_kept"]
         self.assertTrue(kept)
@@ -398,15 +408,17 @@ class CleanupTests(Made):
         old = self.segment(40)
         self.s.box = next(self.folder.glob("inbox-*.db"))
         self.recent()
-        self.room.export([old])
-        self.assertEqual(self.go()["files_kept"], [self.s.box.name])
+        self.keep([old])
+        self.assertIn("still takes new ones", self.room.plan()["stays_first"][0]["why"])
+        with self.assertRaisesRegex(retention.Refused, "nothing to delete"):
+            self.go()
         self.assertTrue(self.s.box.is_file())
-        self.assertEqual(self.room.plan()["left_over_files"], [])
+        self.assertEqual((self.count("segments", old), self.room.plan()["left_over_files"]), (1, []))
 
     def test_a_failure_inside_a_segment_changes_nothing_of_it(self):
         old = self.segment(40)
         self.recent()
-        self.room.export([old])
+        self.keep([old])
         self.s.book.rows("CREATE TRIGGER broken BEFORE DELETE ON segments BEGIN SELECT RAISE(ABORT, 'disk'); END")
         with self.assertRaises(sqlite3.DatabaseError):
             self.go()
@@ -421,7 +433,7 @@ class CleanupTests(Made):
         self.s.book.close()
         self.s.book = live.Book(self.folder / "live.db")
         self.recent()
-        self.room.export([old])
+        self.keep([old])
         self.assertEqual(self.go()["removed"], [old])
 
 
@@ -439,6 +451,9 @@ class RouteTests(unittest.TestCase):
                 self.assertEqual(http.put("/api/live/storage/policy", json={"expected_version": 0}).status_code, 409)
                 self.assertEqual(http.put("/api/live/storage/policy", json={"expected_version": 1, "keep": "recent", "older_than_days": 1}).status_code, 422)
                 self.assertEqual(http.post("/api/live/storage/export", json={"segments": ["00000000-0000-4000-8000-000000000000"]}).status_code, 404)
+                self.assertEqual(http.post("/api/live/storage/archives/00000000-0000-4000-8000-000000000000/copy", json={"where": "a disk"}).status_code, 404)
+                self.assertEqual(http.post("/api/live/storage/archives/00000000-0000-4000-8000-000000000000/copy", json={"where": ""}).status_code, 422)
+                self.assertEqual(http.post("/api/live/segment/close").status_code, 409)
                 self.assertEqual(http.get("/api/live/storage/segments", params={"limit": 101}).status_code, 422)
                 self.assertEqual(http.get("/api/live/storage/segments").json()["segments"], [])
                 self.assertEqual(http.post("/api/live/storage/cleanup/apply", json={"plan_hash": "0" * 64, "confirm": "x"}).status_code, 409)
@@ -465,13 +480,42 @@ class EngineTests(real.LiveCase):
             events = {dt.datetime.fromisoformat(d["event"]) for _, _, d in box.entries("reading")}
         self.assertTrue([e for e in events if start + 52 * MINUTE < e < start + 62 * MINUTE])
 
+    def test_a_person_can_end_a_segment_and_the_next_one_goes_on(self):
+        start = dt.datetime(2026, 1, 12, 15, 0, 20, tzinfo=UTC)
+        clock = real.Building(start, 30 + 50)
+        s = self.begin(clock)
+        self.history(clock, 30)
+        with self.assertRaises(live.Off):
+            s.close_segment()
+        plain, asked = clock.wait, []
+
+        def wait(seconds, stop):
+            if clock.t > start + 50 * MINUTE and not asked:
+                asked.append(s.close_segment())
+            plain(seconds, stop)
+        with mock.patch.object(clock, "wait", wait):
+            self.finish(s)
+        rows = s.book.rows("SELECT segment, COUNT(*), MAX(target) FROM steps WHERE status != 'lead-in' GROUP BY segment ORDER BY MIN(rowid)")
+        self.assertEqual((len(rows), rows[0][0]), (2, asked[0]["closing"]))
+        self.assertGreater(rows[1][1], 15)
+        got = [dt.datetime.fromisoformat(t) for (t,) in s.book.rows("SELECT DISTINCT target FROM steps WHERE status != 'lead-in' ORDER BY target")]
+        self.assertLessEqual(max(b - a for a, b in zip(got, got[1:])), 4 * MINUTE)
+        with self.assertRaisesRegex(retention.Refused, "can still change"):
+            s.room.export([rows[0][0]])
+        clock.t = dt.datetime.fromisoformat(asked[0]["can_be_exported_after"])
+        self.assertTrue(s.room.export([rows[0][0]])["present"])
+
     def test_a_real_segment_goes_to_an_archive_and_comes_back(self):
         s, clock = self.run_for(dt.datetime(2026, 1, 12, 15, 0, 20, tzinfo=UTC), 20)
         name, before = s.segment, s.trend("zone_temp", 60)
         clock.t += 3 * DAY
         doc = s.room.export([name])
+        other_disk.connect(self, self.folder.parent)
+        self.assertEqual(s.room.copy_archive(doc["archive_id"], "a made-up disk", "Ann")["restored"]["steps"], doc["segments"][0]["steps"])
         path = s.room.archives_folder / doc["name"]
         s.room.set_policy(0, "Ann", keep="recent", older_than_days=2)
+        self.assertEqual(s.room.plan()["segments"], [])  # its file of readings is still the current one
+        s._new_box([])
         plan = s.room.plan()
         s.room.apply(plan["plan_hash"], plan["confirm"], "Ann")
         self.assertEqual(s.book.rows("SELECT COUNT(*) FROM steps"), [(0,)])

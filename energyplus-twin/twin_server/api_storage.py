@@ -15,7 +15,7 @@ from . import forecast, retention
 from .body import RequestBody
 
 LINK = re.compile(r"/api/(forecast|trace)s/([0-9a-fA-F-]{36})(?:/|$)")
-READING = ("GET /api/storage says how full the store is and when it will be. Nothing is deleted by itself and the default policy keeps everything. To make room a person sets a policy, exports forecasts, "
+READING = ("GET /api/storage says how full the store is and when it will be. Nothing is deleted by itself and the default policy keeps everything. To make room a person sets a policy, exports forecasts, makes the second copy on another disk, "
            "looks at the plan and applies it with its hash. An agent may report and export; do not set a policy or apply a plan without being told so by a person.")
 
 
@@ -28,6 +28,10 @@ class PolicyBody(RequestBody):
 
 class ExportBody(RequestBody):
     forecast_ids: list[uuid.UUID] = Field(min_length=1, max_length=retention.MOST_IN_ONE)
+
+
+class CopyBody(RequestBody):
+    where: str = Field(min_length=3, max_length=200, description="Where the second copy lies, in words: 'USB disk in the office'. Kept in the receipt")
 
 
 class ApplyBody(RequestBody):
@@ -119,6 +123,11 @@ def add_routes(app: FastAPI, repo: Any, revisions: Any, fail: Any, may_propose: 
                 raise retention.Damaged(f"{row['name']} is another archive than the one that was written")
             return seen
         return told(work)
+
+    @app.post("/api/storage/archives/{archive_id}/copy", tags=["storage"], status_code=201)
+    def copy_archive(archive_id: uuid.UUID, body: CopyBody, caller: Any = may_propose):
+        """Copy an archive to TWIN_ARCHIVE_COPY_DIR on another disk, read it there, and restore it into a new database for a test. Without this a plan lists nothing."""
+        return told(lambda: keeper.copy_archive(str(archive_id), body.where, caller.name if caller else "no token"))
 
     @app.post("/api/storage/cleanup/plan", tags=["storage"], dependencies=[may_propose])
     def plan():

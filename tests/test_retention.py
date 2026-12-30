@@ -28,6 +28,7 @@ from adapter_contract import FirstOrderLagAdapter  # noqa: E402
 from fastapi import Depends  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from repo_paths import APP  # noqa: E402
+import other_disk  # noqa: E402
 from twin_server import api_storage, auth, forecast, inbox, model_store, model_workspace as ws, recovery, retention  # noqa: E402
 from twin_server.api import create_app  # noqa: E402
 from twin_server.model_store import StoreError  # noqa: E402
@@ -63,6 +64,10 @@ def order(plan):
 
 
 class Base(jobs.Base):
+    def setUp(self):
+        super().setUp()
+        other_disk.connect(self, self.folder)
+
     def server(self, path=None):
         s = super().server(path)
         s.models, free = Models(), Depends(lambda: None)
@@ -97,7 +102,10 @@ class Base(jobs.Base):
         return got.json()
 
     def export(self, s, *keys, code=201):
-        return self.ask(s, "POST", "/export", {"forecast_ids": keys}, code)
+        got = self.ask(s, "POST", "/export", {"forecast_ids": keys}, code)
+        if code == 201:  # and the second copy, without which nothing may go
+            self.ask(s, "POST", f"/archives/{got['archive_id']}/copy", {"where": "a made-up disk"}, 201)
+        return got
 
     def plan(self, s):
         return self.ask(s, "POST", "/cleanup/plan")
@@ -302,7 +310,7 @@ class RefusalTests(Base):
             rows.append(entry)
         (self.folder / "tokens.json").write_text(json.dumps({"tokens": rows}), encoding="utf-8")
         with mock.patch.dict(os.environ, TWIN_MODEL_DB=str(self.folder / "m.db"), TWIN_TOKENS_FILE=str(self.folder / "tokens.json")), TestClient(create_app(FirstOrderLagAdapter(), SqliteRepository(str(self.path)))) as c:
-            calls = {"propose": [("POST", "/export", {"forecast_ids": [NOBODY]}, 404), ("POST", "/cleanup/plan", None, 200), ("POST", f"/archives/{NOBODY}/verify", None, 404)],
+            calls = {"propose": [("POST", "/export", {"forecast_ids": [NOBODY]}, 404), ("POST", "/cleanup/plan", None, 200), ("POST", f"/archives/{NOBODY}/verify", None, 404), ("POST", f"/archives/{NOBODY}/copy", {"where": "a disk"}, 404)],
                      "reset": [("PUT", "/policy", {"expected_version": 99, "keep": "everything"}, 409), ("POST", "/cleanup/apply", {"plan_hash": "0" * 64, "confirm": ""}, 409)],
                      "read": [("GET", p, None, 200) for p in ("", "/policy", "/archives")]}
             for scope, asked in calls.items():
@@ -495,6 +503,7 @@ import os, sys
 sys.path[:0] = [{str(TESTS)!r}, {str(APP)!r}]
 from pathlib import Path
 import test_retention as t
+t.other_disk.patch()
 left = int(sys.argv[3])
 def die(point):
     global left
@@ -791,6 +800,8 @@ class CommandTests(Base):
             self.assertEqual(code, 0, a)
             path = self.folder / "archives" / a["name"]
             self.assertTrue(self.cli("verify", path)[1]["ok"])
+            self.assertIn("second copy", json.dumps(self.cli("plan")[1]["protected"]))
+            self.assertEqual(self.cli("copy", a["archive_id"], "--where", "a made-up disk")[1]["restored"]["forecasts"], 1)
             self.assertEqual(self.cli("read", path, "--into", self.folder / "look.db")[0], 0)
             self.assertEqual(s.repo._all("SELECT status FROM runs"), [("running",)])  # none of these commands is a server that starts
             s.close()
@@ -1059,6 +1070,8 @@ class EnergyPlusTests(unittest.TestCase):
             a = c.post("/api/storage/export", json={"forecast_ids": [key]}).json()
             c.put("/api/storage/policy", json={"expected_version": 0, "keep": "recent", "older_than_days": 1})
             keeper = retention.Keeper(repo, ws.ensure_baseline())
+            other_disk.connect(self, Path(self.folder.name))
+            keeper.copy_archive(a["archive_id"], "a made-up disk", "test")
             self.assertIn("open candidate", " ".join(next(p["why"] for p in keeper.plan(later)["protected"] if p["id"] == key)))
             c.delete(f"/api/model/candidates/{body['version'].partition(':')[2]}")
             keeper.apply(keeper.plan(later)["plan_hash"], None, "test", later)

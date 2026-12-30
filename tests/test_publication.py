@@ -271,7 +271,8 @@ class CallerTests(Base):
     CALLERS = [("live_storage.py", "_place_new(work / name, folder / name)"),  # tested in test_live_storage.py
                ("model_store.py", "_place_new(temp, out)"), ("model_store.py", "_place_new(temp, store.path)"),
                # tested in test_publication_archive.py
-               ("recovery.py", "_place_new(draft, target)"), ("retention.py", "_place_new(draft, final)"), ("retention.py", "_place_new(draft, target)")]
+               ("recovery.py", "_place_new(draft, target)"), ("retention.py", "_place_new(draft, final)"), ("retention.py", "_place_new(draft, target)"),
+               ("second_copy.py", "_place_new(work / row[\"name\"], target)")]  # tested in test_second_copy.py
     FOLDERS = [("live_storage.py", "_place_new_folder(work, target)"), ("recovery.py", "_place_new_folder(temp, out)")]
 
     def test_the_callers_are_the_ones_tested_here(self):

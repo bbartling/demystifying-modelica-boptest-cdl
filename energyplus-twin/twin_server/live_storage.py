@@ -2,10 +2,12 @@
 
     budget and free disk    a warning first; then predictions stop, and go on by themselves when there is room again
     export                  finished segments with their readings, model and weather in one checked archive
+    second copy             the archive on another disk, read there and restored into a new folder for a test; second_copy.py
     plan, apply             deletes exactly what a plan listed, after a person allowed it and typed the hash of the plan
 
 Nothing is deleted by default and nothing here runs by itself. A segment is the smallest part, because its predictions are one chain and its
-readings one file. It is only removed when a listed archive, read again, holds it exactly as it is now.
+readings one file. It is only removed when a listed archive and its second copy, both read again, hold it exactly as it is now. A file that
+still takes readings is never touched.
 
   python -m twin_server.live_storage verify <archive>
   python -m twin_server.live_storage read <archive> --into <new folder>     a second server with TWIN_LIVE_DIR on it shows the same series
@@ -17,6 +19,7 @@ import contextlib
 import datetime as dt
 import hashlib
 import json
+import logging
 import os
 import shutil
 import sqlite3
@@ -27,15 +30,18 @@ import zlib
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-from . import inbox, retention
+from . import inbox, retention, second_copy
 from .model_store import StoreError, _place_new, _place_new_folder, copy_database, sync_file
-from .retention import Damaged, Refused
+from .retention import Damaged, Partly, Refused
 
+LOG = logging.getLogger("twin.live")
 FORMAT = "twin-live-archive/v1"
 MB = 1_000_000
 DEFAULT = {"version": 0, "budget_mb": 20_000, "warn_share": 0.8, "pause_free_mb": 1000, "warn_free_mb": 5000, "keep": "everything", "older_than_days": None, "at": None, "by": None}
 RESUME = 0.95  # of the budget; and 1.1 of the free disk. Without a gap it would stop and start around the limit
 OVER = 1.05  # readings are still taken up to here, so that a short pause leaves no hole in the warm-up
+ROW_BYTES = 2000  # a reading with its log entry, in the file and in the log of the database at the same time
+SOON = 14 * dt.timedelta(days=1)  # an alert when the room ends within this time
 MOST_IN_ONE = 100  # segments in one archive
 MOST_LISTED = 100
 DAY = dt.timedelta(days=1)
@@ -89,6 +95,34 @@ def _box_state(path: Path) -> dict[str, Any]:
     return {"name": path.name, "entries": row[0] if row else 0, "head": row[1] if row else None}
 
 
+def _box_exact(path: Path) -> dict[str, Any]:
+    """The same, after every entry was read and its chain made again. Raises Damaged."""
+    try:
+        with contextlib.closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
+            return _chain(db, path.name)
+    except (sqlite3.Error, OSError) as exc:
+        raise Damaged(f"{path.name} can not be read as a file of readings") from exc
+
+
+def _chain(db: sqlite3.Connection, name: str) -> dict[str, Any]:
+    before, n = "", 0
+    for n, (seq, kind, key, doc, stored) in enumerate(db.execute("SELECT seq, kind, key, doc, hash FROM log ORDER BY seq"), 1):
+        if seq != n or inbox._hash(before, seq, kind, key, doc) != stored:
+            raise Damaged(f"entry {n} of {name} does not follow from the one before it")
+        before = stored
+    return {"name": name, "entries": n, "head": before or None}
+
+
+def _stats(path: Path) -> list[tuple]:
+    """Which files these are and whether anybody wrote into them."""
+    out = []
+    for side in SIDES[:2]:
+        with contextlib.suppress(FileNotFoundError):
+            s = Path(f"{path}{side}").stat()
+            out.append((side, s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns))
+    return out
+
+
 def _reader(path: Path) -> Any:
     db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
     return db, lambda sql, *args: db.execute(sql, args).fetchall()
@@ -99,12 +133,17 @@ class Room:
 
     def __init__(self, live: Any, archives: Path | None = None):
         self.live, self._archives, self.paused = live, archives, False
+        self._told, self._alerts = "ok", (None, [])
 
     @property
     def archives_folder(self) -> Path | None:
         named = os.environ.get("TWIN_ARCHIVE_DIR", "").strip()
         base = self._archives or (Path(named).resolve() if named else self.live.folder.parent / "archives" if self.live.folder else None)
         return base / "live" if base else None  # apart from the archives of forecasts, which list what lies beside them
+
+    @property
+    def copies_folder(self) -> Path | None:
+        return second_copy.folder("live")
 
     # --- how full it is ---------------------------------------------------------------------------
     def policy(self) -> dict[str, Any]:
@@ -129,12 +168,15 @@ class Room:
         boxes = sum(v for k, v in files.items() if k.startswith("inbox-"))
         return {"files_bytes": sum(files.values()), "used_bytes": max(0, sum(files.values()) - spare), "reusable_bytes": spare, "predictions_bytes": book, "readings_bytes": boxes}
 
-    def state(self) -> dict[str, Any]:
-        """ok, warning or paused, and why. A pause ends only when there is clearly room again."""
+    def state(self, coming: int = 0) -> dict[str, Any]:
+        """ok, warning or paused, and why. A pause ends only when there is clearly room again. coming: bytes that are about to be written.
+
+        Two things are looked at apart. The budget is about what the predictions take, so pages that the database will use again do not count.
+        The disk is what the file system says and nothing else: such pages are of no use to the readings, to a log or to another program."""
         if self.live.folder is None or not self.live.folder.is_dir():
             return {"level": "ok", "why": [], "resume_when": None}
         p, use = self.policy(), self.usage()
-        free, budget, why = self._free() + use["reusable_bytes"], p["budget_mb"] and p["budget_mb"] * MB, []
+        free, budget, why = self._free(), p["budget_mb"] and p["budget_mb"] * MB, []
         gap = (RESUME, 1.1) if self.paused else (1.0, 1.0)
         full = bool(budget and use["used_bytes"] >= budget * gap[0])
         low = free < p["pause_free_mb"] * MB * gap[1]
@@ -150,18 +192,38 @@ class Room:
             if free < p["warn_free_mb"] * MB:
                 why.append(f"{free // MB} MB are free on the disk; predictions stop at {p['pause_free_mb']} MB")
             level = "warning" if why else "ok"
-        return {"level": level, "why": why, **use, "free_bytes": free, "budget_bytes": budget or None, "readings_taken": not self._no_readings(p, use, free),
+        return {"level": level, "why": why, **use, "free_bytes": free, "budget_bytes": budget or None, "readings_taken": not self._no_readings(p, use, free, coming),
                 "resume_when": f"less than {int(p['budget_mb'] * RESUME)} MB are used and more than {int(p['pause_free_mb'] * 1.1)} MB are free" if self.paused and budget else f"more than {int(p['pause_free_mb'] * 1.1)} MB are free" if self.paused else None}
 
     @staticmethod
-    def _no_readings(p: dict[str, Any], use: dict[str, int], free: int) -> bool:
-        return bool(p["budget_mb"] and use["used_bytes"] >= p["budget_mb"] * MB * OVER) or free < p["pause_free_mb"] * MB / 2
+    def _no_readings(p: dict[str, Any], use: dict[str, int], free: int, coming: int = 0) -> bool:
+        return bool(p["budget_mb"] and use["used_bytes"] + coming >= p["budget_mb"] * MB * OVER) or free - coming < p["pause_free_mb"] * MB / 2
 
-    def take_readings(self) -> None:
+    def take_readings(self, rows: int = 1) -> None:
         """Readings are refused later than predictions stop. Full says why; the sender may send them again."""
-        s = self.state()
+        s = self.state(rows * ROW_BYTES)
         if not s.get("readings_taken", True):
-            raise Full("; ".join(s["why"]) + ". Readings are not taken until there is room")
+            raise Full("; ".join([*s["why"], f"{rows} readings do not fit"]) + ". Readings are not taken until there is room")
+
+    def alerts(self) -> list[dict[str, str]]:
+        """What a person has to do soon, worked out once an hour. The page shows them, and the log of the server gets every new level."""
+        if self.live.book is None or self.live.folder is None:
+            return []
+        s, now = self.state(), self.live.base.now()
+        if s["level"] != self._told:
+            LOG.log(logging.WARNING if s["level"] != "ok" else logging.INFO, "live predictions, room: %s. %s", s["level"], "; ".join(s["why"]))
+            self._told = s["level"]
+        key = (s["level"], now.strftime("%Y%m%d%H"), self.policy()["version"])
+        if self._alerts[0] != key:
+            out, end = [], self._full_on(s, self.growth())
+            if s["level"] != "ok":
+                out.append({"code": s["level"], "text": "; ".join(s["why"]), "do": "Export finished segments, copy the archive to another disk, then look at a cleanup plan; or raise the budget"})
+            elif end and end - now < SOON:
+                out.append({"code": "full_soon", "text": f"the room ends about {end.date().isoformat()} if it goes on like this", "do": "Export and copy finished segments before that day, or raise the budget"})
+            if out and self.copies_folder is None:
+                out.append({"code": "no_second_disk", "text": "no folder for second copies is set, so nothing can be deleted to make room", "do": "Set TWIN_ARCHIVE_COPY_DIR to a folder on another disk"})
+            self._alerts = key, out
+        return self._alerts[1]
 
     def growth(self) -> dict[str, Any]:
         """Bytes a day, from the segments of the last week as they are stored: predictions with comparisons, and the files of readings."""
@@ -185,14 +247,24 @@ class Room:
         if self.live.book is None:
             return {**s, "policy": p, "segments": 0, "growth": {"bytes_per_day": None, "basis": "live predictions were never switched on"}, "full_on": None, "archives": [], "note": "Nothing is deleted by itself"}
         grow = self.growth()
-        days = None
-        if rate := grow["bytes_per_day"]:
-            left = [s["free_bytes"] - p["pause_free_mb"] * MB, *([s["budget_bytes"] - s["used_bytes"]] if s["budget_bytes"] else [])]
-            days = max(0, min(left)) / rate
-        when = (self.live.base.now() + days * DAY).isoformat() if days is not None and days < 36500 else None
-        named = {n for (n,) in self.live.book.rows("SELECT json_extract(doc, '$.inbox') FROM segments")} | {self.live.box.name if self.live.box else ""} | {f["name"] for f in self._left_over()}
+        end = self._full_on(s, grow)
+        when = end.isoformat() if end else None
+        named = {n for (n,) in self.live.book.rows("SELECT json_extract(doc, '$.inbox') FROM segments")} | {self.live.box.name if self.live.box else ""} | {json.loads(t)["inbox"] for (t,) in self.live.book.rows("SELECT doc FROM tombstones")}
         unused = [p.name for p in self.live.folder.glob("inbox-*.db") if p.name not in named]
-        return {**s, "policy": p, "segments": self.live.book.rows("SELECT COUNT(*) FROM segments")[0][0], "unused_reading_files": {"files": len(unused), "bytes": sum(self._box_bytes(n) for n in unused), "note": "from starts that ended before a prediction. No cleanup lists them"}, "growth": grow, "full_on": when, "archives": self.archives(), "archive_folder_set": self.archives_folder is not None, "note": "Nothing is deleted by itself"}
+        return {**s, "policy": p, "segments": self.live.book.rows("SELECT COUNT(*) FROM segments")[0][0], "unused_reading_files": {"files": len(unused), "bytes": sum(self._box_bytes(n) for n in unused), "note": "from starts that ended before a prediction. No cleanup lists them"}, "growth": grow, "full_on": when, "archives": self.archives(), "archive_folder_set": self.archives_folder is not None, "copy_folder_set": self.copies_folder is not None, "alerts": self.alerts(), "limits": self.limits(), "note": "Nothing is deleted by itself"}
+
+    @staticmethod
+    def limits() -> dict[str, Any]:
+        """What the numbers of the policy are, and what they are not."""
+        from . import live
+        return {"budget": "predictions pause here. It is no largest size of the files", "predictions_checked_every_minutes": live.ROOM_MINUTES, "readings_refused_at_share_of_budget": OVER, "readings_refused_below_share_of_pause_free": 0.5, "free": "what the file system says; reusable_bytes are pages inside the database and are not in it", "longest_segment_minutes": live.SEGMENT_MINUTES}
+
+    def _full_on(self, s: dict[str, Any], grow: dict[str, Any]) -> dt.datetime | None:
+        if not (rate := grow["bytes_per_day"]):
+            return None
+        left = [s["free_bytes"] - self.policy()["pause_free_mb"] * MB, *([s["budget_bytes"] - s["used_bytes"]] if s["budget_bytes"] else [])]
+        days = max(0, min(left)) / rate
+        return self.live.base.now() + days * DAY if days < 36500 else None
 
     def set_policy(self, expected_version: int, by: str, **values: Any) -> dict[str, Any]:
         self._open()
@@ -227,7 +299,7 @@ class Room:
 
     def archives(self) -> list[dict[str, Any]]:
         folder = self.archives_folder
-        return [{**d, "present": bool(folder and (folder / d["name"]).is_file())} for (t,) in self.live.book.rows("SELECT doc FROM archives ORDER BY rowid") for d in (json.loads(t),)] if self.live.book else []
+        return [{**d, "present": bool(folder and (folder / d["name"]).is_file()), "second_copy": second_copy.short(d, self.copies_folder)} for (t,) in self.live.book.rows("SELECT doc FROM archives ORDER BY rowid") for d in (json.loads(t),)] if self.live.book else []
 
     def _state_of(self, segment: str) -> dict[str, Any]:
         doc = json.loads((self.live.book.rows("SELECT doc FROM segments WHERE segment = ?", segment) or [(None,)])[0][0] or "null")
@@ -320,6 +392,24 @@ class Room:
             raise Damaged(f"{row['name']} is another archive than the one that was written")
         return seen
 
+    def copy_archive(self, archive_id: str, where: str, by: str) -> dict[str, Any]:
+        """A second copy on another disk, and a test that everything can be had back from it."""
+        self._open()
+        row = next((a for a in self.archives() if a["archive_id"] == archive_id), None)
+        if row is None:
+            raise KeyError("no such archive")
+        return second_copy.make(row, self.archives_folder, self.copies_folder, [self.live.folder], where=where, by=by, now=self.live.base.now().isoformat(), verify=verify, restore=lambda path, work: exercise(path, work, row["segments"]))
+
+    def _trusted(self, archive: dict[str, Any]) -> str:
+        """'' when the archive and its second copy were both read now and are what was written."""
+        if not archive["present"]:
+            return "its archive is not there"
+        try:
+            self.verify_archive(archive["archive_id"])
+        except (Damaged, OSError) as exc:
+            return f"its archive can not be trusted: {retention._plain(exc)}"
+        return second_copy.why_not(archive, self.copies_folder, [self.live.folder, self.archives_folder], verify)
+
     # --- deleting ---------------------------------------------------------------------------------
     def plan(self) -> dict[str, Any]:
         """What the policy lets go, what stays and why. The hash covers all of it."""
@@ -335,39 +425,73 @@ class Room:
                 why = "the policy keeps everything"
             if not why and now - dt.datetime.fromisoformat(last or began) < p["older_than_days"] * DAY:
                 why = f"it is newer than {p['older_than_days']} days"
+            if not why and self.live.box is not None and json.loads(text)["inbox"] == self.live.box.name:
+                why = "its file of readings still takes new ones"
             if not why and segment not in held:
                 why = "no archive that is present holds it"
             if not why:
                 archive, then = held[segment]
                 if archive["archive_id"] not in checked:
-                    try:
-                        self.verify_archive(archive["archive_id"])
-                        checked[archive["archive_id"]] = ""
-                    except (Damaged, OSError) as exc:
-                        checked[archive["archive_id"]] = f"its archive can not be trusted: {retention._plain(exc)}"
+                    checked[archive["archive_id"]] = self._trusted(archive)
                 why = checked[archive["archive_id"]] or ("" if self._state_of(segment) == then else "it is not in the archive exactly as it is now")
             if why:
                 stay.append({"segment": segment, "began_at": began, "why": why})
             else:
                 size = book.rows("SELECT COALESCE(SUM(LENGTH(doc) + LENGTH(chain) + 160), 0) FROM steps WHERE segment = ?", segment)[0][0]
-                go.append({"segment": segment, "began_at": began, "last_target": last, "bytes": size + self._box_bytes(json.loads(text)["inbox"]), "inbox": json.loads(text)["inbox"], "archive": {k: held[segment][0][k] for k in ("archive_id", "name", "sha256")}})
-        left = self._left_over()
+                go.append({"segment": segment, "began_at": began, "last_target": last, "bytes": size + self._box_bytes(json.loads(text)["inbox"]), "inbox": json.loads(text)["inbox"], "archive": {k: held[segment][0][k] for k in ("archive_id", "name", "sha256")}, "second_copy": second_copy.short(held[segment][0], self.copies_folder), "holds": then})
+        left, left_kept = self._left_over(checked)
         doc = {"policy_version": p["version"], "segments": go, "left_over_files": left, "bytes": sum(g["bytes"] for g in go) + sum(f["bytes"] for f in left)}
         found = _sha(json.dumps(doc, sort_keys=True))
-        return {**doc, "stays": len(stay), "stays_because": _count(s["why"] for s in stay), "stays_first": stay[:MOST_LISTED], "plan_hash": found, "confirm": f"delete {len(go)} segments and {len(left)} left over files",
-                "note": "This can not be undone here. The archives hold the segments; copy them to another disk first"}
+        return {**doc, "stays": len(stay), "stays_because": _count(s["why"] for s in stay), "stays_first": stay[:MOST_LISTED], "left_over_kept": left_kept, "plan_hash": found, "confirm": f"delete {len(go)} segments and {len(left)} left over files",
+                "note": "This can not be undone here. Each segment is in an archive and in its second copy, and both were read for this plan"}
 
     def _box_bytes(self, name: str) -> int:
         return sum(q.stat().st_size for s in SIDES if (q := Path(f"{self.live.folder / name}{s}")).is_file())
 
-    def _left_over(self) -> list[dict[str, Any]]:
-        """Files of readings whose segment was already removed after an archive held it: the server stopped between the two. No other file is ever listed."""
-        gone = {json.loads(t)["inbox"] for (t,) in self.live.book.rows("SELECT doc FROM tombstones")}
-        used = {n for (n,) in self.live.book.rows("SELECT json_extract(doc, '$.inbox') FROM segments")} | {self.live.box.name if self.live.box else ""}
-        return [{"name": n, "bytes": self._box_bytes(n)} for n in sorted(gone - used) if (self.live.folder / n).is_file()]
+    def _left_over(self, checked: dict[str, str]) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+        """Files of readings whose segment is gone, because the server stopped between the two. A name proves nothing: the archive that is named for
+        it and its second copy have to be there, and the file has to hold what they hold. All others are only told, with the reason."""
+        go, stay, known = [], [], {a["archive_id"]: a for a in self.archives()}
+        used = self._used()
+        for text, in self.live.book.rows("SELECT doc FROM tombstones ORDER BY rowid"):
+            stone = json.loads(text)
+            path, archive = self.live.folder / stone["inbox"], known.get(stone["archive"]["archive_id"])
+            if stone["inbox"] in used or not path.is_file():
+                continue
+            why = "nobody knows its archive any more" if archive is None else ""
+            if not why:
+                if archive["archive_id"] not in checked:
+                    checked[archive["archive_id"]] = self._trusted(archive)
+                why = checked[archive["archive_id"]]
+            if not why:
+                then = next((s["inbox"] for s in archive["segments"] if s["segment"] == stone["segment"]), None)
+                try:
+                    why = "" if _box_exact(path) == then else "it is not what its archive holds, so it may have newer readings"
+                except Damaged as exc:
+                    why = f"it is not what its archive holds: {exc}"
+            if why:
+                stay.append({"name": path.name, "why": why})
+            else:
+                go.append({"name": path.name, "bytes": self._box_bytes(path.name), "holds": then})
+        return go, stay
+
+    def _used(self) -> set[str]:
+        return {n for (n,) in self.live.book.rows("SELECT json_extract(doc, '$.inbox') FROM segments")} | {self.live.box.name if self.live.box else ""}
+
+    def _drop_file(self, name: str, holds: dict[str, Any], stats: list[tuple]) -> bool:
+        """Delete one file of readings. The caller holds live.gate, so no reading and no new file comes in between. False: it stays."""
+        path = self.live.folder / name
+        if name in self._used() or _stats(path) != stats:
+            return False
+        for side in ("", *SIDES[1:]):  # the file first: without it the others mean nothing, and with it they may hold the newest readings
+            try:
+                Path(f"{path}{side}").unlink(missing_ok=True)
+            except OSError:
+                return False  # somebody reads it now; the next plan lists it when it is still the same
+        return True
 
     def apply(self, plan_hash: str, confirm: str, by: str) -> dict[str, Any]:
-        """Delete what the plan with this hash lists, one segment in one transaction with its tombstone."""
+        """Delete what the plan with this hash lists, one segment in one transaction with its tombstone. Each is looked at once more right before."""
         plan = self.plan()
         if plan["plan_hash"] != plan_hash:
             raise Refused("something changed since this plan; nothing was deleted. Make a new plan")
@@ -375,12 +499,23 @@ class Room:
             raise Refused(f"type exactly: {plan['confirm']}")
         if not plan["segments"] and not plan["left_over_files"]:
             raise Refused("the plan lists nothing to delete")
-        book, done, kept, boxes = self.live.book, [], [], [f["name"] for f in plan["left_over_files"]]
+        book, done, kept = self.live.book, [], []
+
+        def changed(what: str) -> Exception:
+            return Partly(f"{what} changed while the cleanup ran, so it stays", done, "segments") if done else Refused(f"{what} changed since this plan; nothing was deleted. Make a new plan")
         for row in plan["segments"]:
-            stone = {"segment": row["segment"], "removed_at": self.live.base.now().isoformat(), "by": by, "plan_hash": plan_hash, "archive": row["archive"], "inbox": row["inbox"], "began_at": row["began_at"], "last_target": row["last_target"]}
-            with book.lock:
+            path = self.live.folder / row["inbox"]
+            stats, now = _stats(path), self._state_of(row["segment"])
+            if now != row["holds"] or (path.is_file() and _box_exact(path) != row["holds"]["inbox"]):
+                raise changed(f"segment {row['segment']}")
+            stone = {"segment": row["segment"], "removed_at": self.live.base.now().isoformat(), "by": by, "plan_hash": plan_hash, "archive": row["archive"], "second_copy": row["second_copy"], "inbox": row["inbox"], "began_at": row["began_at"], "last_target": row["last_target"]}
+            with self.live.gate, book.lock:
+                if (self.live.box is not None and self.live.box.name == row["inbox"]) or _stats(path) != stats:
+                    raise changed(f"the readings of segment {row['segment']}")
                 book.db.execute("BEGIN IMMEDIATE")
                 try:
+                    if any(book.db.execute(f"SELECT COUNT(*) FROM {t} WHERE segment = ?", (row["segment"],)).fetchone()[0] != now[t] for t in TABLES):
+                        raise changed(f"segment {row['segment']}")
                     stone["setup"] = json.loads(book.db.execute("SELECT doc FROM segments WHERE segment = ?", (row["segment"],)).fetchone()[0]).get("setup")
                     book.db.execute("INSERT INTO tombstones VALUES (?, ?)", (row["segment"], json.dumps(stone)))  # the triggers let only such rows go
                     for table in ("truths", "steps", "segments"):
@@ -389,18 +524,18 @@ class Room:
                 except BaseException:
                     book.db.execute("ROLLBACK")
                     raise
-            done.append(row["segment"])
-            boxes.append(row["inbox"])
-        used = {n for (n,) in book.rows("SELECT json_extract(doc, '$.inbox') FROM segments")} | {self.live.box.name if self.live.box else ""}
-        for name in boxes:
-            if name in used:
-                kept.append(name)  # the newest readings begin the next segment
-                continue
-            for side in (*SIDES[1:], ""):
-                try:
-                    Path(f"{self.live.folder / name}{side}").unlink(missing_ok=True)
-                except OSError:
-                    kept.append(name + side)  # somebody reads it now; the next plan lists it
+                done.append(row["segment"])
+                if stats and not self._drop_file(row["inbox"], row["holds"]["inbox"], stats):
+                    kept.append(row["inbox"])
+        for f in plan["left_over_files"]:
+            path = self.live.folder / f["name"]
+            stats = _stats(path)
+            with contextlib.suppress(Damaged):
+                if _box_exact(path) == f["holds"]:
+                    with self.live.gate:
+                        if self._drop_file(f["name"], f["holds"], stats):
+                            continue
+            kept.append(f["name"])
         with contextlib.suppress(sqlite3.Error):
             book.rows("PRAGMA wal_checkpoint(TRUNCATE)")
         return {"removed": done, "files_kept": kept, "state": self.state()}
@@ -483,13 +618,7 @@ def _check(manifest: dict[str, Any], work: Path) -> None:
             if want["inbox"]["entries"] is not None:
                 box = work / want["inbox"]["name"]
                 with contextlib.closing(sqlite3.connect(box.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)) as b:
-                    before_hash = ""
-                    n = 0
-                    for n, (seq, kind, key, doc, stored) in enumerate(b.execute("SELECT seq, kind, key, doc, hash FROM log ORDER BY seq"), 1):
-                        if seq != n or inbox._hash(before_hash, seq, kind, key, doc) != stored:
-                            raise Damaged(f"entry {n} of {box.name} does not follow from the one before it")
-                        before_hash = stored
-                    if (n, before_hash) != (want["inbox"]["entries"], want["inbox"]["head"]):
+                    if _chain(b, box.name) != want["inbox"]:
                         raise Damaged(f"{box.name} ends somewhere else than the manifest says")
     finally:
         db.close()
@@ -532,6 +661,29 @@ def read_back(path: Path, target: Path) -> dict[str, Any]:
         except FileExistsError as exc:
             raise Refused(f"{target} was made by somebody else meanwhile; it stays as it is") from exc
     return {"folder": str(target), "segments": len(manifest["segments"]), "last_target": at}
+
+
+def exercise(path: Path, work: Path, segments: list[dict[str, Any]]) -> dict[str, Any]:
+    """Restore an archive into a new folder, open it as a server does, and compare every segment and every file of readings with what was exported."""
+    from . import live
+    read_back(path, work / "live")
+    s = live.Live(None, work / "live")
+    s.open()
+    try:
+        rows = {t: 0 for t in TABLES}
+        for want in segments:
+            got = s.room._state_of(want["segment"])
+            if want["inbox"]["entries"] is not None:
+                got["inbox"] = _box_exact(work / "live" / want["inbox"]["name"])
+            if got != want:
+                raise Damaged(f"segment {want['segment']} came back other than it was exported")
+            for table in rows:
+                rows[table] += got[table]
+        return {"segments": len(segments), **rows}
+    except KeyError as exc:
+        raise Damaged(f"{exc.args[0]} in the restored folder") from exc
+    finally:
+        s.close()
 
 
 def main(argv: list[str] | None = None) -> int:

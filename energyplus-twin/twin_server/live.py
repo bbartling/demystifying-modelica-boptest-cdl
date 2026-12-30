@@ -77,6 +77,10 @@ class InputLost(RuntimeError):
         self.code = f"{kind}_{how}"
 
 
+class Rolled(Exception):
+    """A person asked for the end of this segment. The next one begins at once."""
+
+
 class _Pushed:
     """The readings were put into the inbox by the requests that brought them, so there is nothing left to ask for."""
     header: Mapping[str, Any] = {}
@@ -232,7 +236,7 @@ class Live:
         self.pushed: dict[str, Any] = {"at": None, "accepted": 0, "unknown": 0, "refused": 0, "clock_ahead_s": None}
         self.last: dict[str, Any] = {}
         self.room = live_storage.Room(self)
-        self.failures = 0
+        self.failures, self.roll = 0, False
         self.reason: str | None = None  # a word for a failure that a person has to repair
         self.too_late = 0  # corrections of readings that are older than REVISE
 
@@ -308,6 +312,14 @@ class Live:
             raise InputLost(kind, "changed", path.name)
         return data
 
+    def close_segment(self) -> dict[str, Any]:
+        """End the running segment after its next minute and begin another one, warmed again from the stored readings. The closed one can be
+        exported when no reading can change it any more."""
+        if not (self.segment and self.thread and self.thread.is_alive() and self.state in ("running", "warming")):
+            raise Off
+        closed, self.roll = self.segment, True
+        return {"closing": closed, "can_be_exported_after": iso(self.base.now() + REVISE + dt.timedelta(hours=1) + 2 * STEP), "text": "The segment ends after its next minute. The next one repeats the stored hours first, so a few minutes have no prediction"}
+
     def _run(self) -> None:
         self.stop_flag = threading.Event()
         self.failures, self.reason = 0, None
@@ -348,7 +360,7 @@ class Live:
         """Take readings in. They are on disk when this returns. The same reading twice counts once."""
         if not self.settings or not self.settings["on"]:
             raise Off
-        self.room.take_readings()
+        self.room.take_readings(len(readings))
         now = self.base.now()
         with self.gate:
             known = {p["point"] for p in self.settings["header"]["points"]}
@@ -376,6 +388,8 @@ class Live:
                 self.state, self.text = "paused", str(exc)
             except Waiting as exc:
                 self.state, self.text = "waiting", str(exc)
+            except Rolled:
+                wait = 0.0
             except InputLost as exc:
                 self.state, self.text, self.reason = "failed", str(exc), exc.code
             except Exception as exc:
@@ -413,7 +427,7 @@ class Live:
         cfg = self.settings
         options, target = cfg["options"], cfg["model"]
         text, epw = self._input("model", target).decode("utf-8"), self._input("weather", target)  # these bytes go to EnergyPlus, not the files
-        self.reason = None
+        self.reason, self.roll = None, False
         self._need_room()
         now = clock.now().astimezone(UTC)
         begun = time.perf_counter()
@@ -453,6 +467,8 @@ class Live:
                 self.text = "One prediction a minute" if warm else f"Predicting, and still warming up: {k + 1} of {WARM_MINUTES} minutes are simulated"
                 if not k % ROOM_MINUTES:
                     self._need_room()
+                if self.roll:
+                    raise Rolled
             run.run(keep, stop)
         self.last["start_s"] = round(time.perf_counter() - begun, 1)
 
@@ -604,4 +620,4 @@ class Live:
                            "last_comparison_for": truth[0][0] if truth else None, "last_measurement": truth[0][2] if truth else None, "compared_at": truth[0][1] if truth else None},
                 "connected": age is not None and age <= FRESH_S, "readings": {**{k: self.pushed[k] for k in ("accepted", "unknown", "refused")}, "corrected_too_late": self.too_late}, "last": {k: v for k, v in self.last.items() if k not in ("issue_at", "target", "stored_at")},
                 "model": s["model"] if s else None, "options": s["options"] if s else None, "points": [{k: p.get(k) for k in ("point", "kind", "unit", "twin")} for p in s["header"]["points"]] if s else [], "by": s.get("by") if s else None,
-                "stored_bytes": self.room.usage()["files_bytes"] if self.folder else 0, "storage": {k: v for k, v in self.room.state().items() if k in ("level", "why", "used_bytes", "free_bytes", "budget_bytes", "readings_taken", "resume_when")}}
+                "stored_bytes": self.room.usage()["files_bytes"] if self.folder else 0, "storage": {k: v for k, v in self.room.state().items() if k in ("level", "why", "used_bytes", "free_bytes", "budget_bytes", "readings_taken", "resume_when")} | {"alerts": self.room.alerts()}}

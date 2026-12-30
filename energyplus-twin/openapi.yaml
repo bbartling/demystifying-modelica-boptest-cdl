@@ -1564,6 +1564,14 @@ paths:
       responses:
         '200': {description: 'Stop; what is stored stays', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '422': {$ref: '#/components/responses/Invalid'}
+  /api/live/segment/close:
+    post:
+      tags: [live]
+      operationId: closeLiveSegment
+      summary: End the running segment so that it can be archived earlier; the next one begins by itself
+      responses:
+        '200': {description: 'End the running segment so that it can be archived earlier; the next one begins by itself', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {$ref: '#/components/responses/Conflict'}
   /api/live/storage:
     get:
       tags: [live]
@@ -1624,6 +1632,24 @@ paths:
         '200': {description: 'Read an archive of live predictions again and check every hash, row and chain', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+  /api/live/storage/archives/{archive_id}/copy:
+    post:
+      tags: [live]
+      operationId: copyLiveArchive
+      summary: Copy an archive to another disk, read it there and restore it for a test; a cleanup needs this
+      parameters:
+        - {name: archive_id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [where], properties: {where: {type: string, minLength: 3, maxLength: 200}}}
+      responses:
+        '201': {description: 'Copy an archive to another disk, read it there and restore it for a test; a cleanup needs this', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '507': {description: No room for the copy or its test restore}
   /api/live/storage/cleanup/plan:
     post:
       tags: [live]
@@ -1949,6 +1975,24 @@ paths:
         '200': {description: 'Read an archive again and check every hash and chain', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+  /api/storage/archives/{archive_id}/copy:
+    post:
+      tags: [storage]
+      operationId: copyArchive
+      summary: Copy an archive to another disk, read it there and restore it for a test; a cleanup needs this
+      parameters:
+        - {name: archive_id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [where], properties: {where: {type: string, minLength: 3, maxLength: 200}}}
+      responses:
+        '201': {description: 'Copy an archive to another disk, read it there and restore it for a test; a cleanup needs this', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '507': {description: No room for the copy or its test restore}
   /api/storage/cleanup/plan:
     post:
       tags: [storage]

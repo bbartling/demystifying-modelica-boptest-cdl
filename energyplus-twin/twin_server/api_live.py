@@ -49,6 +49,10 @@ class LiveExportBody(RequestBody):
     segments: list[uuid.UUID] = Field(min_length=1, max_length=live_storage.MOST_IN_ONE)
 
 
+class CopyBody(RequestBody):
+    where: str = Field(min_length=3, max_length=200, description="Where the second copy lies, in words: 'USB disk in the office'. Kept in the receipt")
+
+
 class LiveApplyBody(RequestBody):
     plan_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
     confirm: str = Field(max_length=100, description="The text that the plan gives as confirm")
@@ -112,6 +116,14 @@ def add_routes(app: FastAPI, adapter: Any, run_db: Path | None, fail: Any, may_r
         service.switch_off(body.by)
         return service.status()
 
+    @app.post("/api/live/segment/close", tags=["live"], dependencies=[may_run])
+    def live_close():
+        """End the running segment now, so that it can be archived earlier. The next one begins by itself. A segment ends after a day anyway."""
+        try:
+            return service.close_segment()
+        except live.Off as exc:
+            raise fail(409, "conflict", "no segment is running") from exc
+
     @app.post("/api/live/readings", tags=["live"], status_code=202, dependencies=[may_control])
     def live_readings(body: ReadingsBody):
         """Take readings in. They are on disk when the answer comes, and the same reading twice counts once."""
@@ -136,8 +148,8 @@ def add_routes(app: FastAPI, adapter: Any, run_db: Path | None, fail: Any, may_r
             raise fail(404, "not found", str(exc.args[0])) from exc
         except (retention.Refused, retention.Damaged) as exc:
             raise fail(409, "conflict", str(exc)) from exc
-        except forecast.Overfull as exc:
-            raise fail(507, "storage full", str(exc)) from exc
+        except (forecast.Overfull, retention.Partly) as exc:
+            raise fail(507, "storage full" if isinstance(exc, forecast.Overfull) else "stopped", str(exc)) from exc
         except ValueError as exc:
             raise fail(422, "invalid", str(exc)) from exc
 
@@ -166,6 +178,11 @@ def add_routes(app: FastAPI, adapter: Any, run_db: Path | None, fail: Any, may_r
     def live_verify(archive_id: uuid.UUID):
         """Read an archive again: every byte, every row and every chain."""
         return told(lambda: room.verify_archive(str(archive_id)))
+
+    @app.post("/api/live/storage/archives/{archive_id}/copy", tags=["live"], status_code=201)
+    def live_copy(archive_id: uuid.UUID, body: CopyBody, caller: Any = may_propose):
+        """Copy an archive to TWIN_ARCHIVE_COPY_DIR on another disk, read it there, and restore it into a new folder for a test. Without this a plan lists nothing."""
+        return told(lambda: room.copy_archive(str(archive_id), body.where, caller.name if caller else "no token"))
 
     @app.post("/api/live/storage/cleanup/plan", tags=["live"], dependencies=[may_propose])
     def live_plan():
