@@ -296,7 +296,10 @@ class Room:
             seen = verify(work / name)
             if [self._state_of(k) for k in keys] != found:
                 raise Refused("a segment changed while it was exported; nothing was kept")
-            _place_new(work / name, folder / name)
+            try:
+                _place_new(work / name, folder / name)
+            except FileExistsError as exc:
+                raise Refused(f"another program has made {name}; it stays as it is, try again") from exc
             doc = {"archive_id": archive_id, "name": name, "sha256": seen["sha256"], "bytes": seen["bytes"], "format": FORMAT, "created_at": created, "segments": found}
             self.live.book.add("archives", archive_id, json.dumps(doc))
             return {**doc, "present": True}
@@ -524,7 +527,10 @@ def read_back(path: Path, target: Path) -> dict[str, Any]:
         (work / "live.json").write_text(json.dumps(settings, indent=1), encoding="utf-8")
         for p in work.iterdir():
             sync_file(p)
-        _place_new_folder(work, target)
+        try:
+            _place_new_folder(work, target)
+        except FileExistsError as exc:
+            raise Refused(f"{target} was made by somebody else meanwhile; it stays as it is") from exc
     return {"folder": str(target), "segments": len(manifest["segments"]), "last_target": at}
 
 

@@ -8,7 +8,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "energyplus-twin"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import isolated_twin  # noqa: E402,F401
+from repo_paths import APP  # noqa: E402
+
+sys.path.insert(0, str(APP))
 from twin_server import eplus_adapter as ea  # noqa: E402
 
 

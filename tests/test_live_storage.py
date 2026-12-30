@@ -19,6 +19,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import isolated_twin  # noqa: E402,F401
 import test_live as real  # noqa: E402
+import test_publication as tp  # noqa: E402
 from repo_paths import APP  # noqa: E402
 
 sys.path.insert(0, str(APP))
@@ -269,6 +270,32 @@ class ArchiveTests(Made):
         with self.assertRaisesRegex(retention.Damaged, "outside itself"):
             live_storage.verify(out)
         self.assertFalse((self.root.parent / "evil").exists())
+
+    def test_a_file_that_somebody_makes_at_that_moment_stays(self):
+        name, folder = self.segment(40), self.room.archives_folder
+        for kind in tp.Base.kinds:
+            seen = []
+            refused = retention.forecast.Overfull if kind == "no safe way" else retention.Refused
+            with self.subTest(kind), tp.Base.disk(self, kind, lambda t: (t.write_bytes(b"somebody else"), seen.append(t))), self.assertRaises(refused) as caught:
+                self.room.export([name])
+            self.assertEqual(seen[0].read_bytes(), b"somebody else")
+            self.assertIn("stays as it is, try again" if kind != "no safe way" else "could not be written", str(caught.exception))
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), [seen[0].name])  # nothing of ours is left
+            self.assertEqual(self.room.archives(), [])
+            seen[0].unlink()
+        self.assertTrue(self.room.export([name])["present"])
+
+    def test_a_folder_that_somebody_makes_at_that_moment_stays(self):
+        path = self.room.archives_folder / self.room.export([self.segment(40)])["name"]
+        target = self.root / "read" / "here"
+
+        def arrive(t):
+            t.mkdir()
+            (t / "theirs.txt").write_text("somebody else")
+        with tp.Base.disk(self, "no links", arrive), self.assertRaises((retention.Refused, OSError)):
+            live_storage.read_back(path, target)
+        self.assertEqual([(p.name, p.read_text()) for p in target.iterdir()], [("theirs.txt", "somebody else")])
+        self.assertEqual([p.name for p in target.parent.iterdir()], ["here"])
 
     def test_a_segment_that_can_still_change_is_not_exported(self):
         with self.assertRaisesRegex(retention.Refused, "can still change"):

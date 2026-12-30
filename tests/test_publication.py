@@ -268,10 +268,11 @@ model_store._place_new(pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]))
 class CallerTests(Base):
     """Every place that gives a file its name this way."""
 
-    CALLERS = [("model_store.py", "_place_new(temp, out)"), ("model_store.py", "_place_new(temp, store.path)"),
+    CALLERS = [("live_storage.py", "_place_new(work / name, folder / name)"),  # tested in test_live_storage.py
+               ("model_store.py", "_place_new(temp, out)"), ("model_store.py", "_place_new(temp, store.path)"),
                # tested in test_publication_archive.py
                ("recovery.py", "_place_new(draft, target)"), ("retention.py", "_place_new(draft, final)"), ("retention.py", "_place_new(draft, target)")]
-    FOLDERS = [("recovery.py", "_place_new_folder(temp, out)")]
+    FOLDERS = [("live_storage.py", "_place_new_folder(work, target)"), ("recovery.py", "_place_new_folder(temp, out)")]
 
     def test_the_callers_are_the_ones_tested_here(self):
         lines = [(p.name, line.strip()) for p in (APP / "twin_server").rglob("*.py") for line in p.read_text(encoding="utf-8").splitlines() if "def " not in line]

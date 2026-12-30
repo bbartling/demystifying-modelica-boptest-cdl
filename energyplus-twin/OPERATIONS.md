@@ -118,7 +118,7 @@ Take a paired backup before any repair. `503` with `"error": "model store"` mean
 
 ### Room for live predictions
 
-Live predictions write every minute for as long as they are on. Decide how much they may take before you leave them alone. GROWTH_LINE
+Live predictions write every minute for as long as they are on. Decide how much they may take before you leave them alone. Measured with `examples/buildings/live_growth.py` over 25 hours with made-up readings once a minute: the house with 5 points takes 9 MB a day, an office of 32 zones with 97 points 128 MB a day, of which 111 MB are the readings. With the first setting of 20 GB that office pauses after about five months. An archive of one day took 2 MB and 24 MB.
 
 | `GET /api/live/storage` | Meaning |
 | --- | --- |
