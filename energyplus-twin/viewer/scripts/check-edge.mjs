@@ -71,6 +71,7 @@ for (const [size, name] of [[WIDE, 'desktop'], [PHONE, 'phone']]) {
   await id(page, 'tab-wiring').click();
   for (const [what, role, code] of [['shadow', 'heat', 'deadband'], ['cold', 'heat', 'shadow'], ['heating', 'heat', ''], ['higher', 'heat', 'higher_priority'], ['occupied', 'cool', 'no_run'], ['both', 'cool', 'no_run'], ['silent', 'heat', 'scheduler_silent'], ['twice', 'heat', 'no_run'], ['moved', 'heat', 'no_run'], ['unreviewed', 'heat', 'no_run'], ['offline', 'heat', 'no_run'], ['noarray', 'heat', 'no_run']]) {
     await scene(what);
+    if (['heating', 'higher'].includes(what)) await page.waitForTimeout(1200); // the platform tells its time in whole seconds, so a read within the same second can not be put after the command
     if (['twice', 'moved', 'unreviewed'].includes(what)) { await page.reload(); await id(page, 'tab-wiring').click(); }
     await id(page, 'run-checks').click();
     await page.getByText(/^Everything below is as it was at/).waitFor();

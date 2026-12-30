@@ -96,7 +96,7 @@ await page.getByText(/^Choose at least one/).waitFor();
 ok(await id('point-save').isDisabled(), 'an empty choice can be saved');
 await page.getByRole('checkbox', { name: /^south/ }).check();
 await page.getByRole('checkbox', { name: /only outside walls/ }).check();
-await page.getByText(/64 surfaces, 128 points/).waitFor();
+await page.getByText(/64 surfaces, 128 of at most 2000 points/).waitFor();
 await shot('points');
 await id('point-save').click();
 await id('point-restart').waitFor();

@@ -61,7 +61,7 @@ await models('equipment');
 await id('point-choice').waitFor();
 await page.getByLabel('Choose', { exact: true }).check();
 await page.getByLabel('Also by name, one in a line').fill(wall.name);
-await page.waitForFunction(() => /^1 surfaces?, 2 points/.test(document.querySelector('[data-testid=point-cost]')?.innerText ?? ''));
+await page.waitForFunction(() => /^1 surfaces?, 2 of at most 2000 points/.test(document.querySelector('[data-testid=point-cost]')?.innerText ?? ''));
 await id('point-choice').scrollIntoViewIfNeeded();
 await shot('points');
 await id('point-save').click();
