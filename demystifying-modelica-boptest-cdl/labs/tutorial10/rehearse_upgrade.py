@@ -92,7 +92,8 @@ GATES = {
     "origin": "the page of the edge device may steer the proposed server, and a page from elsewhere may not",
     "compatible": "a page and a server that work together at every step of the upgrade",
     "page_rollback": "a rollback of the page, also after an interrupted install",
-    "settings_kept": "the point bindings and settings of the installed page",
+    "settings_kept": "the point bindings and settings of the installed page, carried into the proposed package",
+    "completed": "a rehearsal that reached its end",
 }
 
 
@@ -191,8 +192,8 @@ def state(base: str) -> dict:
     return {"active_sha256": hashlib.sha256(ask(base, "/api/model/idf", raw=True)).hexdigest(), "versions": sorted(v["sha256"] for v in history["versions"]), "runs": runs}
 
 
-def pair(old_image: str, new_image: str, old_package: Path, new_package: Path, out: Path) -> dict:
-    """The whole rehearsal. out must be new; the backup and the report stay there."""
+def pair(old_image: str, new_image: str, old_package: Path, new_package: Path, out: Path, device_files: dict | None = None) -> dict:
+    """The whole rehearsal. out must be new; the backup and the report stay there. device_files: the file list that the device itself serves."""
     out.mkdir(parents=True)
     steps, facts, lab = [], {}, Lab()
 
@@ -270,7 +271,7 @@ def pair(old_image: str, new_image: str, old_package: Path, new_package: Path, o
         facts["package_scan"] = step("the proposed package", not found, "; ".join(found) or "no token, private address or local path")
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()), edge.mock_nf() as nf:
             edge.install(nf, old_package)
-            facts["kept_package"] = not edge.differences(nf, old_package)
+            carried = not edge.differences(nf, old_package)
             had = deploy_nf.load_twin_settings(nf.url, edge.APP_ID, nf.token)
             fresh = Path(tmp) / "package"  # as deploy() does it: the settings of the device, unchanged
             shutil.copytree(new_package, fresh)
@@ -279,7 +280,13 @@ def pair(old_image: str, new_image: str, old_package: Path, new_package: Path, o
             has = deploy_nf.load_twin_settings(nf.url, edge.APP_ID, nf.token)
             drill = edge.rehearse(old_package, fresh)
             listed_ = json.loads(edge.fetch(nf, edge.APP_ID, deploy_nf.MANIFEST.removeprefix("static/")))
-        step("the kept package is the installed one", facts["kept_package"], "every file and the file list are equal")
+        # Only the file list of the device can say what the device has. The mock above got its files from the same folder.
+        mine = edge.hashes(old_package)
+        if device_files is None:
+            facts["kept_package"] = step("the kept package is the installed one", False, "the file list of the device was not given (--installed-manifest)")
+        else:
+            differ = sorted(k for k in mine.keys() | device_files.keys() if mine.get(k) != device_files.get(k))
+            facts["kept_package"] = step("the kept package is the installed one", carried and not differ, "every file has the hash that the device lists" if not differ else f"{len(differ)} files differ from the list of the device, first {differ[0]}")
         report["installed_manifest"] = listed_
         armed = [b for b in has.get("bindings", []) if b["id"] in ("heat_call", "cool_call") and b.get("pin")]
         facts["settings_kept"] = step("settings and bindings", had == has and bool(had), f"{len(had.get('bindings', []))} point bindings are the same; {len(armed)} of the outputs have a reviewed pin" + ("" if armed else ", so none can be armed until a person adds one"))
@@ -291,8 +298,11 @@ def pair(old_image: str, new_image: str, old_package: Path, new_package: Path, o
         back = restored("back")
         step("back to the installed server", back == before, "the state of the backup. Runs and edits made after the upgrade are not in it; save the active model first")
         facts["restore_proof"] = facts["restore_proof"] and back == before
-        if tree(backup) != listed:
-            raise RuntimeError("the backup changed during the rehearsal")
+        facts["restore_proof"] = facts["restore_proof"] and step("the backup is unchanged", tree(backup) == listed, "compared file by file at the end")
+        facts["completed"] = True
+    except BaseException as exc:
+        report["error"] = f"{type(exc).__name__}: {exc}"[:2000]
+        raise
     finally:
         report["removed"] = lab.close()
         report["gates"], report["verdict"] = facts, verdict(facts)
@@ -311,6 +321,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument(name, required=True)
     for name in ("--old-package", "--new-package", "--out"):
         p.add_argument(name, required=True, type=Path)
+    p.add_argument("--installed-manifest", type=Path, help="deployed_files.json as the device serves it. Without it nothing proves that the kept package is the installed one")
     args = ap.parse_args(argv)
     if args.command == "contract":
         doc = contract(*(json.loads(f.read_text(encoding="utf-8")) for f in (args.old, args.new)))
@@ -320,9 +331,10 @@ def main(argv: list[str] | None = None) -> int:
     for folder in (args.old_package, args.new_package):
         if not (folder / "app.json").is_file():
             raise SystemExit(f"REFUSED: {folder} is not a package folder. Without the package that is installed now there is no way back")
+    installed = json.loads(args.installed_manifest.read_text(encoding="utf-8")) if args.installed_manifest else None
     if args.out.exists():
         raise SystemExit(f"FAIL: {args.out} exists already")
-    report = pair(args.old_image, args.new_image, args.old_package, args.new_package, args.out)
+    report = pair(args.old_image, args.new_image, args.old_package, args.new_package, args.out, installed)
     for s in report["steps"]:
         print(f"{'PASS' if s['ok'] else 'FAIL'}  {s['step']}: {s['seen']}")
     v = report["verdict"]

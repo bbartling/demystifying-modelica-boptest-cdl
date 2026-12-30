@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { activeSlot, gateCalls, LEASE_S, relayConfig, RelayController, resolveRelay } from './relay';
+import { activeSlot, gateCalls, holds, LEASE_S, relayConfig, RelayController, resolveRelay } from './relay';
 
 const point = (name: string, object: string) => ({
   name,
@@ -243,5 +243,23 @@ describe('relay controller', () => {
     await Promise.resolve();
     expect(nf.log.at(-1)).toMatchObject({ method: 'DELETE' });
     expect(nf.commands.size).toBe(0);
+  });
+});
+
+describe('what is known after a failure', () => {
+  it('says that the lease is over when its time is over', () => {
+    expect(holds({ leased: true, until: 1000 }, 999)).toBe(true);
+    expect(holds({ leased: true, until: 1000 }, 1000)).toBe(false);
+    expect(holds({ leased: false, until: 5000 }, 1000)).toBe(false);
+  });
+  it('keeps no time of a read that failed', async () => {
+    const nf = fakeNf();
+    const relay = new RelayController(REVIEWED, () => undefined, nf.fetcher, async () => undefined);
+    await relay.load();
+    expect(relay.state().relays[0].readAt).not.toBeNull();
+    nf.lostReads = 99;
+    await relay.load();
+    for (const r of relay.state().relays) expect([r.array, r.readAt]).toEqual([null, null]);
+    expect(relay.state().error).toBe(true);
   });
 });

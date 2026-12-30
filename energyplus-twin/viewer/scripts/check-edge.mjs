@@ -15,6 +15,7 @@ const args = process.env.BROWSER_GPU ? [] : ['--use-angle=swiftshader', '--enabl
 const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || undefined, args });
 const problems = [];
 let checks = 0;
+let cut = ''; // the server that this check has cut off right now; its failed requests are wanted
 const ok = (is, text) => { checks++; if (!is) { problems.push(text); console.log('PROBLEM', text); } };
 const WIDE = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844 };
@@ -24,7 +25,7 @@ async function open(address, size = WIDE, quiet = false) {
   const page = await context.newPage();
   page.setDefaultTimeout(20000);
   page.on('pageerror', (e) => ok(false, `exception: ${e.message}`));
-  if (!quiet) page.on('console', (m) => { if (m.type() === 'error' && !/readproperty/.test(m.location().url)) ok(false, `console: ${m.text()} ${m.location().url}`); });
+  if (!quiet) page.on('console', (m) => { if (cut && m.text().includes('ERR_FAILED') && m.location().url.startsWith(cut)) return; if (m.type() === 'error' && !/readproperty/.test(m.location().url)) ok(false, `console: ${m.text()} ${m.location().url}`); });
   await page.goto(address);
   await page.getByTestId('workspace').waitFor();
   return page;
@@ -72,7 +73,7 @@ for (const [size, name] of [[WIDE, 'desktop'], [PHONE, 'phone']]) {
     await scene(what);
     if (['twice', 'moved', 'unreviewed'].includes(what)) { await page.reload(); await id(page, 'tab-wiring').click(); }
     await id(page, 'run-checks').click();
-    await page.getByText(/^Read at/).waitFor();
+    await page.getByText(/^Everything below is as it was at/).waitFor();
     await page.waitForFunction(() => !document.querySelector('[data-testid="run-checks"]').disabled);
     const got = await pathOf(page, role);
     ok(got.code === code, `${name} ${what}: first gate ${got.code}, expected ${code || 'none'}`);
@@ -126,6 +127,24 @@ for (const [size, name] of [[WIDE, 'desktop'], [PHONE, 'phone']]) {
   await id(page, 'relay-release').click();
   await page.waitForTimeout(1500);
   ok(mock.nf.commands.size === 0, 'a command stayed after disarming');
+  // Armed, and the simulation goes silent: the page must not say that the outputs do not depend on it, and disarming stays in reach.
+  await id(page, 'relay-arm').click();
+  await page.waitForTimeout(2000);
+  const away = (u) => u.origin === new URL(twin).origin;
+  cut = twin;
+  await page.route(away, (r) => r.abort());
+  await id(page, 'disarm-silent').waitFor({ timeout: 60000 });
+  ok(await id(page, 'mode').innerText() === 'Outputs armed, simulation disconnected', `armed and silent says ${await id(page, 'mode').innerText()}`);
+  ok(/armed/.test(await id(page, 'next-step').innerText()) && !/do not depend/.test(await id(page, 'next-step').innerText()), 'armed and silent: the notice is wrong');
+  await shot(page, 'edge-armed-silent');
+  await id(page, 'disarm-silent').click();
+  await page.waitForTimeout(1500);
+  ok(mock.nf.commands.size === 0, 'a command stayed after disarming a silent page');
+  await page.unroute(away);
+  await page.waitForTimeout(500);
+  cut = '';
+  await page.waitForFunction(() => !document.querySelector('[data-testid=mode]').textContent.includes('Disconnected'), null, { timeout: 60000 });
+  await id(page, 'tab-schematic').click();
   await scene('occupied');
   await id(page, 'relay-arm').click();
   await page.getByText(/already commanded at priority 8/).first().waitFor();

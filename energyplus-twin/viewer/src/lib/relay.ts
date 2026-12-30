@@ -37,6 +37,8 @@ export type RelayView = {
   phase: 'idle' | 'pending' | 'confirmed' | 'error';
   /** When the device was last read. */
   readAt: number | null;
+  /** The platform releases the output at this time (ms), whether or not this page can reach it. */
+  until?: number;
 };
 export type RelayState = { armed: boolean; relays: RelayView[]; message: string; error: boolean; /** Outputs that were asked for and not found, or found more than once. */ problems?: Partial<Record<Role, { code: string; text: string }>> };
 
@@ -105,6 +107,9 @@ export function activeSlot(array: BacnetValue[]): { slot: number; value: number 
 
 type Item = Pick<RelayView, 'role' | 'on' | 'slot' | 'phase' | 'readAt' | 'review' | 'array'> & { point: RelayPoint; commandId: string | null; expires: number };
 
+/** Whether the lease of this page can still hold the output. After its end the platform has released it, even when nobody could be asked. */
+export const holds = (r: Pick<RelayView, 'leased' | 'until'>, at = nfNow()): boolean => r.leased && (r.until === undefined || at < r.until);
+
 export class RelayController {
   private items: Item[] = [];
   private armed = false;
@@ -139,7 +144,7 @@ export class RelayController {
       error: this.error,
       problems: this.problems,
       relays: this.items.map((i) => ({
-        role: i.role, name: i.point.name, label: i.point.label, object: i.point.object, device: i.point.device, point: i.point.point, array: i.array, review: i.review, on: i.on, slot: i.slot, leased: i.commandId !== null, phase: i.phase, readAt: i.readAt,
+        role: i.role, name: i.point.name, label: i.point.label, object: i.point.object, device: i.point.device, point: i.point.point, array: i.array, review: i.review, on: i.on, slot: i.slot, leased: i.commandId !== null, until: i.expires, phase: i.phase, readAt: i.readAt,
       })),
     };
   }
@@ -185,6 +190,7 @@ export class RelayController {
 
   private async readBack(item: Item): Promise<void> {
     this.lastRead = nfNow();
+    item.readAt = null; // the time of the last good read, so not of one that fails now
     item.on = null;
     item.slot = null;
     item.array = null;

@@ -16,7 +16,7 @@ import { RelayArmButton } from './components/RelayArmButton';
 import { loadGeometry, type GeometryJson } from './lib/geometry';
 import { emptySignals, type TwinSignals } from './lib/liveTypes';
 import { type Clock, type Command, type Controller, type Decision, NfController, TWIN_HOST_CONTROLLERS, TwinHostController } from './lib/controllers';
-import { gateCalls, RelayController, type RelayState } from './lib/relay';
+import { gateCalls, holds, RelayController, type RelayState } from './lib/relay';
 import { aroundSetpoint, centerOf, moveSetpoint, type Setpoints } from './lib/setpoints';
 import { loadConfig, type TwinConfig } from './lib/twinConfig';
 import { applyTheme, loadTheme, saveTheme, type ThemeMode } from './lib/theme';
@@ -99,7 +99,7 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
   const [busy, setBusy] = useState<'start' | 'stop' | null>(null);
   const [error, setError] = useState('');
   // After a reload the page only watches its run. Nothing is decided or written before somebody presses a button.
-  const [controls, setControls] = useState(!onNf);
+  const [controls, setControls] = useState(false);
   const [stepAt, setStepAt] = useState<number | null>(null);
   const [address, setAddress] = useState(config.twin);
   const [token, setToken] = useState(() => tokenOf(config.twin));
@@ -414,24 +414,25 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
       now, host: onNf ? 'edge' : 'engineering', edge: edge.status, edgeError: edge.error, owner: edge.owner, relays: relayEvidence,
       feedback: Object.fromEntries((['heat', 'cool'] as const).flatMap((r) => { const m = measured(`${r}_feedback`); return m ? [[r, m]] : []; })),
       page: {
-        runId: run?.run_id ?? null, runText: active ? `running, step ${run!.step_index}` : !run ? 'No run. Press Start to simulate' : `The run is over: ${run.finished ? 'finished' : run.status}`, active, clock, controls: controls && controller.drivesFastClock, house: view === 'house', controller: controller.label,
+        runId: run?.run_id ?? null, runText: active ? `running, step ${run!.step_index}` : !run ? 'No run. Press Start to simulate' : `The run is over: ${run.finished ? 'finished' : run.status}`, active, clock, controls: controls && controller.drivesFastClock, watching: !controls, house: view === 'house', controller: controller.label,
         requested: sp, applied: applied === key, band: true, simZone: { c: houseSample?.zone_temp_c ?? null, at: stepAt }, stepSeconds: sampleSeconds, decidedAt: decidedAt || null, call: decision.call, error,
-        armed: relays.armed, relayMessage: relays.message, relayError: relays.error, leased: { heat: relays.relays.some((r) => r.role === 'heat' && r.leased), cool: relays.relays.some((r) => r.role === 'cool' && r.leased) },
+        armed: relays.armed, relayMessage: relays.message, relayError: relays.error, leased: { heat: relays.relays.some((r) => r.role === 'heat' && holds(r)), cool: relays.relays.some((r) => r.role === 'cool' && holds(r)) },
       },
     };
   }, [now, edge, relays, config.bindings, points, run, active, clock, controls, controller, view, sp, applied, key, houseSample, stepAt, sampleSeconds, decidedAt, decision, error]);
   const where = config.twin || (onNf ? 'no server' : 'this computer');
   const edgeRuns = edgeAlive(edge.status, now);
-  const mode = silentSince ? 'Disconnected from the simulation' : relays.armed ? 'Outputs armed' : active ? 'Simulation only' : onNf && edgeRuns ? `Page stopped, edge service in ${edge.status!.mode} mode` : 'Stopped';
-  const holder = relays.relays.some((r) => r.leased) ? 'this page' : edge.owner?.held ? 'the edge service or another page' : edge.owner ? 'nobody' : 'owner not known';
+  const mode = relays.armed ? `Outputs armed${silentSince ? ', simulation disconnected' : ''}` : silentSince ? 'Disconnected from the simulation' : active ? 'Simulation only' : onNf && edgeRuns ? `Page stopped, edge service in ${edge.status!.mode} mode` : 'Stopped';
+  const holder = relays.relays.some((r) => holds(r)) ? 'this page' : edge.owner?.held ? 'the edge service or another page' : edge.owner ? 'nobody' : 'owner not known';
   const combined = onNf && config.combined;
   const tabs = onNf ? EDGE_TABS : [...ENGINEERING_TABS, ['live', '3D preview'], ['schematic', 'HVAC schematic']] as [Tab, string][];
   const need = NEEDS_OF[tab];
   const closed = tab === 'wiring' || !need ? '' : may && !may.may.includes('read') ? `${where} needs an access token for this. Enter one under ⚙.` : gateText(contract, need, where);
   const next = stale ? <NextStep action={<button type="button" onClick={() => location.reload()}>Reload</button>}>{stale}</NextStep>
     : onNf && !config.twin ? <NextStep>No twin server is set. Set its address under ⚙. The wiring check works without it.</NextStep>
+      : silentSince && relays.armed ? <NextStep action={<button type="button" data-testid="disarm-silent" onClick={() => void relay?.release('Disarmed: relays released.')}>Disarm outputs</button>}>{where} has not answered since {new Date(silentSince).toLocaleTimeString()}, and this page has its outputs armed. They keep the last call until it is too old, at most 150 s, and then go off.</NextStep>
       : silentSince ? <NextStep>{where} has not answered since {new Date(silentSince).toLocaleTimeString()}. Check that it runs and that its address under ⚙ is right. {onNf ? 'The outputs of the building do not depend on it.' : ''}</NextStep>
-        : active && onNf && !controls ? <NextStep action={<button type="button" data-testid="resume" onClick={() => setControls(true)}>Resume control</button>}>This page watches a run that it started earlier and decides nothing.</NextStep>
+        : active && !controls ? <NextStep action={<button type="button" data-testid="resume" onClick={() => setControls(true)}>Resume control</button>}>This page watches a run that it started earlier and decides nothing.</NextStep>
           : contract.state === 'known' && missing(contract, 'operator').length > 0 ? <NextStep>The twin server is version {contract.version} and older than this page. It does not say which building it simulates, so no value is put on the drawing. Pages it can not serve say so.</NextStep> : null;
   const status = <StatusPanel key={tab} e={evidence} unit={unit} real={points.zone_temp} open={onNf && matchMedia('(min-width: 1000px)').matches} onCheck={onNf ? () => setTab('wiring') : undefined} />;
   const onZone = (c: number) => setSp(aroundSetpoint(c, unit));
@@ -546,7 +547,7 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
             <div className="seg" role="group" aria-label="Fan">
               {(['auto', 'on'] as const).map((f) => <button key={f} type="button" data-testid={`plant-fan-${f}`} aria-pressed={fan === f} onClick={() => setFan(f)}>Fan {f}</button>)}
             </div>
-            <span className="note">{!active ? '' : applied === key ? 'In use' : 'Sending…'}</span>
+            <span className="note">{!active ? '' : !controls ? 'Watching, not sent' : applied === key ? 'In use' : 'Sending…'}</span>
             <button type="button" data-testid="sp-mode" aria-pressed={separate} onClick={() => setSeparate((s) => !s)}>{separate ? 'Separate heat/cool' : 'Single setpoint'}</button>
             {relay && view === 'house' && (
               <RelayArmButton state={relays} clock={clock}

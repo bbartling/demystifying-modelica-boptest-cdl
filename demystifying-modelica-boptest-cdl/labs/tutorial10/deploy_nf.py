@@ -28,6 +28,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -399,8 +400,11 @@ class MemoryGuard:
     def __init__(self, command: str, limit_mb: float = MIN_MEMORY_MB, every_s: float = 5.0):
         self.command, self.limit, self.every, self.last, self.seen = command, limit_mb, every_s, 0.0, []
 
-    def __call__(self) -> None:
-        if self.last and time.monotonic() - self.last < self.every:
+    def __call__(self, last: bool = False) -> None:
+        """`last`: the check after the restart. It always asks, and gives the application some seconds to start first."""
+        if last:
+            time.sleep(self.every)
+        elif self.last and time.monotonic() - self.last < self.every:
             return
         try:
             done = subprocess.run(self.command, shell=True, capture_output=True, text=True, timeout=30)
@@ -411,18 +415,27 @@ class MemoryGuard:
         self.seen.append(free)
         if free is None or not free >= self.limit:
             raise SystemExit(f"FAIL: {'the free memory of the device could not be read' if free is None else f'the device has {free:g} MB of memory left'}, and {self.limit:g} MB are needed. "
-                             "Nothing more is sent. If files were already sent, roll back with --from-package")
+                             "Nothing more is sent. If files were already sent, roll back with --from-package. A rollback only warns about memory")
 
 
 def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", settings: dict | None = None,
-           bindings: dict | None = None, from_dir: Path | None = None, replaces: Path | None = None, room=lambda: None) -> dict:
+           bindings: dict | None = None, from_dir: Path | None = None, replaces: Path | None = None, room=lambda last=False: None) -> dict:
     """With from_dir, send that retained package unchanged and in full, without trusting the server's file list.
 
     replaces names the package whose install did not finish, so that the files only it has are removed too.
     room is asked before the first change, before every file and after the restart; it ends the install when the device has too little memory.
+    With from_dir it only warns, because a way back that is refused leaves the device with half a package.
     """
     if from_dir and (settings or bindings):
         raise SystemExit("FAIL: a retained package is sent as it is; it takes no new settings or bindings")
+    if from_dir:
+        ask = room
+
+        def room(last: bool = False) -> None:
+            try:
+                ask(last)
+            except SystemExit as exc:
+                print(f"WARNING, the rollback goes on: {exc}", file=sys.stderr)
     room()
     if from_dir and not (from_dir / "app.json").is_file():
         raise SystemExit(f"FAIL: {from_dir} is not a package folder (no app.json)")
@@ -547,7 +560,7 @@ def deploy(base: str, token: str = "", basic: str = "", engine: str = "all", set
                 if exc.code not in (400, 404):
                     raise
     call("PATCH", f"/api/v1/apps/{app_id}/restart", {})
-    room()
+    room(True)
     return {"app_id": app_id, "session_stop": stopped, "files_uploaded": len(changed), "files_unchanged": len(local) - len(changed),
             "old_files_removed": removed, "checked_by_size_only": by_size,
             "viewer": f"{base.rstrip('/')}/api/v1/apps/static/{app_id}/index.html"}
