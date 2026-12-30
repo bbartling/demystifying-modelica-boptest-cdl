@@ -82,6 +82,7 @@ It prints the token once, and an entry with its hash for the tokens file. `X-Con
 | `TWIN_INBOX` | none | Files with readings of live sources, separated like the folders in `PATH`. Storage reports and paired backups include them |
 | `TWIN_OLD_READING_MINUTES` | 30 | How long the last good zone temperature is still shown, with its age. 0 to 30. Never for a score |
 | `TWIN_LAB_SURFACE_POINTS` | none | For a test only: more than 2,000 surface points in one run, at most 4,000 |
+| `TWIN_START_LIMIT_S` | 600 | Longest start of EnergyPlus. A crash is noticed at once and does not wait for this |
 | `TWIN_LIVE_DIR` | `live` beside `TWIN_DB` | Readings and predictions of the live service |
 | `TWIN_DB`, `TWIN_MODEL_DB` | `/data` in the container | Run database and model store. Only one server may own them |
 
@@ -114,6 +115,32 @@ An imported model can bring its own EPW. Later edits keep it. `"weather": "bundl
 | Traces and forecasts | you remove them, see below. At 2 GB new ones are refused |
 
 Take a paired backup before any repair. `503` with `"error": "model store"` means damaged, missing or exchanged data; see [Model revisions and recovery](README.md#model-revisions-and-recovery).
+
+### Room for live predictions
+
+Live predictions write every minute for as long as they are on. Decide how much they may take before you leave them alone. GROWTH_LINE
+
+| `GET /api/live/storage` | Meaning |
+| --- | --- |
+| **ok** | room for more |
+| **warning** | 80 % of the budget is used, or less than 5 GB of the disk is free |
+| **paused** | the budget (20 GB) is used up, or less than 1 GB is free. No prediction is made. Readings are taken for a little longer, to 5 % over the budget or half of the free limit, and then refused with `507` |
+
+After a pause it goes on by itself when 5 % of the budget, or a tenth more than the free limit, is there again. The first hours of stored readings are then the warm-up. The minutes without predictions stay missing. **Nothing is ever deleted by itself.**
+
+1. **Set the budget.** `PUT /api/live/storage/policy` with the `expected_version` that you saw, `budget_mb`, and the free limits. Every change is kept with its time and author.
+2. **Copy.** `POST /api/live/storage/export` puts finished segments, one from start to stop or to a new model, in one file in the folder `live` of `TWIN_ARCHIVE_DIR`. The file is written, read back and compared before it counts. Copy it to another disk.
+3. **Plan.** Set `keep` to `recent` with `older_than_days`. `POST /api/live/storage/cleanup/plan` lists what would go. Only segments with an intact archive can be on it. The one that runs never is.
+4. **Delete.** `POST /api/live/storage/cleanup/apply` needs the hash of that plan and its sentence, typed by a person with the `reset` permission. The archive is checked again first. If anything changed, make a new plan. A line stays for each deleted segment, with the hash of its archive.
+
+A segment that has run for months cannot be copied in part: stop and start the predictions now and then, for example at each change of the model. To read an archive without a server:
+
+~~~powershell
+python -m twin_server.live_storage verify <archive>
+python -m twin_server.live_storage read <archive> --into <new folder>
+~~~
+
+Live predictions are not part of a paired backup. Use the archives, or stop the service with `POST /api/live/stop` and copy its folder. Old files of readings that no segment needs are counted as `unused_reading_files` and stay until you remove them by hand.
 
 ## How large a building may be
 

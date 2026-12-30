@@ -4,7 +4,9 @@ from __future__ import annotations
 import contextlib
 import datetime as dt
 import json
+import math
 import multiprocessing
+import os
 import re
 import sys
 import time
@@ -17,9 +19,21 @@ from .workdir import WorkDir
 sys.path.insert(0, str(model.LAB))
 from adapter_contract import AdapterState, Health, PointSpec, PointValue, RunConfig, StepResult  # noqa: E402
 
-START_TIMEOUT_S = 120.0
+START_LIMIT_S = 600.0  # 256 zones with their air and water need more than two minutes
 STEP_TIMEOUT_S = 30.0
 MIN_GAP_K = profiles.MIN_GAP_K
+
+
+def start_limit() -> float:
+    """A crash ends the wait at once, so this is only for an engine that works and gives no answer."""
+    text = os.environ.get("TWIN_START_LIMIT_S") or str(START_LIMIT_S)
+    try:
+        limit = float(text)
+    except ValueError:
+        limit = 0
+    if not 0 < limit < math.inf:
+        raise ValueError(f"TWIN_START_LIMIT_S is {text!r}, and must be a number of seconds above 0")
+    return limit
 
 
 class EnergyPlusAdapter:
@@ -65,6 +79,7 @@ class EnergyPlusAdapter:
         """stop is an event. A large model starts for a minute, and whoever cancels then does not have to wait for it."""
         if run_config.step_seconds <= 0 or run_config.step_seconds % 60:
             raise ValueError("step_seconds must be a positive multiple of 60")
+        limit = start_limit()
         files = run_config.artifacts or self.prepare(model_workspace.run_idf(run_config.model_uri), None, run_config.config)["artifacts"]  # may refuse; nothing to clean up yet
         table = profiles.Table(json.loads(files["points.json"]))
         offset = model.location(files["weather.epw"])[2]
@@ -86,7 +101,7 @@ class EnergyPlusAdapter:
             "process": process, "conn": ours, "folder": folder, "table": table, "commands": {}, "overrides": {}, "sample": {}, "applied": {}, "missing": [], "log": "",
             "start": begin.replace(hour=0, minute=0) + dt.timedelta(minutes=max(skip, 1)), "utc_offset_h": offset})
         try:
-            state.data["sample"] = self._receive(state, START_TIMEOUT_S, stop)
+            state.data["sample"] = self._receive(state, limit, stop, starting=True)
         except Exception:
             self.stop(state, wait=0 if stop is not None and stop.is_set() else 5)
             raise
@@ -186,7 +201,7 @@ class EnergyPlusAdapter:
         return self.table(state).effective({**state.data["commands"], **state.data["overrides"]})
 
     @staticmethod
-    def _receive(state: AdapterState, timeout: float, stop: Any = None) -> dict:
+    def _receive(state: AdapterState, timeout: float, stop: Any = None, starting: bool = False) -> dict:
         conn, process = state.data["conn"], state.data["process"]
         try:
             end = time.monotonic() + timeout
@@ -196,7 +211,8 @@ class EnergyPlusAdapter:
                 if time.monotonic() > end:
                     break
             if not conn.poll(timeout if stop is None else 0):
-                raise RuntimeError("EnergyPlus did not answer" + ("" if process.is_alive() else " (process ended)"))
+                hint = ". A large building needs longer: set TWIN_START_LIMIT_S" if starting else ""
+                raise RuntimeError(f"EnergyPlus did not answer within {timeout:g} s{hint}" + ("" if process.is_alive() else " (process ended)"))
             kind, value, *rest = conn.recv()
         except (EOFError, OSError) as exc:  # it died without a word, for example with an access violation
             process.join(5)

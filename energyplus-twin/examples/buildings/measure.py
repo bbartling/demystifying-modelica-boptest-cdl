@@ -47,7 +47,8 @@ class Server:
                 break
             except OSError:
                 if self.process.poll() is not None or time.perf_counter() - began > 60:
-                    raise SystemExit("FAIL: the server did not start") from None
+                    self.close()  # it may run and not be healthy, for example without EnergyPlus
+                    raise SystemExit("FAIL: the server did not start, or found no EnergyPlus; set ENERGYPLUS_DIR") from None
                 time.sleep(0.05)
         self.start_s = round(time.perf_counter() - began, 2)
 
@@ -56,7 +57,7 @@ class Server:
 
     def raw(self, path: str, body: Any = None, method: str | None = None) -> bytes:
         request = urllib.request.Request(self.base + path, json.dumps(body).encode() if body is not None else None, {"Content-Type": "application/json"}, method=method or ("POST" if body is not None else "GET"))
-        with urllib.request.urlopen(request, timeout=600) as answer:
+        with urllib.request.urlopen(request, timeout=1500) as answer:
             return answer.read()
 
     def memory_mb(self) -> dict[str, float]:

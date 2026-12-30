@@ -195,7 +195,7 @@ def office(root: Path, seed: int = 1, floors: int = 4, columns: int = 8) -> str:
     add("HVACTemplate:Plant:ChilledWaterLoop", "Cold water", chilled_water_design_setpoint=7.0, condenser_water_design_setpoint=29.0)
     add("HVACTemplate:Plant:Chiller", new("Chiller"), chiller_type="ElectricReciprocatingChiller", nominal_cop=4.5, condenser_type="WaterCooled", priority="1")
     add("HVACTemplate:Plant:Tower", new("Tower"), tower_type="SingleSpeed", priority="1")
-    add("HVACTemplate:Plant:HotWaterLoop", "Hot water")
+    add("HVACTemplate:Plant:HotWaterLoop", "Hot water", hot_water_pump_configuration="VariableFlow")  # a constant pump without load heats a large loop past boiling
     add("HVACTemplate:Plant:Boiler", new("Boiler"), boiler_type="HotWaterBoiler", efficiency=0.85, fuel_type="NaturalGas", priority="1")
     items += [("Output:Variable", "*", "Zone Air Temperature", "Hourly"), ("Output:Meter", "Electricity:Facility", "Monthly"), ("Output:Meter", "NaturalGas:Facility", "Monthly")]
     text = write(items, sch.version, rng, "") + "\n".join(i.rstrip() for i in idf.from_epjson(extra, sch).splitlines()) + "\n"
