@@ -60,7 +60,7 @@ def accelerated(days: int) -> dict:
     usage = shutil.disk_usage
 
     def disk(path):
-        return mock.Mock(free=1000 * live_storage.MB) if state["full"] else usage(path)
+        return mock.Mock(free=700 * live_storage.MB) if state["full"] else usage(path)
 
     def send(t, rows):
         n = minute_of(t)
@@ -130,11 +130,15 @@ def accelerated(days: int) -> dict:
             ends = [minute_of(dt.datetime.fromisoformat(t)) for (t,) in s.book.rows("SELECT MAX(target) FROM steps GROUP BY segment")]
             loose = [n for n in midnight if not any(0 <= n - e <= 5 for e in ends)]
             need(not loose, f"minutes without a prediction and without a cause: {loose[:20]}")
+            without = {k: sum(a <= n < b for n in gaps) for k, (a, b) in spans.items()}
+            need(without["full disk"] >= 50 and without["changed weather file"] >= 25, f"a made fault did not stop the predictions: {without}")
+            quiet = [n for n in range(faults["silent sensor"][0], faults["silent sensor"][1]) if n in minutes]
+            need(len(quiet) >= 38, "predictions stopped because a room sensor was silent")
             score = s.score()
             segments = s.book.rows("SELECT COUNT(*) FROM segments")[0][0]
             took = sorted(r[6] for r in rows)
             result = {"mode": "accelerated: the clock is made up", "simulated_minutes": days * 1440, "ran_s": round(time.perf_counter() - began), "segments": segments, "predictions": len(issued), "first_prediction_minute": cold,
-                      "first_warm_minute": warm_at, "warm_predictions": sum(bool(r[4]) for r in issued), "minutes_without": len(gaps), "of_them_between_segments": len(midnight), "faults": {k: list(v) for k, v in faults.items()}, "made": counts,
+                      "first_warm_minute": warm_at, "warm_predictions": sum(bool(r[4]) for r in issued), "minutes_without": len(gaps), "without_by_fault": without, "of_them_between_segments": len(midnight), "faults": {k: list(v) for k, v in faults.items()}, "made": counts,
                       "score_of_the_last_day": score["points"], "minute_ms": {"p50": round(statistics.median(took), 1), "p99": round(took[int(0.99 * len(took))], 1), "max": round(took[-1], 1)}, "threads": threading.active_count(), "room": {k: s.room.usage()[k] for k in ("predictions_bytes", "readings_bytes", "reusable_bytes")}}
             result["recovery"] = recovery(s, clock, root)
             s.close()
