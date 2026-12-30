@@ -9,7 +9,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import test_live_storage as base  # isolates twin_server first
+import isolated_twin  # noqa: F401  before twin_server
+import test_live_storage as base
 import other_disk
 import test_publication as tp
 from test_live_storage import NOW, live, live_storage, retention
