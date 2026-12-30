@@ -7,6 +7,7 @@
   "gl14": ["GET /api/calibration/guideline14"],
   "annual": ["POST /api/annual", "GET /api/experiments/{experiment_id}"],
   "fits": ["GET /api/calibration/fits", "GET /api/calibration/plans"],
+  "repeat": ["GET /api/calibration/start", "GET /api/calibration/imports/{import_id}/repeat", "POST /api/calibration/imports/{import_id}/repeat", "GET /api/calibration/repeats"],
   "forecast": ["GET /api/forecasts", "POST /api/forecasts", "GET /api/traces"],
   "compare": ["GET /api/forecasts", "GET /api/forecasts/{forecast_id}/zones", "GET /api/forecasts/{forecast_id}/geometry"],
   "following": ["GET /api/live", "GET /api/live/trend"]

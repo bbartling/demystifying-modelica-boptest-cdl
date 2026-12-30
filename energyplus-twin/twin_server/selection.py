@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from typing import Any, Iterable, Literal, Mapping
 
 from pydantic import Field, model_validator
@@ -17,7 +18,8 @@ from .body import RequestBody
 from .graph import AUTO_SURFACES
 from .idf import Model
 
-MAX_FACES = 4000  # faces of surfaces in one run; examples/buildings/measure.py measures what they cost
+MAX_FACES = 2000  # points of surfaces in one run, inside and outside counted apart; examples/buildings/measure.py measures what they cost
+LAB_FACES = 4000  # at most this many when somebody sets TWIN_LAB_SURFACE_POINTS to test a larger number
 MINUTES = 1440
 COMPASS = ("north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest")
 GROUPS = {"wall": ("wall",), "roof": ("roof",), "ceiling": ("ceiling",), "floor": ("floor",), "window": ("window", "glazeddoor", "tubulardaylightdome", "tubulardaylightdiffuser"), "door": ("door",)}
@@ -31,7 +33,7 @@ class Choice(RequestBody):
     orientations: list[Literal["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest", "up", "down"]] = []
     constructions: list[str] = Field([], max_length=2000)
     outside: bool = Field(False, description="Only surfaces that face outdoor air or the ground")
-    surfaces: list[str] = Field([], max_length=MAX_FACES)
+    surfaces: list[str] = Field([], max_length=LAB_FACES)
     sides: list[Literal["inside", "outside"]] = Field(["inside", "outside"], min_length=1)
     model_config = {"extra": "forbid"}
 
@@ -40,6 +42,16 @@ class Choice(RequestBody):
         if self.mode == "chosen" and not (self.zones or self.types or self.orientations or self.constructions or self.surfaces or self.outside):
             raise ValueError("choose at least one zone, type, orientation, construction or surface, or use the mode all or none")
         return self
+
+
+def limit() -> int:
+    """Points of surfaces that one run may have. ValueError when the setting for tests is no number that can be used."""
+    named = os.environ.get("TWIN_LAB_SURFACE_POINTS", "").strip()
+    if not named:
+        return MAX_FACES
+    if not named.isascii() or not named.isdigit() or not MAX_FACES < int(named) <= LAB_FACES:
+        raise ValueError(f"TWIN_LAB_SURFACE_POINTS is {named!r}; it takes a whole number above {MAX_FACES} and up to {LAB_FACES}")
+    return int(named)
 
 
 def direction(azimuth: float | None, tilt: float) -> str:
@@ -91,7 +103,7 @@ def resolve(model: Model, choice: Choice, other_points: Iterable[str] = ()) -> d
     known = {"zones": low(r["zone"] for r in rows), "constructions": low(r["construction"] for r in rows), "surfaces": low(r["name"] for r in rows)}
     missing = {key: sorted(n for n in getattr(choice, key) if n.casefold() not in there) for key, there in known.items()} if choice.mode == "chosen" else {}
     faces = [{"name": r["name"], "sides": sorted(set(choice.sides))} for r in taken]
-    points = sum(len(f["sides"]) for f in faces)
+    points, most = sum(len(f["sides"]) for f in faces), limit()
     others = list(other_points)
     # One minute is one JSON row: a name, a number of about 18 digits and four signs for each point.
     per_minute = sum((len(f["name"]) + 40) * len(f["sides"]) for f in faces)
@@ -99,10 +111,10 @@ def resolve(model: Model, choice: Choice, other_points: Iterable[str] = ()) -> d
     out = {"choice": choice.model_dump(), "faces": faces, "surfaces": len(faces), "points": points, "of_surfaces": len(rows), "missing": {k: v for k, v in missing.items() if v},
            "by": _counts(taken), "available": _counts(rows),
            "cost": {"other_points": len(others), "bytes_a_minute": per_minute, "mb_a_simulated_day": round(per_minute * MINUTES / 1e6, 1), "mb_a_day_with_the_others": round((per_minute + base) * MINUTES / 1e6, 1)},
-           "limit": MAX_FACES, "fits": points <= MAX_FACES}
+           "limit": most, "limit_is": "raised for a test on this server" if most > MAX_FACES else "default", "fits": points <= most}
     out["id"] = hashlib.sha256(json.dumps(faces, separators=(",", ":")).encode()).hexdigest()[:12]
     if not out["fits"]:
-        out["why"] = f"{points} points are more than the {MAX_FACES} that one run may have for surfaces. Choose fewer zones, types or sides; nothing is left out by itself"
+        out["why"] = f"{len(faces)} surfaces with {' and '.join(sorted(set(choice.sides)))} have {points} points, more than the {most} that one run may have for surfaces. Choose fewer zones, types or sides; nothing is left out by itself"
     elif choice.mode == "auto" and not faces and rows:
         out["why"] = f"{sum(not r['opening'] for r in rows)} surfaces are more than {AUTO_SURFACES}, so none has points until somebody chooses"
     elif choice.mode == "chosen" and not faces:

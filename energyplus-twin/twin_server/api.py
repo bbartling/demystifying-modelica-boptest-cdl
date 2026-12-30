@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field, model_validator
 
-from . import agent_catalog, api_calibration, api_diagnosis, api_forecast, api_geometry, api_live, api_models, api_physics, api_points, api_storage, auth, calibration_metrics, checks, clock, heat_transfer, manifest, model, model_workspace, profiles, project_config, recovery, score, snapshot, sources
+from . import agent_catalog, api_calibration, api_diagnosis, api_forecast, api_geometry, api_live, api_models, api_physics, api_points, api_storage, auth, calibration_metrics, checks, clock, heat_transfer, manifest, model, model_workspace, profiles, project_config, recovery, repeat_year, score, snapshot, sources
 from .eplus_adapter import EnergyPlusAdapter
 from .guard import RequestGuard
 from . import workdir
@@ -460,9 +460,10 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
     lab = api_physics.add_routes(app, adapter, revisions, fail, may_propose)
     api_forecast.add_routes(app, adapter, repo, lab, fail, may_run, may_propose)
     api_calibration.add_routes(app, adapter, revisions, repo, lab, fail, may_propose)
+    repeat_year.add_routes(app, adapter, revisions, repo, lab, fail, may_propose)
     api_diagnosis.add_routes(app, adapter, repo, fail, may_propose, table_of)
     api_storage.add_routes(app, repo, revisions, fail, may_propose, may_reset)
-    following = api_live.add_routes(app, adapter, run_db, fail, may_run, may_control)
+    following = api_live.add_routes(app, adapter, run_db, fail, may_run, may_control, may_propose, may_reset)
 
     # --- runs ------------------------------------------------------------------------------------
     @app.get("/api/runs", tags=["runs"])

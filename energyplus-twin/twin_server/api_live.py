@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import os
+import uuid
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import FastAPI, Query
 from pydantic import Field
 
-from . import comparison, forecast, inbox, live
+from . import comparison, forecast, inbox, live, live_storage, retention
 from .api_models import VERSION, resolver
 from .body import RequestBody
 
@@ -34,12 +35,31 @@ class ReadingsBody(RequestBody):
     sent_at: Optional[str] = Field(None, max_length=40, description="The clock of the sender, to see whether it runs ahead")
 
 
+class LivePolicyBody(RequestBody):
+    expected_version: int = Field(ge=0, description="The version that GET showed, so that nobody overwrites what they did not see")
+    budget_mb: Optional[int] = Field(live_storage.DEFAULT["budget_mb"], ge=10, le=100_000_000, description="All files of the live predictions together. Predictions pause there. null: only the free disk counts")
+    warn_share: float = Field(live_storage.DEFAULT["warn_share"], gt=0, lt=1, description="Of the budget, for a warning")
+    pause_free_mb: int = Field(live_storage.DEFAULT["pause_free_mb"], ge=200, le=100_000_000, description="Predictions pause when less is free on the disk")
+    warn_free_mb: int = Field(live_storage.DEFAULT["warn_free_mb"], ge=200, le=100_000_000)
+    keep: Literal["everything", "recent"] = "everything"
+    older_than_days: Optional[int] = Field(None, ge=2, le=36500, description="With recent: a plan may list segments whose last minute is older. Nothing is deleted without a plan and its confirmation")
+
+
+class LiveExportBody(RequestBody):
+    segments: list[uuid.UUID] = Field(min_length=1, max_length=live_storage.MOST_IN_ONE)
+
+
+class LiveApplyBody(RequestBody):
+    plan_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    confirm: str = Field(max_length=100, description="The text that the plan gives as confirm")
+
+
 def folder(run_db: Path | None) -> Path | None:
     named = os.environ.get("TWIN_LIVE_DIR", "").strip()
     return Path(named).resolve() if named else run_db.parent / "live" if run_db else None
 
 
-def add_routes(app: FastAPI, adapter: Any, run_db: Path | None, fail: Any, may_run: Any, may_control: Any) -> live.Live:
+def add_routes(app: FastAPI, adapter: Any, run_db: Path | None, fail: Any, may_run: Any, may_control: Any, may_propose: Any, may_reset: Any) -> live.Live:
     able, pick = hasattr(adapter, "prepare"), resolver(fail)
     service = live.Live(adapter, folder(run_db) if able else None)
     app.state.live = service
@@ -97,11 +117,62 @@ def add_routes(app: FastAPI, adapter: Any, run_db: Path | None, fail: Any, may_r
             got = service.push(body.readings, body.sent_at)
         except live.Off as exc:
             raise fail(409, "conflict", "live predictions are switched off; POST /api/live/start first") from exc
-        except inbox.Overfull as exc:
+        except (inbox.Overfull, live_storage.Full) as exc:
             raise fail(507, "storage full", str(exc)) from exc
         except (ValueError, inbox.SourceFailed) as exc:
             raise fail(422, "invalid", str(exc)) from exc
         now = service.last
         return {**got, "live": {"state": service.state, "text": service.text, "target": now.get("target"), "predictions": now.get("predictions")}}
+
+    # --- room ------------------------------------------------------------------------------------
+    room = service.room
+
+    def told(work: Any) -> Any:
+        try:
+            return work()
+        except KeyError as exc:
+            raise fail(404, "not found", str(exc.args[0])) from exc
+        except (retention.Refused, retention.Damaged) as exc:
+            raise fail(409, "conflict", str(exc)) from exc
+        except forecast.Overfull as exc:
+            raise fail(507, "storage full", str(exc)) from exc
+        except ValueError as exc:
+            raise fail(422, "invalid", str(exc)) from exc
+
+    @app.get("/api/live/storage", tags=["live"])
+    def live_storage_report():
+        """How much the live predictions take, their budget, the free disk, the growth a day and when it ends. level is ok, warning or paused."""
+        return room.report()
+
+    @app.get("/api/live/storage/segments", tags=["live"])
+    def live_segments(before: Optional[str] = Query(None, max_length=40, description="`before` of the page before this one"), limit: int = Query(50, ge=1, le=live_storage.MOST_LISTED)):
+        """Stored segments, newest first, a page at a time."""
+        return told(lambda: room.segments(before, limit))
+
+    @app.put("/api/live/storage/policy", tags=["live"])
+    def live_policy(body: LivePolicyBody, caller: Any = may_reset):
+        """Store a new version of the budget and of what a plan may list. It deletes nothing itself."""
+        values = body.model_dump(exclude={"expected_version"})
+        return told(lambda: room.set_policy(body.expected_version, caller.name if caller else "no token", **values))
+
+    @app.post("/api/live/storage/export", tags=["live"], status_code=201, dependencies=[may_propose])
+    def live_export(body: LiveExportBody):
+        """Write finished segments with their readings, model and weather to one archive and read it again. Nothing is deleted."""
+        return told(lambda: room.export([str(s) for s in body.segments]))
+
+    @app.post("/api/live/storage/archives/{archive_id}/verify", tags=["live"], dependencies=[may_propose])
+    def live_verify(archive_id: uuid.UUID):
+        """Read an archive again: every byte, every row and every chain."""
+        return told(lambda: room.verify_archive(str(archive_id)))
+
+    @app.post("/api/live/storage/cleanup/plan", tags=["live"], dependencies=[may_propose])
+    def live_plan():
+        """A dry run: exactly what would go, what stays and why, and the hash that apply needs. Archives are read again for it."""
+        return told(room.plan)
+
+    @app.post("/api/live/storage/cleanup/apply", tags=["live"])
+    def live_apply(body: LiveApplyBody, caller: Any = may_reset):
+        """Delete what the plan with this hash lists. Refused when anything changed or an archive does not hold it."""
+        return told(lambda: room.apply(body.plan_hash, body.confirm, caller.name if caller else "no token"))
 
     return service

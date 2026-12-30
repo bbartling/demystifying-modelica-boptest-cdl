@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Guideline14 as Doc, TwinServer } from '../lib/twinServer';
 import type { Contract } from '../lib/contract';
 import { FitsAndHoldouts, FreshYear } from './FreshYear';
+import { RepeatYear } from './RepeatYear';
 import { ScoreBadge } from './ScoreBadge';
 import type { Score as Judged } from '../lib/identity';
 import { useDoc } from './workbench/parts';
@@ -80,7 +81,8 @@ export default function Guideline14({ server, contract, where, onOperator }: { s
         </div>
       </div>
       </Box>
-      <section><h2>2. A fresh year</h2><FreshYear server={server} contract={contract} where={where} /></section>
+      <section><h2>2. A fresh year</h2><FreshYear server={server} contract={contract} where={where} />
+        <h3>The calibrated year of an import, again</h3><RepeatYear server={server} contract={contract} where={where} /></section>
       <section><h2>3 and 4. Fit and holdout</h2><FitsAndHoldouts server={server} contract={contract} where={where} onOperator={onOperator} /></section>
     </main>
   );

@@ -6,6 +6,7 @@ import sqlite3
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import isolated_twin  # noqa: E402,F401
@@ -71,6 +72,27 @@ class ChoiceTests(unittest.TestCase):
         finally:
             selection.MAX_FACES = before
 
+    def test_the_limit_is_2000_points_and_both_faces_count(self):
+        rows = [{"name": f"s{n}", "zone": "z", "type": "wall", "orientation": "north", "construction": "c", "outside": True, "area_m2": 1.0, "opening": False} for n in range(1001)]
+        with mock.patch.dict(os.environ), mock.patch.object(selection, "catalogue", return_value=rows):
+            os.environ.pop("TWIN_LAB_SURFACE_POINTS", None)
+            ask = lambda n, **more: selection.resolve(self.model, selection.read({"mode": "chosen", "surfaces": [r["name"] for r in rows[:n]], **more}))
+            self.assertEqual([(g["points"], g["fits"], g["limit"], g["limit_is"]) for g in (ask(1000), ask(1001))], [(2000, True, 2000, "default"), (2002, False, 2000, "default")])
+            self.assertEqual((ask(1001, sides=["inside"])["points"], ask(1001, sides=["inside"])["fits"]), (1001, True))
+            self.assertRegex(ask(1001)["why"], "^1001 surfaces with inside and outside have 2002 points, more than the 2000 ")
+            os.environ["TWIN_LAB_SURFACE_POINTS"] = "4000"
+            self.assertEqual((ask(1001)["fits"], ask(1001)["limit"], ask(1001)["limit_is"]), (True, 4000, "raised for a test on this server"))
+            for wrong in ("4001", "2000", "many", "-3", "1e3"):
+                os.environ["TWIN_LAB_SURFACE_POINTS"] = wrong
+                with self.subTest(wrong), self.assertRaisesRegex(ValueError, "TWIN_LAB_SURFACE_POINTS"):
+                    selection.limit()
+
+    def test_the_count_is_the_number_of_points_that_a_run_gets(self):
+        for sides in (["inside"], ["outside"], ["inside", "outside"]):
+            asked = selection.resolve(self.model, selection.read({"mode": "all", "sides": sides}))
+            made = [p for p in graph.build(self.model, asked["faces"])["points"] if p["object"].startswith("surface:")]
+            self.assertEqual((asked["points"], len({p["name"] for p in made})), (len(made), len(made)), sides)
+
     def test_names_that_differ_only_in_signs_keep_their_own_points(self):
         a, b = (r["name"] for r in self.rows[:2])
         text = self.text.replace(a, "East wall 1").replace(b, "East-wall-1")
@@ -118,7 +140,11 @@ class EngineTests(unittest.TestCase):
         self.assertFalse([n for n, v in got.items() if v is None or not 0 < v < 60])
 
     def test_every_face_of_more_than_a_thousand(self):
-        doc, values = self.values(make.panels(make.workshop(1), 1012), {"mode": "all"})
+        text = make.panels(make.workshop(1), 1012)
+        with self.assertRaisesRegex(ValueError, "2032 points, more than the 2000"):
+            self.values(text, {"mode": "all"})
+        with mock.patch.dict(os.environ, TWIN_LAB_SURFACE_POINTS="4000"):
+            doc, values = self.values(text, {"mode": "all"})
         got = self.faces(values)
         self.assertEqual((len(got), sum(v is None for v in got.values())), (2 * (1012 + 4), 0))
 

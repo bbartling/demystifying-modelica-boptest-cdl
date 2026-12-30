@@ -20,6 +20,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -121,7 +122,16 @@ def minutes_of(s: Server, count: int) -> dict[str, Any]:
             "stored_kb_per_minute": round((after - before) / count / 1000, 2), "latest_values_ms": round(statistics.median(x[1] for x in latest), 1), "latest_values_kb": round(len(latest[0][0]) / 1000, 1)}
 
 
-def building(name: str, text: str, count: int, choices: list[dict[str, Any]], port: int) -> dict[str, Any]:
+def together(s: Server, count: int, runs: int) -> dict[str, Any]:
+    """The same building in several runs at the same time, each with a client of its own that asks for its next minute as soon as it has the last one."""
+    before = stored(s.folder)
+    with ThreadPoolExecutor(runs) as pool:
+        got = list(pool.map(lambda _: minutes_of(s, count), range(runs)))
+    return {"runs_together": runs, "points": got[0]["points"], "ready_s": max(g["ready_s"] for g in got), "step_ms": {k: max(g["step_ms"][k] for g in got) for k in ("p50", "p95", "max")}, "missed_1s": sum(g["missed_1s"] for g in got), "missed_60s": sum(g["missed_60s"] for g in got),
+            "memory_mb": max((g["memory_mb"] for g in got), key=lambda m: m.get("all_processes", 0)), "stored_kb_per_minute": round((stored(s.folder) - before) / count / 1000, 2), "latest_values_ms": max(g["latest_values_ms"] for g in got), "latest_values_kb": got[0]["latest_values_kb"]}
+
+
+def building(name: str, text: str, count: int, choices: list[dict[str, Any]], port: int, parallel: int = 1) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="twin-measure-", ignore_cleanup_errors=True) as tmp:
         s = Server(Path(tmp), port)
         try:
@@ -141,6 +151,9 @@ def building(name: str, text: str, count: int, choices: list[dict[str, Any]], po
                 chosen = s.ask("/api/model/points", choice, "PUT")
                 out["runs"].append({"choice": choice, "surfaces_with_points": chosen["surfaces"], **minutes_of(s, count)})
                 print(f"  {name}: {json.dumps(out['runs'][-1])}", flush=True)
+            if parallel > 1:  # with the last choice
+                out["together"] = {"choice": choices[-1], **together(s, count, parallel)}
+                print(f"  {name}: {json.dumps(out['together'])}", flush=True)
             return out
         finally:
             s.close()
@@ -151,16 +164,18 @@ def main() -> int:
     ap.add_argument("out", type=Path)
     ap.add_argument("--minutes", type=int, default=240)
     ap.add_argument("--only", nargs="*", default=["workshop", "office-2", "office-4", "stress"])
+    ap.add_argument("--together", type=int, default=1, help="then as many runs at the same time, at most 3")
+    ap.add_argument("--choices", choices=("none", "outside", "all"), nargs="*", help="which surfaces have points; otherwise the usual ones of the building")
     args = ap.parse_args()
     root = Path(os.environ.get("ENERGYPLUS_DIR") or r"C:\EnergyPlusV26-1-0")
-    texts = {"workshop": lambda: make.workshop(1), "office-2": lambda: make.office(root, floors=2), "office-4": lambda: make.office(root, floors=4), "stress": lambda: make.stress(1)}
+    texts = {"workshop": lambda: make.workshop(1), "office-2": lambda: make.office(root, floors=2), "office-4": lambda: make.office(root, floors=4), "stress": lambda: make.stress(1), **{f"office-{n}": lambda n=n: make.office(root, floors=n) for n in (6, 8, 10, 12, 16)}}
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
     doc = {"computer": {"processor": platform.processor(), "cores": os.cpu_count(), "system": platform.platform(), "python": platform.python_version()}, "minutes": args.minutes, "deadline_s": 1, "buildings": []}
     for name in args.only:
         print(name, flush=True)
-        doc["buildings"].append(building(name, texts[name](), args.minutes, CHOICES.get(name, CHOICES["*"]), port))
+        doc["buildings"].append(building(name, texts[name](), args.minutes, [{"none": NONE, "outside": OUTSIDE, "all": ALL}[c] for c in args.choices] if args.choices else CHOICES.get(name, CHOICES["*"]), port, min(3, args.together)))
         args.out.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
     print(f"PASS: wrote {args.out}")
     return 0

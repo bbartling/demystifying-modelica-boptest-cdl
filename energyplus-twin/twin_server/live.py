@@ -16,7 +16,8 @@ Differences are measured minus predicted: positive means that the building was w
 
 EnergyPlus runs through one year and one forecast is bounded, so the service works in segments of at most a day. Each has an inbox file of
 its own that begins with the readings of the last hours, from which EnergyPlus is warmed again. A restart of the server begins a new segment
-in the same way. Minutes in between are not predicted and not made up for. Files are never deleted here.
+in the same way. Minutes in between are not predicted and not made up for. live_storage.py keeps an eye on the
+room; it deletes nothing by itself.
 """
 from __future__ import annotations
 
@@ -25,7 +26,6 @@ import datetime as dt
 import hashlib
 import json
 import math
-import shutil
 import sqlite3
 import threading
 import time
@@ -34,7 +34,7 @@ import zlib
 from pathlib import Path
 from typing import Any, Mapping
 
-from . import comparison, forecast, graph, idf, inbox, model, telemetry
+from . import comparison, forecast, graph, idf, inbox, live_storage, model, telemetry
 from .forecast import STEP, UTC, iso
 
 WARM_MINUTES = 720  # simulated with recorded weather and commands before a prediction counts as warm
@@ -43,7 +43,7 @@ START_S = 40  # EnergyPlus starts and repeats the lead-in within this time; a lo
 SETTLE = dt.timedelta(minutes=5)  # until then a comparison is provisional
 REVISE = dt.timedelta(hours=12)  # a correction of an older reading changes no score
 RULE = "minute-ending/v1"  # how readings and predictions are laid beside each other; part of the setup
-SPARE_BYTES = 200_000_000
+ROOM_MINUTES = 5  # so often the disk is looked at
 FRESH_S = 180.0  # newer than this counts as connected
 DEFAULTS = {"lead_in_minutes": WARM_MINUTES, "weather_max_age_s": 900.0, "correction_minutes": 5.0}
 HEADER = {
@@ -62,6 +62,10 @@ class Off(Exception):
 
 class Waiting(Exception):
     """It can not begin yet, and says why."""
+
+
+class NoRoom(Waiting):
+    """The budget is used up or the disk is nearly full. It goes on by itself when there is room again."""
 
 
 class _Pushed:
@@ -108,6 +112,28 @@ class _Clock:
             raise Off
 
 
+def create(db: sqlite3.Connection) -> None:
+    """The tables. Rows are only added. A segment may go when its tombstone names the archive that holds it, see live_storage.py."""
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS segments (segment TEXT PRIMARY KEY, began_at TEXT NOT NULL, doc TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS steps (segment TEXT, k INTEGER, issue TEXT, target TEXT, status TEXT, warm INTEGER, doc BLOB, chain TEXT, stored_at TEXT, stored_after_s REAL, step_ms REAL, PRIMARY KEY (segment, k));
+        CREATE TABLE IF NOT EXISTS truths (id INTEGER PRIMARY KEY, segment TEXT, k INTEGER, target TEXT, point TEXT, measured REAL, event TEXT, receipt TEXT, revision INTEGER, predicted REAL, simulated REAL, last_known REAL, compared_at TEXT);
+        CREATE TABLE IF NOT EXISTS tombstones (segment TEXT PRIMARY KEY, doc TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS archives (archive_id TEXT PRIMARY KEY, doc TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS policies (version INTEGER PRIMARY KEY, doc TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS steps_target ON steps (target);
+        CREATE INDEX IF NOT EXISTS truths_target ON truths (point, target);
+        CREATE INDEX IF NOT EXISTS truths_when ON truths (target);
+        CREATE INDEX IF NOT EXISTS truths_segment ON truths (segment, id);
+        CREATE INDEX IF NOT EXISTS segments_began ON segments (began_at);
+    """)
+    for table in ("segments", "steps", "truths", "tombstones", "archives", "policies"):
+        db.execute(f"CREATE TRIGGER IF NOT EXISTS {table}_no_update BEFORE UPDATE ON {table} BEGIN SELECT RAISE(ABORT, 'this table is only added to'); END")
+        gone = "WHEN NOT EXISTS (SELECT 1 FROM tombstones WHERE segment = OLD.segment) " if table in ("segments", "steps", "truths") else ""
+        db.execute(f"CREATE TRIGGER IF NOT EXISTS {table}_stays BEFORE DELETE ON {table} {gone}BEGIN SELECT RAISE(ABORT, 'this table is only added to'); END")
+        db.execute(f"DROP TRIGGER IF EXISTS {table}_no_delete")  # of an earlier version: it let nothing go
+
+
 class Book:
     """Predictions, what was measured afterwards, and the segments. Rows are only added."""
 
@@ -115,16 +141,7 @@ class Book:
         self.lock, self.path = threading.RLock(), path
         self.db = sqlite3.connect(path, timeout=30, isolation_level=None, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.executescript("""
-            CREATE TABLE IF NOT EXISTS segments (segment TEXT PRIMARY KEY, began_at TEXT NOT NULL, doc TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS steps (segment TEXT, k INTEGER, issue TEXT, target TEXT, status TEXT, warm INTEGER, doc BLOB, chain TEXT, stored_at TEXT, stored_after_s REAL, step_ms REAL, PRIMARY KEY (segment, k));
-            CREATE TABLE IF NOT EXISTS truths (id INTEGER PRIMARY KEY, segment TEXT, k INTEGER, target TEXT, point TEXT, measured REAL, event TEXT, receipt TEXT, revision INTEGER, predicted REAL, simulated REAL, last_known REAL, compared_at TEXT);
-            CREATE INDEX IF NOT EXISTS steps_target ON steps (target);
-            CREATE INDEX IF NOT EXISTS truths_target ON truths (point, target);
-        """)
-        for table in ("segments", "steps", "truths"):
-            for what in ("UPDATE", "DELETE"):
-                self.db.execute(f"CREATE TRIGGER IF NOT EXISTS {table}_no_{what.lower()} BEFORE {what} ON {table} BEGIN SELECT RAISE(ABORT, 'this table is only added to'); END")
+        create(self.db)
 
     def add(self, table: str, *values: Any) -> None:
         with self.lock:
@@ -138,13 +155,19 @@ class Book:
         with self.lock:
             self.db.close()
 
-    def segments(self) -> dict[str, dict[str, Any]]:
-        return {s: {"began_at": at, **json.loads(doc)} for s, at, doc in self.rows("SELECT segment, began_at, doc FROM segments ORDER BY began_at, rowid")}
+    def segments(self, since: str) -> dict[str, dict[str, Any]]:
+        """Those that can have a prediction after `since`. A segment is at most a day long and begins soon after it was written down."""
+        first = iso(dt.datetime.fromisoformat(since) - SEGMENT_MINUTES * STEP - dt.timedelta(hours=1))
+        return {s: {"began_at": at, **json.loads(doc)} for s, at, doc in self.rows("SELECT segment, began_at, doc FROM segments WHERE began_at >= ? ORDER BY began_at, rowid", first)}
+
+    def newest_of(self, setup: str) -> dict[str, Any] | None:
+        rows = self.rows("SELECT doc FROM segments WHERE json_extract(doc, '$.setup') = ? ORDER BY began_at DESC, rowid DESC LIMIT 1", setup)
+        return json.loads(rows[0][0]) if rows else None
 
     def steps(self, since: str, setup: str | None, columns: str = "") -> tuple[list[tuple], int, dict[str, dict[str, Any]]]:
         """(segment, k, issue, target, status, warm, stored_at, ...) of one setup by target, how many more there were for the same targets, and
         how many minutes other setups have. Of two predictions for one minute the one that was stored first counts."""
-        known, out, twice, others = self.segments(), {}, 0, {}
+        known, out, twice, others = self.segments(since), {}, 0, {}
         for row in self.rows(f"SELECT segment, k, issue, target, status, warm, stored_at{columns} FROM steps WHERE target >= ? AND status != 'lead-in' ORDER BY target, stored_at, rowid", since):
             other = known.get(row[0], {}).get("setup")
             if other != setup or setup is None:
@@ -159,7 +182,7 @@ class Book:
     def truths(self, since: str, point: str | None = None) -> dict[tuple[str, int, str], tuple]:
         """The last word about each prediction: (measured, event, receipt, revision, predicted, simulated, last_known, compared_at). measured is None after a withdrawal."""
         more, args = (" AND point = ?", (since, point)) if point else ("", (since,))
-        return {(s, k, name): tuple(row) for s, k, name, *row in self.rows(f"SELECT segment, k, point, measured, event, receipt, revision, predicted, simulated, last_known, compared_at FROM truths WHERE target >= ?{more} ORDER BY id", *args)}
+        return {(s, k, name): tuple(row) for s, k, name, *row in self.rows(f"SELECT segment, k, point, measured, event, receipt, revision, predicted, simulated, last_known, compared_at FROM truths WHERE target >= ?{more} ORDER BY +id", *args)}
 
 
 def setup_of(target: Mapping[str, Any], header: Mapping[str, Any], options: Mapping[str, Any], engine: Any) -> str:
@@ -192,6 +215,7 @@ class Live:
         self.state, self.text, self.segment = "off", "Live predictions were never switched on", None
         self.pushed: dict[str, Any] = {"at": None, "accepted": 0, "unknown": 0, "refused": 0, "clock_ahead_s": None}
         self.last: dict[str, Any] = {}
+        self.room = live_storage.Room(self)
         self.failures = 0
         self.too_late = 0  # corrections of readings that are older than REVISE
 
@@ -295,6 +319,7 @@ class Live:
         """Take readings in. They are on disk when this returns. The same reading twice counts once."""
         if not self.settings or not self.settings["on"]:
             raise Off
+        self.room.take_readings()
         now = self.base.now()
         with self.gate:
             known = {p["point"] for p in self.settings["header"]["points"]}
@@ -318,6 +343,8 @@ class Live:
                 wait = 0.0
             except (Off, forecast.Interrupted):
                 break
+            except NoRoom as exc:
+                self.state, self.text = "paused", str(exc)
             except Waiting as exc:
                 self.state, self.text = "waiting", str(exc)
             except Exception as exc:
@@ -347,6 +374,10 @@ class Live:
             raise Waiting("around this midnight there is no minute to begin with; it begins in a few minutes")
         return first, lead, count
 
+    def _need_room(self) -> None:
+        if (s := self.room.state())["level"] == "paused":
+            raise NoRoom(f"Predictions are paused: {'; '.join(s['why'])}. They go on when {s['resume_when']}. Nothing is deleted by itself")
+
     def _segment(self, clock: _Clock, stop: threading.Event) -> None:
         cfg = self.settings
         options, target = cfg["options"], cfg["model"]
@@ -354,8 +385,7 @@ class Live:
         epw = (self.folder / f"weather-{target['weather_sha256'][:16]}.epw").read_bytes()
         if model.sha256(text) != target["sha256"]:
             raise RuntimeError("the stored model file was changed")
-        if (free := shutil.disk_usage(self.folder).free) < SPARE_BYTES:
-            raise RuntimeError(f"only {free // 1_000_000} MB are free on the disk; nothing is deleted by itself")
+        self._need_room()
         now = clock.now().astimezone(UTC)
         begun = time.perf_counter()
         first = (now + dt.timedelta(seconds=self.start_s)).replace(second=0, microsecond=0) + STEP
@@ -392,8 +422,8 @@ class Live:
                 self._compare(run.known, follower, clock.now())
                 self.state = "running" if warm else "warming"
                 self.text = "One prediction a minute" if warm else f"Predicting, and still warming up: {k + 1} of {WARM_MINUTES} minutes are simulated"
-                if not k % 60 and shutil.disk_usage(self.folder).free < SPARE_BYTES:
-                    raise RuntimeError("the disk is nearly full; nothing is deleted by itself")
+                if not k % ROOM_MINUTES:
+                    self._need_room()
             run.run(keep, stop)
         self.last["start_s"] = round(time.perf_counter() - begun, 1)
 
@@ -443,8 +473,9 @@ class Live:
                                   stored_first=event is None or stored <= event, simulated=simulated, last=last)
 
     def _which(self, setup: str | None) -> str | None:
-        if setup is not None and setup != self.setup and setup not in {s.get("setup") for s in self.book.segments().values()}:
-            raise KeyError(f"no setup {setup}")
+        if setup is not None and setup != self.setup and self.book.newest_of(setup) is None:
+            gone = self.book.rows("SELECT doc FROM tombstones WHERE json_extract(doc, '$.setup') = ? ORDER BY rowid DESC LIMIT 1", setup)
+            raise KeyError(f"setup {setup} was archived in {json.loads(gone[0][0])['archive']['name']}" if gone else f"no setup {setup}")
         return setup or self.setup
 
     def trend(self, point: str, minutes: int = 180, setup: str | None = None) -> list[dict[str, Any]]:
@@ -477,7 +508,7 @@ class Live:
         truths = self.book.truths(iso(since))
         target, header, box = s["model"], s["header"], self.box
         if setup != self.setup:  # as it was then: its model, its points and its readings
-            old = [d for d in self.book.segments().values() if d.get("setup") == setup][-1]
+            old = self.book.newest_of(setup)
             target, header, box = old["model"], old["header"], self.folder / old["inbox"]
         text = (self.folder / f"model-{target['sha256'][:16]}.idf").read_text(encoding="utf-8")
         table = forecast.point_table(text, self.adapter.root)["points"]
@@ -510,7 +541,7 @@ class Live:
         since = iso(now - minutes * STEP)
         steps, twice, others = self.book.steps(since, setup, ", stored_after_s, step_ms")
         truths = self.book.truths(since)
-        segments = self.book.segments()
+        segments = self.book.segments(since)
         names = sorted({n for s in {step[0] for step in steps} for n in segments[s]["targets"]})
         first, last = (dt.datetime.fromisoformat(steps[i][3]) for i in (0, -1)) if steps else (None, None)
         possible = int((max(last, now - 2 * STEP) - first) / STEP) + 1 if steps else 0
@@ -544,4 +575,4 @@ class Live:
                            "last_comparison_for": truth[0][0] if truth else None, "last_measurement": truth[0][2] if truth else None, "compared_at": truth[0][1] if truth else None},
                 "connected": age is not None and age <= FRESH_S, "readings": {**{k: self.pushed[k] for k in ("accepted", "unknown", "refused")}, "corrected_too_late": self.too_late}, "last": {k: v for k, v in self.last.items() if k not in ("issue_at", "target", "stored_at")},
                 "model": s["model"] if s else None, "options": s["options"] if s else None, "points": [{k: p.get(k) for k in ("point", "kind", "unit", "twin")} for p in s["header"]["points"]] if s else [], "by": s.get("by") if s else None,
-                "stored_bytes": sum(p.stat().st_size for p in self.folder.iterdir() if p.is_file()) if self.folder and self.folder.is_dir() else 0}
+                "stored_bytes": self.room.usage()["files_bytes"] if self.folder else 0, "storage": {k: v for k, v in self.room.state().items() if k in ("level", "why", "used_bytes", "free_bytes", "budget_bytes", "readings_taken", "resume_when")}}

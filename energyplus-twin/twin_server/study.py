@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 from . import idf, model, validate
 from .engine_log import engine_log
@@ -129,7 +129,7 @@ class _Thermostats:
         self.count += not warmup
 
 
-def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, series: dict[str, list[str]], control: Mapping[str, Any] | None = None, detail: Mapping[str, Any] | None = None) -> None:
+def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, series: dict[str, list[str]], control: Mapping[str, Any] | None = None, detail: Mapping[str, Any] | None = None, tell: bool = False) -> None:
     for name in [n for n in os.environ if n.startswith("TWIN_")]:
         del os.environ[name]
     sys.path.insert(0, energyplus)
@@ -211,6 +211,8 @@ def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, series: di
                 for n, v in part.items():
                     hourly.setdefault(n, []).append(round(v / J_PER_KWH, 6) if n in meters else round(v, 5))
                 part.clear()
+                if tell and count[0] % (24 * per_hour) == 0:
+                    conn.send(count[0] // (24 * per_hour))
         except Exception as exc:  # noqa: BLE001 - an exception must not cross into EnergyPlus
             problem[0] = f"{type(exc).__name__}: {exc}"
             api.runtime.stop_simulation(s)
@@ -244,8 +246,8 @@ def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, series: di
 
 
 def simulate(text: str, weather: bytes, root: Path, timeout: float = TIMEOUT_S, stop: threading.Event | None = None,
-             control: Mapping[str, Any] | None = None, detail: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """Run a prepared text to its end. With `control` the shared CDL thermostat decides instead of the model (see annual.py). The answer holds hourly series, monthly energy, peaks, messages and the time it took."""
+             control: Mapping[str, Any] | None = None, detail: Mapping[str, Any] | None = None, days: Callable[[int], None] | None = None) -> dict[str, Any]:
+    """Run a prepared text to its end. `days` is told how many days are done. With `control` the shared CDL thermostat decides instead of the model (see annual.py). The answer holds hourly series, monthly energy, peaks, messages and the time it took."""
     validate.require_safe(text)
     series = series_of(text)
     began = time.perf_counter()
@@ -254,14 +256,18 @@ def simulate(text: str, weather: bytes, root: Path, timeout: float = TIMEOUT_S, 
         (work / "weather.epw").write_bytes(weather)
         context = multiprocessing.get_context("spawn")
         ours, theirs = context.Pipe(duplex=False)
-        process = context.Process(target=_engine, daemon=True, args=(theirs, str(root), str(work / "model.idf"), str(work / "weather.epw"), str(work / "out"), series, control, detail))
+        process = context.Process(target=_engine, daemon=True, args=(theirs, str(root), str(work / "model.idf"), str(work / "weather.epw"), str(work / "out"), series, control, detail, days is not None))
         process.start()
         theirs.close()
         answer, ended = None, False
         try:
             while time.perf_counter() - began < timeout and not (stop and stop.is_set()):
                 if ours.poll(0.25):
-                    answer = ours.recv()
+                    got = ours.recv()
+                    if isinstance(got, int):
+                        days(got)
+                        continue
+                    answer = got
                     break
         except (EOFError, OSError):  # the other end closed without an answer; Windows reports it either way
             ended = True

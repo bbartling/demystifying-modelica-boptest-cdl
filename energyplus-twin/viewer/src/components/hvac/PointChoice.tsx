@@ -4,7 +4,7 @@ import { Problem, useDoc, useJob } from '../workbench/parts';
 import './hvac.css';
 
 type Choice = { mode: 'auto' | 'all' | 'none' | 'chosen'; zones: string[]; types: string[]; orientations: string[]; constructions: string[]; surfaces: string[]; outside: boolean; sides: string[] };
-type Doc = { applies: boolean; why?: string; choice: Choice; surfaces: number; points: number; of_surfaces: number; fits: boolean; missing: Record<string, string[]>; available: Record<'zone' | 'type' | 'orientation' | 'construction', Record<string, number>>;
+type Doc = { applies: boolean; why?: string; choice: Choice; surfaces: number; points: number; of_surfaces: number; fits: boolean; limit: number; limit_is: string; missing: Record<string, string[]>; available: Record<'zone' | 'type' | 'orientation' | 'construction', Record<string, number>>;
   cost: { other_points: number; mb_a_simulated_day: number; mb_a_day_with_the_others: number }; decided_at?: string | null; restart_needed?: string[]; id: string };
 const MODES: [Choice['mode'], string][] = [['auto', 'Automatic: all in a small building, none in a large one'], ['none', 'None'], ['chosen', 'Choose'], ['all', 'All']];
 const LISTS = [['zones', 'zone', 'Zones'], ['types', 'type', 'Types'], ['orientations', 'orientation', 'They look to'], ['constructions', 'construction', 'Constructions']] as const;
@@ -50,7 +50,7 @@ export function PointChoice({ server }: { server: TwinServer }) {
       {wrong && <p className="wb-warn" role="alert">{wrong}</p>}
       {seen && (
         <div role="status" data-testid="point-cost">
-          <p><b>{seen.surfaces} surfaces, {seen.points} points.</b> About {seen.cost.mb_a_simulated_day} MB more in a simulated day ({seen.cost.mb_a_day_with_the_others} MB with the {seen.cost.other_points} other points).</p>
+          <p><b>{seen.surfaces} surfaces, {seen.points} of at most {seen.limit} points.</b>{seen.limit_is !== 'default' && ' The limit was raised for a test on this server.'} The inside and the outside of a surface are two points. About {seen.cost.mb_a_simulated_day} MB more in a simulated day ({seen.cost.mb_a_day_with_the_others} MB with the {seen.cost.other_points} other points).</p>
           {seen.why && <p className="wb-warn">{seen.why}.</p>}
           {Object.entries(seen.missing).map(([k, names]) => <p key={k} className="wb-warn">Not in this model, {k}: {names.join(', ')}.</p>)}
         </div>

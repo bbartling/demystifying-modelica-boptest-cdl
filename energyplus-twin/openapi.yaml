@@ -1062,6 +1062,65 @@ paths:
         '412': {description: The active model is another one than when the plan was made}
         '422': {$ref: '#/components/responses/Invalid'}
         '501': {description: This engine does not read EnergyPlus models}
+  /api/calibration/imports/{import_id}/repeat:
+    get:
+      tags: [calibration]
+      operationId: previewRepeat
+      summary: What a repetition of the calibrated year would use and cost; nothing runs
+      parameters:
+        - {name: import_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'What a repetition of the calibrated year would use and cost; nothing runs', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '501': {description: This engine does not read EnergyPlus models}
+    post:
+      tags: [calibration]
+      operationId: startRepeat
+      summary: Simulate the year of a preview once in the background; the stored check does not change
+      parameters:
+        - {name: import_id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [preview_sha256], properties: {preview_sha256: {type: string, pattern: '^[0-9a-f]{64}$'}}}
+      responses:
+        '202': {description: 'Simulate the year of a preview once in the background; the stored check does not change', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '429': {description: The queue is full}
+        '501': {description: This engine does not read EnergyPlus models}
+        '507': {description: Too many are stored}
+  /api/calibration/repeats:
+    get:
+      tags: [calibration]
+      operationId: listRepeats
+      summary: Repetitions of calibrated years, oldest first
+      parameters:
+        - {name: import_id, in: query, required: false, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Repetitions of calibrated years, oldest first', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/calibration/repeats/{repeat_id}:
+    get:
+      tags: [calibration]
+      operationId: getRepeat
+      summary: One repetition with its inputs, progress and answer
+      parameters:
+        - {name: repeat_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'One repetition with its inputs, progress and answer', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [calibration]
+      operationId: cancelRepeat
+      summary: Stop a repetition; no part of a result is kept
+      parameters:
+        - {name: repeat_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Stop a repetition; no part of a result is kept', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/calibration/tiers:
     get:
       tags: [physics]
@@ -1504,6 +1563,88 @@ paths:
             schema: {type: object, properties: {by: {type: string}}}
       responses:
         '200': {description: 'Stop; what is stored stays', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/live/storage:
+    get:
+      tags: [live]
+      operationId: getLiveStorage
+      summary: Room of the live predictions with budget, free disk, growth and level (ok, warning or paused)
+      responses:
+        '200': {description: 'Room of the live predictions with budget, free disk, growth and level (ok, warning or paused)', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/live/storage/segments:
+    get:
+      tags: [live]
+      operationId: listLiveSegments
+      summary: Stored segments of live predictions, newest first, a page at a time
+      parameters:
+        - {name: before, in: query, required: false, schema: {type: string, maxLength: 40}}
+        - {name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+      responses:
+        '200': {description: 'Stored segments of live predictions, newest first, a page at a time', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/live/storage/policy:
+    put:
+      tags: [live]
+      operationId: setLivePolicy
+      summary: Store a new budget and what a plan may list; it deletes nothing itself
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [expected_version], properties: {expected_version: {type: integer, minimum: 0}, budget_mb: {type: [integer, 'null'], minimum: 10, default: 20000}, warn_share: {type: number, exclusiveMinimum: 0, exclusiveMaximum: 1, default: 0.8}, pause_free_mb: {type: integer, minimum: 200, default: 1000}, warn_free_mb: {type: integer, minimum: 200, default: 5000}, keep: {type: string, enum: [everything, recent], default: everything}, older_than_days: {type: [integer, 'null'], minimum: 2, maximum: 36500}}}
+      responses:
+        '200': {description: 'Store a new budget and what a plan may list; it deletes nothing itself', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/live/storage/export:
+    post:
+      tags: [live]
+      operationId: exportLiveSegments
+      summary: Write finished segments to a checked archive; nothing is deleted
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [segments], properties: {segments: {type: array, minItems: 1, maxItems: 100, items: {type: string, format: uuid}}}}
+      responses:
+        '201': {description: 'Write finished segments to a checked archive; nothing is deleted', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '507': {description: No room for the archive}
+  /api/live/storage/archives/{archive_id}/verify:
+    post:
+      tags: [live]
+      operationId: verifyLiveArchive
+      summary: Read an archive of live predictions again and check every hash, row and chain
+      parameters:
+        - {name: archive_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Read an archive of live predictions again and check every hash, row and chain', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/live/storage/cleanup/plan:
+    post:
+      tags: [live]
+      operationId: planLiveCleanup
+      summary: A dry run of a cleanup of live predictions with the hash that apply needs
+      responses:
+        '200': {description: 'A dry run of a cleanup of live predictions with the hash that apply needs', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/live/storage/cleanup/apply:
+    post:
+      tags: [live]
+      operationId: applyLiveCleanup
+      summary: Delete what the plan with this hash lists
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [plan_hash, confirm], properties: {plan_hash: {type: string, pattern: '^[0-9a-f]{64}$'}, confirm: {type: string, maxLength: 100}}}
+      responses:
+        '200': {description: 'Delete what the plan with this hash lists', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/Invalid'}
   /api/live/readings:
     post:
