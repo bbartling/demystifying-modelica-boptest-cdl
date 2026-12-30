@@ -1,8 +1,11 @@
 """The questions about the HVAC of a model: each fault is found with its evidence, each healthy counterexample is not, and what is missing stays unknown."""
 from __future__ import annotations
 
+import csv
 import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -109,10 +112,7 @@ class DesignTests(unittest.TestCase):
             self.assertEqual({f["state"] for f in plausibility.design(self.m)["findings"] if f["check"] == check}, {"unknown"})
 
     def fixed(self, fan, each, outside=0.1):
-        m = self.m
-        for kind in ("AirTerminal:SingleDuct:VAV:Reheat", "AirTerminal:SingleDuct:VAV:NoReheat"):
-            for name in [i.get(0) for i in m.all(kind)]:
-                m = self.set(m, m.one(kind, name), "maximum_air_flow_rate", each)
+        m = self.write(self.m, [i for kind in self.KINDS for i in self.m.all(kind)], {"maximum_air_flow_rate": each})
         for loop in self.loops:
             m = self.set(m, self.fan(m, loop), "maximum_flow_rate", fan)
             m = self.set(m, next(i for i in m.all("Controller:OutdoorAir") if i.get(0).startswith(loop)), "minimum_outdoor_air_flow_rate", outside)
@@ -125,6 +125,128 @@ class DesignTests(unittest.TestCase):
         self.assertNotRegex(got["claim"], "(?i)code|violat")
         self.assertEqual(self.look(self.fixed(0.5, 0.2), "air_flow_balance", self.day)["state"], "attention")
         self.assertEqual(self.look(self.fixed(2.0, 0.2, outside=2.5), "air_flow_balance", self.day)["state"], "attention")
+
+    # --- the least flow, for each way to give it. The day loop has 16 terminals of 0.2 m3/s, so 90 % of all is 2.88 ---
+    KINDS = ("AirTerminal:SingleDuct:VAV:Reheat", "AirTerminal:SingleDuct:VAV:NoReheat")
+
+    @staticmethod
+    def write(m, items, fields):
+        """The same fields in several objects, with one reading of the text."""
+        text = m.text
+        for item in sorted(items, key=lambda i: -i.start):
+            row = [*item.fields, *[""] * 30]
+            for key, x in fields.items():
+                row[m.sch.index_of(item.kind, key)] = str(x)
+            while not row[-1]:
+                row.pop()
+            text = text[:item.start] + idf.render(item.kind, row) + text[item.end:]
+        return idf.Model(text, m.sch)
+
+    def minimum(self, method, only=None, m=None, **fields):
+        """The same least flow for every terminal, or for those of `only`. Every field of a method is blank unless it is named."""
+        m = m or self.fixed(2.0, 0.2)
+        blank = dict.fromkeys(("constant_minimum_air_flow_fraction", "fixed_minimum_air_flow_rate", "minimum_air_flow_fraction_schedule_name", "minimum_air_flow_turndown_schedule_name"), "")
+        m = self.write(m, [i for kind in self.KINDS for i in m.all(kind) if only is None or only(i.get(0))], {**blank, "zone_minimum_air_flow_input_method": method, **fields})
+        for name, x in (("Always90", 0.9), ("Turn50", 0.5), ("Never", 0)):
+            m = m.append("Schedule:Constant", [name, "", x])
+        for name, rows in (("Morning", ["Until: 12:00", 0.9, "Until: 24:00", 0.1]), ("Afternoon", ["Until: 12:00", 0.1, "Until: 24:00", 0.9])):
+            m = m.append("Schedule:Compact", [name, "", "Through: 12/31", "For: AllDays", *rows])
+        return m
+
+    def balance(self, m):
+        got = self.look(m, "air_flow_balance", self.day)
+        return got["state"], got["sums"]["terminals_least_m3_s"]
+
+    def test_each_method_has_its_own_field(self):
+        for method, fields, wanted in (
+                ("Constant", {"constant_minimum_air_flow_fraction": 0.9}, ("attention", 2.88)), ("", {"constant_minimum_air_flow_fraction": 0.9}, ("attention", 2.88)),
+                ("FixedFlowRate", {"fixed_minimum_air_flow_rate": 0.18}, ("attention", 2.88)), ("Scheduled", {"minimum_air_flow_fraction_schedule_name": "Always90"}, ("attention", 2.88)),
+                ("Scheduled", {"minimum_air_flow_fraction_schedule_name": "Always90", "minimum_air_flow_turndown_schedule_name": "Turn50"}, ("fine", 1.44)),
+                # what belongs to another method counts for nothing
+                ("Constant", {"constant_minimum_air_flow_fraction": 0.1, "fixed_minimum_air_flow_rate": 0.18, "minimum_air_flow_fraction_schedule_name": "Always90"}, ("fine", 0.32)),
+                ("FixedFlowRate", {"fixed_minimum_air_flow_rate": 0.02, "constant_minimum_air_flow_fraction": 0.9}, ("fine", 0.32)),
+                ("Scheduled", {"minimum_air_flow_fraction_schedule_name": "Turn50", "constant_minimum_air_flow_fraction": 0.95}, ("fine", 1.6))):
+            with self.subTest(method=method, **fields):
+                self.assertEqual(self.balance(self.minimum(method, **fields)), wanted)
+
+    def test_one_kind_of_terminal_is_enough(self):
+        here = {z["id"] for z in graph.build(self.m, [])["zones"]}
+        self.assertTrue(here)
+        for kind in self.KINDS:
+            names = {i.get(0) for i in self.m.all(kind)}
+            m = self.minimum("Constant", constant_minimum_air_flow_fraction=0)
+            m = self.minimum("Scheduled", names.__contains__, m=m, minimum_air_flow_fraction_schedule_name="Always90")
+            total = sum(self.look(m, "air_flow_balance", l)["sums"]["terminals_least_m3_s"] for l in self.loops)
+            self.assertAlmostEqual(total, 0.18 * len(names), 3)
+
+    def test_what_sizing_or_a_file_decides_is_unknown_and_named(self):
+        for method, fields, why in (
+                ("Constant", {}, "found during sizing|finds it during sizing"), ("Constant", {"constant_minimum_air_flow_fraction": "autosize"}, "autosize"), ("FixedFlowRate", {}, "finds it during sizing"),
+                ("Scheduled", {}, "names none"), ("Scheduled", {"minimum_air_flow_fraction_schedule_name": "From a file"}, "From a file"),
+                ("Constant", {"constant_minimum_air_flow_fraction": 0.9, "minimum_air_flow_turndown_schedule_name": "From a file"}, "turndown schedule From a file"),
+                ("Constant", {"constant_minimum_air_flow_fraction": 0.9, "availability_schedule_name": "From a file"}, "From a file")):
+            with self.subTest(method=method, **fields):
+                got = self.look(self.minimum(method, **fields), "air_flow_balance", self.day)
+                self.assertEqual((got["state"], got["sums"]["terminals_least_is_complete"], len(got["missing"])), ("unknown", False, 16))
+                self.assertRegex(got["claim"], why)
+
+    def test_a_part_that_is_known_and_too_much_is_enough(self):
+        first = self.terminals_of(self.day)[:12]
+        m = self.minimum("Scheduled", minimum_air_flow_fraction_schedule_name="From a file")
+        m = self.minimum("Constant", first.__contains__, m=m, constant_minimum_air_flow_fraction=0.9)
+        self.assertEqual(self.balance(m), ("attention", 2.16))
+
+    def terminals_of(self, loop):
+        doc = graph.build(self.m, [])
+        here = next(set(e["serves"]) for e in doc["equipment"] if e["category"] == "air loop" and e["name"] == loop)
+        return sorted(e["name"] for e in doc["equipment"] if e["category"] == "air terminal" and here & set(e["serves"]))
+
+    def test_only_what_happens_at_the_same_time_adds_up(self):
+        half = self.terminals_of(self.day)[:8]
+        m = self.minimum("Scheduled", minimum_air_flow_fraction_schedule_name="Morning")
+        self.assertEqual(self.balance(m), ("attention", 2.88))
+        self.assertEqual(self.balance(self.minimum("Scheduled", half.__contains__, m=m, minimum_air_flow_fraction_schedule_name="Afternoon")), ("fine", 1.6))
+
+    def test_what_is_switched_off_takes_no_air(self):
+        m = self.minimum("Constant", constant_minimum_air_flow_fraction=0.9)
+        half = self.terminals_of(self.day)[:8]
+        self.assertEqual(self.balance(self.minimum("Constant", half.__contains__, m=m, constant_minimum_air_flow_fraction=0.9, availability_schedule_name="Never")), ("fine", 1.44))
+        self.assertEqual(self.balance(self.set(m, self.fan(m, self.day), "availability_schedule_name", "Never")), ("fine", 0))
+        lost = self.set(m, self.fan(m, self.day), "availability_schedule_name", "From a file")
+        self.assertEqual(self.balance(lost)[0], "unknown")
+        self.assertEqual(self.balance(self.set(self.minimum("Constant", constant_minimum_air_flow_fraction=0.1), self.fan(m, self.day), "availability_schedule_name", "From a file"))[0], "fine")
+
+    def test_the_text_about_reheat_uses_the_method_too(self):
+        m = self.minimum("Scheduled", minimum_air_flow_fraction_schedule_name="Always90", constant_minimum_air_flow_fraction=0.3)
+        self.assertIn("at least 90 % of the design flow", self.look(m, "heating_and_cooling", self.day)["claim"])
+        self.assertIn("pass 90 % of the design flow", self.look(m, "cold_supply", self.day)["claim"])
+        self.assertIn("is not known", self.look(self.minimum("Constant"), "heating_and_cooling", self.day)["claim"])
+
+    def test_more_than_everything(self):
+        got = self.look(self.minimum("FixedFlowRate", fixed_minimum_air_flow_rate=0.3), "air_flow_limits")
+        self.assertIn("1.5 times", got["claim"])
+        self.assertNotIn("air_flow_limits", {f["check"] for f in plausibility.design(self.minimum("Constant", constant_minimum_air_flow_fraction=0.5, fixed_minimum_air_flow_rate=0.3))["findings"]})
+
+    def test_energyplus_takes_the_same_least_flow(self):
+        """One short run in which every terminal has another combination of method and fields."""
+        cases = [("Constant", 0.3, 0.05, "", ""), ("Constant", 0.2, "", "", ""), ("", 0.4, "", "", ""), ("FixedFlowRate", 0.7, 0.1, "", ""), ("FixedFlowRate", "", 0.02, "", ""), ("Scheduled", "", "", "Always90", ""), ("Scheduled", 0.95, 0.19, "Always90", ""), ("Constant", 0.4, "", "", "Turn50"), ("Scheduled", "", "", "Always90", "Turn50")]
+        keys = ("zone_minimum_air_flow_input_method", "constant_minimum_air_flow_fraction", "fixed_minimum_air_flow_rate", "minimum_air_flow_fraction_schedule_name", "minimum_air_flow_turndown_schedule_name")
+        m = self.minimum("Constant", constant_minimum_air_flow_fraction=0.25)
+        for kind in self.KINDS:
+            for name, case in zip([i.get(0) for i in m.all(kind)], cases):
+                m = self.write(m, [m.one(kind, name)], dict(zip(keys, case)))
+        reader = plausibility._Reader(m)
+        ours = {i.get(0).upper(): reader.least(i).share[0] for kind in self.KINDS for i in m.all(kind)}
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "in.idf").write_text(m.text + "\nOutput:Variable,*,Zone Air Terminal Minimum Air Flow Fraction,Hourly;\n", encoding="utf-8")
+            weather = next((ROOT / "WeatherData").glob("*Chicago*.epw"))
+            subprocess.run([str(ROOT / ("energyplus.exe" if os.name == "nt" else "energyplus")), "-D", "-r", "-w", str(weather), "-d", folder, str(Path(folder, "in.idf"))], check=True, capture_output=True, timeout=300)
+            with open(Path(folder, "eplusout.csv"), newline="") as f:
+                rows = list(csv.reader(f))
+        theirs = {h.split(":")[0].strip(): float(rows[1][n]) for n, h in enumerate(rows[0]) if "Minimum Air Flow Fraction" in h}
+        self.assertEqual(set(theirs), set(ours))
+        for name, x in theirs.items():
+            self.assertAlmostEqual(x, ours[name], 4, name)
 
     def test_a_coil_that_asks_for_more_than_its_loop(self):
         loop = next(iter(self.m.all("PlantLoop")))

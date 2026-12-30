@@ -2,8 +2,12 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
+import os
+import sqlite3
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -30,6 +34,9 @@ KEY = iter(range(10_000))
 class Case(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)  # a model store of its own: other test files leave pins of their runs in the common one
+        cls.addClassCleanup(folder.cleanup)
+        cls.enterClassContext(mock.patch.dict(os.environ, TWIN_MODEL_DB=str(Path(folder.name) / "models.db")))
         cls.adapter = EnergyPlusAdapter()
         cls.c = TestClient(create_app(cls.adapter, max_runs=8))
         cls.c.__enter__()
@@ -190,12 +197,19 @@ class ReproductionTests(Case):
             self.assertEqual(self.c.post(f"/api/runs/{run}/reproduce", json={"allow_other_engine": True}).status_code, 202)
 
     def test_a_refused_start_leaves_no_pin(self):
-        store = self.c.app.state.repo.run_links()
+        def pins():
+            with contextlib.closing(sqlite3.connect(os.environ["TWIN_MODEL_DB"])) as db:
+                return db.execute("SELECT run_id, sha256 FROM pins ORDER BY run_id").fetchall()
+
+        kept = self.start()["run_id"]  # so that there is a pin that has to stay
+        self.c.post(f"/api/runs/{kept}/stop")
+        runs, before = self.c.app.state.repo.run_links().run_ids(), pins()
+        self.assertIn(kept, [run for run, _ in before])
         r = self.c.post("/api/runs", json={"inputs": {"zone_a.cooling_setpoint_c": 22}})
         self.assertEqual(r.status_code, 422)
-        self.assertEqual(self.c.app.state.repo.run_links().run_ids(), store.run_ids())
-        from twin_server import model_workspace
-        self.assertLessEqual(model_workspace.ensure_baseline().verify()["pinned_runs"], len(store.run_ids()))
+        self.assertEqual(self.c.app.state.repo.run_links().run_ids(), runs)
+        self.assertEqual(pins(), before)  # the same store, run by run
+        self.assertEqual({run for run, _ in before}, set(runs))
 
 
 class TwoZoneTests(Case):

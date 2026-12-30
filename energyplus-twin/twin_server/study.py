@@ -238,7 +238,7 @@ def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, series: di
     conn.send({"code": code, "error": problem[0], "hourly": hourly, "monthly_kwh": {n: [round(v / J_PER_KWH, 6) for v in monthly[n]] for n in present},
                "peak_w": {n: {"w": round(p[0], 2), "step": p[1]} for n, p in peaks.items()}, "steps": count[0], "steps_per_hour": count[1],
                "hvac_starts": starts[0] if "hvac" in present else None, "memory_mb": peak_memory_mb(), "decisions": decide.count if decide else None,
-               **({"window_peak_w": {n: {"w": round(w, 2), "window": at} for n, (w, at) in window["peak"].items()}, "unmet_h": {n: round(h, 4) for n, h in missed.items()},
+               **({"window_peak_w": {n: {"w": round(w, 2), "window": at} for n, (w, at) in ({n: (0.0, None) for n in present} | window["peak"] if window["at"] else {}).items()}, "unmet_h": {n: round(h, 4) for n, h in missed.items()},
                    "system_steps": system[0], "shortest_system_step_minutes": round(system[1], 3) if system[0] else None} if detail else {})})
     conn.close()
 
@@ -354,14 +354,19 @@ def score(measured: list[float], modeled: list[float], p: int = 1) -> dict[str, 
 def differences(base: Mapping[str, Any], other: Mapping[str, Any]) -> dict[str, Any]:
     """How far a variant is from the reference, in units an engineer can judge."""
     out: dict[str, Any] = {"energy": {}, "peak": {}, "zone_temperature_k": {}, "humidity_pct": {}, "supply_temperature_k": {}}
-    for name in base["monthly_kwh"]:
-        a, b = sum(base["monthly_kwh"][name]), sum(other["monthly_kwh"].get(name, [0.0]))
-        out["energy"][name] = {"reference_kwh": round(a, 2), "kwh": round(b, 2), "difference_pct": round(100 * (b - a) / a, 3) if abs(a) >= 1 else None}  # no percentage of almost nothing
-        pa, pb = base["peak_w"].get(name, {}).get("w"), other["peak_w"].get(name, {}).get("w")
-        if pa and pa >= ON_W and pb is not None:
-            out["peak"][name] = {"reference_w": pa, "w": pb, "difference_pct": round(100 * (pb - pa) / pa, 3)}
+    share = lambda a, b, least: round(100 * (b - a) / a, 3) if None not in (a, b) and abs(a) >= least else None  # no percentage of almost nothing
+    gap = lambda a, b, digits: round(b - a, digits) if None not in (a, b) else None
+    for name in dict.fromkeys((*base["monthly_kwh"], *other["monthly_kwh"])):
+        a, b = (None if name not in r["monthly_kwh"] else sum(r["monthly_kwh"][name]) for r in (base, other))  # a meter that is not there is no zero
+        out["energy"][name] = {"reference_kwh": None if a is None else round(a, 2), "kwh": None if b is None else round(b, 2), "difference_kwh": gap(a, b, 3), "difference_pct": share(a, b, 1)}
+    for name in dict.fromkeys((*base["peak_w"], *other["peak_w"])):
+        a, b = (r["peak_w"].get(name, {}).get("w") for r in (base, other))
+        if max(a or 0, b or 0) >= ON_W:
+            out["peak"][name] = {"reference_w": a, "w": b, "difference_w": gap(a, b, 2), "difference_pct": share(a, b, ON_W)}
     for name in base["series"]:
         kind, _, where = name.partition("|")
+        if len(base["hourly"].get(name, ())) != len(other["hourly"].get(name, ())):
+            continue  # hours that are missing on one side would shift the rest
         gap = [y - x for x, y in zip(base["hourly"].get(name, ()), other["hourly"].get(name, ()))]
         if gap:
             out[kind][where] = {"max": round(max(map(abs, gap)), 4), "mae": round(sum(map(abs, gap)) / len(gap), 4), "rmse": round(math.sqrt(sum(g * g for g in gap) / len(gap)), 4),

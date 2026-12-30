@@ -7,6 +7,8 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import isolated_twin  # noqa: E402,F401
@@ -32,8 +34,124 @@ class TextTests(unittest.TestCase):
         self.assertEqual(timesteps.sizes(eio), {("fan:x", "f 1"): {"maximum_flow_rate": "1.5E-002"}})
 
     def test_what_is_large_has_its_amount(self):
-        far = {"energy": {"gas": {"reference_kwh": 20, "kwh": 22, "difference_pct": 10.0}, "electricity": {"reference_kwh": 100, "kwh": 100.5, "difference_pct": 0.5}}, "peak": {}, "zone_k": {"worst_zone": "A", "rmse": 0.1}}
+        far = {"energy": {"gas": {"reference_kwh": 20, "kwh": 22, "difference_kwh": 2, "difference_pct": 10.0}, "electricity": {"reference_kwh": 100, "kwh": 100.5, "difference_kwh": 0.5, "difference_pct": 0.5}}, "peak": {}, "zone_k": {"worst_zone": "A", "rmse": 0.1}}
         self.assertEqual(timesteps._large(far), ["gas by +2.0 kWh (+10.0 %)"])
+
+
+def result(energy=None, peaks=None, zones=None, steps=4, unmet=None):
+    """What one simulation returned. A name that is not there was not reported."""
+    zones = {"A": [20, 21], "B": [20, 20]} if zones is None else zones
+    energy = {"electricity": [100.0]} if energy is None else energy
+    peaks = {n: 1000.0 if sum(v) else 0.0 for n, v in energy.items()} if peaks is None else peaks
+    return {"monthly_kwh": energy, "peak_w": {}, "window_peak_w": {n: {"w": w, "window": 1} for n, w in peaks.items()}, "series": [f"zone_temperature_k|{z}" for z in zones], "hourly": {f"zone_temperature_k|{z}": v for z, v in zones.items()},
+            "unmet_h": {f"{what}|{z}": h for z, h in (unmet or dict.fromkeys(zones, 0.0)).items() for what in study.UNMET}, "log": {}, "steps_per_hour": steps, "system_steps": 96, "shortest_system_step_minutes": 1, "steps": 96, "eio": "", "runtime_s": 1, "ms_per_simulated_minute": 1,
+            "memory_mb": 1, "case_sha256": "x", "from_cache": False}
+
+
+class VerdictTests(unittest.TestCase):
+    """Two results that somebody made up, and what may be said about them."""
+    def judge(self, a, b):
+        return timesteps._judge(timesteps._far(a, b))
+
+    def test_a_fuel_that_begins_or_ends_at_zero_is_large_in_both_directions(self):
+        none, much = result({"electricity": [100.0], "gas": [0.0]}, {"electricity": 1000, "gas": 0}), result({"electricity": [100.0], "gas": [100.0]}, {"electricity": 1000, "gas": 100000})
+        up, down = self.judge(none, much), self.judge(much, none)
+        self.assertEqual((up["verdict"], up["large"]), ("different", ["gas by +100.0 kWh from almost nothing", "the gas peak by +100.00 kW"]))
+        self.assertEqual((down["verdict"], down["large"]), ("different", ["gas by -100.0 kWh (-100.0 %)", "the gas peak by -100.00 kW (-100.0 %)"]))
+
+    def test_the_example_of_the_review(self):
+        """Nothing but a fuel that goes from 0 to 100 kWh, no hour of any zone."""
+        a, b = result({"district_heating": [0]}, {"district_heating": 0}, {}), result({"district_heating": [100]}, {"district_heating": 100000}, {})
+        got = self.judge(a, b)
+        self.assertEqual((got["verdict"], len(got["large"])), ("different", 2))
+        self.assertTrue(any("zone" in g for g in got["not_compared"]))
+
+    def test_a_little_from_zero_is_not_large_and_a_measured_zero_is_no_gap(self):
+        a, b = result({"electricity": [100.0], "gas": [0.0]}), result({"electricity": [100.0], "gas": [0.4]}, {"electricity": 1000, "gas": 10})
+        self.assertEqual(self.judge(a, b)["verdict"], "alike")
+        self.assertEqual(self.judge(a, a)["verdict"], "alike")
+
+    def test_a_gap_is_never_alike(self):
+        full = result({"electricity": [100.0], "gas": [50.0]})
+        for name, other in (("a meter", result({"electricity": [100.0]})), ("a peak", result({"electricity": [100.0], "gas": [50.0]}, {"electricity": 1000})), ("a zone", result({"electricity": [100.0], "gas": [50.0]}, zones={"A": [20, 21]})),
+                            ("some hours", result({"electricity": [100.0], "gas": [50.0]}, zones={"A": [20, 21], "B": [20]})), ("every zone", result({"electricity": [100.0], "gas": [50.0]}, zones={})), ("everything", result({}, {}, {}))):
+            for a, b in ((full, other), (other, full)):
+                with self.subTest(missing=name, first=a is full):
+                    got = self.judge(a, b)
+                    self.assertEqual((got["verdict"], got["large"]), ("not enough", []))
+                    self.assertTrue(got["not_compared"])
+        self.assertEqual(self.judge(result({}, {}, {}), result({}, {}, {}))["verdict"], "not enough")
+
+    def test_a_missing_meter_is_no_zero(self):
+        d = study.differences(result({"electricity": [100.0]}), result({"electricity": [100.0], "gas": [5.0]}))["energy"]["gas"]
+        self.assertEqual((d["reference_kwh"], d["kwh"], d["difference_kwh"], d["difference_pct"]), (None, 5.0, None, None))
+
+    def test_equal_totals_with_other_peaks_or_rooms_are_different(self):
+        self.assertEqual(self.judge(result(), result(peaks={"electricity": 1100}))["large"], ["the electricity peak by +0.10 kW (+10.0 %)"])
+        self.assertEqual(self.judge(result(), result(zones={"A": [20, 21], "B": [21, 21]}))["large"], ["the room temperature by 1.00 K RMS in B"])
+
+    # --- the copied sizes ---
+    def study(self, change=None, periods=("winter",), sized=9, steps=(4, 60)):
+        """A whole study without EnergyPlus: change(period, group, steps) gives the result of one case."""
+        planned = {"source_steps": 4, "steps": list(steps), "periods": [{"name": p, "start": [1, 1 + 14 * n], "days": 7} for n, p in enumerate(periods)], "groups": ["resized", "fixed"] if sized else ["fixed"], "autosized_fields": sized, "window_minutes": 15, "sizing_steps": None, "people": True, "total": 8}
+        order = [(p["name"], g) for p in planned["periods"] for g in planned["groups"]]
+
+        def cases(rows, *_):
+            if rows[0][0] == "first":
+                return {"first": result()}
+            period, group = order.pop(0)
+            return {s: {"error": "it stopped"} if (r := (change(period, group, int(s)) if change else None) or result(steps=int(s))) == "failed" else r for s, _ in rows}
+        adapter = SimpleNamespace(root=ROOT, build=lambda: {})
+        with mock.patch.object(study, "run_cases", cases), mock.patch.object(study, "period_text", lambda text, *_: text), mock.patch.object(timesteps, "fix_sizes", lambda *_: ("fixed", [], [])), mock.patch.object(timesteps, "idf", SimpleNamespace(schema=lambda _: None, Model=lambda *_: SimpleNamespace(all=lambda _: []))):
+            return timesteps.run("text", b"", adapter, planned, 1, threading.Event(), lambda *_: None)
+
+    def words(self, doc):
+        return " ".join(doc["says"])
+
+    def test_alike_needs_every_case_and_a_copy_that_holds(self):
+        doc = self.study()
+        self.assertEqual([c["state"] for c in doc["copied_sizes_proof"]], ["repeats it"])
+        self.assertIn("With the same equipment, 60 instead of 4 steps per hour changes less than the limits", self.words(doc))
+        self.assertIn("Leave the time step as it is", self.words(doc))
+
+    def test_a_copy_with_the_same_energy_and_another_peak_or_room_is_no_copy(self):
+        for name, other in (("peak", result(peaks={"electricity": 1100})), ("room", result(zones={"A": [20, 21], "B": [21, 21]})), ("another meter", result({"electricity": [100.0], "heating_load": [3.0]}))):
+            with self.subTest(name):
+                doc = self.study(lambda p, g, s: other if g == "fixed" else None)
+                self.assertFalse(doc["copied_sizes_proof"][0]["ok"])
+                self.assertFalse(next(g for g in doc["groups"] if g["group"] == "fixed")["usable"])
+                self.assertIn("With the same equipment nothing can be said", self.words(doc))
+                self.assertNotRegex(self.words(doc), "With the same equipment, 60|Leave the time step as it is")
+
+    def test_a_reference_that_failed_leaves_nothing_to_say(self):
+        for failed in ("fixed", "resized"):
+            with self.subTest(failed):
+                doc = self.study(lambda p, g, s: "failed" if g == failed and s == 4 else None)
+                self.assertEqual((doc["copied_sizes_proof"][0]["state"], doc["copied_sizes_proof"][0]["ok"]), ("not checked", False))
+                self.assertIn("With the same equipment nothing can be said", self.words(doc))
+                self.assertIn("There is no conclusion", self.words(doc))
+                self.assertNotIn("Leave the time step", self.words(doc))
+        doc = self.study(lambda p, g, s: "failed" if s == 4 else None, sized=0)
+        self.assertEqual(doc["copied_sizes_proof"], [])
+        self.assertIn("because the case with the 4 steps per hour of the model failed", self.words(doc))
+
+    def test_a_period_whose_copy_was_not_checked_is_not_covered_by_the_other(self):
+        doc = self.study(lambda p, g, s: "failed" if (p, g, s) == ("summer", "fixed", 4) else None, periods=("winter", "summer"))
+        self.assertEqual([(c["period"], c["ok"]) for c in doc["copied_sizes_proof"]], [("winter", True), ("summer", False)])
+        self.assertIn("winter: With the same equipment, 60 instead of 4 steps per hour changes less", self.words(doc))
+        self.assertIn("summer: With the same equipment nothing can be said", self.words(doc))
+        self.assertNotIn("Leave the time step", self.words(doc))
+
+    def test_a_case_that_failed_is_named(self):
+        doc = self.study(lambda p, g, s: "failed" if s == 60 else None)
+        self.assertIn("the case with 60 steps per hour failed", self.words(doc))
+        self.assertNotIn("Leave the time step", self.words(doc))
+
+    def test_hours_that_missed_the_setpoint_are_reported_and_the_limits_are_named_as_ours(self):
+        doc = self.study(lambda p, g, s: result(unmet={"A": 0.0, "B": 3.5}) if s == 60 else None)
+        self.assertIn("heating occupied +3.5", self.words(doc))
+        self.assertEqual(doc["limits"], {"energy_pct": 1.0, "energy_kwh": 1.0, "peak_pct": 5.0, "peak_w": 50.0, "zone_k": 0.2})
+        self.assertIn("no standard", doc["limits_are"])
 
 
 @unittest.skipUnless(HAS_EP, "EnergyPlus is not installed")

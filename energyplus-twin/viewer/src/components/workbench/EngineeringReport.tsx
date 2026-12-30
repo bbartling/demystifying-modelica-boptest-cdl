@@ -8,8 +8,9 @@ type Step = {
   proposed_change: { changes: { id: string; value: unknown }[] } | null; prerequisites: string[]; rollback: string; proof_of_effect: { experiment: { route: string; note?: string } | null; look_at: string } | null; leave_alone_when: string;
 };
 type Report = { format: string; sha256: string; kinds: Record<string, string>; decisions: Record<Step['decision'], string>; counts: Record<Step['decision'], number>; steps: Step[]; never: string[] };
-type Case = { steps_per_hour: number; state: string; fuels_kwh?: Record<string, number>; unmet?: Record<string, number>; runtime_s?: number; memory_mb?: number | null; error?: string };
-type Study = { id: string; kind: string; state: string; error: string | null; done: number; total: number; model_sha256: string; result: null | { source_steps: number; says: string[]; not_tested: string[]; window_minutes: number; limits: { energy_pct: number; peak_pct: number }; groups: { period: string; group: 'fixed' | 'resized'; cases: Case[] }[] } };
+type Moved = Record<string, { difference_kwh?: number | null; difference_w?: number | null }>;
+type Case = { steps_per_hour: number; state: string; verdict?: 'alike' | 'different' | 'not enough'; from_source?: { energy: Moved; peak: Moved; zone_k: null | { rmse: number; worst_zone: string }; unmet_h?: Record<string, { zone_hours: number } | null> }; convergence_messages?: string[]; fuels_kwh?: Record<string, number>; peak_w?: Record<string, number>; runtime_s?: number; memory_mb?: number | null; error?: string };
+type Study = { id: string; kind: string; state: string; error: string | null; done: number; total: number; model_sha256: string; result: null | { source_steps: number; says: string[]; not_tested: string[]; window_minutes: number; limits: { energy_pct: number; peak_pct: number; zone_k?: number }; groups: { period: string; group: 'fixed' | 'resized'; usable?: boolean; cases: Case[] }[] } };
 
 const NAME: Record<string, string> = {
   conduction_ctf: 'Heat through layers: transfer functions', conduction_condfd: 'Heat through layers: finite differences', moisture_empd: 'Moisture near the surface', moisture_hamt: 'Heat and moisture in all layers', convection_inside: 'Convection inside', convection_outside: 'Convection outside',
@@ -82,13 +83,16 @@ export function EngineeringReport({ server }: { server: TwinServer }) {
 function Steps({ r }: { r: NonNullable<Study['result']> }) {
   const n = (v: number | null | undefined, digits = 0) => (v == null ? '—' : v.toFixed(digits));
   const fuels = [...new Set(r.groups.flatMap((g) => g.cases.flatMap((c) => Object.keys(c.fuels_kwh ?? {}))))];
+  const signed = (v: number | null | undefined, digits: number) => (v == null ? '' : ` (${v > 0 ? '+' : ''}${v.toFixed(digits)})`);
+  const occupied = (c: Case) => { const u = c.from_source?.unmet_h, rows = [u?.heating_occupied, u?.cooling_occupied].filter((x) => !!x); return rows.length ? rows.reduce((a, x) => a + x!.zone_hours, 0) : null; };
+  const verdict = (c: Case, usable = true) => (c.steps_per_hour === r.source_steps ? '' : c.state !== 'done' ? 'failed' : !usable ? 'proves nothing' : { alike: 'below the limits', different: 'above a limit', 'not enough': 'not everything was compared' }[c.verdict ?? 'not enough']);
   return (
     <section className="wb-box" data-testid="eng-timesteps">
       <h4>Time steps compared</h4>
       <ul>{r.says.map((s) => <li key={s}>{s}</li>)}</ul>
-      <details><summary>Numbers</summary><div className="wb-scroll"><table><thead><tr><th>Days</th><th>Equipment</th><th>Steps per hour</th>{fuels.map((f) => <th key={f}>{f.replace(/_/g, ' ')}, kWh</th>)}<th>Computed in, s</th><th>Memory, MB</th></tr></thead>
-        <tbody>{r.groups.flatMap((g) => g.cases.map((c) => <tr key={`${g.period}${g.group}${c.steps_per_hour}`}><td>{g.period}</td><td>{g.group === 'fixed' ? 'the same sizes' : 'sized again'}</td><td>{c.steps_per_hour}{c.steps_per_hour === r.source_steps ? ' (model)' : ''}</td>{fuels.map((f) => <td key={f}>{n(c.fuels_kwh?.[f], 1)}</td>)}<td>{n(c.runtime_s, 1)}</td><td>{n(c.memory_mb)}</td></tr>))}</tbody></table></div></details>
-      <small>Limits of this service: {r.limits.energy_pct} % of energy, {r.limits.peak_pct} % of a peak. Not tested: {r.not_tested.join('; ')}. A finer step is not more measured. Never choose a step because a bill then fits better.</small>
+      <details><summary>Numbers</summary><div className="wb-scroll"><table><thead><tr><th>Days</th><th>Equipment</th><th>Steps per hour</th>{fuels.map((f) => <th key={f}>{f.replace(/_/g, ' ')}, kWh</th>)}<th>Peak electricity, kW</th><th>Rooms, K RMS</th><th>Change of occupied hours off setpoint</th><th>Trouble to converge</th><th>Verdict</th><th>Computed in, s</th><th>Memory, MB</th></tr></thead>
+        <tbody>{r.groups.flatMap((g) => g.cases.map((c) => <tr key={`${g.period}${g.group}${c.steps_per_hour}`}><td>{g.period}</td><td>{g.group === 'fixed' ? 'the same sizes' : 'sized again'}</td><td>{c.steps_per_hour}{c.steps_per_hour === r.source_steps ? ' (model)' : ''}</td>{fuels.map((f) => <td key={f}>{n(c.fuels_kwh?.[f], 1)}{signed(c.from_source?.energy[f]?.difference_kwh, 1)}</td>)}<td>{n(c.peak_w?.electricity == null ? null : c.peak_w.electricity / 1000, 2)}{signed(c.from_source?.peak.electricity?.difference_w == null ? null : c.from_source.peak.electricity.difference_w / 1000, 2)}</td><td>{n(c.from_source?.zone_k?.rmse, 2)}</td><td>{n(occupied(c), 1)}</td><td>{n(c.convergence_messages?.length)}</td><td>{verdict(c, g.usable)}</td><td>{n(c.runtime_s, 1)}</td><td>{n(c.memory_mb)}</td></tr>))}</tbody></table></div></details>
+      <small>In brackets: the change from the time step of the model. Peaks are means over {r.window_minutes} minutes in every case. Screening limits of this service, from no standard: {r.limits.energy_pct} % of each fuel, {r.limits.peak_pct} % of a peak{r.limits.zone_k ? `, ${r.limits.zone_k} K RMS in the worst room` : ''}. Not tested: {r.not_tested.join('; ')}. A finer step is not more measured. Never choose a step because a bill then fits better.</small>
     </section>
   );
 }

@@ -125,9 +125,12 @@ class Report:
         n = self.r.steps()
         body = {"route": "POST /api/experiments/timesteps", "body": {"steps": sorted({6, 60} - {n})}, "note": "Same equipment and sized again, in two groups."}
         found = [{"object": "experiment", "name": study["id"], "line": None, "field": "says", "value": w, "note": "simulated"} for w in study["result"]["says"]] if study else []
-        large = bool(study and any(c.get("large") for g in study["result"]["groups"] if g["group"] == "fixed" for c in g["cases"]))
-        self.add("zone_timestep", "numerics", "try_in_a_copy" if n < 4 or large else "leave", f"{n} steps per hour. " + ("EnergyPlus recommends six, and four at the least with HVAC." if n < 4 else "With the same equipment, other steps change more than the limits of the experiment." if large else "Compared: with the same equipment other steps change less than the limits." if study else "Not compared yet for this model."),
-                 own, seen + found, ("high", "simulated for this model") if study else ("medium", "the size of the effect is not known before the experiment"), setting="timestep", references=[f"{IOR}, Timestep"], change=[{"id": "timestep", "value": 6}] if n < 4 else None,
+        same = [g for g in study["result"]["groups"] if g["group"] == "fixed"] if study else []
+        others = [c for g in same if g.get("usable", True) for c in g["cases"] if c["steps_per_hour"] != study["result"]["source_steps"]]
+        large = any(c.get("large") for c in others)
+        whole = bool(others) and all(g["state"] == "done" and g.get("usable", True) for g in same) and all(c.get("verdict") == "alike" for c in others)  # an older result has no verdict and proves nothing here
+        self.add("zone_timestep", "numerics", "try_in_a_copy" if n < 4 or large else "leave", f"{n} steps per hour. " + ("EnergyPlus recommends six, and four at the least with HVAC." if n < 4 else "With the same equipment, other steps change more than the limits of the experiment." if large else "Compared: with the same equipment other steps change less than the screening limits of this service." if whole else "Compared, and not everything could be: whether the step matters stays open." if study else "Not compared yet for this model."),
+                 own, seen + found, ("high", "simulated for this model") if whole or large else ("medium", "the comparison has gaps, see its text") if study else ("medium", "the size of the effect is not known before the experiment"), setting="timestep", references=[f"{IOR}, Timestep"], change=[{"id": "timestep", "value": 6}] if n < 4 else None,
                  needs=["compare with fixed sizes first, so that other equipment is not taken for an effect of the step"], proof=body, look_at="energy, peaks over one common window, unmet hours and room temperatures", leave_when="the accepted calibration was made with this step and the experiment shows small differences")
         open_, average = timesteps.open_sizes(self.m), next((i for i in self.m.all("Sizing:Parameters")), None)
         minutes = 60 if average is None or not average.get(2) else (idf.number(average.get(2)) or 0) * 60 / n

@@ -6,6 +6,8 @@ a model, proposes a size or says that a code is violated: the text does not hold
 """
 from __future__ import annotations
 
+import math
+from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
 from . import graph, schedules
@@ -59,6 +61,30 @@ def evaluate(m: Model, name: str, x: float, y: float = 0.0) -> float | None:
     return max(low if low is not None else out, min(high if high is not None else out, out))
 
 
+@dataclass
+class Least:
+    """The least air flow of a terminal at the sampled times. What is not known stays None, with the reason in `missing`."""
+    top: float | None  # m3/s
+    key: str = ""
+    share: list[float] | None = None
+    available: list[float] | None = None
+    missing: list[str] = field(default_factory=list)
+    more: str = ""
+    proof: list[dict[str, Any]] = field(default_factory=list)
+
+    def low(self, n: int) -> float:
+        """What it takes for certain."""
+        return self.share[n] * self.top if self.share and self.top and self.available and self.available[n] > 0 else 0.0
+
+    def high(self, n: int) -> float:
+        """What its least flow can be at most, with everything that is not known at its worst."""
+        if self.available and self.available[n] <= 0:
+            return 0.0
+        if self.top is None:
+            return math.inf
+        return self.top if self.share is None or self.more else self.share[n] * self.top
+
+
 class _Reader:
     def __init__(self, m: Model):
         self.m, self.doc = m, graph.build(m, [])
@@ -103,6 +129,75 @@ class _Reader:
 
     def terminals(self, zone: str) -> list[dict[str, Any]]:
         return [e for e in self.equipment.values() if e["category"] == "air terminal" and zone in e.get("serves", ())]
+
+    def least(self, item: Item) -> Least:
+        """The least flow of a terminal as EnergyPlus 26.1 uses it. Only the field of the chosen method counts: a run with every combination showed that, also
+        where the text of the IDD says that the larger of two counts. A blank or autosized field of that method is found during sizing."""
+        kind, row, out = item.kind.casefold(), self.m.row(item), Least(top=value(self.m, item, "maximum_air_flow_rate"))
+        ones = [1.0] * len(schedules.SAMPLES)
+
+        def times(key: str, what: str) -> list[float] | None:
+            got = self.week(row.get(key, ""))
+            if row.get(key):
+                out.proof.append(shown(self.m, item, key))
+            if got is None:
+                out.missing.append(f"{what} {row[key]} can not be read here")
+            return got
+
+        if "maximum_air_flow_rate" in row:
+            out.proof.append(shown(self.m, item, "maximum_air_flow_rate"))
+        out.available = times("availability_schedule_name", "the schedule")
+        share: list[float] | None = None
+        if kind in ("airterminal:singleduct:vav:reheat", "airterminal:singleduct:vav:noreheat"):
+            method = (row.get("zone_minimum_air_flow_input_method") or "Constant").casefold()
+            key = {"constant": "constant_minimum_air_flow_fraction", "fixedflowrate": "fixed_minimum_air_flow_rate", "scheduled": "minimum_air_flow_fraction_schedule_name"}.get(method)
+            out.key = key or "zone_minimum_air_flow_input_method"
+            if key is None:
+                out.missing.append(f"the method {row['zone_minimum_air_flow_input_method']} is not known here")
+            elif method == "scheduled":
+                if row.get(key):
+                    share = times(key, "the schedule")
+                else:
+                    out.missing.append("it takes its least flow from a schedule and names none")
+            else:
+                out.proof.append(shown(self.m, item, key))
+                number_ = value(self.m, item, key)
+                if number_ is None:
+                    out.missing.append(f"{self.m.sch.label(item.kind, key)} is {row.get(key) or 'blank'}, so EnergyPlus finds it during sizing")
+                elif method == "constant":
+                    share = [number_ * x for x in ones]
+                elif out.top:
+                    share = [number_ / out.top for _ in ones]
+                else:
+                    out.missing.append("the largest flow is found during sizing")
+            if share and method != "constant":
+                out.proof.append(shown(self.m, item, "zone_minimum_air_flow_input_method"))
+            if row.get("minimum_air_flow_turndown_schedule_name"):
+                down = times("minimum_air_flow_turndown_schedule_name", "the turndown schedule")
+                share = [a * b for a, b in zip(share, down)] if share and down else None
+            if row.get("design_specification_outdoor_air_object_name"):
+                out.more = f"it opens further when {row['design_specification_outdoor_air_object_name']} asks for outdoor air"
+        elif kind.startswith("airterminal:singleduct:vav:heatandcool:"):
+            out.key = "zone_minimum_air_flow_fraction"
+            out.proof.append(shown(self.m, item, out.key))
+            number_ = value(self.m, item, out.key)
+            share = None if number_ is None else [number_ * x for x in ones]
+            if share is None:
+                out.missing.append(f"{self.m.sch.label(item.kind, out.key)} is {row.get(out.key) or 'blank'}")
+        elif kind.startswith("airterminal:singleduct:constantvolume:"):
+            share = ones
+        else:
+            out.missing.append(f"the least flow of {item.kind} is not read here")
+        out.share = share
+        if out.top is None:
+            out.missing.append("the largest flow is found during sizing")
+        out.missing = list(dict.fromkeys(out.missing))
+        return out
+
+    def shares(self, items: Iterable[Item]) -> tuple[list[float], int]:
+        """Lowest and highest least flow, as a share of the largest one, of the terminals where it is known, and for how many it is not."""
+        got = [self.least(i) for i in items]
+        return [f for x in got if x.share for f in (min(x.share), max(x.share))], sum(x.share is None for x in got)
 
     def heaters(self, zone: str, loop: str) -> list[dict[str, Any]]:
         """Everything that can warm this room after the air left the air loop."""
@@ -182,10 +277,10 @@ class _Reader:
             if supply is None:
                 self.add("cold_supply", loop["id"], "unknown", f"It is not known how warm the supply air can get: {why}.", proof, measure="Supply air temperature on a cold morning", zones=zones)
             elif bare:
-                minimum = [f for z, _ in bare for t in self.terminals(z) if (f := value(self.m, self.item(t), "constant_minimum_air_flow_fraction"))]
+                minimum, _ = self.shares(self.item(t) for z, _ in bare for t in self.terminals(z))
                 self.add("cold_supply", loop["id"], "attention",
                          f"{len(bare)} of {len(zones)} zones ask for up to {max(max(h[0]) for _, h in bare):g} °C and only get air of at most {supply[1]:g} °C. Nothing after the air system can warm them."
-                         + (f" Their terminals still pass {percent(minimum)} of the design flow, so the air cools them while they ask for heat." if minimum else ""),
+                         + (f" Their terminals still pass {percent(minimum)} of the design flow, so the air cools them while they ask for heat." if minimum and max(minimum) > 0 else ""),
                          [*proof, bare[0][1][1], *[{"object": self.item(t).kind, "name": t["name"], "field": "heating after the air system", "value": "none", "line": self.item(t).line, "note": self.zones[z]["name"]} for z, _ in bare[:5] for t in self.terminals(z)[:1]]],
                          ["Rooms in the middle of a building can be warmed by people and machines alone", "A program (EnergyManagementSystem) or a client can raise the supply temperature"],
                          "The text does not say whether these zones ever ask for heat. A run does.", "On a cold morning, in the same minute: temperature of the room, of the supply air, and position of the damper", [z for z, _ in bare], unknown_zones=unknown)
@@ -231,8 +326,8 @@ class _Reader:
                 self.add("heating_and_cooling", loop["id"], "fine", "It has no cooling coil with a heating coil after it, so air is not cooled and warmed again.", zones=warm)
                 continue
             supply, proof, why = self.supply(loop)
-            parts = [f for z in warm for t in self.terminals(z) if (f := value(self.m, self.item(t), "constant_minimum_air_flow_fraction")) is not None]
-            self.add("heating_and_cooling", loop["id"], "unknown", f"{len(warm)} zones can warm air that the central coil has cooled" + (f" to {supply[0]:g} °C" if supply else "") + (f", with at least {percent(parts)} of the design flow" if parts else "") + ". Whether both happen in the same minute only a run shows.",
+            parts, blind = self.shares(self.item(t) for z in warm for t in self.terminals(z))
+            self.add("heating_and_cooling", loop["id"], "unknown", f"{len(warm)} zones can warm air that the central coil has cooled" + (f" to {supply[0]:g} °C" if supply else "") + (f", with at least {percent(parts)} of the design flow" if parts else "") + (f" (of {blind} terminals the least flow is not known)" if blind else "") + ". Whether both happen in the same minute only a run shows.",
                      proof, ["Drying the air needs both for a while", "The outdoor air can be cold enough, so that the central coil is off"], "A design that allows it does not prove it." + (f" {why.capitalize()}." if why else ""), "In the same minute: valve or stage of the central coil and of the reheat coils", warm)
 
     def reheat(self) -> None:
@@ -251,25 +346,48 @@ class _Reader:
     def flows(self) -> None:
         for e in (e for e in self.equipment.values() if e["category"] == "air terminal"):
             item = self.item(e)
-            high, low, part = (value(self.m, item, k) for k in ("maximum_air_flow_rate", "fixed_minimum_air_flow_rate", "constant_minimum_air_flow_fraction"))
-            if (high is not None and low is not None and low > high) or (part is not None and part > 1):
-                self.add("air_flow_limits", e["id"], "attention", f"Its least flow ({f'{low:g} m³/s' if part is None else f'{part:g} of the largest'}) is more than its largest flow.", [shown(self.m, item, k) for k in ("maximum_air_flow_rate", "fixed_minimum_air_flow_rate", "constant_minimum_air_flow_fraction") if k in self.m.row(item)],
-                         measure="Air flow of the terminal with the damper at its least position", zones=e.get("serves", ()))
+            low = self.least(item)
+            if low.share and max(low.share) > 1.0001:
+                self.add("air_flow_limits", e["id"], "attention", f"Its least flow is {max(low.share):g} times its largest flow.", low.proof, measure="Air flow of the terminal with the damper at its least position", zones=e.get("serves", ()))
         for loop in self.loops():
             rows = [self.item(t) for z in loop.get("serves", ()) for t in self.terminals(z)]
-            tops = [value(self.m, i, "maximum_air_flow_rate") for i in rows]
-            least = [None if t is None else max(value(self.m, i, "fixed_minimum_air_flow_rate") or 0, t * (value(self.m, i, "constant_minimum_air_flow_fraction") or 0)) for i, t in zip(rows, tops)]
+            each = [self.least(i) for i in rows]
+            tops = [x.top for x in each]
             fans = [value(self.m, f, "maximum_flow_rate") for f in self.fans(loop)]
             fan, proof = min((f for f in fans if f is not None), default=None), [shown(self.m, f, "maximum_flow_rate") for f in self.fans(loop) if "maximum_flow_rate" in self.m.row(f)]
             control = [self.items[k] for k in self.items if k[0] == "controller:outdoorair" and self.m.value(self.items[k], "mixed_air_node_name").casefold() in {n.casefold() for x in self.inside(loop["id"]) for n in x.get("outlets", ())}]
             outside = value(self.m, control[0], "minimum_outdoor_air_flow_rate") if control else None
-            if fan is None or None in tops or not tops:
-                self.add("air_flow_balance", loop["id"], "unknown", "The flows are found by EnergyPlus during sizing, so the text can not be checked. Take them from the sizing table of a check.", proof)
+            asked = self.m.value(control[0], "minimum_outdoor_air_schedule_name") if control else ""
+            fresh = self.week(asked)
+            on = [self.week(self.m.value(f, "availability_schedule_name")) for f in self.fans(loop)]
+            certain = [n for n in range(len(schedules.SAMPLES)) if all(w is not None and w[n] > 0 for w in on)]
+            possible = [n for n in range(len(schedules.SAMPLES)) if all(w is None or w[n] > 0 for w in on)]
+            missing = [f"{i.get(0)}: {why}" for i, x in zip(rows, each) for why in (*x.missing, *([x.more] if x.more else ()))]
+            if fan is None:
+                missing.insert(0, "the largest flow of the fan is found during sizing")
+            if None in on:
+                missing.append("the schedule of the fan can not be read here")
+            if outside is not None and fresh is None:
+                missing.append(f"the schedule {asked} of the least outdoor air can not be read here")
+            if not rows:
+                missing.append("no air terminal was found")
+            low, when = max(((sum(x.low(n) for x in each), -n) for n in certain), default=(0.0, 0))
+            high = max((sum(x.high(n) for x in each) for n in possible), default=0.0)
+            air = None if outside is None else outside * max((fresh[n] for n in possible), default=0.0) if fresh else outside
+            sums = {"fan_m3_s": fan, "terminals_least_m3_s": round(low, 4), "terminals_least_is_complete": not any(x.missing or x.more for x in each), "terminals_largest_not_coincident_m3_s": None if None in tops else round(sum(tops), 4), "outdoor_least_m3_s": air, "at": schedules.SAMPLES[-when].strftime("%A %H:%M, month %m") if low else None}
+            bad = fan is not None and (low > fan * 1.001 or (air is not None and fresh is not None and air > fan * 1.001))
+            fine = fan is not None and bool(rows) and high <= fan * 1.001 and (air is None or air <= fan * 1.001)
+            proof += [shown(self.m, c, "minimum_outdoor_air_flow_rate") for c in control[:1]]
+            if not bad and not fine:
+                known = f" At least {low:g} m³/s are certain." if low else ""
+                few = "; ".join(missing[:3]) + (f"; and {len(missing) - 3} more" if len(missing) > 3 else "")
+                self.add("air_flow_balance", loop["id"], "unknown", f"Whether the fan can bring the least flow of all terminals can not be told from the text: {few}.{known}", proof + [p for x in each if x.missing or x.more for p in x.proof[-1:]][:5],
+                         measure="The sizing table of a check has the flows that EnergyPlus finds. A schedule from a file needs a run", missing=missing, sums=sums)
                 continue
-            bad = sum(least) > fan * 1.001 or (outside is not None and outside > fan * 1.001)
-            self.add("air_flow_balance", loop["id"], "attention" if bad else "fine", f"The fan moves at most {fan:g} m³/s. The terminals take at least {sum(least):g} and together at most {sum(tops):g} m³/s." + (f" Outdoor air is at least {outside:g} m³/s." if outside is not None else "")
-                     + (" The sum of the largest flows may be more than the fan: rooms do not all peak in the same hour." if sum(tops) > fan else ""), proof + [shown(self.m, c, "minimum_outdoor_air_flow_rate") for c in control[:1]], measure="Air flow of the fan and of the terminals in the same minute" if bad else "",
-                     sums={"fan_m3_s": fan, "terminals_least_m3_s": round(sum(least), 4), "terminals_largest_not_coincident_m3_s": round(sum(tops), 4), "outdoor_least_m3_s": outside})
+            total = sum(tops) if None not in tops else None
+            self.add("air_flow_balance", loop["id"], "attention" if bad else "fine", f"The fan moves at most {fan:g} m³/s. The terminals take at least {low:g} m³/s at the same time" + (f" ({sums['at']})" if bad and low > fan else "") + (f", and their largest flows add up to {total:g} m³/s." if total is not None else ".")
+                     + (f" Outdoor air is at least {air:g} m³/s." if air is not None else "") + (" The sum of the largest flows may be more than the fan: rooms do not all peak in the same hour." if total is not None and total > fan else ""),
+                     proof + ([p for x in each for p in x.proof if p["field"] != "Maximum Air Flow Rate"][:6] if bad else []), measure="Air flow of the fan and of the terminals in the same minute" if bad else "", missing=missing, sums=sums)
 
     def economizer(self) -> None:
         for item in self.m.all("Controller:OutdoorAir"):

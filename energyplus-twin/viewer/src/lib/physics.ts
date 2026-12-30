@@ -26,7 +26,7 @@ export type Spread = { max: number; mae: number; rmse: number; bias: number };
 export type CaseRow = {
   name: string; state: 'done' | 'failed' | 'blocked'; error?: string; blocked: string[]; steps_per_hour?: number; energy_kwh?: Record<string, number>; hvac_starts?: number | null; runtime_s?: number;
   ms_per_simulated_minute?: number; memory_mb?: number | null; log?: { warning?: number; severe?: number };
-  difference?: { energy: Record<string, { difference_pct: number | null }>; peak: Record<string, { difference_pct: number }>; zone_temperature_k: Record<string, Spread>; humidity_pct: Record<string, Spread>; supply_temperature_k: Record<string, Spread> };
+  difference?: { energy: Record<string, { difference_pct: number | null }>; peak: Record<string, { difference_pct: number | null }>; zone_temperature_k: Record<string, Spread>; humidity_pct: Record<string, Spread>; supply_temperature_k: Record<string, Spread> };
 };
 export type Experiment = {
   id: string; kind: string; title: string; model_sha256: string; state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'; done: number; total: number; error: string | null; created_at: string; runtime_s?: number;
