@@ -109,7 +109,7 @@ def minutes_of(s: Server, count: int) -> dict[str, Any]:
     run, _ = timed(lambda: s.ask("/api/runs", {"clock_mode": "external", "config": {"start_at": START}}))
     began, ident = time.perf_counter(), run["run_id"]
     while (state := s.ask(f"/api/runs/{ident}"))["status"] in ("starting", "queued"):
-        time.sleep(0.02)
+        time.sleep(0.25)
     if state["status"] in ("failed", "error"):
         raise SystemExit(f"FAIL: {state}")
     ready, before, steps = time.perf_counter() - began, stored(s.folder), []
