@@ -243,6 +243,15 @@ def from_epjson(doc: dict, sch: Schema) -> str:
 
 
 # --- model -----------------------------------------------------------------------------------------
+@lru_cache(maxsize=4)
+def _read(text: str) -> tuple[tuple[Item, ...], dict[str, tuple[Item, ...]]]:
+    """The objects of a text and the same by kind. One answer reads a text many times. Nobody changes an Item."""
+    items, kinds = tuple(parse(text)), {}
+    for item in items:
+        kinds.setdefault(item.kind.casefold(), []).append(item)
+    return items, {k: tuple(v) for k, v in kinds.items()}
+
+
 @dataclass
 class Model:
     """A text with its objects. Changes give a new Model; the old one stays valid."""
@@ -251,11 +260,12 @@ class Model:
     items: list[Item] = field(default_factory=list)
 
     def __post_init__(self):
-        self.items = parse(self.text)
+        items, self._kinds = _read(self.text)
+        self.items = list(items)
 
     def all(self, *kinds: str) -> Iterator[Item]:
-        wanted = {k.casefold() for k in kinds}
-        return (i for i in self.items if i.kind.casefold() in wanted)
+        found = [self._kinds.get(k, ()) for k in {k.casefold() for k in kinds}]
+        return iter(found[0] if len(found) == 1 else sorted((i for part in found for i in part), key=lambda i: i.start))
 
     def one(self, kind: str, name: str | None = None) -> Item | None:
         for item in self.all(kind):

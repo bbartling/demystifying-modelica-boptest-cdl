@@ -61,7 +61,7 @@ class Server:
         if os.name == "nt":
             script = "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,WorkingSetSize,PeakWorkingSetSize | ConvertTo-Json -Compress"
             rows = json.loads(subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True, check=True).stdout)
-            table = {r["ProcessId"]: (r["ParentProcessId"], r["WorkingSetSize"] / 1e6, r["PeakWorkingSetSize"] / 1e3) for r in rows}
+            table = {r["ProcessId"]: (r["ParentProcessId"], r["WorkingSetSize"] / 1e6, r["PeakWorkingSetSize"] * 1024 / 1e6) for r in rows}
         else:
             table = {}
             for p in Path("/proc").glob("[0-9]*"):
@@ -134,7 +134,7 @@ def building(name: str, text: str, count: int, choices: list[dict[str, Any]], po
             out |= {"zones": len(shape["zones"]), "surfaces": shape["totals"]["surfaces"]}
             for choice in choices:
                 chosen = s.ask("/api/model/points", choice, "PUT")
-                out["runs"].append({"choice": choice, "surfaces_with_points": chosen.get("COUNTKEY"), **minutes_of(s, count)})
+                out["runs"].append({"choice": choice, "surfaces_with_points": chosen["surfaces"], **minutes_of(s, count)})
                 print(f"  {name}: {json.dumps(out['runs'][-1])}", flush=True)
             return out
         finally:

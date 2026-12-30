@@ -114,6 +114,7 @@ class Building:
         self.by_name = {k: {i.get(0).casefold(): i for i in self.m.all(k)} for k in ("Material", "Material:NoMass", "Material:AirGap", "Construction", *CHANGING, "MaterialProperty:MoisturePenetrationDepth:Settings")}
         self.sources = {i.get(1).casefold(): i for i in self.m.all("ConstructionProperty:InternalHeatSource")}
         self.nodes = {i.get(0).casefold(): [f for f in i.fields[1:] if f] for i in self.m.all("NodeList")}
+        self.zone_items = {i.get(0).casefold(): i for i in reversed(list(self.m.all("Zone")))}
         self.findings = physics.compatibility(self.r)
         self.coefficients = self._coefficients()
         self.surfaces = [self._surface(row) for row in self.r.surface_rows()]
@@ -151,7 +152,7 @@ class Building:
 
     def _convection(self, side: str, name: str, zone: str, boundary: str) -> dict[str, Any]:
         base = physics.setting(f"{side}_convection")
-        whole, z = self.m.one(base["object"]), next((i for i in self.m.all("Zone") if i.get(0).casefold() == zone.casefold()), None)
+        whole, z = self.m.one(base["object"]), self.zone_items.get(zone.casefold())
         own = z.get(physics.setting(f"zone_{side}_convection")["index"]) if z else ""
         chain = []
         if (name.casefold(), side) in self.coefficients:
@@ -380,7 +381,7 @@ def experiments(b: Building, text: str) -> list[dict[str, Any]]:
         rows, dropped = [], []
         for name, changes in cases:
             try:
-                bad = [f["message"] for f in physics.preview(text, changes)["findings"] if f["severity"] == "error"]
+                bad = physics.errors(text, changes)
             except ValueError as exc:
                 bad = [str(exc)]
             (dropped.append({"name": name, "why": bad[0]}) if bad else rows.append({"name": name, "changes": changes}))

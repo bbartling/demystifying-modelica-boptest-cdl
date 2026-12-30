@@ -446,6 +446,11 @@ def change(text: str, changes: Iterable[Mapping[str, Any]], profile: str | None 
     return m.text, done
 
 
+def errors(text: str, changes: Iterable[Mapping[str, Any]]) -> list[str]:
+    """What stops a change, without the difference of the texts, which takes long for a large model."""
+    return [f["message"] for f in compatibility(Reading(idf.Model(change(text, changes)[0]))) if f["severity"] == "error"]
+
+
 def preview(text: str, changes: Iterable[Mapping[str, Any]], profile: str | None = None, sch: Any = None) -> dict[str, Any]:
     """Text difference and new findings of a change. Stores nothing."""
     new, done = change(text, changes, profile, sch)
