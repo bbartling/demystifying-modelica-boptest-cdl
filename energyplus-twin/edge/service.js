@@ -11,11 +11,16 @@
 // orders, configuration and the orders' own audit. A command id is only used by the instance that started it, so the unique name of the
 // command at the platform decides between two instances, and an id of an instance that was replaced has ended when it is used late.
 // Order of a tick: claim the minute, read, own the outputs, decide, turn off, turn on, read back, store, then tell the twin.
+//
+// Why a stop is final. A minute stores the id of its command (claim) and only then looks whether the outputs are still switched on. A stop
+// stores "off" and only then reads that id. So either the minute sees "off" and writes nothing, or the stop finds the id and ends the command
+// at the platform, which refuses every later write with it. This holds for any number of instances and for a write that is under way. The stop
+// then asks the platform whether the command is gone and reads both outputs. Only that is called confirmed.
 'use strict';
 
 const core = require('./sequence_core.js');
 
-const KEYS = { state: 'energyplus-twin/edge/state', config: 'energyplus-twin/edge/config', status: 'energyplus-twin/edge/status', audit: 'energyplus-twin/edge/audit', orders: 'energyplus-twin/edge/orders', orders_audit: 'energyplus-twin/edge/orders-audit' };
+const KEYS = { state: 'energyplus-twin/edge/state', config: 'energyplus-twin/edge/config', status: 'energyplus-twin/edge/status', audit: 'energyplus-twin/edge/audit', orders: 'energyplus-twin/edge/orders', orders_audit: 'energyplus-twin/edge/orders-audit', claim: 'energyplus-twin/edge/claim' };
 const LEASE_S = 150; // the platform releases the outputs by itself when nothing renewed them for this long: two missed minutes
 const TAKEOVER_MS = 150000; // another instance that worked within this time is alive
 const LOCKOUT_AFTER = 3; // failed commands in a row, then a person has to look
@@ -33,6 +38,7 @@ function create(ports) {
   let working = false;
 
   const empty = () => ({ ...core.fresh(), instance: null, claimed_at: null, command: null, failures: 0, lockout: '', lockout_at: null, configured: null, counts: { ticks: 0, missed: 0 } });
+  const outputsFor = (mode, config) => (mode === 'bench' ? ports.fakeOutputs : ports.outputs(config));
   const NO_ORDERS = { enable: { on: false, by: '', at: null }, hold: null, reset_at: null, configured: null };
   const orders = async () => ({ ...NO_ORDERS, ...((await store.get(KEYS.orders)) || {}) });
 
@@ -63,9 +69,6 @@ function create(ports) {
     await store.set(KEYS.state, claimed);
     const seen = await store.get(KEYS.state); // the store has no compare-and-swap, so look who won
     if (!seen || seen.instance !== instance) return { why: 'standby', text: 'Another instance took over in the same moment' };
-    if (other && claimed.command) { // its lease ends by itself; until then the platform gives us none
-      return { state: { ...core.ROLES.reduce((s, role) => core.confirm(s, role, false, now), claimed), command: null }, missed, back, took: true };
-    }
     return { state: claimed, missed, back, took: other };
   }
 
@@ -91,23 +94,47 @@ function create(ports) {
     if (clock.now() - now > WRITE_WITHIN_MS || clock.now() < now) throw new Error('this minute took too long to switch anything on');
   }
 
+  /** End our commands and look at the outputs. `ended`: the platform says that none of them is active, so no write with them can land any more. */
+  async function release(outputs, ids, until = null) {
+    const seen = (state, words, more) => ({ state, at: clock.now(), text: words, ended: false, ...more });
+    const lease = until ? ' The platform ends it by itself until ' + new Date(until).toISOString() : '';
+    let failed = '';
+    for (const id of ids) await outputs.cancel(id).catch((e) => { failed = text(e); });
+    let holders;
+    try { holders = await outputs.holders(); } catch (e) { return seen('unknown', 'Whether the command has ended could not be asked: ' + (failed || text(e)) + '.' + lease); }
+    if (ids.some((id) => holders.includes(id))) return seen('unknown', 'The command could not be ended: ' + (failed || 'the platform still shows it') + '.' + lease);
+    const relays = {};
+    for (const role of core.ROLES) relays[role] = await outputs.settle(role, false).catch((e) => ({ problem: text(e), code: e.code || 'communication' }));
+    const named = core.ROLES.filter((role) => relays[role].code !== 'not_approved'); // an output that was never reviewed was never written
+    const unread = named.filter((role) => relays[role].problem || !Array.isArray(relays[role].array) || relays[role].array.length !== 16);
+    if (unread.length) return seen('unknown', 'The command has ended. The ' + unread.join(' and ') + ' output could not be read, so nobody saw it go off', { ended: true });
+    const held = named.filter((role) => core.occupied(relays[role].array).includes(outputs.slot));
+    if (held.length) {
+      return holders.length ? seen('other_holder', 'Nothing of this service is active. Another program holds slot ' + outputs.slot + ' of the ' + held.join(' and ') + ' output', { ended: true })
+        : seen('pending', 'The command has ended, and slot ' + outputs.slot + ' of the ' + held.join(' and ') + ' output is still in use', { ended: true });
+    }
+    const on = named.filter((role) => relays[role].present === 1);
+    return seen('confirmed', 'Nothing of this service is active, and slot ' + outputs.slot + ' is empty' + (on.length ? '. The ' + on.join(' and ') + ' output still reads on: another slot or its default does that' : ''), { ended: true });
+  }
+
   async function letGo(state, outputs, now, why, rows) {
     if (state.command) {
-      try {
-        await outputs.cancel(state.command.id);
-        rows.push({ at: now, what: 'released', why });
+      const got = await release(outputs, [state.command.id], state.command.until);
+      if (got.ended) {
+        rows.push({ at: now, what: 'released', why: why + (got.state === 'confirmed' ? '' : '. ' + got.text) });
         state = { ...state, command: null };
-      } catch (e) {
-        rows.push({ at: now, what: 'release failed', why: text(e) });
+      } else {
+        rows.push({ at: now, what: 'release failed', why: got.text });
         // The lease ends it. Until then the command is remembered, so that the next minute tries again.
         if (now >= state.command.until) state = { ...state, command: null };
       }
-    }
+      state = { ...state, release: got };
+    } else if (state.release && state.release.state !== 'confirmed') state = { ...state, release: await release(outputs, []) }; // look again
     if (!state.command) for (const role of core.ROLES) state = core.confirm(state, role, false, now);
     return state;
   }
 
-  async function own(state, outputs, now) {
+  async function own(state, outputs, now, mode, config) {
     if (state.command) {
       try {
         const until = now + LEASE_S * 1000;
@@ -121,7 +148,12 @@ function create(ports) {
     try {
       const got = await outputs.start(LEASE_S);
       if (!got) return { state, gate: no('other_owner', 'Another program holds the outputs. It is left alone') };
-      return { state: { ...state, command: { id: got, until: now + LEASE_S * 1000 } }, gate: ok('owner', 'This service holds the outputs') };
+      const until = clock.now() + LEASE_S * 1000;
+      state = { ...state, command: { id: got, until }, release: null };
+      try { // before the last look at the orders: a stop has to find it
+        await store.set(KEYS.claim, { id: got, until, instance, mode, heat: config.heat, cool: config.cool });
+      } catch (e) { return { state, gate: no('platform', 'The command could not be recorded: ' + text(e)), lost: true }; }
+      return { state, gate: ok('owner', 'This service holds the outputs') };
     } catch (e) {
       return { state, gate: no('platform', 'The platform gave no ownership: ' + text(e)) };
     }
@@ -163,9 +195,15 @@ function create(ports) {
     state = { ...state, hold: asked.hold };
     if (state.lockout && asked.reset_at !== null && asked.reset_at > state.lockout_at) state = { ...state, lockout: '', failures: 0 };
     const outputs = mode === 'shadow' ? null : mode === 'bench' ? ports.fakeOutputs : ports.outputs(config);
+    if (mine.took) { // the instance before is silent, not certainly gone: end what it holds, so that a late write of it is refused
+      const left = (await store.get(KEYS.claim)) || (state.command && { ...state.command, mode: state.command_mode, heat: config.heat, cool: config.cool });
+      if (left) state = { ...(await letGo({ ...state, command: { id: left.id, until: left.until } }, outputsFor(left.mode, left), now, 'the instance before was silent', rows)), command: null };
+      for (const role of core.ROLES) state = core.confirm(state, role, false, now);
+      if (left && left.wrote) state = { ...state, off_at: { ...state.off_at, [left.wrote]: Math.max(state.off_at[left.wrote] || 0, Math.min(now, left.until)) } }; // switched on perhaps, and never stored
+    }
     // Left over from another mode: given back before anything else.
     const changed = state.configured !== asked.configured;
-    if (state.command && (changed || state.command_mode !== mode)) state = await letGo(state, state.command_mode === 'bench' ? ports.fakeOutputs : ports.outputs(config), now, 'the configuration changed', rows);
+    if (state.command && (changed || state.command_mode !== mode)) state = await letGo(state, outputsFor(state.command_mode, config), now, 'the configuration changed', rows);
     if (changed) state = { ...state, configured: asked.configured, off_at: { heat: now, cool: now } }; // perhaps other equipment, with a past nobody knows
 
     const bench = mode === 'bench' ? await ports.bench.read(state.run).catch((e) => ({ error: text(e) })) : null;
@@ -183,7 +221,7 @@ function create(ports) {
     let failed = '';
     if (outputs) {
       if (enable.ok && allowed.ok && scheduler.ok) {
-        const got = await own(state, outputs, now);
+        const got = await own(state, outputs, now, mode, config);
         state = { ...got.state, command_mode: mode };
         authority = got.gate;
         if (got.lost) failed = got.gate.text;
@@ -208,6 +246,7 @@ function create(ports) {
         }
         for (const role of core.ROLES) {
           if (!state.on[role] && seen.want[role]) {
+            await store.set(KEYS.claim, { id: state.command.id, until: state.command.until, instance, mode, heat: config.heat, cool: config.cool, wrote: role });
             await mayWrite(now, asked.enable.at);
             await outputs.write(state.command.id, role);
             state = core.confirm(state, role, true, now); // from here on it may be on, whatever the read-back says
@@ -234,7 +273,7 @@ function create(ports) {
     const status = {
       format: FORMAT, mode, instance, tick: state.tick, tick_at: now, done_at: clock.now(), counts: state.counts, config_problems: wrong,
       setpoints: seen.setpoints, zone: { ...zone, value_c: zone.value_c === undefined ? null : zone.value_c }, call: seen.call, want: seen.want, on: state.on, steps: seen.steps, block: seen.block,
-      relays: relays && { kind: outputs ? outputs.kind : 'read only', slot: outputs ? outputs.slot : null, ...relays }, lease_until: state.command ? state.command.until : null, enable: asked.enable, lockout: state.lockout,
+      relays: relays && { kind: outputs ? outputs.kind : 'read only', slot: outputs ? outputs.slot : null, ...relays }, lease_until: state.command ? state.command.until : null, release: state.release || null, enable: asked.enable, lockout: state.lockout,
       run: state.run || null, twin: state.twin || null,
     };
     // A restart in between leaves the claim of this minute and the command id: the outputs stay leased and the next minute goes on from there.
@@ -265,7 +304,23 @@ function create(ports) {
     return { ok: true, status };
   }
 
-  /** What an operator may ask for. Every change says who asked, and none of them switches an output on: the next minute does. */
+  /** After "off" is stored: end what any instance of this service holds, and say what is known about the outputs. */
+  async function stop(state, config, why, rows) {
+    const claim = await store.get(KEYS.claim);
+    const ids = [...new Set([claim && claim.id, state.command && state.command.id].filter(Boolean))];
+    const mode = claim ? claim.mode : state.command_mode || config.mode;
+    if (mode !== 'bench' && mode !== 'field') return { state: 'confirmed', at: clock.now(), text: 'Shadow mode holds nothing', ended: true };
+    const until = Math.max(0, claim ? claim.until : 0, state.command ? state.command.until : 0) || null;
+    const got = await release(outputsFor(mode, claim || config), ids, until).catch((e) => ({ state: 'unknown', at: clock.now(), text: text(e), ended: false }));
+    rows.push({ at: clock.now(), what: got.state === 'confirmed' ? 'released' : 'release not confirmed', why: why + '. ' + got.text });
+    return got;
+  }
+
+  /**
+   * What an operator may ask for. Every change says who asked, and none of them switches an output on: the next minute does.
+   * disable, reset and configure answer { enable, release }: the wish, which holds from now on, and what is known about the outputs. `ok` is
+   * true only when both outputs were seen free.
+   */
   async function operate(args) {
     const now = clock.now();
     const by = String(args.by || '').trim().slice(0, 80);
@@ -280,8 +335,7 @@ function create(ports) {
     if (!by) throw new Error('by is required: who asks for this?');
     let next = old;
     const rows = [{ at: now, what: args.action, by }];
-    // The id is only cancelled here. The next minute finds that it ended.
-    const release = async (why) => { if (state.command) await letGo(state, state.command_mode === 'bench' ? ports.fakeOutputs : ports.outputs(config), now, why, rows); };
+    let released = null;
     if (args.action === 'enable') {
       if (config.mode === 'shadow') throw new Error('shadow mode has no outputs');
       if (state.lockout && !(old.reset_at > state.lockout_at)) throw new Error(state.lockout);
@@ -306,14 +360,20 @@ function create(ports) {
       const bad = given && typeof given === 'object' ? core.problems(given) : ['config is missing'];
       if (bad.length) throw new Error(bad.join('; '));
       next = { ...NO_ORDERS, enable: { on: false, by, at: now }, reset_at: old.reset_at, configured: now }; // another mode or terminal starts switched off
-      await store.set(KEYS.orders, next); // first off, then the change
-      await release('new configuration');
+      const off = { ...old, enable: { on: false, by, at: now } };
+      await store.set(KEYS.orders, off); // first off, then the change
+      released = await stop(state, config, 'new configuration', rows);
+      if (!released.ended || released.state === 'pending') { // the old points are still needed to see the outputs go off
+        rows[0].why = 'refused: the old outputs are not let go';
+        await audit(rows, KEYS.orders_audit);
+        return { ok: false, configured: false, enable: off.enable, hold: off.hold, release: released, text: 'Switched off. The configuration was not changed, because the old outputs are not let go. Try again' };
+      }
       await store.set(KEYS.config, given);
     } else throw new Error('unknown action ' + args.action);
     await store.set(KEYS.orders, next);
-    if (args.action === 'disable' || args.action === 'reset') await release('switched off by ' + by); // off does not wait for the next minute
+    if (args.action === 'disable' || args.action === 'reset') released = await stop(state, config, 'switched off by ' + by, rows); // off does not wait for the next minute
     await audit(rows, KEYS.orders_audit);
-    return { ok: true, enable: next.enable, hold: next.hold };
+    return { ok: !released || released.state === 'confirmed', enable: next.enable, hold: next.hold, ...(released ? { release: released } : {}), ...(args.action === 'configure' ? { configured: true } : {}) };
   }
 
   return { tick, operate, instance };

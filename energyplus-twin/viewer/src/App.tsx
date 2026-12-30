@@ -121,7 +121,7 @@ export default function App() {
   const [reach, setReach] = useState<Reach>('unknown');
   const [bindings, setBindings] = useState<PointBinding[] | null>(null);
   useEffect(() => void loadConfig().then((c) => setBindings(c.bindings)), []);
-  const [relayState, setRelayState] = useState<RelayState>({ armed: false, relays: [], message: '', error: false });
+  const [relayState, setRelayState] = useState<RelayState>({ armed: false, release: '', relays: [], message: '', error: false });
   const relay = useMemo(() => {
     const wanted = relayConfig(location.search);
     for (const [role, id] of [['heat', 'heat_call'], ['cool', 'cool_call']] as const) { // an address is no approval: that comes from the file on the device

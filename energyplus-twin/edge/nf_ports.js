@@ -209,6 +209,17 @@ function createOutputs(http, points, config, { allowed, slot = 12, pause = (ms) 
       try { await http.post('/api/v2/command/' + id, { new_expiration: new Date(until).toISOString() }); return true; } catch (e) { if (status(e) === 404) return false; throw e; }
     },
     async cancel(id) { try { await http.delete('/api/v2/command/' + id); } catch (e) { if (status(e) !== 404) throw e; } }, // giving back is always allowed
+    /** The active commands with our name, whoever started them: at most one, because the platform gives the name once. */
+    async holders() {
+      const found = [];
+      for (let page = 0; page < 50; page++) {
+        const { data } = await http.get('/api/v2/command', { params: { page_size: PAGE, page_offset: page * PAGE } });
+        if (!data || !Array.isArray(data.commands)) { if (data && Number(data.total_count || data.totalCount || 0) === 0) break; throw fault('communication', 'the list of commands could not be read'); }
+        found.push(...data.commands.filter((c) => c.name === COMMAND_NAME).map((c) => String(c.id)));
+        if (data.commands.length < PAGE) break;
+      }
+      return found;
+    },
     async write(id, role) {
       guard();
       const p = await point(role);

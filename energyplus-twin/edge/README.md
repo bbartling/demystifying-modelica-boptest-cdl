@@ -22,6 +22,8 @@ A failed real sensor is never replaced by the simulated temperature. Weather, a 
 ## What it guarantees, and how
 
 - **One owner.** The outputs are held with one named command (`eplus-twin-output`) with a lease of 150 s. The platform gives a name to one program only. An instance uses only a command that it started, so one that was replaced can not write any more.
+- **A stop is final.** `disable`, `reset` and `configure` first store that the outputs are off, then end the command at the platform. A minute stores the id of its command before it looks at that order for the last time. So it either sees the order, or its write names a command that has ended and is refused, however late it comes and from whichever instance. This rests on the platform refusing a write for an ended command, as its interface describes. It was tested with the double and not on a device.
+- **Off and released are two answers.** `enable.on: false` is the wish and holds at once. `release.state` is what is known: `confirmed` (the command is gone and both slots were read empty), `pending` (it is gone, and a slot is still in use), `unknown` (it could not be ended, asked or read), `other_holder` (another program holds the slot). `ok` is true only for `confirmed`. A new configuration is refused until the old outputs are let go.
 - **It stops, the outputs are released.** Nothing renews the lease, and the platform takes the command back. This is the watchdog. The safeties of the equipment and of its own controller stay in charge.
 - **Bad input releases at once.** No, old, future or impossible readings, a point on another device, a missing priority array, or another program in any priority slot. A slot of somebody else is never cleared.
 - **Equipment protection.** At least 3 min on, 5 min off, 10 min between heating and cooling. These are defaults to check against the unit, not values of a maker. After a lost memory or a new configuration the longest wait applies.
@@ -40,6 +42,6 @@ This needs a version with real outputs, which needs its own review. Then, with a
 
 ## Back to the earlier setup
 
-1. `{"action": "disable", "by": "<you>"}` releases the outputs and stays switched off after a restart.
+1. `{"action": "disable", "by": "<you>"}` releases the outputs and stays switched off after a restart. Go on only when the answer says `release.state: confirmed`; otherwise ask again or wait for the end of the lease.
 2. Check that the command `eplus-twin-output` is gone and that slot 12 of both outputs is empty.
 3. Only then arm the page, or roll back the package. The deployer removes the scheduled hook on a rollback.

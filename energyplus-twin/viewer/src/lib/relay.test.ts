@@ -43,6 +43,7 @@ function fakeNf() {
       return json({ id });
     }
     if (method === 'POST' && u.pathname === '/api/v2/command/write') {
+      if (!commands.has(String(body.command_id))) return new Response('', { status: 404 });
       if (nf.failWrite) return json({ writes: [], errors: [{ error: { message: 'device offline' } }] });
       const object = body.writes[0].point.uuid.replace('uuid-', '');
       if (!nf.stuck) later(() => (slots[object][11] = body.writes[0].value.real));
@@ -235,6 +236,62 @@ describe('relay controller', () => {
     await relay.release();
     expect(nf.commands.size).toBe(0);
     expect(nf.log.some((l) => l.path.endsWith('/write'))).toBe(false);
+  });
+  it('says that it is releasing until the outputs were seen free, also behind a stalled write', async () => {
+    let go = () => {};
+    let here = () => {};
+    const reached = new Promise<void>((r) => { here = r; });
+    const held = new Promise<void>((r) => { go = r; });
+    const seen: string[] = [];
+    relay = new RelayController(REVIEWED, (s) => { seen.push(s.release); }, async (url, init) => {
+      if (url === '/api/v2/command/write') { here(); await held; }
+      return nf.fetcher(url, init);
+    }, async () => undefined);
+    await relay.load();
+    await relay.arm();
+    expect(relay.state().release).toBe('');
+    const sync = relay.sync(HEAT);
+    await reached;
+    const released = relay.release();
+    expect([relay.state().armed, relay.state().release, seen.at(-1)]).toEqual([false, 'pending', 'pending']);
+    go();
+    await Promise.all([sync, released]);
+    expect([relay.state().release, nf.slots['bo.1'][11], nf.commands.size]).toEqual(['confirmed', null, 0]);
+    await relay.sync(HEAT);
+    expect(nf.slots['bo.1'][11]).toBeNull();
+  });
+  it('a release that fails, or that nobody could see, is unknown and not confirmed', async () => {
+    await relay.arm();
+    await relay.sync(HEAT);
+    nf.failDelete = true;
+    await relay.release();
+    expect([relay.state().armed, relay.state().release, relay.state().error]).toEqual([false, 'unknown', true]);
+    await relay.arm(); // it is still held, so nobody arms it again
+    expect(relay.state().armed).toBe(false);
+    nf.failDelete = false;
+    await relay.sync(OFF);
+    expect([relay.state().release, nf.slots['bo.1'][11]]).toEqual(['confirmed', null]);
+    await relay.arm();
+    await relay.sync(HEAT);
+    nf.lostReads = 1000;
+    await relay.release();
+    expect(relay.state().release).toBe('unknown');
+    nf.lostReads = 0;
+    await relay.sync(OFF);
+    expect(relay.state().release).toBe('confirmed');
+  });
+  it('a write that the page gave up on can not land after its release', async () => {
+    let late: () => Promise<Response> = async () => new Response();
+    relay = new RelayController(REVIEWED, () => undefined, async (url, init) => {
+      if (url === '/api/v2/command/write') { late = () => nf.fetcher(url, init); throw new Error('timed out'); }
+      return nf.fetcher(url, init);
+    }, async () => undefined);
+    await relay.load();
+    await relay.arm();
+    await relay.sync(HEAT);
+    expect([relay.state().armed, relay.state().release, nf.commands.size]).toEqual([false, 'confirmed', 0]);
+    expect((await late()).status).toBe(404);
+    expect(nf.slots['bo.1'][11]).toBeNull();
   });
   it('releases when the page goes away', async () => {
     await relay.arm();

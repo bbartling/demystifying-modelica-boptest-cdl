@@ -40,7 +40,9 @@ export type RelayView = {
   /** The platform releases the output at this time (ms), whether or not this page can reach it. */
   until?: number;
 };
-export type RelayState = { armed: boolean; relays: RelayView[]; message: string; error: boolean; /** Outputs that were asked for and not found, or found more than once. */ problems?: Partial<Record<Role, { code: string; text: string }>> };
+/** What is known after a release was asked for. Only `confirmed` means: our commands have ended and the device showed our slot empty. */
+export type Release = '' | 'pending' | 'confirmed' | 'unknown';
+export type RelayState = { armed: boolean; release: Release; relays: RelayView[]; message: string; error: boolean; /** Outputs that were asked for and not found, or found more than once. */ problems?: Partial<Record<Role, { code: string; text: string }>> };
 
 export const LEASE_S = 120;
 export const COMMAND_NAME = 'eplus-twin-output'; // the same in edge/nf_ports.js
@@ -105,7 +107,7 @@ export function activeSlot(array: BacnetValue[]): { slot: number; value: number 
   return i < 0 ? null : { slot: i + 1, value: scalar(array[i]) };
 }
 
-type Item = Pick<RelayView, 'role' | 'on' | 'slot' | 'phase' | 'readAt' | 'review' | 'array'> & { point: RelayPoint; commandId: string | null; expires: number };
+type Item = Pick<RelayView, 'role' | 'on' | 'slot' | 'phase' | 'readAt' | 'review' | 'array'> & { point: RelayPoint; commandId: string | null; expires: number; /** A release was asked for and nobody saw it yet. */ unseen: boolean };
 
 /** Whether the lease of this page can still hold the output. After its end the platform has released it, even when nobody could be asked. */
 export const holds = (r: Pick<RelayView, 'leased' | 'until'>, at = nfNow()): boolean => r.leased && (r.until === undefined || at < r.until);
@@ -113,6 +115,7 @@ export const holds = (r: Pick<RelayView, 'leased' | 'until'>, at = nfNow()): boo
 export class RelayController {
   private items: Item[] = [];
   private armed = false;
+  private release_: Release = '';
   private problems: NonNullable<RelayState['problems']> = {};
   private message = '';
   private error = false;
@@ -140,6 +143,7 @@ export class RelayController {
   state(): RelayState {
     return {
       armed: this.armed,
+      release: this.release_,
       message: this.message,
       error: this.error,
       problems: this.problems,
@@ -240,7 +244,7 @@ export class RelayController {
           this.problems[role] = { code: (e as { code?: string }).code ?? 'point_type', text: (e as Error).message };
         }
       }
-      const items = found.map(({ role, point }): Item => ({ role, point, review: pinProblem(point.point, this.wanted[role]!.pin), commandId: null, expires: 0, on: null, slot: null, array: null, phase: 'idle', readAt: null }));
+      const items = found.map(({ role, point }): Item => ({ role, point, review: pinProblem(point.point, this.wanted[role]!.pin), commandId: null, expires: 0, unseen: false, on: null, slot: null, array: null, phase: 'idle', readAt: null }));
       if (new Set(items.map((i) => i.point.uuid)).size !== items.length) throw new Error('heat and cool need two different relays');
       this.items = items;
       for (const i of items) await this.readBack(i);
@@ -260,6 +264,7 @@ export class RelayController {
         if (i.slot !== null) throw new Error(`${i.point.name} is already commanded at priority ${i.slot}; not armed`);
       }
       this.armed = true;
+      this.release_ = '';
       this.say('Armed. The relays follow the CDL call.');
     });
   }
@@ -273,7 +278,7 @@ export class RelayController {
       this.syncQueued = false;
       const now = this.calls;
       if (!this.armed) {
-        for (const i of this.items) if (i.commandId) await this.tracked(i, () => this.drop(i)); // a release that failed earlier
+        if (this.items.some((i) => i.commandId || i.unseen)) await this.dropAll(); // a release that failed earlier
         if (nfNow() - this.lastRead > IDLE_REREAD_MS) for (const i of this.items) await this.readBack(i);
         return;
       }
@@ -296,6 +301,8 @@ export class RelayController {
 
   release(reason = 'Relays released and disarmed.'): Promise<void> {
     this.armed = false; // at once, so that queued syncs only release
+    this.release_ = 'pending'; // a write may still be under way: this stays until the outputs were read
+    this.onChange(this.state());
     return this.run(async () => {
       await this.dropAll();
       this.say(reason);
@@ -345,10 +352,14 @@ export class RelayController {
   }
 
   private async drop(item: Item): Promise<void> {
-    const r = await this.call('DELETE', `/api/v2/command/${item.commandId}`);
-    if (!r.ok && r.status !== 404) throw new Error(`${item.point.name}: release failed (HTTP ${r.status}); the lease ends within ${LEASE_S} s`);
-    item.commandId = null; // 404: the lease already ended
+    item.unseen = true;
+    if (item.commandId) {
+      const r = await this.call('DELETE', `/api/v2/command/${item.commandId}`);
+      if (!r.ok && r.status !== 404) throw new Error(`${item.point.name}: release failed (HTTP ${r.status}); the lease ends within ${LEASE_S} s`);
+      item.commandId = null; // 404: the lease already ended. From here on the platform refuses every write with it, also one under way
+    }
     if (!(await this.settle(item, () => item.slot !== OWN_SLOT))) throw new Error(`${item.point.name} is still held at priority ${item.slot}`);
+    item.unseen = false;
     this.say(`${item.point.name} released.`);
   }
 
@@ -356,8 +367,9 @@ export class RelayController {
     this.armed = false;
     const failed: string[] = [];
     for (const i of this.items) {
-      if (i.commandId) await this.tracked(i, () => this.drop(i)).catch((e) => failed.push(String(e instanceof Error ? e.message : e)));
+      if (i.commandId || i.unseen) await this.tracked(i, () => this.drop(i)).catch((e) => failed.push(String(e instanceof Error ? e.message : e)));
     }
+    this.release_ = failed.length ? 'unknown' : 'confirmed';
     if (failed.length) throw new Error(failed.join('; '));
   }
 }

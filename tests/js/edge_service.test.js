@@ -240,6 +240,116 @@ test('switched off acts at once, also while a minute is at work', async () => {
   assert.equal((await d.edge.operate({ action: 'status' })).enable.on, false);
 });
 
+// A stop that says it worked is final. The writer is held at the last possible moment: every check of its own has passed.
+/** An instance whose first `what` waits. `reached` ends when it is there, `go` lets it on. */
+function stalled(d, what = 'write') {
+  const gate = {};
+  gate.reached = new Promise((r) => { gate.here = r; });
+  gate.go = null;
+  const held = new Promise((r) => { gate.go = r; });
+  let first = true;
+  const points = nfPorts.createPoints(d.nf.http, d.clock);
+  gate.edge = d.instance({ outputs: (c) => {
+    const real = nfPorts.createOutputs(d.nf.http, points, c, { allowed: true, pause: async () => {} });
+    return { ...real, [what]: async (...args) => { if (first) { first = false; gate.here(); await held; } return real[what](...args); } };
+  } });
+  return gate;
+}
+const SWAPPED = { ...REVIEWED, heat: REVIEWED.cool, cool: REVIEWED.heat };
+const STOPS = { disable: { action: 'disable', by: 'Ann' }, reset: { action: 'reset', by: 'Ann' }, configure: { action: 'configure', by: 'Ann', config: SWAPPED } };
+for (const [name, order] of Object.entries(STOPS)) for (const same of [true, false]) for (const what of ['write', 'start']) {
+  test('a writer that stalls before its ' + what + ' switches nothing on after ' + name + ', asked in ' + (same ? 'the same' : 'another') + ' instance', async () => {
+    const d = await device().ready();
+    await d.edge.operate({ action: 'disable', by: 'test' }); // nothing is held, so this minute has to start a command
+    await d.edge.operate({ action: 'enable', by: 'test' });
+    d.clock.t += 700000; // the first instance is silent for long, the stalled one takes over
+    const slow = stalled(d, what);
+    d.zone = 19.4;
+    d.see();
+    const minute = slow.edge.tick();
+    await slow.reached;
+    const answer = await (same ? slow.edge : d.instance()).operate(order);
+    assert.deepEqual([answer.ok, answer.enable.on, answer.release.state], [true, false, 'confirmed']);
+    slow.go();
+    await minute;
+    const after = d.on();
+    await d.minute(1, { by: slow.edge });
+    assert.deepEqual([after, d.on()], [{ heat: false, cool: false }, { heat: false, cool: false }]);
+    assert.equal(d.nf.log.filter((l) => l[1] === '/api/v2/command/write' && l[0] === 'POST').filter((l) => d.nf.commands.has(String(l[2].command_id))).length, 0);
+    assert.equal(d.nf.commands.size, 0);
+  });
+}
+
+test('a stop that could not be confirmed says so, apart from the wish to be off', async () => {
+  const running = async () => { const d = await device().ready(); d.zone = 19; await d.minute(); assert.equal(d.on().heat, true); return d; };
+  let d = await running();
+  d.nf.faults['DELETE /api/v2/command'] = 503;
+  let got = await d.edge.operate(STOPS.disable);
+  assert.deepEqual([got.ok, got.enable.on, got.release.state, d.on().heat], [false, false, 'unknown', true]);
+  assert.match(got.release.text, /by itself/); // the lease
+  d.nf.faults = {};
+  assert.deepEqual([(await d.minute()).release.state, d.on().heat], ['confirmed', false]);
+
+  d = await running();
+  d.nf.faults['bacnet/readproperty'] = 503; // it ended, and nobody can see the output
+  got = await d.edge.operate(STOPS.disable);
+  assert.deepEqual([got.ok, got.release.state, got.release.ended], [false, 'unknown', true]);
+
+  d = await running();
+  d.nf.faults['GET /api/v2/command'] = 503;
+  got = await d.edge.operate(STOPS.disable);
+  assert.deepEqual([got.ok, got.release.state], [false, 'unknown']);
+
+  d = await running();
+  d.nf.zombie = true; // the platform ended the command and the device did not take the release
+  got = await d.edge.operate(STOPS.disable);
+  assert.deepEqual([got.ok, got.release.state, d.on().heat], [false, 'pending', true]);
+  assert.equal((await d.minute()).release.state, 'pending');
+  d.nf.array('u-heat')[11] = null;
+  assert.equal((await d.minute()).release.state, 'confirmed');
+});
+
+test('a new configuration waits until the old outputs are let go', async () => {
+  const d = await device().ready();
+  d.zone = 19;
+  await d.minute();
+  d.nf.faults['DELETE /api/v2/command'] = 503;
+  const got = await d.edge.operate(STOPS.configure);
+  assert.deepEqual([got.ok, got.configured, got.enable.on], [false, false, false]);
+  assert.equal(d.nf.stored(service.KEYS.config).heat.name, 'MADE HEAT');
+  d.nf.faults = {};
+  assert.equal(block(await d.minute()), 'disabled');
+  assert.deepEqual([(await d.edge.operate(STOPS.configure)).configured, d.nf.stored(service.KEYS.config).heat.name], [true, 'MADE COOL']);
+});
+
+test('a stop leaves the command of another page alone and says that the output is still in use', async () => {
+  const d = await device().ready();
+  const { data } = await d.nf.http.post('/api/v2/command', { name: nfPorts.COMMAND_NAME, duration: '600s' });
+  await d.nf.http.post('/api/v2/command/write', { command_id: data.id, writes: [{ point: { uuid: 'u-heat' }, value: { real: 1 } }] });
+  const got = await d.edge.operate(STOPS.disable);
+  assert.deepEqual([got.ok, got.release.state, got.enable.on, d.on().heat, d.nf.commands.size], [false, 'other_holder', false, true, 1]);
+});
+
+test('an instance that takes over ends the command of the silent one', async () => {
+  const d = await device().ready();
+  const slow = stalled(d);
+  await d.edge.operate({ action: 'disable', by: 'test' });
+  await d.edge.operate({ action: 'enable', by: 'test' });
+  d.clock.t += 700000;
+  d.zone = 19;
+  d.see();
+  const minute = slow.edge.tick();
+  await slow.reached;
+  for (const c of d.nf.commands.values()) c.until += 600000; // even when the lease would last
+  await d.minute(3, { by: d.instance() });
+  d.zone = 21;
+  slow.go();
+  await minute;
+  const late = String(d.nf.log.filter((l) => l[1] === '/api/v2/command/write').at(-1)[2].command_id);
+  assert.deepEqual([d.nf.commands.has(late), d.on().heat], [false, false]); // the platform refused it
+  assert.ok(d.nf.commands.size <= 1);
+});
+
 test('two schedulers: one works, the other waits, and never two owners', async () => {
   const d = await device().ready();
   const second = d.instance();

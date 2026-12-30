@@ -43,7 +43,7 @@ const WiringCheck = lazy(() => import('./components/ops/WiringCheck'));
 
 const onNf = document.querySelector('meta[name="twin-backend"]')?.getAttribute('content') === 'nf';
 const SAVED = 'twin_run';
-const NO_RELAY: RelayState = { armed: false, relays: [], message: '', error: false };
+const NO_RELAY: RelayState = { armed: false, release: '', relays: [], message: '', error: false };
 const NONE: Decision = { runId: null, call: null, check: null, finished: false, published: null };
 const CALL = { heat: 'Heating', cool: 'Cooling', none: 'Satisfied' };
 const isRelay = (id: string) => id === 'heat_call' || id === 'cool_call';
@@ -424,7 +424,7 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
   }, [now, edge, relays, config.bindings, points, run, active, clock, controls, controller, view, sp, applied, key, houseSample, stepAt, sampleSeconds, decidedAt, decision, error]);
   const where = config.twin || (onNf ? 'no server' : 'this computer');
   const edgeRuns = edgeAlive(edge.status, now);
-  const mode = relays.armed ? `Outputs armed${silentSince ? ', simulation disconnected' : ''}` : silentSince ? 'Disconnected from the simulation' : active ? 'Simulation only' : onNf && edgeRuns ? `Page stopped, edge service in ${edge.status!.mode} mode` : 'Stopped';
+  const mode = !relays.armed && (relays.release === 'pending' || relays.release === 'unknown') ? 'Outputs switched off, release not confirmed' : relays.armed ? `Outputs armed${silentSince ? ', simulation disconnected' : ''}` : silentSince ? 'Disconnected from the simulation' : active ? 'Simulation only' : onNf && edgeRuns ? `Page stopped, edge service in ${edge.status!.mode} mode` : 'Stopped';
   const holder = relays.relays.some((r) => holds(r)) ? 'this page' : edge.owner?.held ? 'the edge service or another page' : edge.owner ? 'nobody' : 'owner not known';
   const combined = onNf && config.combined;
   const tabs = onNf ? EDGE_TABS : [...ENGINEERING_TABS, ['live', '3D preview'], ['schematic', 'HVAC schematic']] as [Tab, string][];

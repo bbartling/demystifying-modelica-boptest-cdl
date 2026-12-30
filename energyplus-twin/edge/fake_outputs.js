@@ -23,6 +23,7 @@ function createFakeOutputs({ clock, slot = 12 } = {}) {
     start: async (seconds) => { lapse(); fail('start'); if (command) return null; command = { id: 'sim-' + (++ids), until: clock.now() + seconds * 1000, roles: new Set() }; return command.id; },
     extend: async (id, until) => { lapse(); fail('extend'); if (!command || command.id !== id) return false; command.until = until; return true; },
     cancel: async (id) => { fail('cancel'); lapse(); if (command && command.id === id) release(); },
+    holders: async () => { lapse(); fail('holders'); return command ? [command.id] : []; },
     write: async (id, role) => { own(id); fail('write'); writes.push(role); command.roles.add(role); if (!faults.stuck) arrays[role][slot - 1] = 1; },
     clear: async (id, role) => { own(id); fail('clear'); command.roles.delete(role); arrays[role][slot - 1] = null; },
     read,

@@ -15,7 +15,7 @@ function createDouble({ clock = { now: () => Date.now() }, points, slot = 12 } =
     ],
   };
   const array = (p) => { if (!nf.arrays.has(p.uuid)) nf.arrays.set(p.uuid, Array(16).fill(null)); return nf.arrays.get(p.uuid); };
-  const end = (id) => { const c = nf.commands.get(id); if (!c) return false; nf.commands.delete(id); for (const uuid of c.points) nf.arrays.get(uuid)[slot - 1] = null; return true; };
+  const end = (id) => { const c = nf.commands.get(id); if (!c) return false; nf.commands.delete(id); if (nf.zombie) return true; for (const uuid of c.points) nf.arrays.get(uuid)[slot - 1] = null; return true; };
   nf.lapse = () => { for (const c of [...nf.commands.values()]) if (clock.now() >= c.until) end(c.id); };
   nf.array = (uuid) => array(nf.points.find((p) => p.uuid === uuid));
   nf.writes = () => nf.log.filter((l) => l[0] !== 'GET' && !l[1].includes('/configkeys'));
