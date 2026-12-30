@@ -184,7 +184,7 @@ for (const [name, size] of [['desktop', { width: 1440, height: 900 }], ['phone',
   await id(page, 'models-topology').click();
   await inspect(page, `${name}-topology`);
   await id(page, 'tab-gl14').click();
-  if (name === 'desktop') { // a year is simulated once; the other sizes show the same answer
+  if (name === 'desktop' || only) { // a year is simulated once; the other sizes show the same answer
     await id(page, 'fresh-choice').selectOption('both');
     await id(page, 'fresh-start').click();
   }
