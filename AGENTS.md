@@ -51,6 +51,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-29 | this change | Lesson 14: models of EnergyPlus 9.0 and later are converted with the installed converters after a check of their layout, and stay proposals. Zones are checked for closure by edges, with the faults drawn. `examples/buildings/make.py` makes a workshop, a 64-zone office and a stress case. |
 | 2026-12-29 | this change | Lessons 10 and 14: the upgrade rehearsal compares the kept package with the file list of the device and never says ready after an error. The page keeps old checks at their own time, says when an output was not read, reports a measured off behind a command, and keeps Disarm in reach when the twin server is silent. |
 | 2026-12-29 | this change | `rehearse_upgrade.py` rehearses server and edge page together from the installed image and package, both ways, and refuses without a proven way back. `deploy_nf.py --memory-command` stops below 120 MB. The Compose image is `energyplus-twin:0.3`, so a build no longer replaces the installed 0.2. The page checks methods as well as paths (`needs.json`). |
 | 2026-12-29 | this change | `POST /api/annual` simulates a fresh year with the native controller or the CDL thermostat; the 365-day page keeps stored score, fresh year, fit and holdout apart. JavaScript, Python and an exported FMU are compared over one long made day (`test_fmu_parity.py`; the FMU is skipped by name when it is missing). |

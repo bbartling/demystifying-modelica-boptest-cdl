@@ -2,11 +2,17 @@
 
 import { ShapeUtils, Vector2 } from 'three';
 
+export type Pair = { entered: number | null; calculated: number | null; difference: number | null; percent: number | null };
+export type Enclosure = {
+  status: 'closed' | 'turned' | 'open' | 'unknown'; why: string | null; tolerance_m: number; volume: Pair; floor: Pair; convex: boolean | null; method: string; confidence: string; advice: string[];
+  problems: { surface: string; kind: 'gap' | 'turned'; why: string }[]; open_edges: { from: number[]; to: number[]; surfaces: string[] }[]; open_edge_count: number;
+};
 export type Zone = {
   name: string; floor: number; floor_height_m: number; multiplier: number; list_multiplier: number; floor_area_m2: number | null; volume_m3: number | null;
+  enclosure?: Enclosure;
   terminals: { name: string; type: string }[]; air_loops: { name: string; type: string }[];
 };
-export type Surface = { name: string; type: string; zone: string; boundary: string; vertices: number[] };
+export type Surface = { name: string; type: string; zone: string; boundary: string; vertices: number[]; pairing?: 'paired' | 'itself' | 'one_way' | 'missing' | 'size_differs' };
 export type Opening = { name: string; type: string; zone: string; parent: string; multiplier: number; vertices: number[] };
 export type Shade = { name: string; vertices: number[] };
 export type GeometryAnswer = {
@@ -30,7 +36,7 @@ export function loadGeometry(request: Request, asked: Asked, done: (answer: Geom
   const off = new AbortController();
   void (async () => {
     try {
-      const answer = await request<GeometryAnswer>(`/api/model/geometry?version=${encodeURIComponent(asked.version)}`, { timeoutMs: 60000 });
+      const answer = await request<GeometryAnswer>(asked.version.startsWith('import:') ? `/api/model/imports/${asked.version.slice(7)}/geometry` : `/api/model/geometry?version=${encodeURIComponent(asked.version)}`, { timeoutMs: 60000 });
       if (off.signal.aborted) return;
       if (belongsTo(answer, asked)) done(answer, '');
       else done(null, 'The server answered for another model, so nothing is drawn.');
@@ -157,4 +163,25 @@ export function unsupportedGroups(rows: GeometryAnswer['unsupported']): { object
     out.get(key)!.names.push(r.name);
   }
   return [...out.values()];
+}
+
+/** Edges without a neighbour, and the surfaces to look at: of one zone, or of all. Positions are those of the scene. */
+export function faultsOf(answer: GeometryAnswer, zone: string | null, floor: number | null = null): { edges: [Point, Point][]; faces: Float32Array } {
+  const zones = answer.zones.filter((z) => (zone === null ? floor === null || z.floor === floor : z.name === zone) && z.enclosure && z.enclosure.problems.length > 0);
+  const byName = new Map(answer.surfaces.map((s) => [s.name, s]));
+  const faces = zones.flatMap((z) => z.enclosure!.problems).flatMap((p) => {
+    const flat = byName.get(p.surface)?.vertices ?? [];
+    return triangulate(flat).flatMap((t) => t.flatMap((i) => toScene([flat[3 * i], flat[3 * i + 1], flat[3 * i + 2]])));
+  });
+  return { edges: zones.flatMap((z) => z.enclosure!.open_edges.map((e): [Point, Point] => [toScene(e.from as Point) as Point, toScene(e.to as Point) as Point])), faces: new Float32Array(faces) };
+}
+
+/** What to say about a zone in one line. */
+export function enclosureText(z: Zone): string {
+  const e = z.enclosure;
+  if (!e) return 'This server does not check whether the zone closes.';
+  if (e.status === 'closed') return 'Its surfaces close.';
+  if (e.status === 'turned') return `Its surfaces close, but ${e.why}.`;
+  if (e.status === 'open') return `Its surfaces do not close: ${e.why}. The volume is unknown.`;
+  return `It is not known whether its surfaces close: ${e.why}.`;
 }

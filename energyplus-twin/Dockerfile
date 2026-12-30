@@ -22,10 +22,12 @@ got = hashlib.sha256(open("/tmp/ep.tgz", "rb").read()).hexdigest()
 assert got == os.environ["EP_SHA256"], f"EnergyPlus download has SHA-256 {got}"
 keep = ("pyenergyplus/", "libenergyplusapi.so", "libpython3.12.so", "Energy+.idd", "Energy+.schema.epJSON", "LICENSE.txt", "PythonLicense.txt",
         "WeatherData/USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw")
+# The converters for models of older versions, with the input definitions and names that they read.
+tools = ("PreProcess/IDFVersionUpdater/Transition-V", "PreProcess/IDFVersionUpdater/V", "PreProcess/IDFVersionUpdater/Report Variables")
 with tarfile.open("/tmp/ep.tgz") as tar:
     for m in tar:
         m.name = m.name.removeprefix("./").partition("/")[2]
-        if m.name.startswith(keep):
+        if m.name.startswith(keep + tools):
             tar.extract(m, "/opt/energyplus", filter="tar")
 PY
 

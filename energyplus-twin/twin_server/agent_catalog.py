@@ -22,7 +22,7 @@ def permissions(routes) -> list[dict]:
 # A step is complete by itself: {name} stands for a value that an earlier step took, or for what the caller brings.
 WORKFLOW = [
     {"step": "import", "call": "POST /api/model/imports", "body": {"kind": "fresh", "model": {"name": "building.idf", "text": "{idf_text}"}}, "take": {"import_id": "id"},
-     "gives": "the original files, kept as they are. Add weather {name, text} for an EPW. The active model stays"},
+     "gives": "the original files, kept as they are. Add weather {name, text} for an EPW. The active model stays. With the finding `version`, GET and then POST /api/model/imports/{id}/conversion before the next step"},
     {"step": "stage import", "call": "POST /api/model/imports/{import_id}/candidate", "take": {"candidate_id": "id"}, "gives": "a candidate; the active model stays"},
     {"step": "inspect", "call": "GET /api/model/physics/answers", "query": {"version": "candidate:{candidate_id}"}, "gives": "per zone, surface, layer and sensor: what is declared, valid, effective and unknown, with evidence; experiments that can run"},
     {"step": "settings", "call": "GET /api/model/physics", "query": {"version": "candidate:{candidate_id}"}, "take": {"steps_now": "facts.timestep.answer.declared_per_hour"}, "gives": "every setting with its allowed values, and findings"},

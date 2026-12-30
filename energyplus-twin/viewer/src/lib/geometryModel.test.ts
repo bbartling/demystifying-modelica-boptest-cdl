@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { belongsTo, buildBatches, floorsOf, type GeometryAnswer, loadGeometry, normalOf, toScene, triangulate, unsupportedGroups, zoneTriangles } from './geometryModel';
+import { belongsTo, buildBatches, enclosureText, faultsOf, floorsOf, type GeometryAnswer, loadGeometry, normalOf, toScene, triangulate, unsupportedGroups, zoneTriangles } from './geometryModel';
 
 const answer = (selector: string, sha = 'a'.repeat(64)): GeometryAnswer => ({
   selector, version_id: sha.slice(0, 12), sha256: sha, geometry_id: 'g', zones: [], surfaces: [], fenestration: [], shading: [], unsupported: [],
@@ -111,5 +111,27 @@ describe('the model that was asked for', () => {
     loadGeometry(fail, { version: 'y' }, (_, e) => got.push(e))();
     await settle();
     expect(got).toEqual(['no such version']);
+  });
+});
+
+describe('surfaces that do not close', () => {
+  const pair = { entered: null, calculated: null, difference: null, percent: null };
+  const faulty = (): GeometryAnswer => {
+    const g = building();
+    g.zones[0].enclosure = { status: 'open', why: '1 edge is met by an odd number of surfaces', tolerance_m: 0.0127, volume: pair, floor: pair, convex: null, method: '', confidence: 'none', advice: [], open_edge_count: 1,
+      problems: [{ surface: 's', kind: 'gap', why: 'no other surface meets it' }], open_edges: [{ from: [0, 1, 2], to: [3, 1, 2], surfaces: ['s'] }] };
+    return g;
+  };
+  it('draws the open edges and the surfaces of the zone that has them', () => {
+    const f = faultsOf(faulty(), null);
+    expect(f.edges).toEqual([[[0, 2, -1], [3, 2, -1]]]);
+    expect(f.faces).toHaveLength(18);
+    expect(faultsOf(faulty(), 'High').edges).toEqual([]);
+    expect(faultsOf(faulty(), null, 1).edges).toEqual([]);
+  });
+  it('says so in words, and says when nothing was checked', () => {
+    const [low, high] = faulty().zones;
+    expect(enclosureText(low)).toMatch(/do not close.*volume is unknown/i);
+    expect(enclosureText(high)).toMatch(/does not check/);
   });
 });

@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo } from 'react';
 import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
+import { Line, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
-import { type Batch, bounds, zoneTriangles } from '../../lib/geometryModel';
+import { type Batch, bounds, type faultsOf, zoneTriangles } from '../../lib/geometryModel';
 import { colorOf } from './colors';
 
 const buffer = (positions: Float32Array) => {
@@ -49,6 +49,19 @@ function Highlight({ batches, zone, color }: { batches: Batch[]; zone: number; c
   );
 }
 
+/** Always over everything and in the colour of a warning, with thick lines: an open edge is small. */
+function Faults({ faults, color }: { faults: ReturnType<typeof faultsOf>; color: string }) {
+  const faces = useBuffer(faults.faces);
+  return (
+    <>
+      <mesh geometry={faces} renderOrder={3} raycast={() => null}>
+        <meshBasicMaterial color={color} transparent opacity={0.35} depthTest={false} depthWrite={false} side={THREE.DoubleSide} />
+      </mesh>
+      {faults.edges.map((e, i) => <Line key={i} points={e} color={color} lineWidth={4} depthTest={false} renderOrder={4} raycast={() => null} />)}
+    </>
+  );
+}
+
 /** Looks at the whole building once for each shape; turning and zooming are kept while one floor or zone is picked. */
 function Fit({ center, radius, shape }: { center: [number, number, number]; radius: number; shape: string }) {
   const { camera, size, invalidate } = useThree();
@@ -72,8 +85,8 @@ function Fit({ center, radius, shape }: { center: [number, number, number]; radi
   return null;
 }
 
-export default function GeometryScene({ batches, shape, zone, highlight, onPick, onLost }: {
-  batches: Batch[]; shape: string; zone: number; highlight: string; onPick: (zone: number) => void; onLost: () => void;
+export default function GeometryScene({ batches, shape, zone, highlight, faults, warn, onPick, onLost }: {
+  batches: Batch[]; shape: string; zone: number; highlight: string; faults: ReturnType<typeof faultsOf>; warn: string; onPick: (zone: number) => void; onLost: () => void;
 }) {
   const around = useMemo(() => bounds(batches), [batches]);
   return (
@@ -82,6 +95,7 @@ export default function GeometryScene({ batches, shape, zone, highlight, onPick,
       <directionalLight position={[3, 6, 4]} intensity={1.4} />
       {batches.map((b) => <Part key={b.category} batch={b} onPick={onPick} />)}
       {zone >= 0 && <Highlight batches={batches} zone={zone} color={highlight} />}
+      {faults.faces.length > 0 && <Faults faults={faults} color={warn} />}
       <OrbitControls makeDefault />
       <Fit center={around.center} radius={around.radius} shape={shape} />
     </Canvas>

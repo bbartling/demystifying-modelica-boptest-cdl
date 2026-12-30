@@ -455,7 +455,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         return {"discarded": str(candidate_id)}
 
     api_models.add_routes(app, adapter, revisions, fail, may_run, may_propose)
-    api_geometry.add_routes(app, adapter, fail)
+    api_geometry.add_routes(app, adapter, revisions, fail)
     lab = api_physics.add_routes(app, adapter, revisions, fail, may_propose)
     api_forecast.add_routes(app, adapter, repo, lab, fail, may_run, may_propose)
     api_calibration.add_routes(app, adapter, revisions, repo, lab, fail, may_propose)

@@ -1,5 +1,5 @@
 import { Component, type ReactNode, useEffect, useMemo, useState } from 'react';
-import { buildBatches, floorsOf, type GeometryAnswer, loadGeometry, unsupportedGroups, type Zone } from '../../lib/geometryModel';
+import { buildBatches, enclosureText, faultsOf, floorsOf, type GeometryAnswer, loadGeometry, unsupportedGroups, type Pair, type Zone } from '../../lib/geometryModel';
 import type { TwinServer } from '../../lib/twinServer';
 import { cssVar } from '../../lib/themeVars';
 import { colorOf, LABELS } from './colors';
@@ -29,7 +29,36 @@ const canDraw = () => {
 };
 
 const times = (z: Zone) => (z.multiplier * z.list_multiplier === 1 ? '' : ` x ${z.multiplier * z.list_multiplier}`);
+const PAIRING: Record<string, string> = {
+  itself: 'it names itself as its neighbour, which EnergyPlus takes as adiabatic. That is allowed, for example for a floor over a room like it',
+  missing: 'the surface that it names does not exist. EnergyPlus stops at this',
+  one_way: 'the surface that it names does not name it back',
+  size_differs: 'the surface that it names has another area',
+};
 const names = (rows: { name: string }[]) => rows.map((r) => r.name).join(', ') || 'none';
+
+const signed = (v: number) => `${v > 0 ? '+' : ''}${v}`;
+/** Entered beside calculated, with the signed difference. Nothing is corrected. */
+function Shape({ zone }: { zone: Zone }) {
+  const e = zone.enclosure;
+  if (!e) return null;
+  const row = (label: string, p: Pair, unit: string) => (
+    <tr key={label}><th>{label}</th><td>{p.entered === null ? 'not entered' : `${p.entered} ${unit}`}</td><td>{p.calculated === null ? 'unknown' : `${p.calculated} ${unit}`}</td><td>{p.difference === null ? '' : `${signed(p.difference)} ${unit}, ${signed(p.percent!)} %`}</td></tr>
+  );
+  return (
+    <div data-testid="enclosure" data-status={e.status}>
+      <p className={e.status === 'closed' ? '' : 'warn'} role="status">{enclosureText(zone)}</p>
+      <table className="geometry-shape">
+        <thead><tr><th /><th>entered</th><th>calculated</th><th>entered minus calculated</th></tr></thead>
+        <tbody>{row('Volume', e.volume, 'm³')}{row('Floor', e.floor, 'm²')}</tbody>
+      </table>
+      {e.problems.length > 0 && <ul>{e.problems.map((p) => <li key={`${p.surface} ${p.kind}`}><b>{p.surface}</b>: {p.why}</li>)}</ul>}
+      {e.open_edge_count > e.open_edges.length && <p>{e.open_edge_count - e.open_edges.length} more open edges are not drawn.</p>}
+      {e.advice.map((a) => <p key={a}>{a}</p>)}
+      <details><summary>How this is found</summary><p>{e.method}. Corners within {(e.tolerance_m * 1000).toFixed(1)} mm count as one. Confidence: {e.confidence}. A surface has no thickness in EnergyPlus, so the volume is that between the entered planes. Planes at the outside of the walls give more air than the room has.</p></details>
+    </div>
+  );
+}
 
 type Props = {
   server: TwinServer;
@@ -61,6 +90,9 @@ function Loaded({ answer, onSelect, selected }: { answer: GeometryAnswer; onSele
   const zone = answer.zones.findIndex((z) => z.name === selected);
   const chosen = answer.zones[zone];
   const listed = answer.zones.filter((z) => floor === null || z.floor === floor);
+  const faulty = answer.zones.filter((z) => z.enclosure && z.enclosure.status !== 'closed');
+  const lonely = answer.surfaces.filter((s) => s.pairing && s.pairing !== 'paired');
+  const faults = useMemo(() => faultsOf(answer, zone < 0 ? null : answer.zones[zone].name, floor), [answer, zone, floor]);
   const pick = (name: string | null) => onSelect?.(name === selected ? null : name);
   const groups = unsupportedGroups(answer.unsupported);
   const left = answer.unsupported.length + answer.unsupported_left_out;
@@ -79,12 +111,14 @@ function Loaded({ answer, onSelect, selected }: { answer: GeometryAnswer; onSele
         <div className="geometry-stage" role="img" aria-label={`3D view of ${answer.zones.length} zones. The same zones are listed beside it.`}>
           {!batches.length ? <p className="geometry-fallback" role="alert">This model has no surfaces that can be drawn.</p>
             : !drawable || lost ? <p className="geometry-fallback" role="alert">{NO_DRAWING}</p>
-              : <DrawingGuard><GeometryScene batches={batches} shape={answer.geometry_id} zone={zone} highlight={cssVar('--accent', '#5b9fd4')}
+              : <DrawingGuard><GeometryScene batches={batches} shape={answer.geometry_id} zone={zone} highlight={cssVar('--accent', '#5b9fd4')} faults={faults} warn={cssVar('--bad', '#d9534f')}
                   onPick={(i) => answer.zones[i] && pick(answer.zones[i].name)} onLost={() => setLost(true)} /></DrawingGuard>}
         </div>
         <div className="geometry-legend">
           {batches.map((b) => <span key={b.category} style={{ ['--swatch' as string]: colorOf(b.category).color }}>{LABELS[b.category]}</span>)}
         </div>
+        {answer.zones.some((z) => z.enclosure) && <p className={`geometry-note${faulty.length ? ' warn' : ''}`} role="status" data-testid="enclosure-summary">{faulty.length ? <>{faulty.length} of {answer.zones.length} zones need a look: {faulty.slice(0, 5).map((z) => <button key={z.name} type="button" onClick={() => pick(z.name)}>{z.name}</button>)}{faulty.length > 5 && ` and ${faulty.length - 5} more`}</> : 'The surfaces of every zone close.'}</p>}
+        {lonely.length > 0 && <details className="geometry-unsupported" data-testid="pairing"><summary>{lonely.length} {lonely.length === 1 ? 'surface has' : 'surfaces have'} no usual neighbour</summary><ul>{lonely.slice(0, 200).map((s) => <li key={s.name}><b>{s.name}</b> in {s.zone}: {PAIRING[s.pairing!]}</li>)}</ul></details>}
         {answer.truncated && <p className="geometry-note" role="alert">The model is too large to draw whole: {answer.totals.surfaces} surfaces, {answer.totals.fenestration} windows and doors, {answer.totals.shading} shades, and only part of them is here.</p>}
         {left > 0 && (
           <details className="geometry-unsupported">
@@ -97,7 +131,7 @@ function Loaded({ answer, onSelect, selected }: { answer: GeometryAnswer; onSele
       <div className="geometry-side">
         <strong>{listed.length} {listed.length === 1 ? 'zone' : 'zones'}</strong>
         <ul className="geometry-zones" aria-label="Zones">
-          {listed.map((z) => <li key={z.name}><button type="button" aria-pressed={z.name === selected} onClick={() => pick(z.name)}>{z.name}{times(z)}</button></li>)}
+          {listed.map((z) => <li key={z.name}><button type="button" aria-pressed={z.name === selected} onClick={() => pick(z.name)}>{z.enclosure && z.enclosure.status !== 'closed' ? '⚠ ' : ''}{z.name}{times(z)}</button></li>)}
         </ul>
         {chosen ? (
           <p className="geometry-detail" role="status">
@@ -105,6 +139,7 @@ function Loaded({ answer, onSelect, selected }: { answer: GeometryAnswer; onSele
             {chosen.multiplier * chosen.list_multiplier !== 1 && ` Stands for ${chosen.multiplier * chosen.list_multiplier} zones and is drawn once.`}
           </p>
         ) : <p className="geometry-note">Pick a zone in the list or in the view.</p>}
+        {chosen && <Shape zone={chosen} />}
       </div>
     </section>
   );

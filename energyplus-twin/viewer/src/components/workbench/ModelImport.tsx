@@ -1,13 +1,16 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { type Finding, show, short } from '../../lib/physics';
 import type { TwinServer } from '../../lib/twinServer';
 import { Findings, Problem, useDoc, useJob, when } from './parts';
+import { Conversion } from './Conversion';
 import { type Candidate, PublishSteps } from './PublishSteps';
+
+const ModelGeometry = lazy(() => import('../geometry/ModelGeometry').then((m) => ({ default: m.ModelGeometry })));
 
 type Receipt = { id: string; checked_at: string; bills: { fuel: string }; result: { pass: boolean; nmbe_pct: number; cvrmse_pct: number }; weather: { name: string; source: string; identity: string } };
 type Doc = {
   id: string; created_at: string; kind: 'calibrated' | 'fresh'; title: string; source: string; model_file: string; weather_file: string | null; format: string; changes: string[]; sha256: string | null; readiness: string;
-  errors: number; warnings: number; findings?: Finding[]; summary: Record<string, unknown> | null; weather: Record<string, unknown> | null; candidate_id: string | null;
+  conversion?: { file?: string; errors?: number } | null; errors: number; warnings: number; findings?: Finding[]; summary: Record<string, unknown> | null; weather: Record<string, unknown> | null; candidate_id: string | null;
   calibration: { status: string; declared: Record<string, unknown> | null; verified: Record<string, unknown> | null; note: string; receipts?: Receipt[] };
 };
 
@@ -32,6 +35,7 @@ export function ModelImport({ server }: { server: TwinServer }) {
   const [source, setSource] = useState('');
   const [claim, setClaim] = useState({ nmbe_pct: '', cvrmse_pct: '' });
   const [doc, setDoc] = useState<Doc | null>(null);
+  const [zone, setZone] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [staged, setStaged] = useState(''); // until the list has been read again
   const { busy, failure, run } = useJob();
@@ -77,7 +81,7 @@ export function ModelImport({ server }: { server: TwinServer }) {
       {doc && (
         <section className="models-card" data-testid="import-result">
           <h2>{doc.title || doc.model_file}</h2>
-          <p>{doc.errors ? `✕ ${doc.errors} errors. Correct the file and bring it in again.` : '✓ The text can be read. A simulation is the next step.'}</p>
+          <p>{doc.conversion?.file ? 'The text as it came can not be used by this server. Its converted text is below.' : doc.errors ? `✕ ${doc.errors} ${doc.errors === 1 ? 'error' : 'errors'}. ${doc.findings?.some((f) => f.code === 'version') ? 'See the way to the version of this server below.' : 'Correct the file and bring it in again.'}` : '✓ The text can be read. A simulation is the next step.'}</p>
           <Findings items={doc.findings ?? []} />
           <dl className="wb-pairs">
             {Object.entries(doc.summary ?? {}).map(([k, v]) => <div key={k}><dt>{k.replaceAll('_', ' ')}</dt><dd>{show(v)}</dd></div>)}
@@ -89,12 +93,22 @@ export function ModelImport({ server }: { server: TwinServer }) {
             <thead><tr><th>checked</th><th>fuel</th><th>within limits</th><th>NMBE</th><th>CV(RMSE)</th><th>weather used</th></tr></thead>
             <tbody>{doc.calibration.receipts.map((r) => <tr key={r.id}><th>{when(r.checked_at)}</th><td>{r.bills.fuel.replaceAll('_', ' ')}</td><td>{r.result.pass ? 'yes' : 'no'}</td><td>{r.result.nmbe_pct} %</td><td>{r.result.cvrmse_pct} %</td><td>{r.weather.source === 'import' ? r.weather.name : 'file of this server'} <code>{short(r.weather.identity)}</code></td></tr>)}</tbody></table></div>}
           {doc.changes.length > 0 && <p className="wb-warn">Converted on arrival: {doc.changes.join('; ')}. The original file is kept.</p>}
-          {doc.errors === 0 && waiting && staged !== doc.id && !waiting.candidates.some((c) => c.id === doc.candidate_id) && <button type="button" data-testid="import-stage" disabled={!!busy} onClick={() => void run('stage', async () => {
+          {(doc.conversion?.file ? doc.conversion.errors === 0 : doc.errors === 0) && waiting && staged !== doc.id && !waiting.candidates.some((c) => c.id === doc.candidate_id) && <button type="button" data-testid="import-stage" disabled={!!busy} onClick={() => void run('stage', async () => {
             await server.request<Candidate>(`/api/model/imports/${doc.id}/candidate`, { body: {}, timeoutMs: 60000 });
             setStaged(doc.id);
             setDoc(await server.request<Doc>(`/api/model/imports/${doc.id}`));
             again();
-          })}>Make it a candidate</button>}
+          })}>{doc.conversion?.file ? 'Make the converted text a candidate' : 'Make it a candidate'}</button>}
+        </section>
+      )}
+
+      {doc && <Conversion key={doc.id} server={server} importId={doc.id} onDone={() => void server.request<Doc>(`/api/model/imports/${doc.id}`).then(setDoc)} />}
+
+      {doc?.sha256 && (
+        <section className="models-card" data-testid="import-shape">
+          <h2>Its shape</h2>
+          <p className="wb-muted">What the surfaces of this text describe, and whether each zone closes. No simulation is needed for this.</p>
+          <Suspense fallback={<p>Loading the drawing…</p>}><ModelGeometry key={`${doc.id} ${doc.conversion?.file ?? ''}`} server={server} version={`import:${doc.id}`} selected={zone} onSelect={setZone} /></Suspense>
         </section>
       )}
 

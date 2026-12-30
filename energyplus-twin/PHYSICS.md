@@ -19,6 +19,19 @@ The viewer shows all of this under **Heat transfer** and **Models & sources**. E
 
 `GET /api/agent` holds the whole way from an import to a revert under `workflow`, each step with its body and the permission that the route itself asks for. A test walks through it with nothing else than that document.
 
+## A model from somewhere else
+
+**Models & sources, Import & check** does these steps in order. Nothing is active before the last one.
+
+1. **Keep.** The original bytes and their hash are stored first and never change. The stated version is read before anything else.
+2. **Convert, when the version is older.** `GET /api/model/imports/{id}/conversion` shows the steps and what is missing; `POST` starts them, `DELETE` stops them. Each step is one program of the IDFVersionUpdater folder of the installed EnergyPlus (9.0 to 26.1), run in a private folder. Before the first step the text is compared with the input definition of the version that it states: a model with the wrong version number has believable vertices in the wrong fields, and is refused. After each step the version, the layout and every vertex are checked. The record has the hash of each program, input and result, the warnings, and the differences by object and field. A step takes about 2 to 14 seconds. epJSON of another version is not converted: export IDF.
+3. **Look.** `GET /api/model/imports/{id}/geometry` draws the shape without a simulation. `enclosure` of each zone says whether its surfaces close, edge against edge within 12.7 mm: `closed`, `turned` (closed, and some faces look the wrong way), `open` (the open edges and surfaces are listed and drawn in red) or `unknown` (more than 600 corners). Entered and calculated volume and floor area stand side by side with the signed difference. An open zone has no calculated volume. Nothing is repaired.
+4. **Stage, check, publish** as above. A calibration that came with the original belongs to the original, its version and its weather. Check it again.
+
+The check does not replace the messages of EnergyPlus. For the made-up buildings in [`examples/buildings`](examples/buildings/make.py) both were compared: 66 zones have the same volume and floor area, and every fault that EnergyPlus reports is found at the surface that has it.
+
+The Docker image has the converters (95 MB of it). An installation without the `PreProcess/IDFVersionUpdater` folder can not convert, and the plan says what is missing.
+
 ## Questions about a building
 
 `GET /api/model/physics/answers`, or `physics-answers` on the command line, answers for one model:

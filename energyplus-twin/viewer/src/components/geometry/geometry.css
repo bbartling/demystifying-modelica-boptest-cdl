@@ -1,4 +1,4 @@
-.geometry { display: grid; grid-template-columns: minmax(0, 1fr) 15rem; gap: 0.6rem; color: var(--text); min-height: 22rem; height: 100%; }
+.geometry { display: grid; grid-template-columns: minmax(0, 1fr) 19rem; gap: 0.6rem; color: var(--text); min-height: 22rem; height: 100%; }
 .geometry-main { display: flex; flex-direction: column; gap: 0.4rem; min-width: 0; }
 .geometry-bar, .geometry-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.9rem; font-size: 0.85rem; }
 .geometry-legend { color: var(--muted); }
@@ -12,6 +12,11 @@
 .geometry-zones button:focus-visible { outline: 2px solid var(--accent-2); outline-offset: -2px; }
 .geometry-note { margin: 0; color: var(--muted); }
 .geometry-detail { margin: 0; overflow-wrap: anywhere; }
+.geometry-shape { overflow-wrap: normal; border-collapse: collapse; width: 100%; }
+.geometry-shape th, .geometry-shape td { text-align: left; padding: 0.15rem 0.4rem 0.15rem 0; border-bottom: 1px solid var(--line); vertical-align: top; font-weight: normal; }
+.geometry-side [data-testid='enclosure'] { overflow: auto; overflow-wrap: anywhere; }
+.geometry-side [data-testid='enclosure'] ul { margin: 0.3rem 0; padding-left: 1.1rem; }
+.geometry-note button { margin: 0 0.25rem; }
 .geometry-fallback { padding: 1rem; margin: 0; }
 .geometry-unsupported { font-size: 0.85rem; max-height: 9rem; overflow: auto; }
 @media (max-width: 720px) { .geometry { grid-template-columns: 1fr; height: auto; } .geometry-side { max-height: 18rem; } }
