@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import gzip
 import hashlib
 import json
@@ -191,8 +192,45 @@ def twin_viewer_dist_stale(dist: Path | None = None) -> bool:
     return _viewer_source_mtime() > built.stat().st_mtime + 0.5
 
 
+@contextlib.contextmanager
+def _build_alone(wait_s: float = 900):
+    """One build of the viewer at a time on this computer. The system lets go of the lock when its holder ends, however it ends."""
+    with open(TWIN / ".build.lock", "a+b") as handle:
+        end, told = time.monotonic() + wait_s, False
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() > end:
+                    raise SystemExit("FAIL: another program builds energyplus-twin/viewer and does not end") from None
+                if not told:
+                    print("energyplus-twin/viewer: another program builds it; waiting", flush=True)
+                    told = True
+                time.sleep(0.2)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 def ensure_twin_built() -> Path:
-    """Build energyplus-twin/viewer when dist/ is missing or older than sources."""
+    """Build energyplus-twin/viewer when dist/ is missing or older than sources. Whoever comes second uses the build of the first."""
+    if not twin_viewer_dist_stale():
+        return TWIN / "dist"
+    with _build_alone():
+        return _build_viewer()
+
+
+def _build_viewer() -> Path:
     dist = TWIN / "dist"
     if not twin_viewer_dist_stale(dist):
         return dist
