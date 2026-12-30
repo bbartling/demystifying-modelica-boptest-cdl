@@ -29,5 +29,7 @@ export function useIdentity(server: TwinServer, runId: string | null, everyMs = 
       clearTimeout(timer);
     };
   }, [server, version, runId, everyMs]);
-  return known && known.server === server && known.version === version ? known : { identity: null, failed: false };
+  // Between the end of a run and the answer for the active model the page keeps the model of that run. Its last values belong to it.
+  const ended = !runId && known?.version.startsWith('run:') && known.identity;
+  return known && known.server === server && (known.version === version || ended) ? known : { identity: null, failed: false };
 }

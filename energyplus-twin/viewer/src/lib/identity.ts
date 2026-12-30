@@ -5,6 +5,7 @@ export type Score = {
   status: 'reference' | 'verified' | 'claimed' | 'not_reproduced' | 'changed' | 'unknown' | 'none';
   label: string; applies: boolean | null; reason: string; scope: string; text_matches_reference: boolean;
   inputs: Record<string, InputState>; changed_inputs: string[]; unknown_inputs: string[]; decided?: string;
+  evidence?: null | { kind: string; import_id?: string; verified?: null | { nmbe_pct: number; cvrmse_pct: number; limits?: { nmbe_pct: number; cvrmse_pct: number }; fuel: string; checked_at: string; caveats?: string[] } };
 };
 export type Identity = {
   selector: string; kind: string; sha256: string; version_id: string; revision: number | null; weather_sha256: string | null; weather_note: string; ambiguous: boolean;

@@ -8,7 +8,7 @@
 .geometry-side { display: flex; flex-direction: column; gap: 0.4rem; min-height: 0; max-height: 70vh; font-size: 0.85rem; }
 .geometry-zones { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; min-height: 6rem; border: 1px solid var(--line); border-radius: 6px; }
 .geometry-zones button { display: block; width: 100%; text-align: left; padding: 0.25rem 0.5rem; background: none; border: 0; border-bottom: 1px solid var(--line); color: inherit; font: inherit; cursor: pointer; }
-.geometry-zones button[aria-pressed='true'] { background: var(--accent); color: #06121c; }
+.geometry-zones button[aria-pressed='true'], .geometry-zones button[aria-pressed='true']:hover:not(:disabled) { background: var(--accent); color: #06121c; }
 .geometry-zones button:focus-visible { outline: 2px solid var(--accent-2); outline-offset: -2px; }
 .geometry-note { margin: 0; color: var(--muted); }
 .geometry-detail { margin: 0; overflow-wrap: anywhere; }

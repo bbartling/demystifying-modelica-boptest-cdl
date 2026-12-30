@@ -3,6 +3,8 @@ import type { Guideline14 as Doc, TwinServer } from '../lib/twinServer';
 import type { Contract } from '../lib/contract';
 import { FitsAndHoldouts, FreshYear } from './FreshYear';
 import { ScoreBadge } from './ScoreBadge';
+import type { Score as Judged } from '../lib/identity';
+import { useDoc } from './workbench/parts';
 import { signed } from '../lib/twinView';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -15,12 +17,14 @@ export default function Guideline14({ server, contract, where, onOperator }: { s
   if (!doc) return <main className="gl14">{error || 'Loading…'}</main>;
   const m = doc.monthly;
   const h = doc.hourly;
+  const active = doc.score_of_active;
+  const another = !!active && !active.text_matches_reference; // then the stored score is that of the bundled house
   return (
     <main className="gl14" data-testid="gl14">
       <header className="gl14-intro">
         <small>Calibration · ASHRAE Guideline 14</small>
         <h1>Annual energy calibration</h1>
-        <p>{doc.target.kind === 'synthetic' ? 'Synthetic reference bills' : 'Calibration target'} · {doc.simulated_days} simulated days. {doc.target.note}</p>
+        {!another && <p>{doc.target.kind === 'synthetic' ? 'Synthetic reference bills' : 'Calibration target'} · {doc.simulated_days} simulated days. {doc.target.note}</p>}
         <div className="gl14-links">
           <a href="?lab=calibration">Explore calibration &amp; sensitivity →</a>
           <a href="?lab=physics">Explore heat balance →</a>
@@ -36,6 +40,8 @@ export default function Guideline14({ server, contract, where, onOperator }: { s
       </header>
       {doc.score_of_active ? <div role="status"><h2>What this means for the active model</h2><ScoreBadge score={doc.score_of_active} detail /></div>
         : !doc.same_model_as_live_twin && <p role="status">The working model has changed. These scores apply only to the calibrated version.</p>}
+      {another && <OwnScore server={server} score={active} limits={m.limits} />}
+      <Box closed={another}>
       <div className="scores">
         <Score name="NMBE" value={`${signed(m.nmbe_pct, 2)} %`} limit={`limit ±${m.limits.nmbe_pct} %`} pass={Math.abs(m.nmbe_pct) <= m.limits.nmbe_pct} />
         <Score name="CV(RMSE)" value={`${m.cvrmse_pct.toFixed(2)} %`} limit={`limit ${m.limits.cvrmse_pct} %`} pass={m.cvrmse_pct <= m.limits.cvrmse_pct} />
@@ -73,9 +79,41 @@ export default function Guideline14({ server, contract, where, onOperator }: { s
           <p>Fitted infiltration {doc.model.inputs.infiltration_ach.toFixed(3)} ACH, lighting {doc.model.inputs.lighting_w_per_m2.toFixed(2)} W/m². <a href={server.artifact(doc.model_id)}>Download calibrated model</a> <code>{doc.model.idf_sha256.slice(0, 12)}</code>.</p>
         </div>
       </div>
+      </Box>
       <section><h2>2. A fresh year</h2><FreshYear server={server} contract={contract} where={where} /></section>
       <section><h2>3 and 4. Fit and holdout</h2><FitsAndHoldouts server={server} contract={contract} where={where} onOperator={onOperator} /></section>
     </main>
+  );
+}
+
+/** The stored score of the bundled house. With another model active it is folded, so nobody takes its numbers for those of that model. */
+function Box({ closed, children }: { closed: boolean; children: React.ReactNode }) {
+  return closed ? <details className="gl14-example" data-testid="gl14-example"><summary>Example: the stored score of the bundled house. It says nothing about the active model.</summary>{children}</details> : <>{children}</>;
+}
+
+/** What this server found when it repeated the year of a model that was brought in. */
+function OwnScore({ server, score, limits: usual }: { server: TwinServer; score: Judged; limits: { nmbe_pct: number; cvrmse_pct: number } }) {
+  const v = score.evidence?.verified;
+  const { doc } = useDoc<{ calibration: { verified: null | { checked_at: string; fuel: string; measured_kwh?: number[]; modeled_kwh?: number[] } } }>(server, v && score.evidence?.import_id ? `/api/model/imports/${score.evidence.import_id}` : null);
+  const last = doc?.calibration.verified;
+  const months = v && last?.measured_kwh && last.modeled_kwh && last.checked_at === v.checked_at && last.fuel === v.fuel ? { bills: last.measured_kwh, model: last.modeled_kwh } : null; // only of the check that is shown
+  if (!v) return <p data-testid="gl14-own">No year of this model has been compared with bills here.</p>;
+  const limits = v.limits ?? usual; // a check of an older version has none of its own
+  const sum = (x: number[]) => x.reduce((a, b) => a + b, 0);
+  return (
+    <div data-testid="gl14-own">
+      <div className="scores">
+        <Score name="NMBE" value={`${signed(v.nmbe_pct, 2)} %`} limit={`limit ±${limits.nmbe_pct} %`} pass={Math.abs(v.nmbe_pct) <= limits.nmbe_pct} />
+        <Score name="CV(RMSE)" value={`${v.cvrmse_pct.toFixed(2)} %`} limit={`limit ${limits.cvrmse_pct} %`} pass={v.cvrmse_pct <= limits.cvrmse_pct} />
+        {months && <Score name="Year" value={`${n0(sum(months.model))} kWh`} limit={`bills ${n0(sum(months.bills))} kWh`} />}
+      </div>
+      {months && (
+        <table><caption>{v.fuel}, repeated here on {v.checked_at.slice(0, 10)}</caption><thead><tr><th>kWh</th><th>Bill</th><th>Model</th><th>Error</th></tr></thead>
+          <tbody>{months.bills.map((bill, i) => <tr key={MONTHS[i]}><th>{MONTHS[i]}</th><td>{n0(bill)}</td><td>{n0(months.model[i])}</td><td>{bill ? `${signed(100 * (months.model[i] / bill - 1))} %` : '—'}</td></tr>)}</tbody></table>
+      )}
+      {v.caveats?.map((c) => <p key={c}>{c}</p>)}
+      {score.applies !== true && <p role="status">These numbers belong to other inputs than the active ones: {score.reason}.</p>}
+    </div>
   );
 }
 

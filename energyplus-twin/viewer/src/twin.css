@@ -329,3 +329,6 @@ figcaption i.before { height: 0; border-top: 2px dashed var(--bad); vertical-ali
 .fresh-facts dt { color: var(--muted); }
 .fresh-facts dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 760px) { .fresh-facts { grid-template-columns: 1fr; } }
+.gl14-example { margin: 14px 0; border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+.gl14-example > summary { cursor: pointer; color: var(--muted); }
+.building-view .geometry th, .building-view .geometry td { overflow-wrap: normal; padding: 4px 6px; }

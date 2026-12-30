@@ -155,6 +155,13 @@ for (const [size, w, h] of [['desktop', 1440, 1000], ['phone', 390, 844]]) {
   await id('engineering-report').screenshot({ path: path.join(shots, `report-${size}.png`) });
 }
 await page.setViewportSize({ width: 1440, height: 1000 });
+await id('eng-steps').click();
+await id('eng-timesteps').waitFor({ timeout: 420000 });
+ok(/With the same equipment/.test(await id('eng-timesteps').innerText()) && /Not tested/.test(await id('eng-timesteps').innerText()), 'the comparison of time steps does not say what it held and what it did not test');
+await id('eng-timesteps').locator('summary').click();
+ok(await id('eng-timesteps').locator('tbody tr').count() >= 8, 'the numbers of the comparison are missing');
+await id('eng-timesteps').screenshot({ path: path.join(shots, 'timesteps.png') });
+ok(await id('engineering-report').isVisible() && /ask first/.test(await id('engineering-report').innerText()), 'the report is gone after the comparison');
 await id('tab-compare').click();
 await id('cmp-source').waitFor();
 

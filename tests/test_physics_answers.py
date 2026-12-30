@@ -258,6 +258,13 @@ class LayerChoiceTests(unittest.TestCase):
 
 
 class ExperimentTests(unittest.TestCase):
+    def test_the_short_way_finds_the_errors_of_the_preview(self):
+        text = (APP / "model" / "house.idf").read_text(encoding="utf-8")
+        for changes in ([], [{"id": "conduction", "value": "MoisturePenetrationDepthConductionTransferFunction"}], [{"id": "conduction", "value": "CombinedHeatAndMoistureFiniteElement"}]):
+            full = [f["message"] for f in physics.preview(text, changes)["findings"] if f["severity"] == "error"]
+            self.assertEqual(physics.errors(text, changes), full)
+            self.assertEqual(bool(full), bool(changes))
+
     def test_every_offered_comparison_is_accepted_by_the_experiments(self):
         for key, text in {**fixtures.COMPLETE, **{f"incomplete {k}": v for k, v in fixtures.INCOMPLETE.items()}}.items():
             for e in advice.answers(text)["experiments"]:

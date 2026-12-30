@@ -83,7 +83,9 @@ ok(run?.finished && !run.error_text && run.step_index === 1440, `the run is ${ru
 const points = (await get(`/api/runs/${run.run_id}/points`)).filter((p) => (p.label ?? '').toLowerCase().includes(wall.name.toLowerCase()));
 ok(points.length === 2, `${points.length} points for the chosen surface`);
 await id('building-view').getByTestId('model-geometry').waitFor();
+await page.waitForTimeout(1500);
 await id('building-view').locator('.geometry-zones button').first().click();
+await page.waitForTimeout(1500); // long enough for the page to ask again which model is active
 ok(/Only .+; choose it again/.test(await id('building-view').innerText()), 'a chosen zone does not choose its values');
 await shot('simulated');
 
@@ -145,6 +147,10 @@ ok(score.status === 'verified' && score.applies === true, `after publishing the 
 await openIt();
 ok(await id('import-receipts').locator('tbody').innerText() === proof, 'the proof changed after publishing');
 await id('tab-gl14').click();
+await id('gl14-own').locator('table').waitFor();
+const own = await id('gl14-own').innerText(), found = brought && (await judge()).evidence.verified;
+ok(own.includes(`${Math.abs(found.nmbe_pct).toFixed(2)} %`) && own.includes('repeated here on'), 'the page does not show the score of this model');
+ok(await id('gl14-example').getAttribute('open') === null, 'the numbers of the bundled house stand beside another model');
 await shot('score');
 
 // A change of the text ends the score. Going back brings it back, with the same proof.

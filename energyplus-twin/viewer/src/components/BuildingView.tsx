@@ -28,7 +28,7 @@ export function BuildingView({ server, identity, run, sample, onEquipment }: { s
     <main className="building-view" data-testid="building-view">
       <h1>{identity.drawing.zones.length} {identity.drawing.zones.length === 1 ? 'zone' : 'zones'}</h1>
       <Suspense fallback={<p role="status">Loading the drawing…</p>}>
-        <ModelGeometry server={server} version={identity.kind === 'run' && run ? `run:${run.run_id}` : 'active'} sha256={identity.sha256 ?? undefined} selected={zone} onSelect={setZone} />
+        <ModelGeometry server={server} version={identity.version_id} sha256={identity.sha256 ?? undefined} selected={zone} onSelect={setZone} />
       </Suspense>
       <button type="button" onClick={onEquipment}>Show zones, equipment and points</button>
       {rows.length > 0 ? (

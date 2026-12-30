@@ -19,6 +19,7 @@ from repo_paths import APP  # noqa: E402
 
 sys.path[:0] = [str(APP), str(APP / "examples" / "buildings")]
 import make  # noqa: E402
+import mock_edge  # noqa: E402
 from twin_server import convert, enclosure, geometry, idf  # noqa: E402
 from twin_server.model_store import ModelStore  # noqa: E402
 
@@ -39,6 +40,32 @@ def simulate(text: str, folder: Path) -> tuple[str, str]:
 def cube(size=2.0, at=(0.0, 0.0, 0.0)):
     x, y, z = at
     return list(make.box(x, y, z, x + size, y + size, z + size).items())
+
+
+class ReadingTests(unittest.TestCase):
+    def test_kinds_come_in_the_order_of_the_text_whatever_is_asked_first(self):
+        m = idf.Model("Zone,B;\nMaterial,M1;\nzone,A;\nConstruction,C1;\nMaterial,M2;\n")
+        self.assertEqual([i.get(0) for i in m.all("Material", "ZONE")], ["B", "M1", "A", "M2"])
+        self.assertEqual([i.get(0) for i in m.all("zone", "Zone")], ["B", "A"])
+        self.assertEqual(list(m.all("Space")), [])
+        self.assertIsNone(m.one("Zone", "C"))
+
+    def test_a_change_leaves_the_older_model_as_it_was(self):
+        old = idf.Model("Zone,B;\nZone,A;\n")
+        new = old.set(old.one("Zone", "A"), 0, "New")
+        self.assertEqual(([i.get(0) for i in old.all("Zone")], [i.get(0) for i in new.all("Zone")]), (["B", "A"], ["B", "New"]))
+        old.items.clear()
+        self.assertEqual(len(idf.Model(old.text).items), 2)  # a list that somebody empties is not the one of the next reader
+
+
+class MockEdgeTests(unittest.TestCase):
+    def test_it_takes_zones_and_read_back_from_the_graph_alone(self):
+        point = lambda name, **more: {"name": name, "object": "zone:a", "writable": False, **more}
+        rows = mock_edge.plan({"points": [point("a.heating_setpoint_c", writable=True, senses="a.h"), point("a.cooling_setpoint_c", writable=True, senses="a.c"), point("a.temp_c"),
+                                          point("b.heating_setpoint_c", object="zone:b", writable=True)]})
+        self.assertEqual([(r["zone"], r["heat"]["senses"], r["cool"]["senses"], r["air"]) for r in rows], [("zone:a", "a.h", "a.c", "a.temp_c")])
+        with self.assertRaises(SystemExit):
+            mock_edge.plan({"points": [point("a.temp_c")]})
 
 
 class EdgeTests(unittest.TestCase):

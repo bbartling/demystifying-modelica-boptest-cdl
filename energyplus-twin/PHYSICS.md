@@ -45,7 +45,7 @@ The Docker image has the converters (95 MB of it). An installation without the `
 
 `POST /api/experiments/timesteps` compares the time step of a model with 6 and 60 per hour, or others, for a week in winter and in summer or for days you name, up to a year. It does so twice: once with the same equipment sizes in every case, copied from the first and proven to repeat it, and once with equipment sized again. Without that, a change of the design looks like a change of physics. Limits in the answer say what counts as large. With an `experiment_id` the report shows the result as evidence. A shorter step is also a faster thermostat, and it is not more measured. The accepted calibration belongs to its step and stays as it is.
 
-ANNUAL
+Two whole years were compared this way on 2026-12-30. For the bundled house 60 instead of 4 steps per hour changes electricity by +0.12 % (heating +0.40 %, cooling +0.27 %), and for the made workshop 60 instead of 6 changes heat by +0.45 % and cold by -0.75 %, all below the limits. The year takes 41 s instead of 4 s. Both have fixed sizes and simple equipment. A whole year of a building with air systems and automatic sizes was not compared; for one such building, two typical weeks were, and there only the small use of gas in summer moved noticeably (5 % with the same sizes, 11 % sized again, both under 2 kWh).
 
 ## Questions about a building
 

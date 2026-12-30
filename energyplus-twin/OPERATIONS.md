@@ -111,6 +111,24 @@ An imported model can bring its own EPW. Later edits keep it. `"weather": "bundl
 
 Take a paired backup before any repair. `503` with `"error": "model store"` means damaged, missing or exchanged data; see [Model revisions and recovery](README.md#model-revisions-and-recovery).
 
+## How large a building may be
+
+Measured with `examples/buildings/measure.py` on 2026-12-30: Windows 11, 8 cores of 3 GHz, 32 GB, Python 3.14, nothing else running. Each run had 240 simulated minutes, one call for each. All buildings are made by `make.py`.
+
+| Building | Zones | Surfaces | Points | Start | Minute p50 / p95 / max | Later than 1 s | Engine memory | Store, a minute |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| workshop | 2 | 12 | 19 to 51 | 0.9 s | 17 / 36 / 49 ms | 0 | 227 MB | 1 to 4 kB |
+| office, 2 floors | 32 | 195 | 525 to 979 | 13 s | 31 / 45 / 57 ms | 0 | 561 MB | 25 to 45 kB |
+| office, 4 floors | 64 | 387 | 1,017 to 1,919 | 33 s | 31 / 36 / 79 ms | 0 | 895 MB | 49 to 86 kB |
+| stress | 320 | 1,923 | 643 to 2,153 | 52 s | 31 / 35 / 70 ms | 0 | 1,228 MB | 25 to 88 kB |
+
+- **A minute** is far below its 60 s in real time, and below 1 s for a day that runs sixty times as fast. Values near 16 and 31 ms are the ticks of the Windows clock and not a finer measurement. In a run of more hours the store grows, which this did not cover; see Data and disk.
+- **The start** grows with the number of surfaces, because EnergyPlus repeats the first day until it settles. A check before publishing takes 1, 23, 43 and 68 s. Publish between runs.
+- **Memory** is the first limit. Give a computer 2 GB for one building of 300 zones, and for each comparison with several cases as much for every case that runs at the same time.
+- **Reading** the stress building for the first time takes 0.6 s for its shape (896 kB), 2.0 s for its physics and 2.7 s for the engineering report. Shape and physics come from memory after that; the report is made anew each time.
+- **In the browser** the first picture of four linked views of 32 zones came after 2.3 s, and while time runs a frame takes 17.7 ms (p95 18.2 ms) on the graphics of the processor.
+- **Not measured:** more than 320 zones, large air and water systems with 300 zones, several runs at once, Linux and a slower computer. A Raspberry Pi 3 is not a place for the server.
+
 ## Room for traces and forecasts
 
 Stored predictions are evidence, so nothing removes them by itself. `GET /api/storage`, or `python -m twin_server.retention report`, shows bytes and rows of each kind, the free disk, and the day on which the limit is reached. The growth is measured from the rows of the last 28 days. With less than three days of history the answer is "not known".
