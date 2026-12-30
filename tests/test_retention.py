@@ -418,9 +418,13 @@ class CleanupTests(Base):
         mine, left = folder / ".my download.part", folder / ".forecasts-20260101-0123abcd.zip.part"
         mine.write_text("mine")
         left.write_text("left")
+        (folder / ".export-0123").mkdir()
+        (folder / ".export-0123" / "x.zip").write_text("of a killed export")
+        (folder / "copy.zip").write_text("by hand")
         (folder / ".forecasts-20260102-0123abcd.zip.part").mkdir()
         self.export(s, key)
-        self.assertEqual((mine.read_text(), left.exists()), ("mine", False))
+        self.assertEqual((mine.read_text(), left.exists()), ("mine", True))
+        self.assertEqual([u["name"] for u in s.keeper.report()["unlisted_archive_files"]], [".export-0123/x.zip", left.name, "copy.zip"])
 
     def test_an_error_of_the_disk_names_no_folder(self):
         s = self.server()
@@ -525,7 +529,8 @@ else: keeper.apply(sys.argv[4], None, 'test')
                 if exporting:
                     self.assertEqual(self.ask(s, "GET", "/archives")["archives"], [])
                     self.export(s, keys[0])
-                    self.assertEqual([p.suffix for p in s.keeper.folder.iterdir() if not p.name.endswith(".lock")], [".zip"])  # what the killed one left is gone
+                    self.assertEqual(len(list(s.keeper.folder.glob("*.zip"))), 1)
+                    self.assertEqual([u["name"].split("-")[0] for u in s.keeper.unlisted()], [".export"])  # what the killed one left is named, and not deleted
                 elif gone < 2:
                     self.apply(s, self.plan(s))
                     self.assertEqual(s.all(), [])
@@ -667,7 +672,9 @@ class ArchiveTests(Base):
             while True:
                 s.repo._all("INSERT INTO storage_archives VALUES (?, '', ?)", (str(uuid.uuid4()), json.dumps({"name": "x", "pad": "x" * 200})))
         self.assertIn("full", self.export(s, *self.keys, code=507)["detail"])  # the archive is written, and can not be listed
-        self.assertEqual(sorted(p.name for p in s.keeper.folder.iterdir()), files)
+        more = [p for p in s.keeper.folder.iterdir() if p.name not in files]  # whole, checked, and named as not listed
+        self.assertEqual([u["name"] for u in s.keeper.unlisted()], [p.name for p in more])
+        self.assertEqual(len(retention.verify(more[0])["forecasts"]), len(self.keys))
         self.assertEqual(self.content(s), before)
 
     def test_one_export_at_a_time(self):
@@ -893,8 +900,8 @@ class BackupTests(Base):
                 self.restore()
             with mock.patch.object(recovery, "_replace", side_effect=StoreError("no")), self.assertRaises(StoreError):
                 self.restore(replace=True)
-            self.assertFalse(self.live.exists())  # a restore that was not decided leaves nothing
-            self.assertEqual(self.restore(replace=True)["inboxes"][0]["action"], "restored")
+            self.assertEqual(self.filled(), head)  # it has its name, so it stays, and the next restore goes on from it
+            self.assertIn("kept", self.restore(replace=True)["inboxes"][0]["action"])
             self.assertEqual(self.filled(), head)
             self.live.unlink()
             self.filled(5.0, 6.0, 7.0)  # another history
@@ -969,9 +976,9 @@ for line in sys.stdin:
                 raise StoreError("controlled failure")
             with mock.patch.object(recovery, name, fail), self.assertRaisesRegex(StoreError, "controlled failure"):
                 self.restore(replace=True)
-            self.assertFalse(self.live.exists())
+            self.assertEqual(self.live.exists(), name == "_replace")
         self.assertTrue(all(x.startswith("refused") and "is being restored" in x for x in said), said)
-        self.assertEqual(self.restore(replace=True)["inboxes"][0]["action"], "restored")
+        self.assertIn("kept", self.restore(replace=True)["inboxes"][0]["action"])
         self.assertEqual((say("open"), say("add").split()[0]), ("ok", "ok"))  # the lock ends with the restore
         say("close")
         self.assertGreater(self.filled()[0], head[0])
@@ -1004,6 +1011,7 @@ for line in sys.stdin:
         for close in (False, True):
             with self.subTest(closed=close):
                 head, say, added = self.lost() if not close else head, self.writer(), []
+                self.assertFalse(self.live.exists())
 
                 def fail(*a, **more):
                     self.assertEqual(say("old"), "ok")
@@ -1011,7 +1019,7 @@ for line in sys.stdin:
                     if close:
                         say("close")
                     raise StoreError("controlled failure")
-                with mock.patch.object(recovery, "_replace", fail), self.assertRaisesRegex(StoreError, "was kept with all of them"):
+                with mock.patch.object(recovery, "_replace", fail), self.assertRaisesRegex(StoreError, "stays, with everything that is in it now"):
                     self.restore(replace=True)
                 if not close:
                     say("close")

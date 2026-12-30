@@ -28,6 +28,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -182,14 +183,45 @@ def folder_of(engine: str) -> Path:
     return LEGACY_OUT if engine == "legacy-boptest" else OUT
 
 
+def _claim(out: Path) -> None:
+    """Make the name of a package free without deleting anything. Raises when somebody else's files are there."""
+    if not os.path.lexists(out):
+        return
+    if out.is_symlink() or not out.is_dir():
+        raise SystemExit(f"FAIL: {out} is not a folder")
+    if not any(out.iterdir()):
+        out.rmdir()  # works on an empty folder only
+        return
+    if out.resolve() not in {p.resolve() for p in (OUT, LEGACY_OUT)}:
+        raise SystemExit(f"FAIL: {out} is not empty. Nothing was changed; name a new or an empty folder")
+    # The two folders of this script are used again. The package before is kept beside the new one: it is what a rollback sends.
+    kept = next(p for n in range(1, 10000) if not os.path.lexists(p := out.with_name(f"{out.name}.before-{n:03}")))
+    os.rename(out, kept)
+    print(f"note: the package before is in {kept}")
+
+
 def package(out: Path | None = None, engine: str = "energyplus", settings: dict | None = None) -> list[Path]:
-    """Package the R3F page (static/) and hooks. Default is EnergyPlus only; legacy-boptest adds BOPTEST + Unity (Lesson 10 teaching)."""
+    """Build a package in a fresh folder and give it its name when it is whole. A folder with other files is refused, for every caller.
+
+    A build that fails changes nothing. Default is EnergyPlus only; legacy-boptest adds BOPTEST + Unity (Lesson 10 teaching)."""
+    out = Path(out or folder_of(engine))
+    if out.is_dir() and any(out.iterdir()) and out.resolve() not in {p.resolve() for p in (OUT, LEGACY_OUT)}:
+        raise SystemExit(f"FAIL: {out} is not empty. Nothing was changed; name a new or an empty folder")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix=".package-", dir=out.parent))
+    try:
+        _build(work / "package", engine, settings)
+        _claim(out)
+        os.rename(work / "package", out)  # fails when a folder with files came there in between
+    finally:
+        shutil.rmtree(work, ignore_errors=True)  # made by this call, and nobody else knows it
+    return sorted(p for p in out.rglob("*") if p.is_file())
+
+
+def _build(out: Path, engine: str, settings: dict | None) -> None:
     if engine == "legacy-boptest" and not (WEBGL / "index.html").is_file():
         raise SystemExit(f"FAIL: Lesson 5 viewer missing at {WEBGL}")
-    out = out or folder_of(engine)
     twin_dist = ensure_twin_built()
-    if out.exists():
-        shutil.rmtree(out)
     shutil.copytree(APP_DIR / "hooks", out / "hooks")
     bundle_controller(out / "hooks" / "eplus_twin.js")
     # embed/ is the viewer as a library for other host pages; this page never asks for it, so the device does not get it.
@@ -202,7 +234,7 @@ def package(out: Path | None = None, engine: str = "energyplus", settings: dict 
     if engine == "energyplus":
         shutil.copy2(APP_DIR / "app.json", out / "app.json")
         (out / "hooks" / "boptest_twin.js").unlink(missing_ok=True)
-        return sorted(p for p in out.rglob("*") if p.is_file())
+        return
     unity_root = out / "static" / UNITY_DIR
     shutil.copytree(WEBGL, unity_root)
     hook = out / "hooks" / "boptest_twin.js"
@@ -233,7 +265,6 @@ def package(out: Path | None = None, engine: str = "energyplus", settings: dict 
     v = script_version(unity_root)
     unity_index.write_text(html.replace("</head>", HEAD_INJECT.format(v=v), 1).replace("</body>", INJECT.format(v=v), 1), encoding="utf-8")
     shutil.copy2(LEGACY_MANIFEST, out / "app.json")
-    return sorted(p for p in out.rglob("*") if p.is_file())
 
 
 def request(base: str, method: str, path: str, body=None, token: str = "", basic: str = "", tries: int = RETRIES):
@@ -463,7 +494,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--url", default=os.environ.get("NF_URL", "http://127.0.0.1:8090"))
     ap.add_argument("--package-only", action="store_true")
-    ap.add_argument("--out", type=Path, help="with --package-only: build into this folder; it is replaced")
+    ap.add_argument("--out", type=Path, help="with --package-only: build into this folder, which must be new or empty")
     ap.add_argument("--engine", choices=("energyplus", "legacy-boptest"), default="energyplus",
                     help="energyplus is the current demo; legacy-boptest packages BOPTEST + Unity for Lesson 10")
     ap.add_argument("--twin", help="address of the Lesson 14 twin server as browser and Normal Framework see it")
@@ -485,8 +516,6 @@ def main() -> int:
         raise SystemExit("FAIL: --out needs --package-only")
     if args.package_only:
         out = args.out or folder_of(args.engine)
-        if args.out and out.exists() and any(out.iterdir()) and not (out / "app.json").is_file():
-            raise SystemExit(f"FAIL: {out} holds other files and would be replaced; name a new folder")
         files = package(out, engine=args.engine, settings=point_settings({}, settings, bindings))
         size = sum(p.stat().st_size for p in files)
         print(f"PASS: packaged {len(files)} files ({size / 1e6:.1f} MB) into {out}")

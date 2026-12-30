@@ -53,13 +53,45 @@ class PackageFolderTests(unittest.TestCase):
         self.assertEqual(self.hashes(out), before)
         self.assertEqual(json.loads((deploy_nf.LEGACY_OUT / "app.json").read_text(encoding="utf-8"))["id"], "boptest-twin")
 
-    def test_a_folder_with_other_files_is_not_replaced(self):
-        mine = self.root / "mine"
-        mine.mkdir()
-        (mine / "notes.txt").write_text("keep")
-        with self.assertRaisesRegex(SystemExit, "other files"):
-            self.run_main("--package-only", "--out", str(mine))
-        self.assertEqual((mine / "notes.txt").read_text(), "keep")
+    def test_a_folder_with_files_is_refused_for_every_caller(self):
+        fixtures = {"notes only": {"notes.txt": "keep"}, "another project": {"app.json": '{"id":"different-project"}', "notes.txt": "keep"},
+                    "our app with more in it": {"app.json": '{"id":"energyplus-twin"}', "static/mine.txt": "keep"}}
+        for n, (name, files) in enumerate(fixtures.items()):
+            mine = self.root / f"mine{n}"
+            for rel, content in files.items():
+                (mine / rel).parent.mkdir(parents=True, exist_ok=True)
+                (mine / rel).write_text(content)
+            before = self.hashes(mine)
+            for call in (lambda: self.run_main("--package-only", "--out", str(mine)), lambda: deploy_nf.package(mine), lambda: deploy_nf.package(mine, engine="legacy-boptest")):
+                with self.subTest(name), self.assertRaisesRegex(SystemExit, "not empty"):
+                    call()
+                self.assertEqual(self.hashes(mine), before)
+        self.assertEqual(list(self.root.glob(".package-*")), [])
+
+    def test_files_that_arrive_during_the_build_stay(self):
+        mine, real = self.root / "mine", deploy_nf._build
+
+        def build(*a):
+            real(*a)
+            mine.mkdir()
+            (mine / "app.json").write_text("{}")
+        with mock.patch.object(deploy_nf, "_build", build), self.assertRaisesRegex(SystemExit, "not empty"):
+            deploy_nf.package(mine)
+        self.assertEqual([p.name for p in mine.iterdir()], ["app.json"])
+
+    def test_an_empty_folder_is_used_and_a_failed_build_changes_nothing(self):
+        empty = self.root / "empty"
+        empty.mkdir()
+        self.assertTrue(deploy_nf.package(empty))
+        self.run_main("--package-only", "--twin", "http://twin.example:5010")
+        before = self.hashes(deploy_nf.OUT)
+        with mock.patch.object(deploy_nf, "bundle_controller", side_effect=SystemExit("FAIL: made")), self.assertRaises(SystemExit):
+            deploy_nf.package()
+        self.assertEqual(self.hashes(deploy_nf.OUT), before)
+        with contextlib.redirect_stdout(io.StringIO()):
+            deploy_nf.package()  # the package before is kept
+        self.assertEqual(self.hashes(self.root / "nf_app.before-001"), before)
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["empty", "nf_app", "nf_app.before-001"])
 
     def test_no_test_and_no_lesson_runner_packages_into_the_default_folder(self):
         for path in [*TESTS.glob("*.py"), *(TESTS / "js").glob("*.js"), LABS / "tutorial10" / "run_all.py", LABS / "tutorial10" / "rehearse_deploy.py"]:
