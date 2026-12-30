@@ -763,12 +763,11 @@ class Keeper:
                 raise Refused("the plan lists nothing to delete")
             if confirm is not None and confirm != before["confirm"]:
                 raise Refused(f"to confirm, send exactly: {before['confirm']}")
-            checked: dict[str, tuple[int, int]] = {}
-            state = lambda name: (lambda s: (s.st_size, s.st_mtime_ns))((folder / name).stat())
+            from . import second_copy
+            pairs: dict[str, second_copy.Pair] = {}
             for archive_id in dict.fromkeys(i["archive"]["archive_id"] for i in before["forecasts"]):
                 a = good[archive_id]
                 try:
-                    checked[a["name"]] = state(a["name"])
                     seen = verify(folder / a["name"])
                 except OSError as exc:
                     raise Refused(f"{a['name']} can not be read: {_plain(exc)}. Export its forecasts again") from exc
@@ -778,6 +777,7 @@ class Keeper:
                     raise Refused(f"{a['name']} is not the archive that was listed; export its forecasts again")
                 if why := self._copy_missing(a, verify):
                     raise Refused(f"{a['name']} is not enough: {why}")
+                pairs[archive_id] = second_copy.Pair(a, folder, self.copies, [self.path.parent] if self.path else [])
             self.fault("verified")
             done: list[str] = []
             with self.repo.lock:  # nobody starts, resumes or stores anything until the last transaction
@@ -785,9 +785,14 @@ class Keeper:
                 self._same(self.plan(now, good), plan_hash)
                 for item in before["forecasts"]:
                     try:
-                        def there(name: str = item["archive"]["name"]) -> None:
-                            if state(name) != checked[name]:
-                                raise sqlite3.Error(f"{name} was changed after it was checked")
+                        pair = pairs[item["archive"]["archive_id"]]
+
+                        def there(ask: Callable[[], None] = pair.still) -> None:
+                            try:
+                                ask()
+                            except Refused as exc:
+                                raise sqlite3.IntegrityError(str(exc)) from exc
+                        there(pair.again)
                         self._remove(item, good[item["archive"]["archive_id"]], there, {t["trace_id"] for t in before["traces"]}, plan_hash, by)
                     except (OSError, sqlite3.Error) as exc:
                         raise Partly(_plain(exc), done) from exc
@@ -840,6 +845,7 @@ class Keeper:
                 put("trace", trace_id, {"title": json.loads(text).get("name"), "created_at": created, "file_sha256": json.loads(text)["file_sha256"], "bytes_by_day": {created[:10]: size}})
             put("forecast", key, {"title": p["doc"].get("title"), "created_at": p["created_at"], "state": p["state"], "steps": p["steps"], "chain_head": p["head"], "signature": p["signature"], "trace_id": trace_id, "trace_sha256": p["doc"]["trace_sha256"], "files": p["doc"]["files"], "bytes_by_day": days})
             self.fault("tombstone")
+            there()  # both copies once more, right before the commit
 
 
 # --- command line ------------------------------------------------------------------------------------

@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -107,13 +108,33 @@ class CopyTests(base.Made):
         with mock.patch.dict(os.environ, TWIN_ARCHIVE_COPY_DIR=""), self.assertRaisesRegex(retention.Refused, "set TWIN_ARCHIVE_COPY_DIR"):
             self.copy(doc)
 
-    def test_a_disk_that_can_not_be_told_apart_needs_the_words_of_a_person(self):
-        _, doc = self.archived()
+    def test_a_disk_that_can_not_be_told_apart_may_take_a_copy_but_deletes_nothing(self):
+        name, doc = self.archived()
         other_disk.connect(self, self.root, known=False)
         with self.assertRaisesRegex(ValueError, "say where"):
             self.copy(doc, " x ")
-        self.assertIn("can not be known", self.copy(doc, "the NAS in the office")["distance"])
-        self.assertEqual(len(self.room.plan()["segments"]), 1)
+        got = self.copy(doc, "the NAS in the office")  # copying and the test restore stay possible
+        self.assertIn("can not be known", got["distance"])
+        self.assertTrue(got["restored"]["ok"])
+        why = next(iter(self.why()))
+        self.assertRegex(why, "nobody can prove.*other disk.*words.*do not prove")
+        self.assertEqual(live_storage.verify(self.second / doc["name"])["sha256"], doc["sha256"])
+        self.assertEqual(self.count("steps", name), 30)
+
+    def test_an_old_receipt_does_not_help_when_the_disks_are_not_known_any_more(self):
+        name, doc = self.archived()
+        self.copy(doc)
+        plan = self.room.plan()
+        self.assertEqual(len(plan["segments"]), 1)
+        other_disk.connect(self, self.root, known=False)
+        with self.assertRaises(retention.Refused):
+            self.room.apply(plan["plan_hash"], plan["confirm"], "Ann")
+        self.assertEqual((self.room.plan()["segments"], self.count("steps", name)), ([], 30))
+
+    def test_a_disk_that_is_a_file_or_a_volume_of_a_virtual_machine_proves_nothing(self):
+        for bus, product, plain in ((11, b"Made SSD", True), (17, b"Made NVMe", True), (7, b"Made USB disk", True), (15, b"Made", False), (14, b"Made", False), (9, b"Made", False), (16, b"Made", False), (8, b"Made", False), (10, b"Msft    Virtual Disk", False), (11, b"QEMU HARDDISK", False)):
+            with self.subTest(bus=bus, product=product):
+                self.assertEqual(second_copy.plain_disk(bus, product), plain)
 
     def test_a_copy_that_was_moved_to_the_first_disk_later_does_not_count(self):
         _, doc = self.archived()
@@ -156,6 +177,131 @@ class CopyTests(base.Made):
         if sys.platform == "win32":
             self.assertIsNotNone(own)
         self.assertEqual(REAL(self.root), REAL(self.folder))
+
+
+class LostDuringTheCleanup(base.Made):
+    """Two copies are promised for every single deletion, so both are looked at again right before each one."""
+
+    def two(self):
+        names = [self.segment(50), self.segment(40)]
+        self.recent()
+        return names, self.keep(names)
+
+    def spoil(self, kind, doc):
+        copy, first = self.second / doc["name"], self.room.archives_folder / doc["name"]
+        receipt = copy.with_name(copy.name + ".receipt.json")
+        if kind == "second copy gone":
+            copy.rename(copy.with_suffix(".offline"))
+        elif kind == "first archive gone":
+            first.rename(first.with_suffix(".offline"))
+        elif kind == "whole disk gone":
+            self.second.rename(self.second.with_name("offline"))
+        elif kind == "replaced by the same bytes":  # another file: nobody has read it
+            other = copy.with_suffix(".new")
+            other.write_bytes(copy.read_bytes())
+            other.replace(copy)
+        elif kind == "changed with its old time":
+            old, data = copy.stat(), copy.read_bytes()
+            copy.write_bytes(data[:300] + bytes([data[300] ^ 1]) + data[301:])
+            os.utime(copy, ns=(old.st_atime_ns, old.st_mtime_ns))
+        elif kind == "receipt changed":
+            receipt.write_text(receipt.read_text() + " ")
+        elif kind == "now on the first disk":
+            self.enterContext(mock.patch.object(second_copy, "disks", lambda p: (hash(Path(p)), frozenset({1}))))
+
+    KINDS = ("second copy gone", "first archive gone", "whole disk gone", "replaced by the same bytes", "changed with its old time", "receipt changed", "now on the first disk")
+
+    def anew(self):
+        self.doCleanups()
+        self.setUp()
+        return self.two()
+
+    def check_kept(self, names):
+        for n in names:
+            self.assertEqual((self.count("steps", n), self.count("truths", n), self.count("segments", n)), (30, 30, 1))
+            self.assertTrue(live_storage._box_exact(self.folder / self.room._state_of(n)["inbox"]["name"])["entries"])
+
+    def test_before_the_first_deletion(self):
+        for kind in self.KINDS:
+            with self.subTest(kind):
+                names, doc = self.anew()
+                plan, real = self.room.plan(), self.room.plan
+
+                def then(*a, **k):
+                    got = real(*a, **k)
+                    self.spoil(kind, doc)
+                    return got
+                with mock.patch.object(self.room, "plan", then):
+                    try:
+                        self.room.apply(plan["plan_hash"], plan["confirm"], "Ann")
+                    except retention.Refused as exc:
+                        self.assertIn("nothing was deleted", str(exc))
+                        self.check_kept(names)
+                    else:  # the bytes were read again after the plan, so only the same bytes may pass
+                        self.assertIn(kind, ("replaced by the same bytes", "receipt changed"))
+
+    def test_between_two_deletions(self):
+        for kind in self.KINDS:
+            with self.subTest(kind):
+                names, doc = self.anew()
+                real, spoiled = self.room._drop_file, []
+
+                def then(*a):
+                    got = real(*a)
+                    if not spoiled:
+                        spoiled.append(1)
+                        self.spoil(kind, doc)
+                    return got
+                with mock.patch.object(self.room, "_drop_file", then), self.assertRaisesRegex(retention.Partly, "1 segments were removed before that") as told:
+                    self.go()
+                self.assertEqual(told.exception.done, names[:1])
+                self.check_kept(names[1:])
+                self.assertEqual(self.s.book.rows("SELECT segment FROM tombstones"), [(names[0],)])
+
+    def test_right_before_the_commit(self):
+        for kind in self.KINDS:
+            with self.subTest(kind):
+                names, doc = self.anew()
+                real = self.room._delete_rows
+
+                def then(*a):
+                    real(*a)
+                    self.spoil(kind, doc)
+                with mock.patch.object(self.room, "_delete_rows", then), self.assertRaisesRegex(retention.Refused, "nothing was deleted"):
+                    self.go()
+                self.check_kept(names)
+                self.assertEqual(self.count("tombstones"), 0)
+
+    def test_the_file_of_readings_and_left_over_files_stay_too(self):
+        names, doc = self.two()
+        real = self.room._delete_rows
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError):
+            self.go()  # stopped between the rows and the files
+        plan, real_plan = self.room.plan(), self.room.plan
+        self.assertEqual(len(plan["left_over_files"]), 2)
+
+        def then(*a, **k):
+            got = real_plan(*a, **k)
+            self.spoil("second copy gone", doc)
+            return got
+        with mock.patch.object(self.room, "plan", then), self.assertRaises(retention.Refused):
+            self.room.apply(plan["plan_hash"], plan["confirm"], "Ann")
+        self.assertEqual(len(list(self.folder.glob("inbox-*.db"))), 2)
+
+    def test_a_disk_that_does_not_answer_stops_the_cleanup_and_not_the_readings(self):
+        names, doc = self.two()
+        real, waiting = second_copy._identity, []
+
+        def slow(path):
+            if self.second in Path(path).parents and waiting:
+                time.sleep(5)
+            return real(path)
+        rows = self.room._delete_rows
+        with mock.patch.object(second_copy, "_identity", slow), mock.patch.object(second_copy, "ANSWER_S", 0.2), mock.patch.object(self.room, "_delete_rows", lambda *a: (rows(*a), waiting.append(1))), self.assertRaisesRegex(retention.Refused, "does not answer"):
+            began = time.perf_counter()
+            self.go()
+        self.assertLess(time.perf_counter() - began, 3)
+        self.check_kept(names)
 
 
 class AlertTests(base.Made):

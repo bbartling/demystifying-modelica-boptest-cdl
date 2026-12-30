@@ -28,7 +28,7 @@ import tempfile
 import uuid
 import zlib
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import Any, Callable, Iterable, Iterator
 
 from . import inbox, retention, second_copy
 from .model_store import StoreError, _place_new, _place_new_folder, copy_database, sync_file
@@ -472,17 +472,21 @@ class Room:
             if why:
                 stay.append({"name": path.name, "why": why})
             else:
-                go.append({"name": path.name, "bytes": self._box_bytes(path.name), "holds": then})
+                go.append({"name": path.name, "bytes": self._box_bytes(path.name), "holds": then, "archive": {k: archive[k] for k in ("archive_id", "name", "sha256")}})
         return go, stay
 
     def _used(self) -> set[str]:
         return {n for (n,) in self.live.book.rows("SELECT json_extract(doc, '$.inbox') FROM segments")} | {self.live.box.name if self.live.box else ""}
 
-    def _drop_file(self, name: str, holds: dict[str, Any], stats: list[tuple]) -> bool:
+    def _drop_file(self, name: str, holds: dict[str, Any], stats: list[tuple], pair: second_copy.Pair) -> bool:
         """Delete one file of readings. The caller holds live.gate, so no reading and no new file comes in between. False: it stays."""
         path = self.live.folder / name
         if name in self._used() or _stats(path) != stats:
             return False
+        try:
+            pair.still()
+        except Refused:
+            return False  # one of the two copies is gone, so this file is needed
         for side in ("", *SIDES[1:]):  # the file first: without it the others mean nothing, and with it they may hold the newest readings
             try:
                 Path(f"{path}{side}").unlink(missing_ok=True)
@@ -490,8 +494,13 @@ class Room:
                 return False  # somebody reads it now; the next plan lists it when it is still the same
         return True
 
+    def _delete_rows(self, segment: str) -> None:
+        for table in ("truths", "steps", "segments"):
+            self.live.book.db.execute(f"DELETE FROM {table} WHERE segment = ?", (segment,))
+
     def apply(self, plan_hash: str, confirm: str, by: str) -> dict[str, Any]:
-        """Delete what the plan with this hash lists, one segment in one transaction with its tombstone. Each is looked at once more right before."""
+        """Delete what the plan with this hash lists, one segment in one transaction with its tombstone. Each is looked at once more right before,
+        and so are its archive and its second copy: before the transaction, before its commit, and before the file of readings goes."""
         plan = self.plan()
         if plan["plan_hash"] != plan_hash:
             raise Refused("something changed since this plan; nothing was deleted. Make a new plan")
@@ -503,12 +512,22 @@ class Room:
 
         def changed(what: str) -> Exception:
             return Partly(f"{what} changed while the cleanup ran, so it stays", done, "segments") if done else Refused(f"{what} changed since this plan; nothing was deleted. Make a new plan")
+
+        def two_copies(ask: Callable[[], Any]) -> Any:
+            try:
+                return ask()
+            except Refused as exc:
+                raise (Partly(str(exc), done, "segments") if done else Refused(f"{exc}; nothing was deleted. Make a new plan")) from exc
+        known = {a["archive_id"]: a for a in self.archives()}
+        named = dict.fromkeys(r["archive"]["archive_id"] for r in (*plan["segments"], *plan["left_over_files"]))
+        pairs = {i: two_copies(lambda i=i: second_copy.Pair(known[i], self.archives_folder, self.copies_folder, [self.live.folder])) for i in named}
         for row in plan["segments"]:
             path = self.live.folder / row["inbox"]
-            stats, now = _stats(path), self._state_of(row["segment"])
+            stats, now, pair = _stats(path), self._state_of(row["segment"]), pairs[row["archive"]["archive_id"]]
             if now != row["holds"] or (path.is_file() and _box_exact(path) != row["holds"]["inbox"]):
                 raise changed(f"segment {row['segment']}")
             stone = {"segment": row["segment"], "removed_at": self.live.base.now().isoformat(), "by": by, "plan_hash": plan_hash, "archive": row["archive"], "second_copy": row["second_copy"], "inbox": row["inbox"], "began_at": row["began_at"], "last_target": row["last_target"]}
+            two_copies(pair.again)
             with self.live.gate, book.lock:
                 if (self.live.box is not None and self.live.box.name == row["inbox"]) or _stats(path) != stats:
                     raise changed(f"the readings of segment {row['segment']}")
@@ -518,22 +537,23 @@ class Room:
                         raise changed(f"segment {row['segment']}")
                     stone["setup"] = json.loads(book.db.execute("SELECT doc FROM segments WHERE segment = ?", (row["segment"],)).fetchone()[0]).get("setup")
                     book.db.execute("INSERT INTO tombstones VALUES (?, ?)", (row["segment"], json.dumps(stone)))  # the triggers let only such rows go
-                    for table in ("truths", "steps", "segments"):
-                        book.db.execute(f"DELETE FROM {table} WHERE segment = ?", (row["segment"],))
+                    self._delete_rows(row["segment"])
+                    two_copies(pair.still)
                     book.db.execute("COMMIT")
                 except BaseException:
                     book.db.execute("ROLLBACK")
                     raise
                 done.append(row["segment"])
-                if stats and not self._drop_file(row["inbox"], row["holds"]["inbox"], stats):
+                if stats and not self._drop_file(row["inbox"], row["holds"]["inbox"], stats, pair):
                     kept.append(row["inbox"])
         for f in plan["left_over_files"]:
             path = self.live.folder / f["name"]
-            stats = _stats(path)
-            with contextlib.suppress(Damaged):
+            stats, pair = _stats(path), pairs[f["archive"]["archive_id"]]
+            with contextlib.suppress(Damaged, Refused):
                 if _box_exact(path) == f["holds"]:
+                    pair.again()
                     with self.live.gate:
-                        if self._drop_file(f["name"], f["holds"], stats):
+                        if self._drop_file(f["name"], f["holds"], stats, pair):
                             continue
             kept.append(f["name"])
         with contextlib.suppress(sqlite3.Error):

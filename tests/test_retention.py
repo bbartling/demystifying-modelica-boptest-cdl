@@ -29,6 +29,7 @@ from fastapi import Depends  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from repo_paths import APP  # noqa: E402
 import other_disk  # noqa: E402
+from twin_server import second_copy  # noqa: E402
 from twin_server import api_storage, auth, forecast, inbox, model_store, model_workspace as ws, recovery, retention  # noqa: E402
 from twin_server.api import create_app  # noqa: E402
 from twin_server.model_store import StoreError  # noqa: E402
@@ -398,6 +399,41 @@ class CleanupTests(Base):
                 self.assertGreaterEqual(got.status_code, 400)
                 self.assertIn(reason, got.text)
                 self.assertEqual((s.repo._all("SELECT COUNT(*) FROM forecasts WHERE forecast_id = ?", (key,)), s.keeper.tombstones()), ([(1,)], []))
+
+    def test_a_copy_that_is_lost_while_the_cleanup_runs_ends_it(self):
+        """Both copies are looked at for each forecast, and again right before its commit."""
+        def act(s, a, kind):
+            first, copy = s.keeper.folder / a["name"], s.keeper.copies / a["name"]
+            path = first if kind == "first archive" else copy
+            path.rename(path.with_suffix(".offline"))
+        for kind in ("second copy", "first archive"):
+            for when, left in (("verified", 2), ("deleted", 2), ("tombstone", 2), ("removed", 1)):
+                with self.subTest(kind, when=when):
+                    s = self.server(self.folder / f"{kind}-{when}.db")
+                    keys, archive = self.ready(s, "a", "b")
+                    plan, hit = self.plan(s), []
+                    s.keeper.fault = lambda point: point == when and not hit and (hit.append(1), act(s, archive, kind))
+                    got = s.http.post("/api/storage/cleanup/apply", json={"plan_hash": plan["plan_hash"], "confirm": plan["confirm"]})
+                    self.assertGreaterEqual(got.status_code, 400, got.text)
+                    if left == 1:
+                        self.assertIn("1 forecasts were removed before that", got.text)
+                    kept = [k for k in keys if s.http.get("/api/forecasts/" + k).status_code == 200]
+                    self.assertEqual((len(kept), len([x for x in s.keeper.tombstones() if x["kind"] == "forecast"])), (left, 2 - left))
+                    self.assertEqual(s.repo._all("SELECT COUNT(DISTINCT forecast_id) FROM forecast_steps"), [(left,)])
+                    self.assertEqual(s.repo._all("SELECT COUNT(*) FROM traces"), [(1,)])
+
+    def test_a_disk_that_nobody_can_tell_apart_deletes_nothing(self):
+        s = self.server()
+        keys, archive = self.ready(s, "a")
+        plan = self.plan(s)
+        self.assertEqual(len(plan["forecasts"]), 1)
+        with mock.patch.object(second_copy, "disks", lambda p: (other_disk.disks(p)[0], None)):
+            now = self.plan(s)
+            self.assertEqual(now["forecasts"], [])
+            self.assertIn("nobody can prove", str(self.why(now, keys[0])))
+            got = s.http.post("/api/storage/cleanup/apply", json={"plan_hash": plan["plan_hash"], "confirm": plan["confirm"]})
+            self.assertEqual(got.status_code, 409, got.text)
+        self.assertEqual(s.http.get("/api/forecasts/" + keys[0]).status_code, 200)
 
     def test_an_older_archive_that_holds_the_present_state_is_used(self):
         s = self.server()
