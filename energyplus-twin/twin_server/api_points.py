@@ -1,12 +1,21 @@
-"""The routes for the choice of surfaces with points, and for ids after an edit. create_app() in api.py adds them."""
+"""The routes for the choice of surfaces with points, for ids after an edit and for the plausibility of the HVAC. create_app() in api.py adds them."""
 from __future__ import annotations
 
-from typing import Any
+import uuid
+from functools import lru_cache
+from typing import Any, Optional
 
 from fastapi import FastAPI, Query
 
-from . import graph, idf, profiles, reconcile, selection
+from . import graph, idf, plausibility, profiles, reconcile, selection
 from .api_models import VERSION, resolver
+
+MINUTES = 1440  # the newest steps of a run that are looked at
+
+
+@lru_cache(maxsize=4)
+def _design(text: str, root: Any) -> dict[str, Any]:
+    return plausibility.design(idf.Model(text, idf.schema(root)))
 
 
 def add_routes(app: FastAPI, adapter: Any, revisions: Any, repo: Any, fail: Any, may_propose: Any, table_of: Any) -> None:
@@ -62,4 +71,19 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, repo: Any, fail: Any,
         try:
             return {"before": pick(before).identity(), "after": pick(after).identity(), **reconcile.compare(graph.build(read(before)), graph.build(read(after)))}
         except ValueError as exc:
+            raise fail(422, "invalid", str(exc)) from exc
+
+    @app.get("/api/model/plausibility", tags=["models"])
+    def model_plausibility(version: str = Query("active", description=VERSION), run_id: Optional[uuid.UUID] = Query(None, description="Add what this run did. The model is then that of the run")):
+        """Questions about the HVAC of a model: what was read and where, what could excuse it, and what to measure next. It changes nothing."""
+        m = read(f"run:{run_id}" if run_id else version)
+        snap = pick(f"run:{run_id}" if run_id else version)
+        try:
+            text = _design(snap.text, adapter.root)
+            if run_id is None:
+                return {**snap.identity(), **text}
+            rows = repo.samples(str(run_id))[-MINUTES:]
+            seen = plausibility.observed(graph.build(m, []), [r["values"] for r in rows], (repo.run(str(run_id)) or {}).get("step_seconds", 60) / 60)
+            return {**snap.identity(), **plausibility.join(text, seen), "run_id": str(run_id), "run_steps": len(rows)}
+        except (ValueError, OverflowError) as exc:
             raise fail(422, "invalid", str(exc)) from exc
