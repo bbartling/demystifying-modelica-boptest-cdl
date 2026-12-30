@@ -102,6 +102,7 @@ for (const [size, name] of [[WIDE, 'desktop'], [PHONE, 'phone']]) {
   const page = await open(address);
   await id(page, 'start').click();
   await id(page, 'stop').waitFor({ timeout: 60000 });
+  await page.waitForFunction(() => document.querySelector('[data-testid=mode]')?.innerText !== 'Simulation starting', null, { timeout: 60000 }); // Stop is there from the start on
   ok(await id(page, 'mode').innerText() === 'Simulation only', `running unarmed says ${await id(page, 'mode').innerText()}`);
   await page.waitForFunction(() => !/no value/.test(document.querySelector('[data-testid="status-sim"]')?.textContent ?? 'no value'), null, { timeout: 90000 });
   await page.waitForTimeout(6000);

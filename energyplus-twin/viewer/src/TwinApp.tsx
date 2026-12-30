@@ -391,7 +391,7 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
   }, [now, edge, relays, config.bindings, points, run, phase, active, clock, controls, controller, view, sp, applied, key, houseSample, stepAt, sampleSeconds, decidedAt, decision, error]);
   const where = config.twin || (onNf ? 'no server' : 'this computer');
   const edgeRuns = edgeAlive(edge.status, nfNow());
-  const mode = !relays.armed && (relays.release === 'pending' || relays.release === 'unknown') ? 'Outputs switched off, release not confirmed' : relays.armed ? `Outputs armed${silentSince ? ', simulation disconnected' : ''}` : silentSince ? 'Disconnected from the simulation' : active ? 'Simulation only' : onNf && edgeRuns ? `Page stopped, edge service in ${edge.status!.mode} mode` : 'Stopped';
+  const mode = !relays.armed && (relays.release === 'pending' || relays.release === 'unknown') ? 'Outputs switched off, release not confirmed' : relays.armed ? `Outputs armed${silentSince ? ', simulation disconnected' : ''}` : silentSince ? 'Disconnected from the simulation' : active ? 'Simulation only' : watch.state.phase === 'starting' || watch.state.phase === 'pending' ? 'Simulation starting' : onNf && edgeRuns ? `Page stopped, edge service in ${edge.status!.mode} mode` : 'Stopped';
   const holder = relays.relays.some((r) => holds(r)) ? 'this page' : edge.owner?.held ? 'the edge service or another page' : edge.owner ? 'nobody' : 'owner not known';
   const combined = onNf && config.combined;
   const tabs = onNf ? EDGE_TABS : [...ENGINEERING_TABS, ['live', '3D preview'], ['schematic', 'HVAC schematic']] as [Tab, string][];

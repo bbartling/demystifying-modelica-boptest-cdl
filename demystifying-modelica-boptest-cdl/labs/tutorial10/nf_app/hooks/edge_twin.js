@@ -6,6 +6,7 @@
 //
 // Trigger:  the schedule in app.json, without arguments: one minute of work.
 //           POST /api/v1/apps/energyplus-twin/hooks/edge-twin  {"action": "status" | "enable" | "disable" | "reset" | "hold" | "resume" | "configure", "by": ...}
+//           "enable" also needs "stop": the id of the stop in the status, so that nobody ends a stop that they have not seen.
 'use strict';
 
 const FIELD_OUTPUTS = false;

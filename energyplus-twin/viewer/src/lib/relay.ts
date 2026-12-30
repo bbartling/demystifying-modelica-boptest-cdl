@@ -317,8 +317,9 @@ export class RelayController {
   }
 
   release(reason = 'Relays released and disarmed.'): Promise<void> {
+    // A write may still be under way: pending stays until the outputs were read. Where nothing was held there is nothing to confirm.
+    if (this.armed || this.items.some((i) => i.commandId || i.unseen)) this.release_ = 'pending';
     this.armed = false; // at once, so that queued syncs only release
-    this.release_ = 'pending'; // a write may still be under way: this stays until the outputs were read
     this.onChange(this.state());
     return this.run(async () => {
       await this.dropAll();
@@ -388,10 +389,11 @@ export class RelayController {
   private async dropAll(): Promise<void> {
     this.armed = false;
     const failed: string[] = [];
+    const asked = this.release_ !== '' || this.items.some((i) => i.commandId || i.unseen);
     for (const i of this.items) {
       if (i.commandId || i.unseen) await this.tracked(i, () => this.drop(i)).catch((e) => failed.push(String(e instanceof Error ? e.message : e)));
     }
-    this.release_ = failed.length ? 'unknown' : 'confirmed';
+    if (asked) this.release_ = failed.length ? 'unknown' : 'confirmed';
     if (failed.length) throw new Error(failed.join('; '));
   }
 }

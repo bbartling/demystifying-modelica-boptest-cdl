@@ -260,6 +260,19 @@ describe('relay controller', () => {
     await relay.sync(HEAT);
     expect(nf.slots['bo.1'][11]).toBeNull();
   });
+  it('has nothing to confirm when nothing was ever held', async () => {
+    const nf = fakeNf();
+    const seen: string[] = [];
+    const relay = new RelayController(REVIEWED, (s) => { seen.push(s.release); }, nf.fetcher, async () => undefined);
+    void relay.load();
+    await relay.release('Another building: relays released and disarmed.');
+    expect(new Set(seen)).toEqual(new Set(['']));
+    const armed = relay.arm(); // a release that comes behind an arming still wins
+    await relay.release();
+    await armed;
+    expect([relay.state().armed, relay.state().release, nf.commands.size]).toEqual([false, '', 0]);
+  });
+
   it('a release that fails, or that nobody could see, is unknown and not confirmed', async () => {
     await relay.arm();
     await relay.sync(HEAT);
