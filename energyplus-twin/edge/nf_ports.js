@@ -247,9 +247,9 @@ function createTwin(fetcher, url, token, timeoutMs = 5000) {
       waiting = [...waiting, ...readings].slice(-600);
       if (!waiting.length) return { sent: 0 };
       const sending = waiting.slice(0, 200);
-      const answer = await call('POST', '/api/live/readings', { readings: sending });
+      const answer = await call('POST', '/api/live/readings', { readings: sending, sent_at: new Date().toISOString() });
       waiting = waiting.slice(sending.length);
-      return { sent: sending.length, live: answer };
+      return { sent: sending.length, waiting: waiting.length, live: answer.live || null };
     },
   };
 }

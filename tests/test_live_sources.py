@@ -460,7 +460,7 @@ class PaceTests(Folder):
         self.addCleanup(server.close)
         for method in ("POST", "PUT", "PATCH", "DELETE"):
             with self.subTest(method), self.assertRaises(urllib.error.HTTPError) as refused:
-                urllib.request.build_opener(urllib.request.ProxyHandler({})).open(urllib.request.Request(server.url + "/api/history", data=b"{}", method=method), timeout=10)
+                urllib.request.build_opener(urllib.request.ProxyHandler({})).open(urllib.request.Request(server.url + "/api/history", method=method), timeout=10)
             refused.exception.close()
             self.assertEqual(refused.exception.code, 501)
 

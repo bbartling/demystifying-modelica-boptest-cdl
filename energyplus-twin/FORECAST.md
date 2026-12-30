@@ -4,6 +4,8 @@ The server can replay a recording of a building minute by minute. At each minute
 
 **Nothing here has been compared with a real building.** All recordings in this repository are synthetic. The server only reads recordings. It writes to no building system.
 
+For a building that sends its readings while the server runs, see [Live predictions](LIVE.md).
+
 ## Try it
 
 ```powershell

@@ -1253,6 +1253,63 @@ paths:
           description: Job finished
         '409':
           description: Lease lost; result rejected
+  /api/live:
+    get:
+      tags: [live]
+      operationId: getLive
+      summary: State of the live predictions with every clock apart and the score of the last day
+      responses:
+        '200': {description: 'State of the live predictions with every clock apart and the score of the last day', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/live/trend:
+    get:
+      tags: [live]
+      operationId: getLiveTrend
+      summary: Each stored prediction and what was measured afterwards
+      parameters:
+        - {name: point, in: query, schema: {type: string, default: zone_temp}}
+        - {name: minutes, in: query, schema: {type: integer, minimum: 1, maximum: 4320, default: 180}}
+      responses:
+        '200': {description: 'Each stored prediction and what was measured afterwards', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/live/start:
+    post:
+      tags: [live]
+      operationId: startLive
+      summary: Follow a building from now on
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {version: {type: string, default: active}, header: {type: object}, lead_in_minutes: {type: integer}, weather_max_age_s: {type: number}, correction_minutes: {type: number}, by: {type: string}}}
+      responses:
+        '200': {description: 'Follow a building from now on', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/live/stop:
+    post:
+      tags: [live]
+      operationId: stopLive
+      summary: Stop; what is stored stays
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {by: {type: string}}}
+      responses:
+        '200': {description: 'Stop; what is stored stays', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/live/readings:
+    post:
+      tags: [live]
+      operationId: addLiveReadings
+      summary: Take readings in; the same one twice counts once
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [readings], properties: {readings: {type: array, maxItems: 1000, items: {type: object}}, sent_at: {type: string}}}
+      responses:
+        '202': {description: 'Take readings in; the same one twice counts once', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
   /api/traces:
     get:
       tags: [forecast]

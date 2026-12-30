@@ -51,6 +51,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-29 | this change | Live predictions (`live.py`, `/api/live`): readings come in over HTTP, one prediction a minute is stored before its measurement and judged after it. See [LIVE.md](energyplus-twin/LIVE.md). |
 | 2026-12-29 | this change | Edge service in `energyplus-twin/edge`: the thermostat runs once a minute as a scheduled hook without a browser. Shadow and simulated-house modes; real outputs are off in the code. |
 | 2026-12-29 | this change | Lesson 14: an archive or inbox that has its name is never deleted by a failure; `unlisted_archive_files` names what is left. Lesson 10: a package is built apart and never replaces a folder with files; the one before stays as `nf_app.before-NNN`. |
 | 2026-12-29 | this change | Lesson 10: tests, the lesson runner and the BOPTEST teaching package use folders of their own, so `results/nf_app` stays the package that you mean to install (`deploy_nf.py --out`). |

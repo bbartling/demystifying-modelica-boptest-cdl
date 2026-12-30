@@ -57,6 +57,7 @@ It prints the token once, and an entry with its hash for the tokens file. `X-Con
 | `TWIN_STEP_SECONDS` | 60 | Default communication interval |
 | `TWIN_ARCHIVE_DIR` | `archives` beside `TWIN_DB` | Folder for exported forecasts |
 | `TWIN_INBOX` | none | Files with readings of live sources, separated like the folders in `PATH`. Storage reports and paired backups include them |
+| `TWIN_LIVE_DIR` | `live` beside `TWIN_DB` | Readings and predictions of the live service |
 | `TWIN_DB`, `TWIN_MODEL_DB` | `/data` in the container | Run database and model store. Only one server may own them |
 
 ## Time
@@ -114,5 +115,7 @@ An export works in a hidden folder `.export-…` of its own in the archive folde
 **New files.** Backups, archives, a database that was read back, a restored inbox and a new model store get their name in one step that fails if the name is taken. A disk without hard links needs a system that can rename without replacing (Linux and macOS can on most local disks). Where neither works the command refuses, and nothing is written under that name: use a folder on another disk. If the disk reports an error right after the name was given, the file is there and complete, but may be lost if the power fails; a file that has its name is not deleted again, also when the export or restore fails after it, and the message names it. The next restore uses such an inbox; such an archive is not listed, so export again. A paired backup is a folder: where the disk can not rename without replacing, it can take the place of an empty folder, never of one with files.
 
 `verify` checks every byte and every chain. `read` makes a new run database; start a second server with `TWIN_DB` on it and `TWIN_MODEL_DB` on a new file to see the same series. On the command line, `apply --yes-delete <plan hash>` needs the server stopped.
+
+**Live predictions.** About 3 MB a day for five points, never deleted by itself, and not part of a paired backup: stop the service with `POST /api/live/stop` and copy the folder. It stops with a message when less than 200 MB are free.
 
 **Backup.** A paired backup (`model-backup --with-runs`) holds traces, forecasts, attempts, minutes, references, policy and tombstones, and the files in `TWIN_INBOX`. After a restore, a forecast that was running is `interrupted` and does not start again by itself. An inbox that is still there is never replaced: it stays when it goes on from the one in the backup, and otherwise the restore is refused. A program that collects readings holds `<inbox>.lock` while it runs, and a restore that puts an inbox in place needs it alone: stop the collector first. **Programs of an older version know no lock, so stop all of them before a restore.** If a restore of the databases fails, an inbox that was already put in place stays, with every reading that came in since, and the message says so. The next restore goes on from it. On Windows at most 64 programs can have one inbox open for writing.
