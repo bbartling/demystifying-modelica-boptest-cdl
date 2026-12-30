@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 from typing import Any, Mapping
 
-from . import checks, idf, model, receipts, study, validate
+from . import checks, convert, idf, model, receipts, study, validate
 from .model_store import WEATHER, ModelStore, utc
 
 KINDS = ("calibrated", "fresh")
@@ -134,8 +134,44 @@ def weather(name: str, data: bytes) -> tuple[dict[str, Any] | None, list[dict[st
 def text_of(store: ModelStore, doc: Mapping[str, Any]) -> str:
     if doc["sha256"] is None:
         raise ValueError("this import has no readable model")
-    data = store.import_file(doc["id"], doc.get("converted_file") or doc["model_file"])
+    data = store.import_file(doc["id"], (doc.get("conversion") or {}).get("file") or doc.get("converted_file") or doc["model_file"])
     return data.decode("utf-8")
+
+
+def received_text(store: ModelStore, doc: Mapping[str, Any]) -> str:
+    """The IDF text as it was brought in, before any change of version."""
+    return text_of(store, {**doc, "conversion": None})
+
+
+def conversion_plan(store: ModelStore, adapter: Any, doc: Mapping[str, Any]) -> dict[str, Any]:
+    """The steps to the version of this service, before anything is started."""
+    root = getattr(adapter, "root", None)
+    sch = idf.schema(root) if root else None
+    wanted = sch.version if sch else validate.SUPPORTED
+    if doc["sha256"] is None:
+        return {**convert.plan(None, wanted, None), "why": "this import has no readable IDF text. The converters of EnergyPlus read IDF only"}
+    return convert.plan(convert.version_of(received_text(store, doc)), wanted, root)
+
+
+def convert_import(store: ModelStore, adapter: Any, import_id: str, stop: Any = None, tell: Any = None) -> dict[str, Any]:
+    """Convert the text of an import, check the result afresh and keep it beside the original. A failure keeps only its reason."""
+    doc = store.imported(import_id)
+    way = conversion_plan(store, adapter, doc)
+    try:
+        text, record = convert.chain(received_text(store, doc), way["to"], adapter.root, stop, tell)
+        static = validate.check(text, adapter.root)
+    except (convert.Failed, convert.Stopped, ValueError) as exc:
+        if not (doc.get("conversion") or {}).get("file"):  # an earlier good result stays
+            store.update_import(import_id, conversion={"state": "stopped" if isinstance(exc, convert.Stopped) else "failed", "at": utc(), "from": way["from"], "to": way["to"], "why": str(exc)})
+        raise
+    findings = static["findings"]
+    if doc.get("weather_file") and static["schema"]:
+        findings = findings + checks.weather_findings(text, adapter, store.import_file(import_id, doc["weather_file"]))
+    errors = sum(f["severity"] == "error" for f in findings)
+    name = next(n for n in (f"version-{way['to']}.idf", *(f"version-{way['to']}-{i}.idf" for i in range(2, MAX_FILES + 3))) if n.casefold() not in {k.casefold() for k in doc["files"]})
+    result = {**record, "state": "done", "at": utc(), "file": name, "sha256": model.sha256(text), "errors": errors, "warnings": sum(f["severity"] == "warning" for f in findings), "findings": findings[:300],
+              "summary": static["summary"], "note": "A calibration that came with the original belongs to the original, its version of EnergyPlus and its weather. Check it again for this text."}
+    return store.add_conversion(import_id, result, name, text.encode("utf-8"))
 
 
 def stage(store: ModelStore, import_id: str, expected: str | None = None) -> dict[str, Any]:
@@ -143,8 +179,10 @@ def stage(store: ModelStore, import_id: str, expected: str | None = None) -> dic
     from . import model_workspace
 
     doc = store.imported(import_id)
-    if doc["readiness"] == "inspect_only":
-        raise ValueError(f"the import can only be read: it has {doc['errors']} errors")
+    changed = (doc.get("conversion") or {}).get("file")
+    errors = doc["conversion"]["errors"] if changed else doc["errors"]
+    if errors or not changed and doc["readiness"] == "inspect_only":
+        raise ValueError(f"the {'converted text' if changed else 'import'} can only be read: it has {errors} errors")
     candidate = model_workspace.stage(text_of(store, doc), f"import {import_id}: {doc['title']}"[:200], expected,
                                       store.import_file(import_id, doc["weather_file"]) if doc["weather_file"] else None)
     store.update_import(import_id, candidate_id=candidate["id"])

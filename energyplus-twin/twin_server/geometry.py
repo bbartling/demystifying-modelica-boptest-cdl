@@ -423,6 +423,9 @@ def _public(row: dict[str, Any]) -> dict[str, Any]:
 def build(model: Model) -> dict[str, Any]:
     if model.sch is None:
         raise ValueError("the geometry needs Energy+.schema.epJSON of the installed EnergyPlus")
+    stated = model.one("Version")
+    if stated is not None and ".".join(stated.get(0).split(".")[:2]) != model.sch.version:
+        raise ValueError(f"the model is of EnergyPlus {stated.get(0) or 'unknown'} and this service reads {model.sch.version}. Its vertices would be read from the wrong fields. Convert it first")
     reader = _Reader(model)
     reader.read()
     zones = _zones(reader)

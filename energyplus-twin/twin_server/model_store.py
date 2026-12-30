@@ -602,6 +602,18 @@ class ModelStore:
             db.execute("UPDATE imports SET doc = ? WHERE id = ?", (json.dumps(doc), import_id))
             return doc
 
+    def add_conversion(self, import_id: str, result: Mapping[str, Any], name: str, data: bytes) -> dict[str, Any]:
+        """Keep a converted text beside the original files, with the record of how it was made. The original stays as it is."""
+        with self._open(write=True) as db:
+            doc = self._import(db, import_id)
+            if name in doc["files"] or (doc.get("conversion") or {}).get("file"):
+                raise ValueError("this import has a converted text already")
+            row = {"sha256": self._put_object(db, data), "bytes": len(data)}
+            db.execute("INSERT INTO import_files VALUES (?, ?, ?)", (import_id, name, row["sha256"]))
+            doc = {**doc, "conversion": dict(result), "derived_files": {**doc.get("derived_files", {}), name: row}}
+            db.execute("UPDATE imports SET doc = ? WHERE id = ?", (json.dumps(doc), import_id))
+            return doc
+
     def add_receipt(self, import_id: str, receipt: Mapping[str, Any], verified: Mapping[str, Any], note: str, files: Mapping[str, bytes]) -> dict[str, Any]:
         """Add the result of a check. Earlier receipts stay as they are. `files`: what was simulated and is not an original of the import.
 

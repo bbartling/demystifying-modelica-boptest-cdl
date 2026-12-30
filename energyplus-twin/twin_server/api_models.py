@@ -9,7 +9,7 @@ from fastapi import FastAPI, Query
 from fastapi.responses import Response
 from pydantic import Field
 
-from . import checks, drawing, graph, idf, imports, model, model_workspace, profiles
+from . import checks, convert, drawing, graph, idf, imports, model, model_workspace, profiles
 from .body import RequestBody
 from .snapshot import RULES, Snapshot
 
@@ -133,6 +133,43 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_run: A
         except KeyError as exc:
             raise fail(404, "not found", "no such file") from exc
         return Response(data, media_type="application/octet-stream", headers={"Content-Disposition": "attachment", "X-Content-Type-Options": "nosniff"})
+
+    jobs = convert.Jobs()
+    app.state.conversions = jobs
+
+    @app.get("/api/model/imports/{import_id}/conversion", tags=["models"])
+    def conversion(import_id: uuid.UUID):
+        """The steps from the version of the import to the version of this service, what is missing here, the job that runs, and the last result with its differences."""
+        doc = find(import_id)
+        try:
+            way = imports.conversion_plan(revisions, adapter, doc)
+        except ValueError as exc:
+            raise fail(422, "invalid", str(exc)) from exc
+        return {"plan": way, "job": jobs.of(str(import_id)), "result": doc.get("conversion")}
+
+    @app.post("/api/model/imports/{import_id}/conversion", tags=["models"], status_code=202, dependencies=[may_propose])
+    def start_conversion(import_id: uuid.UUID):
+        """Convert the text with the programs of the installed EnergyPlus, in the background. The original and the active model stay as they are."""
+        doc = find(import_id)
+        try:
+            way = imports.conversion_plan(revisions, adapter, doc)
+        except ValueError as exc:
+            raise fail(422, "invalid", str(exc)) from exc
+        if not way["possible"]:
+            raise fail(422, "invalid", way["why"])
+        if (doc.get("conversion") or {}).get("file"):
+            raise fail(409, "conflict", "this import has a converted text already")
+        try:
+            return jobs.start(str(import_id), lambda stop, tell: imports.convert_import(revisions, adapter, str(import_id), stop, tell))
+        except convert.Busy as exc:
+            raise fail(409, "busy", str(exc)) from exc
+
+    @app.delete("/api/model/imports/{import_id}/conversion", tags=["models"], dependencies=[may_propose])
+    def stop_conversion(import_id: uuid.UUID):
+        """Stop the conversion that runs. Nothing of it is kept."""
+        find(import_id)
+        jobs.stop(str(import_id))
+        return {"job": jobs.of(str(import_id))}
 
     @app.post("/api/model/imports/{import_id}/candidate", tags=["models"], status_code=201, dependencies=[may_propose])
     def import_candidate(import_id: uuid.UUID):
