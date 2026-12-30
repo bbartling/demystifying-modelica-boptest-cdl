@@ -9,7 +9,7 @@ type Step = {
 };
 type Report = { format: string; sha256: string; kinds: Record<string, string>; decisions: Record<Step['decision'], string>; counts: Record<Step['decision'], number>; steps: Step[]; never: string[] };
 type Case = { steps_per_hour: number; state: string; fuels_kwh?: Record<string, number>; unmet?: Record<string, number>; runtime_s?: number; memory_mb?: number | null; error?: string };
-type Study = { id: string; kind: string; state: string; error: string | null; done: number; total: number; model_sha256: string; result: null | { source_steps: number; says: string[]; not_tested: string[]; window_minutes: number; groups: { period: string; group: 'fixed' | 'resized'; cases: Case[] }[] } };
+type Study = { id: string; kind: string; state: string; error: string | null; done: number; total: number; model_sha256: string; result: null | { source_steps: number; says: string[]; not_tested: string[]; window_minutes: number; limits: { energy_pct: number; peak_pct: number }; groups: { period: string; group: 'fixed' | 'resized'; cases: Case[] }[] } };
 
 const NAME: Record<string, string> = {
   conduction_ctf: 'Heat through layers: transfer functions', conduction_condfd: 'Heat through layers: finite differences', moisture_empd: 'Moisture near the surface', moisture_hamt: 'Heat and moisture in all layers', convection_inside: 'Convection inside', convection_outside: 'Convection outside',
@@ -88,7 +88,7 @@ function Steps({ r }: { r: NonNullable<Study['result']> }) {
       <ul>{r.says.map((s) => <li key={s}>{s}</li>)}</ul>
       <details><summary>Numbers</summary><div className="wb-scroll"><table><thead><tr><th>Days</th><th>Equipment</th><th>Steps per hour</th>{fuels.map((f) => <th key={f}>{f.replace(/_/g, ' ')}, kWh</th>)}<th>Computed in, s</th><th>Memory, MB</th></tr></thead>
         <tbody>{r.groups.flatMap((g) => g.cases.map((c) => <tr key={`${g.period}${g.group}${c.steps_per_hour}`}><td>{g.period}</td><td>{g.group === 'fixed' ? 'the same sizes' : 'sized again'}</td><td>{c.steps_per_hour}{c.steps_per_hour === r.source_steps ? ' (model)' : ''}</td>{fuels.map((f) => <td key={f}>{n(c.fuels_kwh?.[f], 1)}</td>)}<td>{n(c.runtime_s, 1)}</td><td>{n(c.memory_mb)}</td></tr>))}</tbody></table></div></details>
-      <small>Not tested: {r.not_tested.join('; ')}. A finer step is not more measured. Never choose a step because a bill then fits better.</small>
+      <small>Limits of this service: {r.limits.energy_pct} % of energy, {r.limits.peak_pct} % of a peak. Not tested: {r.not_tested.join('; ')}. A finer step is not more measured. Never choose a step because a bill then fits better.</small>
     </section>
   );
 }
