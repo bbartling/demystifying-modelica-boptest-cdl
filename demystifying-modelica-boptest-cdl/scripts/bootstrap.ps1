@@ -261,7 +261,7 @@ if (Test-Path (Join-Path $Repo "labs\tutorial08\blast.py")) {
     Add-Result "8 CDL FPT" "SKIP" "optional lesson"
 }
 Invoke-Lesson "9 BOPTEST digital twin" @("labs/tutorial09/run_all.py")
-Invoke-Lesson "10 Normal Framework twin" @("labs/tutorial10/run_all.py")
+Write-Host "Lesson 10 moved to https://github.com/normalframework/nf-hvac-functional-test"
 Invoke-Lesson "12 offline field comparison" @("labs/tutorial12/run_all.py")
 
 if ($WithWorkbench) {

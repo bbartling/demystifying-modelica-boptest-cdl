@@ -1,5 +1,6 @@
 /** Client of the EnergyPlus twin server. Plain HTTP and JSON, the same for every platform. */
 
+import type { Score } from './identity';
 import type { TwinProjectBundle } from './projectConfig';
 
 export type Run = {
@@ -16,12 +17,14 @@ export type Run = {
   finished: boolean;
   step_ms: number | null;
   error_text: string | null;
+  model_sha256?: string | null;
   controller_id?: string;
+  control_owner?: string | null;
   controller?: { controller_id: string; label: string; runs_on: string; algorithm?: string; compose_profile?: string | null };
 };
 export type Sample = Record<string, number | null>;
 export type TracePoint = { step: number; c: number };
-type Score = { nmbe_pct: number; cvrmse_pct: number; pass: boolean };
+type Metrics = { nmbe_pct: number; cvrmse_pct: number; pass: boolean };
 type Limits = { nmbe_pct: number; cvrmse_pct: number };
 export type WeatherInfo = { file: string; location: string; kind: string; source: string };
 export type ControllerOption = {
@@ -51,15 +54,16 @@ export type DemoResponse = {
 };
 
 export type Guideline14 = {
+  score_of_active?: Score;
   same_model_as_live_twin: boolean;
   simulated_days: number;
   target: { kind: string; note: string };
   model: { name: string; engine_version: string; weather_file: string; method: string; idf_sha256: string; inputs: { infiltration_ach: number; lighting_w_per_m2: number } };
   model_id: string;
-  monthly: Score & { limits: Limits; scored: boolean };
+  monthly: Metrics & { limits: Limits; scored: boolean };
   hourly: { limits: Limits; scored: boolean; pass: boolean | null; note: string };
-  baseline: Score;
-  live_step_check: Score & { step_s: number; annual_kwh: number };
+  baseline: Metrics;
+  live_step_check: Metrics & { step_s: number; annual_kwh: number };
   fuel: { electricity: boolean; gas: boolean };
   annual: { bill_kwh: number; model_kwh: number; heating_kwh: number; cooling_kwh: number; fans_kwh: number };
   months: { month: number; bill_kwh: number; model_kwh: number; baseline_kwh: number; error_pct: number; heating_kwh: number; cooling_kwh: number; fans_kwh: number }[];
@@ -69,38 +73,74 @@ export type Guideline14 = {
 export const ACTIVE: Run['status'][] = ['created', 'starting', 'ready', 'running'];
 export const isActive = (run: Run | null) => run !== null && ACTIVE.includes(run.status) && !run.finished;
 
+/** Kept for this browser tab only, and never part of the bundle. Servers without tokens do not need it. */
+const unsaved = new Map<string, string>(); // for a browser that blocks storage: the token then lasts until the page is reloaded
+export function tokenOf(url: string): string {
+  try {
+    return sessionStorage.getItem(`twin_token ${url}`) ?? '';
+  } catch {
+    return unsaved.get(url) ?? '';
+  }
+}
+export function saveToken(url: string, token: string) {
+  try {
+    if (token) sessionStorage.setItem(`twin_token ${url}`, token);
+    else sessionStorage.removeItem(`twin_token ${url}`);
+  } catch {
+    unsaved.set(url, token);
+  }
+}
+
+const RUN = { timeoutMs: 30000 };
+
+export const newKey = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
 export class TwinServer {
   readonly url: string;
   readonly controlOwner: string;
+  /** When this server last gave any answer, an error included. */
+  answeredAt: number | null = null;
   constructor(url: string, controlOwner = '') {
     this.url = url;
     this.controlOwner = controlOwner;
   }
 
-  private headers(mutating: boolean): Record<string, string> | undefined {
-    if (!mutating) return undefined;
+  private headers(mutating: boolean, key?: string): Record<string, string> | undefined {
+    const token = tokenOf(this.url);
+    const known: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+    if (!mutating) return token ? known : undefined;
     return {
+      ...known,
       'Content-Type': 'application/json',
-      'Idempotency-Key': `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      'Idempotency-Key': key ?? newKey(),
       ...(this.controlOwner ? { 'X-Control-Owner': this.controlOwner } : {}),
     };
   }
 
-  private async call<T>(path: string, body?: unknown): Promise<T> {
+  /** For the model and physics pages: any method, and time for a simulation. key: the same one makes a request that is sent again harmless. */
+  request = <T>(path: string, options: { method?: string; body?: unknown; timeoutMs?: number; version?: string; key?: string } = {}) => this.call<T>(path, options.body, options);
+
+  private async call<T>(path: string, body?: unknown, options: { method?: string; timeoutMs?: number; version?: string; key?: string } = {}): Promise<T> {
     let r: Response;
     try {
       r = await fetch(this.url + path, {
-        method: body === undefined ? 'GET' : 'POST',
+        method: options.method ?? (body === undefined ? 'GET' : 'POST'),
         cache: 'no-store',
-        headers: this.headers(body !== undefined),
+        headers: { ...this.headers(body !== undefined || options.method === 'DELETE', options.key), ...(options.version ? { 'If-Match-Version': options.version } : {}) },
         body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(options.timeoutMs ?? 10000),
       });
-    } catch {
-      throw new Error(`No answer from ${this.url || 'the twin server'}`);
+    } catch (e) {
+      const where = this.url || 'the twin server';
+      const late = (e as Error).name === 'TimeoutError' && body !== undefined;
+      throw Object.assign(new Error(late ? `No answer from ${where} in time. It may still finish the work.` : `No answer from ${where}`), { unanswered: true });
     }
+    this.answeredAt = Date.now();
     const answer = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(answer.detail || answer.error || `HTTP ${r.status}`);
+    if (!r.ok) {
+      const text = typeof answer.detail === 'string' ? answer.detail : answer.error || `HTTP ${r.status}`;
+      throw Object.assign(new Error(text), { status: r.status, report: answer.report, ...(r.status === 502 || r.status === 504 ? { unanswered: true } : {}) }); // a proxy may have lost the answer
+    }
     return answer as T;
   }
 
@@ -116,7 +156,7 @@ export class TwinServer {
   sourceText = async (sourceId: string) => {
     let r: Response;
     try {
-      r = await fetch(`${this.url}/api/sources/${sourceId}`, { cache: 'no-store', signal: AbortSignal.timeout(15000) });
+      r = await fetch(`${this.url}/api/sources/${sourceId}`, { cache: 'no-store', headers: this.headers(false), signal: AbortSignal.timeout(15000) });
     } catch {
       throw new Error(`No answer from ${this.url || 'the twin server'}`);
     }
@@ -126,10 +166,13 @@ export class TwinServer {
     }
     return r.text();
   };
+  /** Active runs that this browser started. */
+  runsOf = async () => (this.controlOwner ? (await this.call<Run[]>('/api/runs?active=true&limit=100')).filter((r) => r.control_owner === this.controlOwner).map((r) => r.run_id) : []);
   run = (id: string) => this.call<Run>(`/api/runs/${id}`);
-  create = (body: unknown) => this.call<Run>('/api/runs', body);
-  write = (id: string, inputs: Sample) => this.call(`/api/runs/${id}/inputs`, { inputs });
-  stop = (id: string) => this.call(`/api/runs/${id}/stop`, {});
+  // The server waits up to 15 s for an engine that starts and up to 10 s for one that ends, so these wait longer.
+  create = (body: unknown) => this.call<Run>('/api/runs', body, RUN);
+  write = (id: string, inputs: Sample) => this.call(`/api/runs/${id}/inputs`, { inputs }, RUN);
+  stop = (id: string) => this.call(`/api/runs/${id}/stop`, {}, RUN);
   artifact = (modelId: string) => `${this.url}/api/models/${modelId}/artifact`;
 
   async sample(id: string): Promise<Sample> {

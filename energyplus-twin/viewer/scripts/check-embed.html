@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Embed check</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/house-viewer.css" />
+    <style>
+      body { margin: 0; }
+      .stage { width: 600px; height: 400px; }
+    </style>
+  </head>
+  <body>
+    <script type="module">
+      import { createHouseViewer, emptySignals } from '/house-viewer.js';
+
+      const probe = document.createElement('canvas');
+      probe.width = 96;
+      probe.height = 64;
+      const ctx = probe.getContext('2d', { willReadFrequently: true });
+      let stage = null;
+      const log = [];
+      const references = {};
+
+      function picture() {
+        const canvas = stage?.querySelector('canvas');
+        if (!canvas?.width || getComputedStyle(canvas).visibility === 'hidden') return null;
+        ctx.clearRect(0, 0, 96, 64);
+        ctx.drawImage(canvas, 0, 0, 96, 64);
+        return ctx.getImageData(0, 0, 96, 64).data;
+      }
+      function distance(a, b) {
+        let sum = 0;
+        for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+        return sum / a.length;
+      }
+      function kind() {
+        const now = picture();
+        if (!now) return 'nothing';
+        return Object.keys(references).find((name) => distance(now, references[name]) < 0.3) ?? 'other';
+      }
+      const text = (role) => stage?.querySelector(`[role="${role}"]`)?.textContent ?? '';
+      const record = (painted) => log.push({ painted, kind: kind(), note: text('status'), alert: text('alert') });
+      (function frame() {
+        if (stage) record(true);
+        requestAnimationFrame(frame);
+      })();
+      new MutationObserver(() => { if (stage) record(false); }).observe(document.body, { subtree: true, childList: true, characterData: true });
+
+      const frames = async (n) => { for (let i = 0; i < n; i++) await new Promise((r) => requestAnimationFrame(r)); };
+
+      window.check = {
+        frames,
+        references,
+        log,
+        emptySignals,
+        ready: 0,
+        async open(options = {}) {
+          this.close();
+          const container = document.createElement('div');
+          container.className = 'stage';
+          document.body.appendChild(container);
+          this.ready = 0;
+          this.viewer = await createHouseViewer({ container, onReady: () => { this.ready++; }, ...options });
+          stage = container;
+          log.length = 0;
+        },
+        close() {
+          this.viewer?.destroy();
+          this.viewer = null;
+          stage?.remove();
+          stage = null;
+        },
+        stage: () => stage,
+        keep(name) { references[name] = picture().slice(); },
+        difference: (a, b) => distance(references[a], references[b]),
+        running: (zoneC) => ({ ...emptySignals('running'), zoneC, outdoorC: zoneC }),
+      };
+    </script>
+  </body>
+</html>

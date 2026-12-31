@@ -1,6 +1,12 @@
 """Lesson 11 VAV reheat bench: the acceptance checks, without EnergyPlus or BOPTEST."""
+import sys
 import unittest
+from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_paths import COURSE  # noqa: E402
+
+sys.path.insert(0, str(COURSE))
 from labs.tutorial11 import vav_reheat as vav
 
 

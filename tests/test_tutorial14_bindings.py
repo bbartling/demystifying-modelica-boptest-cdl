@@ -18,10 +18,10 @@ sys.path.insert(0, str(LAB / "bindings"))
 sys.path.insert(0, str(LAB))
 
 import check  # noqa: E402
-from twin_server.eplus_worker import VARIABLES  # noqa: E402
+from twin_server.profiles import io_map  # noqa: E402
 
 load = lambda p: json.loads(p.read_text(encoding="utf-8"))
-SIM = {*VARIABLES, "heating_power_w", "heating_setpoint_c", "cooling_setpoint_c", "unit_enable", "fan_override"}
+SIM = {*io_map()["outputs"], "heating_power_w", "heating_setpoint_c", "cooling_setpoint_c", "unit_enable", "fan_override"}
 
 
 class BindingTests(unittest.TestCase):

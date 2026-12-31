@@ -68,9 +68,9 @@
   --muted: #5a6b7d;
   --accent: #2a7aba;
   --accent-2: #2a9d7a;
-  --warn: #b8860b;
-  --bad: #c43c3c;
-  --ok: #228b4a;
+  --warn: #7d5a00;
+  --bad: #b02f2f;
+  --ok: #1a7038;
   --scene-bg: #dce4ee;
   --pin-bg: #f7f9fc;
   --bar-bg: rgba(255, 255, 255, 0.96);
@@ -191,3 +191,9 @@ body,
 .pin strong { color: var(--text); font-size: 14px; font-weight: 700; }
 .pin small { display: block; font-size: 9px; color: var(--muted); }
 .pin[data-muted] { filter: saturate(0.3); }
+
+.score-badge { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; font-weight: 600; font-size: 12px; }
+.score-badge.ok { color: var(--ok); }
+.score-badge.warn { color: var(--warn); }
+.score-badge.bad { color: var(--bad); }
+.score-detail p { margin: 4px 0; }

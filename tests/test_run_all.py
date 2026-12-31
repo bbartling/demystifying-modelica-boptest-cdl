@@ -21,12 +21,19 @@ sys.path.insert(0, str(COURSE))
 
 import run_all  # noqa: E402
 
+NF_LESSON = (LABS / "tutorial10" / "run_all.py").is_file()
+
+
+def installed_numbers(numbers):
+    return [n for n in numbers if n != 10 or NF_LESSON]
+
 
 class PlaceholderStatusTests(unittest.TestCase):
     def test_placeholder_lessons_report_skip_on_success(self):
         lessons = [x for x in run_all.discover_lessons(run_all.LABS) if x.number in (8, 9)]
         self.assertEqual(len(lessons), 2)
-        with redirect_stdout(io.StringIO()):
+        # The marker file is what an earlier run left; without this the result depends on the order of the tests.
+        with redirect_stdout(io.StringIO()), patch.object(run_all, "lesson_reported_skip", return_value=True):
             results = run_all.execute(
                 lessons, skip=None, only=None, dry_run=False, runner=lambda _: 0, continue_on_error=True
             )
@@ -69,7 +76,7 @@ class DiscoverTests(unittest.TestCase):
         lessons = run_all.discover_lessons(LABS)
         self.assertEqual(
             [lesson.key for lesson in lessons],
-            [
+            [key for key in [
                 "tutorial00",
                 "tutorial01",
                 "tutorial02",
@@ -84,7 +91,7 @@ class DiscoverTests(unittest.TestCase):
                 "tutorial12",
                 "tutorial14",
                 "tutorial15",
-            ],
+            ] if key != "tutorial10" or NF_LESSON],
         )
         for lesson in lessons:
             self.assertEqual(lesson.script.name, "run_all.py")
@@ -133,7 +140,7 @@ class SelectionTests(unittest.TestCase):
         for tokens in forms:
             with self.subTest(tokens=tokens):
                 chosen, skipped = run_all.select_lessons(self.lessons, skip=tokens, only=[])
-                self.assertEqual([lesson.number for lesson in chosen], [0, 1, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15])
+                self.assertEqual([lesson.number for lesson in chosen], installed_numbers([0, 1, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15]))
                 self.assertEqual([lesson.number for lesson in skipped], [2, 3])
 
     def test_only_keeps_the_requested_lessons_in_course_order(self):
@@ -141,7 +148,7 @@ class SelectionTests(unittest.TestCase):
             self.lessons, skip=[], only=["lesson4", "0"]
         )
         self.assertEqual([lesson.number for lesson in chosen], [0, 4])
-        self.assertEqual([lesson.number for lesson in skipped], [1, 2, 3, 5, 6, 7, 8, 9, 10, 12, 14, 15])
+        self.assertEqual([lesson.number for lesson in skipped], installed_numbers([1, 2, 3, 5, 6, 7, 8, 9, 10, 12, 14, 15]))
 
     def test_skip_and_only_together_are_rejected(self):
         with self.assertRaises(ValueError):

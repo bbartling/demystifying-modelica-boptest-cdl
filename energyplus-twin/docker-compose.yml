@@ -7,13 +7,25 @@ services:
     build:
       context: ..
       dockerfile: energyplus-twin/Dockerfile
-    image: energyplus-twin:0.2
+    image: energyplus-twin:0.3
     platform: linux/amd64
+    stop_grace_period: 30s
     ports:
       - "${TWIN_BIND:-127.0.0.1}:${TWIN_PORT:-5010}:5010"
     environment:
-      TWIN_MAX_RUNS: "3"
+      TWIN_MAX_RUNS: "${TWIN_MAX_RUNS:-3}"
+      TWIN_KEEP_RUNS: "${TWIN_KEEP_RUNS:-20}"
+      TWIN_STUDY_WORKERS: "${TWIN_STUDY_WORKERS:-2}"
+      TWIN_MAX_BODY_MB: "${TWIN_MAX_BODY_MB:-16}"
+      TWIN_IDLE_STOP_S: "${TWIN_IDLE_STOP_S:-1800}"
+      TWIN_INPUT_STALE_S: "${TWIN_INPUT_STALE_S:-}"
       TWIN_STEP_SECONDS: "${TWIN_STEP_SECONDS:-60}"
+      # Who may use the server, see OPERATIONS.md. Empty: open, and only for pages of this server.
+      # TWIN_TOKENS_FILE is a path in the container. Put the file on the volume, for example /data/tokens.json.
+      TWIN_API_KEY: "${TWIN_API_KEY:-}"
+      TWIN_TOKENS_FILE: "${TWIN_TOKENS_FILE:-}"
+      TWIN_PROTECT_READS: "${TWIN_PROTECT_READS:-}"
+      TWIN_CORS: "${TWIN_CORS:-}"
     volumes:
       - twin-data:/data
     init: true

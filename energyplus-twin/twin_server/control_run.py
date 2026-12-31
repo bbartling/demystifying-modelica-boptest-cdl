@@ -1,4 +1,4 @@
-"""Input shaping, equipment-call expansion, control_owner and optional API key."""
+"""Input shaping, equipment-call expansion and control_owner. Permissions are in auth.py."""
 from __future__ import annotations
 
 from typing import Any, Mapping
@@ -23,9 +23,10 @@ def writable_keys(adapter: Any | None = None) -> frozenset[str]:
     return WRITE_KEYS | adapter_writable_names(adapter)
 
 
-def split_inputs(_controller_id: str, inputs: Mapping[str, Any], adapter: Any | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+def split_inputs(_controller_id: str, inputs: Mapping[str, Any], adapter: Any | None = None,
+                 names: Any = None) -> tuple[dict[str, Any], dict[str, Any]]:
     """Writable API / adapter points are actuator overrides; other keys are stored as comfort metadata."""
-    keys = writable_keys(adapter)
+    keys = writable_keys(adapter) if names is None else names
     comfort: dict[str, Any] = {}
     actuator: dict[str, Any] = {}
     for name, value in inputs.items():
@@ -81,23 +82,3 @@ def assert_control_owner(run: Mapping[str, Any], client_owner: str | None) -> No
         from .runner import Busy
 
         raise Busy(f"another control client owns this run ({want}); send a matching X-Control-Owner header")
-
-
-def optional_api_key() -> str | None:
-    import os
-
-    key = (os.environ.get("TWIN_API_KEY") or "").strip()
-    return key or None
-
-
-def assert_api_auth(authorization: str | None) -> None:
-    """When TWIN_API_KEY is set, mutating calls need Authorization: Bearer <key>."""
-    want = optional_api_key()
-    if not want:
-        return
-    prefix = "Bearer "
-    got = authorization or ""
-    if got != prefix + want:
-        from .runner import Busy
-
-        raise Busy("API authentication failed; set Authorization Bearer to TWIN_API_KEY")

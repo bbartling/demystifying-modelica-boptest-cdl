@@ -4,6 +4,8 @@ import react from '@vitejs/plugin-react';
 /** ES library build for `createHouseViewer` (agents and host pages). */
 export default defineConfig({
   plugins: [react()],
+  // The library runs in a plain page, which has no `process`.
+  define: { 'process.env.NODE_ENV': '"production"' },
   build: {
     emptyOutDir: false,
     outDir: 'dist/embed',

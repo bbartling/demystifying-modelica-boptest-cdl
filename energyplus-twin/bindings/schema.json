@@ -88,6 +88,44 @@
                 "type": "string"
               }
             }
+          },
+          "pin": {
+            "type": "object",
+            "required": [
+              "uuid",
+              "object",
+              "device"
+            ],
+            "additionalProperties": false,
+            "description": "Set by the person who looked at the device: which point, object and device this is. An output without it is shown and never written. The wiring check of the page shows the text to copy.",
+            "properties": {
+              "uuid": {
+                "type": "string",
+                "pattern": "."
+              },
+              "object": {
+                "type": "string",
+                "pattern": "^[a-z]+\\.[0-9]+$"
+              },
+              "device": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "net": {
+                    "type": "integer"
+                  },
+                  "mac": {
+                    "type": "string"
+                  },
+                  "adr": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
           }
         }
       }

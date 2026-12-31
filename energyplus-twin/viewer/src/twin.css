@@ -240,7 +240,7 @@ figcaption i.before { height: 0; border-top: 2px dashed var(--bad); vertical-ali
 .code-panel-pre .token.punctuation { color: var(--code-fg); opacity: 0.85; }
 
 /* HVAC schematic. Classes sim and real set the text colour; drawings use it as currentColor. */
-.plant { display: flex; flex-direction: column; padding: 12px 16px 56px; overflow: hidden; }
+.plant { display: flex; flex-direction: column; padding: 44px 16px 56px; overflow: hidden; } /* the model line is above the controls */
 .strip { flex: 0 0 auto; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 22px; min-height: 38px; padding-bottom: 4px; }
 .strip .note { min-width: 52px; }
 .schematic { flex: 1; min-height: 0; width: 100%; }
@@ -302,3 +302,33 @@ figcaption i.before { height: 0; border-top: 2px dashed var(--bad); vertical-ali
   .tables { grid-template-columns: 1fr; }
   .legend { gap: 8px; font-size: 11px; }
 }
+
+.model-line { position: absolute; z-index: 21; top: calc(var(--twin-bar) + 6px); left: 12px; display: flex; flex-wrap: wrap; gap: 4px 12px; max-width: calc(100% - 24px); padding: 5px 10px; border-radius: 8px; background: var(--float-bg); border: 1px solid var(--line); font-size: 12px; color: var(--text); }
+.model-line code { font-size: 11px; }
+.models-tab.under-line { padding-top: 52px; }
+@media (max-width: 600px) { .models-tab.under-line { padding-top: 84px; } }
+.building-view { position: absolute; inset: calc(var(--twin-bar) + 44px) 0 0; overflow-y: auto; padding: 12px max(16px, calc(50% - 600px)) 60px; color: var(--text); }
+.building-view h1 { margin: 0 0 6px; font-size: 24px; overflow-wrap: anywhere; }
+.building-view table { width: 100%; margin-top: 14px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.building-view caption { text-align: left; color: var(--muted); padding-bottom: 6px; }
+.building-view th, .building-view td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: left; overflow-wrap: anywhere; }
+.building-view td { text-align: right; white-space: nowrap; }
+.building-view button { min-height: 44px; padding: 8px 14px; }
+@media (max-width: 760px) { .building-view { inset: calc(var(--twin-bar) + 84px) 0 0; } }
+
+.gl14 section { margin-top: 26px; }
+.gl14 h2 { margin: 18px 0 6px; font-size: 20px; }
+.gl14-parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 14px 0; padding: 0; list-style-position: inside; color: var(--muted); }
+.gl14-parts li { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; line-height: 1.45; }
+.gl14-parts b { color: var(--text); }
+.fresh-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0; }
+.fresh-row select { max-width: 100%; }
+.fresh-scroll { overflow-x: auto; }
+.fresh-scroll table { min-width: 820px; }
+.fresh-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 12px 0; }
+.fresh-facts dt { color: var(--muted); }
+.fresh-facts dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .fresh-facts { grid-template-columns: 1fr; } }
+.gl14-example { margin: 14px 0; border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+.gl14-example > summary { cursor: pointer; color: var(--muted); }
+.building-view .geometry th, .building-view .geometry td { overflow-wrap: normal; padding: 4px 6px; }

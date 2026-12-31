@@ -45,6 +45,9 @@ def main() -> None:
     from make_idf import HOUSE, write_idf
     from run_energyplus import energyplus_version, find_install
 
+    from .eplus_adapter import EnergyPlusAdapter
+    from .score import weather_identity
+
     root = Path(find_install()[0])
     best = json.loads((RESULTS / "best_model.json").read_text(encoding="utf-8"))
     bills = pd.read_csv(RESULTS / "utility_bills.csv")["electricity_kwh"].to_numpy()
@@ -63,6 +66,7 @@ def main() -> None:
         nmbe, cv = gl14(bills, modeled)
         return {"nmbe_pct": round(nmbe, 4), "cvrmse_pct": round(cv, 4), "pass": bool(passes(nmbe, cv))}
 
+    build = EnergyPlusAdapter(root).build()
     r = lambda x: round(float(x), 2)
     out = {
         "standard": "ASHRAE Guideline 14-2014 limits, p = 1",
@@ -70,7 +74,8 @@ def main() -> None:
         "target": {"kind": "synthetic", "note": "Lesson 0 example bills: a reference model with 2 % noise. Not a real building."},
         "model": {
             "name": "Lesson 0 little house, calibrated", "engine": "energyplus", "engine_version": energyplus_version(),
-            "weather_file": HOUSE["weather_file"], "method": best["method"], "energyplus_runs": best["n_runs"], "inputs": inputs,
+            "engine_full_version": build["version"], "engine_build": build["build"],
+            "weather_file": HOUSE["weather_file"], "weather_identity": weather_identity(epw.read_bytes()), "method": best["method"], "energyplus_runs": best["n_runs"], "inputs": inputs,
             "heating_setpoint_c": HOUSE["heating_setpoint_c"], "cooling_setpoint_c": HOUSE["cooling_setpoint_c"],
             "idf_sha256": model.sha256(idf),
         },

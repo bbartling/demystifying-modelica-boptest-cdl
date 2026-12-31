@@ -2,6 +2,23 @@
 
 Use this guide with [Tutorial 0](../demystifying-modelica-boptest-cdl/labs/tutorial00/README.md), the [offline SciPy example](examples/calibration/README.md) and the [machine-readable parameter catalog](data/calibration_policy.json). The catalog is also returned under `calibration` by `GET /api/agent`. The viewer's **Calibration & VAV lab** opens at `/viewer/?lab=calibration`. Fit plan exports a proposal for human and agent review. It never runs or edits a field model.
 
+
+## Five things that are easily mixed up
+
+| Name on the page | What happens | Changes the model? | Where |
+| --- | --- | --- | --- |
+| Stored score | A file is read. Nothing is simulated. | no | `GET /api/calibration/guideline14` |
+| A fresh year | EnergyPlus simulates 365 days now. | no | `POST /api/annual`, then `GET /api/experiments/{id}` |
+| A repeated calibration | The year of a calibrated import is simulated again, with the text, weather and bills of its stored check. | no | `GET` and `POST /api/calibration/imports/{import_id}/repeat` |
+| Fit | Parameters are changed until the energy meets the bills used for it. | makes a candidate, on request | `POST /api/calibration/plans/{plan_id}/fit` |
+| Holdout | The fitted model is compared with bills that the fit did not see. | no | part of the answer of the fit |
+
+A fresh year names its controller, time step, weather file, setpoint schedules, model revision, physics settings and EnergyPlus build. With the model's own controller the bundled house repeats the stored months to 0.01 kWh.
+
+**Repeat a calibrated import.** The preview names the text, engine, weather bytes, calendar, schedules, time step, the bills with the request they came from, and the time that earlier repeats took. Nothing runs yet. Its `preview_sha256` starts one simulation, once: a second click gives the same one, and when an input changed the start is refused. The days are counted while it runs, and `DELETE /api/calibration/repeats/{repeat_id}` stops it without a result. The answer is kept for good beside the import. It never changes the stored check, the score or the model. A repetition shows that the result can be had again. It says nothing about bills that a fit did not see, and nobody told the server whether the model was fitted to those of the check. If it differs, look at the engine first. In the viewer: **Guideline 14**, part 2.
+
+EnergyPlus runs a year with the schedules and thermostats of the model file. No FMU is needed. `"controllers": ["native", "cdl_thermostat"]` adds a second year in which the shared CDL thermostat decides once a minute from the same setpoint schedules. It needs a plain dual setpoint in every controlled zone, and refuses other models by name. In the bundled house the two differ by 0.7 % in electricity and 0.2 K RMS in zone temperature. The CDL year uses less for the fan and for cooling, and more for heating. It has no minimum on and off times, which the edge service adds, so its number of starts is not that of a real unit.
+
 ## Start with a question the meter can answer
 
 For a first office with only monthly utility data, start with one effective internal electrical load and one weather-sensitive parameter such as a leakage multiplier. Only use that pair if the sensitivities are distinguishable. If you have an audited lighting inventory, lock it and use plug loads. With measured leakage, fix leakage too. An optimizer cannot create evidence for a missing schedule.
@@ -84,6 +101,10 @@ Run `python energyplus-twin/examples/house_sweep.py /path/to/energyplus` from a 
 
 In this fixture, convection choices moved hourly temperatures more than the zone air integration scheme. A five-minute CondFD request was automatically changed by EnergyPlus to 20 steps/hour, so the comparison above uses 20 throughout. The one-minute annual run completed with an out-of-range psychrometric input on March 21 at 10:27–10:28 and a wet-bulb convergence warning on November 24 at 15:15–15:16, model time. Inspect the surrounding coil, node flow, temperature and humidity traces before accepting residuals there. These are internal calculations, not measurements of a room. No root cause has been established.
 
+## A worked plan before any point data
+
+[The plan for bills of two fuels](examples/calibration/RESULTS.md) follows this guide for a made building: source, range and reason for every open number, slopes, similarity, a fit from three starts, a year that was not used, and two numbers that look alike in a bill. [FORECAST.md](FORECAST.md) covers what comes with point data.
+
 ## After connecting an IoT adapter
 
 1. Preserve the commissioned revision. Store source timestamp, arrival timestamp, quality, unit, asset ID, command, effective actuator and measured feedback separately. Match simulation and sensor locations. A thermostat reading can differ from a zone mean, and supply fan outlet temperature differs from air after reheat.
@@ -91,3 +112,75 @@ In this fixture, convection choices moved hourly temperatures more than the zone
 3. Estimate short-lived state corrections separately from slow physical parameters. Do not overwrite a prediction with the target and then score it. Retain a frozen comparison model. Suppress tuning on poor data, overrides, zero-flow coil conditions or suspected faults. A recurring residual triggers an investigation before a parameter update.
 4. Periodically fit a small, bounded candidate using historical windows. Replay on untouched days across modes and verify that other zones and fuel balances do not regress. Keep the old revision available. Promotion and physical write permissions are separate engineering decisions. See [time-series subcalibration research](https://docs.nlr.gov/docs/fy19osti/70865.pdf).
 5. For the [two-zone fixture](examples/two_zone/README.md), compare each terminal's mass flow and its zone response while sharing the same upstream SAT. The viewer is a static one-day simulation replay. Live weather ingestion, full VAV actuation and automatic online adaptation remain future work.
+
+## The workbench: real bills on the server
+
+The same rules as a service. `GET /api/calibration/start?version=` says from stored facts which of two paths applies and gives the next call.
+
+- **An imported model that is said to be calibrated.** First repeat the claim with `POST /api/model/imports/{import_id}/verify-calibration`.
+- **A fresh model.** Begin with the bills.
+
+| Call | What it does |
+| --- | --- |
+| `POST /api/calibration/bills` | Keeps the bills for good, with a content hash. Units: kWh, MWh, GJ, MMBtu, therm (U.S.). ccf and m³ need the heating value of the supplier; none is assumed. |
+| `POST /api/calibration/plans` | Names the holdout first. Then it moves each parameter up and down and says which ones the other bills determine. It simulates only the years of the fit bills. |
+| `POST /api/calibration/plans/{plan_id}/fit` | Bounded, damped Gauss-Newton from three starts, on the fit bills only. The holdout is scored once, after the values are final. |
+| `POST /api/calibration/fits/{fit_id}/candidate` | Makes a candidate with the plan, the hash of the bills and the scores in its note. Check and publish it as usual. |
+
+A plan and a fit are background jobs. `DELETE` stops one and `/resume` goes on; finished simulations are read from the store.
+
+### What happens to odd bills
+
+A record is never repaired. One that can not be used stays in the store with its reason and is left out of the fit and of the score.
+
+| In the bills | What happens |
+| --- | --- |
+| Estimated reading | Left out, and the next bill too, because it takes the error back. With `join_estimated` both count as one longer bill. |
+| Overlap, or two values for the same days | All of them are left out. |
+| The same bill twice, or the same meter under two names | Counted once. |
+| Gap | Reported. The days are not filled. |
+| Below zero; zero electricity | Left out. Zero gas is used. |
+| Several meters of one fuel | Refused, unless `add_meters` says that they add up to the building. Then only periods that every meter has are used. |
+| Change of the clock, 29 February | The simulated hours follow the clock of the building. A bill with 29 February is left out when the weather file has no such day. |
+| A known fault | Give the interval and the reason under `exclude`. The model stays a model of the healthy building. |
+
+The simulated energy is the sum of the hours between two readings, in the calendar year of the bill with its own weekdays. A weather file that joins several years can not be declared as actual. With measured bills and typical weather, infiltration stays locked.
+
+### What may be fitted
+
+Bills are tier 0: at most two numbers, and five usable bills for each. One is a constant electric load, the other infiltration. Occupancy, operating hours and the efficiency of the heating are listed with a reason why they stay locked. The timestep, the solver and other physics settings are not in the list. `steps_per_hour` only saves time: every case of the plan uses it alike, and `timestep_check` says what it changes. The page offers the step of the model or 15 minutes.
+
+### How to read the result
+
+- `scores` has NMBE and CV(RMSE) before and after, for fit and holdout and for each fuel, with n and p. `improves_holdout` compares CV(RMSE) on the holdout. This is no statement of compliance.
+- `interval_95` holds only the scatter of the bills. `interval_95_with_locked` adds the doubt about the values that stayed locked, and it is often much wider.
+- `expectation` shows what the answer would be if your expectation counted as a measurement. It does not count in the fit.
+- `holdout_seen_before` names earlier plans that already scored or used bills of the same fuel and days, also in another unit or split. `same_values` is false when the numbers differ. Such a holdout is no longer an independent test.
+
+Bills, plans and fits are in the database of the runs. Without `TWIN_DB` they end with the server.
+
+### Tried on made bills
+
+The two-zone model with gas heating, 12 + 12 fit bills of 2025 and 12 + 12 holdout bills of 2026, read on odd days, with 1 % scatter. The true values are 0.44 air changes per hour and 28 W/m² of plug load. The model begins at 0.3 and 25.
+
+| Case | Infiltration found | Load found | Holdout CV(RMSE), electricity / gas | What the answer says |
+| --- | ---: | ---: | ---: | --- |
+| Only these two are wrong | 0.439 | 28.1 | 1.5 % / 1.3 % | |
+| The burner has 0.72 and the model 0.80 | **0.498** | 28.2 | 1.6 % / 1.9 % | Scores are good and the leakage is wrong. Only `interval_95_with_locked`, 0.41 to 0.59, holds the truth. |
+| Lighting, burner and cooling a little wrong too | 0.437 | **28.7** | 1.5 % / 1.5 % | The plug load carries the missing lighting. |
+| Upper bound of infiltration 0.36, below the truth | **0.36** | **24.7** | 9.6 % / 10.8 % | The bound is named, and electricity is not better on the holdout. |
+| Plug load given a small spread, so lighting is fitted | **0.470** | lighting **10.7** instead of 8 | 1.8 % / 4.0 % | The bills see one sum of both loads. The spreads that you give decide which one takes it. |
+| An estimated bill that is marked | 0.439 | 28.1 | 1.4 % / 1.3 % | It and the next bill are left out. |
+| The same estimate, not marked | 0.437 | 28.0 | 1.2 % / 1.3 % | The two errors cancel here. The misfit is 4.4 times what was assumed, and a warning says so. |
+
+A good score on the holdout shows that the energy is right. It does not show that a value is the true one.
+
+## What a verified score is tied to
+
+`POST /api/model/imports/{id}/verify-calibration` simulates one year and compares it with 12 monthly values. The server then stores a receipt. It names the model text, the EnergyPlus build, the bills and the weather by the bytes that were simulated. A receipt is never changed. A second check adds another one.
+
+- The score counts only for the inputs of a receipt. After a change of the installed weather file it no longer applies.
+- For each fuel the newest check with the same inputs counts. One fuel outside the limits is enough for `not_reproduced`. Checks of every import with the same text count together. A damaged receipt makes a good answer `unknown`. For a run, the EnergyPlus of its manifest counts and not the one installed now.
+- The store numbers its receipts, so the last of several checks in one second is known, also after a backup or a restart. Receipts of older versions have only a time in whole seconds. If such checks of different imports disagree in the same second, the score is `unknown` until somebody verifies again.
+- A check from before receipts existed is `unknown`, unless its stored digest proves which weather it used.
+- The fitted parameters may still be useful with other weather. The score does not say how good they are there.

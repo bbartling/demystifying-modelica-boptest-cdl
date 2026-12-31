@@ -1,6 +1,6 @@
 """Prove on real containers that model revisions outlive a container. Standard library and the docker command only.
 
-  python energyplus-twin/examples/persistence_check.py energyplus-twin:0.2
+  python energyplus-twin/examples/persistence_check.py energyplus-twin:0.3
 
 It makes its own containers and volumes with a random name, on a free loopback port, and removes only those. It never
 touches a Compose project or a server that is already running.
@@ -92,7 +92,7 @@ def check(ok: bool, what: str) -> None:
 
 
 def main() -> int:
-    image = sys.argv[1] if len(sys.argv) > 1 else "energyplus-twin:0.2"
+    image = sys.argv[1] if len(sys.argv) > 1 else "energyplus-twin:0.3"
     mark = uuid.uuid4().hex[:12]
     volumes = [f"twin-check-{mark}-{n}" for n in ("a", "b", "small")]
     twins: list[Twin] = []

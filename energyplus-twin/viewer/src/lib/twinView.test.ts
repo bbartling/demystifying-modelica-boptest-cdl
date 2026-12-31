@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ServerController } from './controllers';
 import { pageFor } from './page';
 import { mergeConfig } from './twinConfig';
-import { TwinServer } from './twinServer';
+import { saveToken, TwinServer } from './twinServer';
 import { callOf, duration, pinsOf, residual, signed, surfacesOf } from './twinView';
 
 const none = { runId: null, call: null, check: null, finished: false, published: null };
@@ -19,7 +19,8 @@ describe('page choice', () => {
 
 describe('settings', () => {
   it('takes the page address first, then the file, then the last server', () => {
-    expect(mergeConfig('', {}, null)).toEqual({ twin: '', zoneTemp: '', zoneTempUnit: '', heatRelay: '', coolRelay: '', startAt: 'now', bindings: [] });
+    expect(mergeConfig('?combined=true', { combined: 'yes' as never }, null)).toMatchObject({ combined: false }); // only the file on the device says so
+    expect(mergeConfig('', {}, null)).toEqual({ combined: false, twin: '', zoneTemp: '', zoneTempUnit: '', heatRelay: '', coolRelay: '', startAt: 'now', bindings: [] });
     const file = { twin: 'http://file:5010/', zoneTemp: 'ai.1', heatRelay: 'bo.1' };
     expect(mergeConfig('', file, 'http://last:5010')).toMatchObject({ twin: 'http://file:5010', zoneTemp: 'ai.1', heatRelay: 'bo.1', coolRelay: '' });
     expect(mergeConfig('?twin=http://url:5010/&bench=ZN-T&bench_unit=f', file, null)).toMatchObject({ twin: 'http://url:5010', zoneTemp: 'ZN-T', zoneTempUnit: 'F' });
@@ -80,6 +81,29 @@ describe('twin without a platform', () => {
     expect(calls[0].key).not.toBe(calls[1].key);
   });
 
+  it('waits longer for a start, a write and a stop than the server does', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    vi.stubGlobal('fetch', async () => new Response('{}'));
+    const server = new TwinServer('http://a');
+    for (const send of [() => server.create({}), () => server.write('r', {}), () => server.stop('r')]) {
+      await send();
+      expect(timeout.mock.lastCall![0]).toBeGreaterThan(15000);
+    }
+  });
+  it('works where the browser blocks storage, and keeps the token of each server apart', async () => {
+    vi.stubGlobal('sessionStorage', undefined);
+    const sent: (string | undefined)[] = [];
+    vi.stubGlobal('fetch', async (_url: string, options: RequestInit) => {
+      sent.push((options.headers as Record<string, string> | undefined)?.Authorization);
+      return new Response('{"ok": true}');
+    });
+    saveToken('http://a', 'secret');
+    await new TwinServer('http://a').health();
+    await new TwinServer('http://b').health();
+    saveToken('http://a', '');
+    await new TwinServer('http://a').health();
+    expect(sent).toEqual(['Bearer secret', undefined, undefined]);
+  });
   it('passes on what the server says', async () => {
     vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ error: 'busy' }), { status: 409 }));
     await expect(new TwinServer('').health()).rejects.toThrow('busy');

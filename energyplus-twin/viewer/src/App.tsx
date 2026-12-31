@@ -23,7 +23,8 @@ import {
   type HistoryPoint,
 } from './lib/nfApi';
 import { runHookOnce } from './lib/nfHook';
-import { cFromRaw, formatTemp, isFahrenheitUnits, type UnitMode } from './lib/units';
+import { cFromRaw, formatTemp, isFahrenheitUnits } from './lib/units';
+import { setUnits, useUnits } from './lib/useUnits';
 import { aroundSetpoint, moveSetpoint, type Setpoints } from './lib/setpoints';
 import {
   batchSteps,
@@ -39,6 +40,7 @@ import {
   type Phase,
   type SessionInfo,
 } from './lib/session';
+import { loadConfig, type PointBinding } from './lib/twinConfig';
 import { gateCalls, relayConfig, RelayController, type RelayState } from './lib/relay';
 
 type HookResult = {
@@ -117,14 +119,20 @@ export default function App() {
   const [fanPending, setFanPending] = useState(false);
   const [url, setUrl] = useState(() => new URLSearchParams(location.search).get('boptest') || saved('boptest_url') || '');
   const [reach, setReach] = useState<Reach>('unknown');
-  const [relayState, setRelayState] = useState<RelayState>({ armed: false, relays: [], message: '', error: false });
+  const [bindings, setBindings] = useState<PointBinding[] | null>(null);
+  useEffect(() => void loadConfig().then((c) => setBindings(c.bindings)), []);
+  const [relayState, setRelayState] = useState<RelayState>({ armed: false, release: '', relays: [], message: '', error: false });
   const relay = useMemo(() => {
     const wanted = relayConfig(location.search);
-    return backend === 'nf' && (wanted.heat || wanted.cool) ? new RelayController(wanted, setRelayState) : null;
-  }, [backend]);
+    for (const [role, id] of [['heat', 'heat_call'], ['cool', 'cool_call']] as const) { // an address is no approval: that comes from the file on the device
+      const reviewed = bindings?.find((b) => b.id === id && b.real_point === wanted[role]?.point);
+      if (wanted[role] && reviewed?.pin) wanted[role]!.pin = reviewed.pin;
+    }
+    return bindings && backend === 'nf' && (wanted.heat || wanted.cool) ? new RelayController(wanted, setRelayState) : null;
+  }, [backend, bindings]);
   const [resets, setResets] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [unit, setUnit] = useState<UnitMode>('C');
+  const { mode: unit } = useUnits();
   const [focus, setFocus] = useState<'overview' | 'thermostat'>('overview');
   const [binding, setBinding] = useState(loadBinding());
   const [benchC, setBenchC] = useState<number | null>(null);
@@ -628,7 +636,7 @@ export default function App() {
         fanPending={fanPending}
         onFan={(c) => void onFan(c)}
       />
-      <Legend unit={unit} onToggle={() => setUnit((u) => (u === 'C' ? 'F' : 'C'))} />
+      <Legend unit={unit} onToggle={() => setUnits(unit === 'C' ? 'F' : 'C')} />
       {relay && (
         <RelayPanel state={relayState} calls={calls} paused={signals.status === 'paused'} onArm={() => void relay.arm().then(() => relay.sync(latestCalls.current))} onRelease={() => void relay.release()} />
       )}
@@ -661,7 +669,7 @@ export default function App() {
           justifyContent: 'space-between',
         }}
       >
-        <span>Lesson 1 house geometry · BOPTEST twin</span>
+        <span><b>Example drawing: Lesson 1 house.</b> Values come from the BOPTEST test case, not from an EnergyPlus model of this drawing.</span>
         <span>
           Unit drawing adapted from{' '}
           <a href="https://github.com/jscott3201/kelva-bms" style={{ color: 'var(--muted)' }} rel="noreferrer" target="_blank">

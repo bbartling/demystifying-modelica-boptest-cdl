@@ -1,0 +1,58 @@
+# Live predictions
+
+The twin server follows a building and says every minute what its sensors will show one minute later. Code: [`live.py`](twin_server/live.py). The method is that of a [replayed forecast](FORECAST.md); here the readings arrive while it runs. Nothing is sent to the building.
+
+~~~bash
+curl -X POST http://127.0.0.1:5010/api/live/start -H 'Content-Type: application/json' -d '{"by": "your name"}'
+curl -X POST http://127.0.0.1:5010/api/live/readings -H 'Content-Type: application/json' \
+  -d '{"readings": [{"point": "zone_temp", "value": 20.4, "event": "2026-01-12T15:00:05Z"}, {"point": "outdoor_temp", "value": -3.1, "event": "2026-01-12T15:00:05Z"}]}'
+curl http://127.0.0.1:5010/api/live
+~~~
+
+Without a `header`, the points are `zone_temp`, `outdoor_temp` and the commands of the little house. Another building sends its own list, as in the [first line of a trace](FORECAST.md). The [edge service](edge/README.md) sends these readings by itself once `twin_url` is set.
+
+## Which time is which
+
+| In `GET /api/live` | Meaning |
+| --- | --- |
+| `last_measurement` | when the sensor had this value, by its own clock |
+| `last_reading_arrived` | when it reached the server. Only what had arrived may be used |
+| `decision` | the full minute *t* at which the inputs were fixed |
+| `stored_at` | when the prediction was on disk |
+| `predicted_for` | *t* + 60 s. EnergyPlus simulated exactly this minute |
+| `compared_at` | when the newest usable reading of that minute was laid beside it |
+
+Differences are **measured minus predicted**. `GET /api/live/trend` lists every prediction with the reading that counts for it.
+
+## Which reading counts
+
+- **The minute in which it was made.** A reading of 15:50:05 is compared with the prediction for 15:51:00, the end of that minute. Of several usable ones the newest counts. A sensor that is read once a minute is therefore up to a minute older than the predicted value; the correction of the forecast is learned with the same rule. If its clock wanders over the full minute, some minutes have two readings and others none.
+- **The highest revision.** `quality: bad` with a higher revision withdraws a reading. The minute then falls back to another good reading of the same minute, or has none. Both rows stay in the book, and the prediction never changes.
+- **Provisional for 5 minutes** after the target. Corrections and withdrawals of readings up to 12 hours old still count afterwards, also across a restart, and the scores follow. Older ones are stored with the readings, counted in `corrected_too_late`, and change no score.
+- **One configuration at a time.** Another model, weather file, list of points, unit, option or engine begins a new `setup` with a history of its own. `other_setups` lists the earlier ones and `?setup=` shows them. Predictions from before this rule existed have none and are not scored.
+
+## What the numbers say
+
+`score` covers the last day, per point: how many could be judged (`compared`), why the others were not (`not_scored`), the mean difference (`bias`) and its size (`rmse`). **Compare `rmse` with `rmse_of_no_change`**, which simply repeats the last reading. A room changes little in a minute, so that is hard to beat. If the model is worse, it does not fit this building yet, or commands arrive late. [ACCURACY.md](examples/forecast/ACCURACY.md) says in which made buildings and how far ahead the twin was better.
+
+- `withheld`: the outdoor temperature was too old, or the minute was reached more than 60 s late. Such a minute is not made up for.
+- `not_predicted`: the server was off, or a new day began.
+- `warming`: EnergyPlus needs the recorded weather and commands of at least 12 hours before walls and floor are right. Predictions of that time are shown and not scored.
+
+A command holds for 5 minutes. After that nobody knows what the equipment does, and the schedules of the model take over until a new one arrives.
+
+## Hours ahead
+
+`POST /api/live/ahead` predicts each sensor 1, 5, 15, 30, 60, 120 and 240 minutes ahead from what has arrived. It is a run of its own beside the live one and says what it assumed: the weather of the coming hours as the day before (or as now), and the commands as held, as a plan of setpoints, or as a thermostat with a dead band. `GET /api/live/ahead` shows the last looks and, once the readings are there, their errors by distance beside persistence. Each score row identifies the point, unit and horizon. Compatible temperatures are converted to Celsius and their RMSE is reported in K. Other units use the corresponding unit for RMSE. Repeated requests at the same issue time count once per point and horizon. `coverage` is the fraction of distinct issue times with paired prediction, persistence, EnergyPlus and measured values. At least 20 paired issue times are required for a verdict. These times can be correlated and the verdict is descriptive.
+
+The live verdict compares the twin RMSE with persistence using 0.95 and 1.05 thresholds. It is separate from the [synthetic holdout screening rule](examples/forecast/PROTOCOL.md). Comparisons are provisional after the five-minute settling period and can change with revisions for 12 hours after the target. Only the current setup is judged or displayed. Unmatched setups are deferred until they are current again. Issued predictions remain unchanged. It controls nothing.
+
+## When room runs out
+
+`GET /api/live` has `storage` with `level`. **warning**: the budget is 80 % used or less than 5 GB are free. **paused**: the budget is used up or less than 1 GB is free. Then no prediction is made, the page says why, and the stored readings begin the warm-up again as soon as there is room. Readings are still taken for a while; when the disk is really short they are refused with `507`. Nothing is deleted by itself. See [Room for live predictions](OPERATIONS.md#room-for-live-predictions).
+
+## Restart, new day, new year
+
+EnergyPlus ends after a bounded time, so once a day, and after a restart of the server, it starts again and is warmed with the stored readings of the last 48 hours, or of fewer when there are fewer or the building is too large for that ([why](examples/forecast/ACCURACY.md#heat-in-walls-and-floors)). This costs one or two minutes. At the end of the year it starts in the new one. 29 February is not in the weather year: no predictions on that day.
+
+The model that was active at the start stays in use until somebody starts the service again. If the sender's clock is more than 2 s ahead of the server, its readings are refused and `sender_ahead_s` shows it: correct the clock, not the data.

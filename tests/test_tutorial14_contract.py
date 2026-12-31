@@ -119,6 +119,11 @@ class Tutorial14ContractTests(unittest.TestCase):
         self.assertIn("If-Match-Version", text)
         self.assertIn("lease_token", text)
 
+    def test_openapi_has_no_unquoted_colon_in_a_text(self):
+        """A plain YAML value must not contain a colon and a space: strict readers refuse the whole file."""
+        lines = (ROOT / "energyplus-twin" / "openapi.yaml").read_text(encoding="utf-8").splitlines()
+        self.assertEqual([x.strip() for x in lines if re.match(r"\s*(- )?[A-Za-z]\w*: [^\"'\[{|>#&*].*: ", x)], [])
+
     def test_readme_documents_endpoints_and_adapters(self):
         readme = README.read_text(encoding="utf-8")
         for method, path in ENDPOINTS:

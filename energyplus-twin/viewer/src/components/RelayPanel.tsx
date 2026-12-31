@@ -1,4 +1,4 @@
-import type { Calls, RelayState } from '../lib/relay';
+import { type Calls, type RelayState, slotText } from '../lib/relay';
 
 type Props = {
   state: RelayState;
@@ -72,7 +72,7 @@ export function RelayPanel({ state, calls, paused, onArm, onRelease }: Props) {
           </div>
           <div style={{ textAlign: 'right' }}>
             <strong style={{ color: r.on ? 'var(--call-heat)' : 'var(--muted)' }}>{r.on === null ? '—' : r.on ? 'ON' : 'OFF'}</strong>
-            <div style={{ fontSize: 10, color: 'var(--muted)', whiteSpace: 'nowrap' }}>{r.slot === null ? 'not held' : `priority ${r.slot}`}</div>
+            <div style={{ fontSize: 10, color: 'var(--muted)', whiteSpace: 'nowrap' }}>{slotText(r)}</div>
           </div>
         </div>
       ))}

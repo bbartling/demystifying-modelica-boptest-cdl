@@ -1,19 +1,33 @@
 openapi: 3.1.0
 info:
   title: Generic digital-twin API (Lesson 14)
-  version: 0.2.0
+  version: 0.3.0
   description: >-
     Engine-agnostic control and data plane for digital-twin runs backed by
     Postgres. engine and engine_version are opaque labels that route jobs to a
-    worker running a matching adapter. twin_server/ implements every path here
-    except the worker queue, for one built-in EnergyPlus model and with SQLite
-    in place of Postgres.
+    worker running a matching adapter. This file is the portable subset that a
+    client can rely on for every engine. twin_server/ implements it with SQLite
+    in place of Postgres and without the worker queue. It starts with one
+    bundled EnergyPlus model and takes any other through /api/model/imports.
+    What a running server really offers is in its own /openapi.json. The order
+    of the steps (inspect, preview, check, stage, publish, run, repeat, revert)
+    and the role that each call needs are in /api/agent. A server with tokens
+    answers 401 without a valid one and 403 when its role may not do this. See
+    OPERATIONS.md.
 servers:
   - url: /
+security:
+  - {}
+  - bearerToken: []
 tags:
   - name: models
   - name: runs
+  - name: physics
+  - name: forecast
+  - name: storage
+  - name: calibration
   - name: workers
+    description: For a server with several engines. twin_server does not have these paths
   - name: service
 paths:
   /api/demo:
@@ -159,7 +173,7 @@ paths:
     post:
       tags: [models]
       operationId: validateIdf
-      summary: Validate IDF text before apply
+      summary: Validate IDF text before apply. Needs the role to propose
       requestBody:
         required: true
         content:
@@ -209,7 +223,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [idf], properties: {idf: {type: string}, note: {type: string}}}
+            schema: {type: object, required: [idf], properties: {idf: {type: string}, note: {type: string}, weather: {type: string, enum: [keep, bundled], default: keep, description: 'keep: weather file of the active model'}}}
       responses:
         '201': {description: 'Candidate with id, sha256 and base_token. It can be published only while that token is current'}
         '412': {$ref: '#/components/responses/StaleVersion'}
@@ -259,7 +273,7 @@ paths:
     post:
       tags: [models]
       operationId: applyIdf
-      summary: Publish a new active model after validation
+      summary: Check a model, simulate it for a short time and make it active
       parameters:
         - $ref: '#/components/parameters/ActiveToken'
         - {name: reset_runs, in: query, description: Stop active runs that use another model once the edit is stored; an unchanged model stops none, schema: {type: boolean, default: true}}
@@ -267,9 +281,9 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [idf], properties: {idf: {type: string}, note: {type: string}}}
+            schema: {type: object, required: [idf], properties: {idf: {type: string}, note: {type: string}, weather: {type: string, enum: [keep, bundled], default: keep, description: 'keep: weather file of the active model'}}}
       responses:
-        '200': {description: 'Applied, with version_id, sha256, revision, token, stopped_runs and still_stopping'}
+        '200': {description: 'Applied, with version_id, sha256, weather_sha256, revision, token, stopped_runs and still_stopping'}
         '412': {$ref: '#/components/responses/StaleVersion'}
         '422': {$ref: '#/components/responses/Invalid'}
         '503': {$ref: '#/components/responses/ModelStore'}
@@ -292,6 +306,353 @@ paths:
         '412': {$ref: '#/components/responses/StaleVersion'}
         '422': {$ref: '#/components/responses/Invalid'}
         '503': {$ref: '#/components/responses/ModelStore'}
+  /api/model/graph:
+    get:
+      tags: [models]
+      operationId: modelGraph
+      summary: Zones, equipment, connections and points found in a model
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+      responses:
+        '200': {description: 'twin-graph/v1 with stable ids', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/graph/changes:
+    get:
+      tags: [models]
+      operationId: modelGraphChanges
+      summary: Which ids of an earlier model still exist, and what a gone one could be now
+      parameters:
+        - {name: before, in: query, required: true, schema: {type: string}}
+        - {name: after, in: query, schema: {type: string, default: active}}
+      responses:
+        '200': {description: 'kept, gone with a question and its options, new, moved, points_gone. Nothing is mapped by itself', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/points:
+    get:
+      tags: [models]
+      operationId: modelPoints
+      summary: The surfaces with points in the next run, their cost, and runs that still have an older choice
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+      responses:
+        '200': {description: 'choice, surfaces, points, cost, missing and restart_needed', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+    put:
+      tags: [models]
+      operationId: chooseModelPoints
+      summary: Keep a choice of surfaces for later runs. Active runs keep theirs
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+      responses:
+        '200': {description: 'As GET', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/points/preview:
+    post:
+      tags: [models]
+      operationId: previewModelPoints
+      summary: What a choice of surfaces would mean. Nothing is stored
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+      responses:
+        '200': {description: 'As GET', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/plausibility:
+    get:
+      tags: [models]
+      operationId: modelPlausibility
+      summary: Questions about the HVAC with evidence, exceptions and the next measurement
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+        - {name: run_id, in: query, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'findings with the state attention, unknown or fine. With run_id also what that run did', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/flow:
+    get:
+      tags: [models]
+      operationId: modelFlow
+      summary: Air and water of a model as networks, with the node or connector that proves each link
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+      responses:
+        '200': {description: 'networks with parts, links, open ends and groups, and the saved places', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/flow/layout:
+    put:
+      tags: [models]
+      operationId: setModelFlowLayout
+      summary: Keep where parts stand in the drawing of one model. No connection changes
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+      responses:
+        '200': {description: 'places', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/forecasts/{forecast_id}/zones:
+    get:
+      tags: [forecast]
+      operationId: forecastZones
+      summary: Sensor, simulation, prediction and difference of every zone, with states and scores by mode
+      parameters:
+        - {name: forecast_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: first, in: query, schema: {type: integer, minimum: 0, default: 0}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 1440, default: 240}}
+        - {name: zone, in: query, description: 'Also the commands and the equipment of this zone', schema: {type: string}}
+      responses:
+        '200': {description: 'twin-zone-comparison/v1', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/forecasts/{forecast_id}/geometry:
+    get:
+      tags: [forecast]
+      operationId: forecastGeometry
+      summary: The shape of the model that made this forecast
+      parameters:
+        - {name: forecast_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'As /api/model/geometry', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/live/zones:
+    get:
+      tags: [live]
+      operationId: liveZones
+      summary: The same comparison for the live predictions of the last minutes
+      parameters:
+        - {name: minutes, in: query, schema: {type: integer, minimum: 2, maximum: 1440, default: 180}}
+        - {name: zone, in: query, description: 'Also the commands and the equipment of this zone', schema: {type: string}}
+        - {name: setup, in: query, description: 'Predictions of an earlier configuration, from other_setups', schema: {type: string}}
+      responses:
+        '200': {description: 'twin-zone-comparison/v1', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/runs/{run_id}/zones:
+    get:
+      tags: [runs]
+      operationId: runZones
+      summary: Zone temperatures of a plain run in the same form, without any measurement
+      parameters:
+        - {name: run_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: first, in: query, schema: {type: integer, minimum: 0, default: 0}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 1440, default: 240}}
+      responses:
+        '200': {description: 'twin-zone-comparison/v1', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/model/engineering-report:
+    get:
+      tags: [physics]
+      operationId: engineeringReport
+      summary: Every engineering step in one form, for an engineer or an AI, and when to leave things alone
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+        - {name: experiment_id, in: query, description: 'A finished comparison of time steps of this model', schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'twin-engineering-report/v1', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/experiments/timesteps:
+    post:
+      tags: [physics]
+      operationId: startTimesteps
+      summary: Compare the time step of a model with others, once with the same equipment and once sized again
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+      responses:
+        '202': {description: 'The experiment. Read it at /api/experiments/<id>', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/check:
+    post:
+      tags: [models]
+      operationId: checkModel
+      summary: Check a text and simulate one winter and one summer hour; nothing is stored
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [idf], properties: {idf: {type: string}, simulate: {type: boolean, default: true}}}
+      responses:
+        '200': {description: 'twin-validation/v1 with readiness inspect_only, static_ok or simulated, and findings with line and recommendation', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/report:
+    get:
+      tags: [models]
+      operationId: modelReport
+      summary: Stored check of a version with its weather file and this EnergyPlus
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+      responses:
+        '200': {description: 'twin-validation/v1', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/model/export:
+    get:
+      tags: [models]
+      operationId: exportModel
+      summary: Model, weather file and report of one version in one document
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+      responses:
+        '200': {description: 'twin-model-export/v1', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/model/identity:
+    get:
+      tags: [models]
+      operationId: modelIdentity
+      summary: Which building this is, with weather file, score and whether the viewer has a drawing of it
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+      responses:
+        '200': {description: Text, weather file, zones, drawing and score of one snapshot, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/model/geometry:
+    get:
+      tags: [models]
+      operationId: getModelGeometry
+      summary: Zones, surfaces, windows and shading of a model as they stand in its text, in metres
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+      responses:
+        '200': {description: 'Shapes, and what could not be read and why', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '501': {description: 'The engine of this server does not read EnergyPlus models'}
+  /api/model/score:
+    get:
+      tags: [models]
+      operationId: modelScore
+      summary: Whether a calibration score applies to this model, weather file and EnergyPlus, and which input decides
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+      responses:
+        '200': {description: 'twin-score/v1 with the identity of the snapshot', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/model/candidates/{candidate_id}/check:
+    post:
+      tags: [models]
+      operationId: checkCandidate
+      summary: Check and simulate a candidate, and store the report
+      parameters:
+        - {name: candidate_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'twin-validation/v1', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/model/imports:
+    get:
+      tags: [models]
+      operationId: listImports
+      summary: Models brought in from outside
+      responses:
+        '200': {description: 'Import list', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+    post:
+      tags: [models]
+      operationId: importModel
+      summary: Keep original files and describe them; the active model does not change
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [kind, model], properties: {kind: {type: string, enum: [calibrated, fresh]}, model: {type: object, required: [name], properties: {name: {type: string}, text: {type: string}, base64: {type: string}}}, weather: {type: object, required: [name], properties: {name: {type: string}, text: {type: string}, base64: {type: string}}}, evidence: {type: array, items: {type: object, required: [name], properties: {name: {type: string}, text: {type: string}, base64: {type: string}}}}, title: {type: string}, source: {type: string}, note: {type: string}, calibration: {type: object, additionalProperties: true}}}
+      responses:
+        '201': {description: 'Import with readiness, findings and calibration status none or declared', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/imports/{import_id}:
+    get:
+      tags: [models]
+      operationId: readImport
+      summary: One import with all findings
+      parameters:
+        - {name: import_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Import', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [models]
+      operationId: deleteImport
+      summary: Remove an import and its original files
+      parameters:
+        - {name: import_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Removed', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/model/imports/{import_id}/geometry:
+    get:
+      tags: [models]
+      operationId: importGeometry
+      summary: The shape of an import before anything is staged, and whether each zone closes
+      parameters: [{name: import_id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '200': {description: 'As /api/model/geometry', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/imports/{import_id}/conversion:
+    get:
+      tags: [models]
+      operationId: importConversion
+      summary: The steps from the version of an import to that of this server, what is missing, the state of the work and its result
+      parameters: [{name: import_id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '200': {description: 'plan, job and result with the hash of every program, input and output', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [models]
+      operationId: convertImport
+      summary: Convert an import with the installed programs. The original stays, and the result is a proposal
+      parameters: [{name: import_id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '202': {description: Started, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+    delete:
+      tags: [models]
+      operationId: stopConversion
+      summary: Stop the conversion. Nothing of it is kept
+      parameters: [{name: import_id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '200': {description: Asked to stop, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/model/imports/{import_id}/files/{name}:
+    get:
+      tags: [models]
+      operationId: importFile
+      summary: Original bytes of one file
+      parameters:
+        - {name: import_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: name, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: File, content: {application/octet-stream: {schema: {type: string, format: binary}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/model/imports/{import_id}/candidate:
+    post:
+      tags: [models]
+      operationId: stageImport
+      summary: Make a candidate of an import, with its weather file
+      parameters:
+        - {name: import_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '201': {description: 'Candidate', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/imports/{import_id}/verify-calibration:
+    post:
+      tags: [models]
+      operationId: verifyImport
+      summary: Simulate the year here and compare it with monthly bills
+      parameters:
+        - {name: import_id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [monthly_kwh], properties: {monthly_kwh: {type: array, minItems: 12, maxItems: 12, items: {type: number}}, fuel: {type: string, enum: [electricity, gas]}, parameters: {type: integer, minimum: 0, maximum: 11}}}
+      responses:
+        '200': {description: 'Import with calibration status verified or not_reproduced', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
   /health:
     get:
       tags: [service]
@@ -381,6 +742,412 @@ paths:
               schema:
                 type: array
                 items: {$ref: '#/components/schemas/Model'}
+  /api/model/physics:
+    get:
+      tags: [physics]
+      operationId: getModelPhysics
+      summary: Physics settings with declared and effective values, findings and answers
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+      responses:
+        '200': {description: 'Settings by section', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/physics/answers:
+    get:
+      tags: [physics]
+      operationId: getPhysicsAnswers
+      summary: Answers per zone, surface, layer and sensor, with evidence, and experiments that can run
+      parameters:
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+        - {name: zone, in: query, description: Only this zone, schema: {type: string}}
+      responses:
+        '200': {description: 'Answers, schema twin-advice/v1', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/physics/sensor:
+    get:
+      tags: [physics]
+      operationId: getPhysicsSensor
+      summary: Which simulated value stands for a sensor, and what has to be known first
+      parameters:
+        - {name: version, in: query, schema: {type: string, default: active}}
+        - {name: zone, in: query, required: true, schema: {type: string}}
+        - {name: location, in: query, required: true, schema: {type: string, enum: [wall, pole, supply duct, return duct, surface]}}
+        - {name: point, in: query, schema: {type: string}}
+        - {name: height_m, in: query, schema: {type: number, minimum: 0, maximum: 100}}
+        - {name: mounting, in: query, schema: {type: string}}
+        - {name: time_constant_s, in: query, schema: {type: number, minimum: 0}}
+        - {name: delay_s, in: query, schema: {type: number, minimum: 0}}
+        - {name: radiation, in: query, schema: {type: string}}
+        - {name: node, in: query, schema: {type: string}}
+        - {name: mixing, in: query, schema: {type: string}}
+        - {name: surface, in: query, schema: {type: string}}
+      responses:
+        '200': {description: 'Variable, key, comparability and missing facts', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/physics/preview:
+    post:
+      tags: [physics]
+      operationId: previewPhysics
+      summary: Text difference and findings of a change. Stores nothing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {changes: {type: array, maxItems: 60, items: {type: object, required: [id, value], properties: {id: {type: string}, value: {type: [number, string]}, name: {type: [string, 'null']}}}}, profile: {type: [string, 'null']}, version: {type: string, default: active}, note: {type: string}}}
+      responses:
+        '200': {description: 'Difference', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/model/physics/stage:
+    post:
+      tags: [physics]
+      operationId: stagePhysics
+      summary: Store a change as a candidate. The active model stays
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {changes: {type: array, maxItems: 60, items: {type: object, required: [id, value], properties: {id: {type: string}, value: {type: [number, string]}, name: {type: [string, 'null']}}}}, profile: {type: [string, 'null']}, version: {type: string, default: active}, note: {type: string}, expected_sha256: {type: string, description: before_sha256 of the preview}}}
+      responses:
+        '201': {description: 'Candidate', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '412': {$ref: '#/components/responses/StaleVersion'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/physics/catalog:
+    get:
+      tags: [physics]
+      operationId: getPhysicsCatalog
+      summary: Settings, room air models, weather inputs, clocks and profiles
+      responses:
+        '200': {description: 'Catalog', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/annual:
+    post:
+      tags: [physics]
+      operationId: startAnnual
+      summary: Simulate one year now with the native controller, the CDL thermostat, or both. It is no score and no fit
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {version: {type: string, default: active}, controllers: {type: array, minItems: 1, maxItems: 2, items: {type: string, enum: [native, cdl_thermostat]}}, steps_per_hour: {type: integer, nullable: true, description: Native run only. Empty means those of the model}}}
+      responses:
+        '202': {description: 'Accepted. Read it at /api/experiments/{experiment_id}', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '501': {description: This engine does not read EnergyPlus models}
+  /api/experiments:
+    get:
+      tags: [physics]
+      operationId: listExperiments
+      summary: Experiments of this server process
+      responses:
+        '200': {description: 'List', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+    post:
+      tags: [physics]
+      operationId: startExperiment
+      summary: Simulate variants of a model in the background and compare them with the first
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {title: {type: string}, version: {type: string, default: active}, cases: {type: array, maxItems: 24, items: {type: object, required: [name], additionalProperties: true}}, start: {type: array, minItems: 2, maxItems: 2, items: {type: integer}, description: Month and day}, days: {type: integer, minimum: 1, maximum: 365}}}
+      responses:
+        '202': {description: 'Accepted', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '501': {description: This engine does not read EnergyPlus models}
+  /api/experiments/{experiment_id}:
+    get:
+      tags: [physics]
+      operationId: getExperiment
+      summary: State and result
+      parameters:
+        - {name: experiment_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Experiment', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [physics]
+      operationId: cancelExperiment
+      summary: Stop an experiment
+      parameters:
+        - {name: experiment_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Experiment', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/calibration/identifiability:
+    post:
+      tags: [physics]
+      operationId: startIdentifiability
+      summary: Ask which parameters the measurements could determine
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [parameters], properties: {version: {type: string, default: active}, tier: {type: integer, enum: [0, 1, 2]}, energy_uncertainty: {type: number}, temperature_uncertainty_k: {type: number}, parameters: {type: array, minItems: 1, maxItems: 12, items: {type: object, required: [id, object, name, field, low, high], additionalProperties: true}}}}
+      responses:
+        '202': {description: 'Accepted', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '501': {description: This engine does not read EnergyPlus models}
+  /api/calibration/start:
+    get:
+      tags: [calibration]
+      operationId: startCalibration
+      summary: Which path applies to a model, and the next call, from stored facts
+      parameters:
+        - {name: version, in: query, schema: {type: string, default: active}}
+      responses:
+        '200': {description: 'Path, facts and next call', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/calibration/bills:
+    get:
+      tags: [calibration]
+      operationId: listBills
+      summary: Stored sets of bills
+      responses:
+        '200': {description: 'Sets of bills', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+    post:
+      tags: [calibration]
+      operationId: addBills
+      summary: Keep bills for good, in kWh, with findings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [tz, origin, evidence, records, weather], properties: {title: {type: string}, tz: {type: string}, origin: {type: string, enum: [synthetic, measured]}, evidence: {type: string}, records: {type: array, minItems: 1, items: {type: object, required: [meter, fuel, start, end, value, unit], properties: {meter: {type: string}, fuel: {type: string, enum: [electricity, natural_gas]}, start: {type: string, format: date}, end: {type: string, format: date, description: Not part of the bill}, value: {type: number}, unit: {type: string, enum: [kWh, MWh, therm, ccf, MMBtu, GJ, m3]}, estimated: {type: boolean}, heating_value: {type: object, required: [value, unit, basis], properties: {value: {type: number}, unit: {type: string, enum: [kWh/m3, MJ/m3, Btu/ft3]}, basis: {type: string, enum: [higher, lower]}}}}}}, weather: {anyOf: [{type: object, required: [kind], properties: {import_id: {type: string, format: uuid}, version: {type: string}, kind: {type: string, enum: [actual, typical]}, years: {type: array, items: {type: integer}}}}, {type: array, items: {type: object, required: [kind], properties: {import_id: {type: string, format: uuid}, version: {type: string}, kind: {type: string, enum: [actual, typical]}, years: {type: array, items: {type: integer}}}}}]}, heating_value: {type: object, required: [value, unit, basis], properties: {value: {type: number}, unit: {type: string, enum: [kWh/m3, MJ/m3, Btu/ft3]}, basis: {type: string, enum: [higher, lower]}}}, add_meters: {type: boolean, default: false}, join_estimated: {type: boolean, default: false}}}
+      responses:
+        '201': {description: 'Records, observations and findings', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '507': {description: Too many bills or plans are stored}
+  /api/calibration/bills/{bills_id}:
+    get:
+      tags: [calibration]
+      operationId: getBills
+      summary: One set of bills
+      parameters:
+        - {name: bills_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Records, observations and findings', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/calibration/plans:
+    get:
+      tags: [calibration]
+      operationId: listPlans
+      summary: Calibration plans
+      responses:
+        '200': {description: 'Plans', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+    post:
+      tags: [calibration]
+      operationId: addPlan
+      summary: Name the holdout and ask which parameters the other bills determine
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [bills_id, holdout, schedules_known], properties: {bills_id: {type: string, format: uuid}, version: {type: string, default: active}, holdout: {type: object, properties: {start: {type: string, format: date}, observations: {type: array, items: {type: string}}}}, schedules_known: {type: boolean}, parameters: {type: array, items: {type: object, required: [id], properties: {id: {type: string}, low: {type: number}, high: {type: number}, prior: {type: number}, prior_sd: {type: number}, known: {type: boolean}, evidence: {type: string}}}}, exclude: {type: array, items: {type: object, required: [start, end, reason], properties: {start: {type: string, format: date}, end: {type: string, format: date}, reason: {type: string}, fuel: {type: string, enum: [electricity, natural_gas]}}}}, bill_uncertainty: {type: number, default: 0.05}, steps_per_hour: {type: integer, minimum: 4, maximum: 60}}}
+      responses:
+        '202': {description: 'Plan with the use of every bill', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '429': {description: Too many experiments wait. The job is stored and can be resumed}
+        '501': {description: This engine does not read EnergyPlus models}
+        '507': {description: Too many bills or plans are stored}
+  /api/calibration/plans/{plan_id}:
+    get:
+      tags: [calibration]
+      operationId: getPlan
+      summary: Plan, state and answer
+      parameters:
+        - {name: plan_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Plan', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [calibration]
+      operationId: cancelPlan
+      summary: Stop the computation of a plan
+      parameters:
+        - {name: plan_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Plan', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/calibration/plans/{plan_id}/resume:
+    post:
+      tags: [calibration]
+      operationId: resumePlan
+      summary: Go on after a stop
+      parameters:
+        - {name: plan_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '202': {description: 'Plan', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {description: Too many experiments wait. The job is stored and can be resumed}
+  /api/calibration/plans/{plan_id}/fit:
+    post:
+      tags: [calibration]
+      operationId: startFit
+      summary: Fit what the plan allows and score the holdout once
+      parameters:
+        - {name: plan_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '202': {description: 'Fit', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '429': {description: Too many experiments wait. The job is stored and can be resumed}
+        '501': {description: This engine does not read EnergyPlus models}
+  /api/calibration/fits:
+    get:
+      tags: [calibration]
+      operationId: listFits
+      summary: Fits
+      responses:
+        '200': {description: 'Fits', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/calibration/fits/{fit_id}:
+    get:
+      tags: [calibration]
+      operationId: getFit
+      summary: Values, uncertainty, scores and warnings
+      parameters:
+        - {name: fit_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Fit', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [calibration]
+      operationId: cancelFit
+      summary: Stop a fit
+      parameters:
+        - {name: fit_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Fit', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/calibration/fits/{fit_id}/resume:
+    post:
+      tags: [calibration]
+      operationId: resumeFit
+      summary: The same fit again after a stop
+      parameters:
+        - {name: fit_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '202': {description: 'Fit', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {description: Too many experiments wait. The job is stored and can be resumed}
+  /api/calibration/fits/{fit_id}/candidate:
+    post:
+      tags: [calibration]
+      operationId: stageFit
+      summary: Make a candidate with the fitted values; nothing is published
+      parameters:
+        - {name: fit_id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object, properties: {note: {type: string}, on_current: {type: boolean, default: false}}}
+      responses:
+        '201': {description: 'Candidate with its provenance', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {description: The active model is another one than when the plan was made}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '501': {description: This engine does not read EnergyPlus models}
+  /api/calibration/imports/{import_id}/repeat:
+    get:
+      tags: [calibration]
+      operationId: previewRepeat
+      summary: What a repetition of the calibrated year would use and cost; nothing runs
+      parameters:
+        - {name: import_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'What a repetition of the calibrated year would use and cost; nothing runs', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '501': {description: This engine does not read EnergyPlus models}
+    post:
+      tags: [calibration]
+      operationId: startRepeat
+      summary: Simulate the year of a preview once in the background; the stored check does not change
+      parameters:
+        - {name: import_id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [preview_sha256], properties: {preview_sha256: {type: string, pattern: '^[0-9a-f]{64}$'}}}
+      responses:
+        '202': {description: 'Simulate the year of a preview once in the background; the stored check does not change', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '429': {description: The queue is full}
+        '501': {description: This engine does not read EnergyPlus models}
+        '507': {description: Too many are stored}
+  /api/calibration/repeats:
+    get:
+      tags: [calibration]
+      operationId: listRepeats
+      summary: Repetitions of calibrated years, oldest first
+      parameters:
+        - {name: import_id, in: query, required: false, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Repetitions of calibrated years, oldest first', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/calibration/repeats/{repeat_id}:
+    get:
+      tags: [calibration]
+      operationId: getRepeat
+      summary: One repetition with its inputs, progress and answer
+      parameters:
+        - {name: repeat_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'One repetition with its inputs, progress and answer', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [calibration]
+      operationId: cancelRepeat
+      summary: Stop a repetition; no part of a result is kept
+      parameters:
+        - {name: repeat_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Stop a repetition; no part of a result is kept', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/calibration/tiers:
+    get:
+      tags: [physics]
+      operationId: getCalibrationTiers
+      summary: What each kind of measurement supports
+      responses:
+        '200': {description: 'Tiers', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/uncertainty:
+    get:
+      tags: [physics]
+      operationId: getUncertainty
+      summary: Sources of uncertainty, sensor model and possible causes
+      responses:
+        '200': {description: 'Framework', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/uncertainty/residuals:
+    post:
+      tags: [physics]
+      operationId: compareWithUncertainty
+      summary: Compare a measured with a simulated series. Never names a fault
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [measured, simulated, budget], properties: {measured: {type: array, items: {oneOf: [{type: [number, 'null']}, {$ref: '#/components/schemas/Reading'}]}}, simulated: {type: array, items: {oneOf: [{type: [number, 'null']}, {$ref: '#/components/schemas/Reading'}]}}, start: {type: string, format: date-time}, count: {type: integer}, known_at: {type: string, format: date-time}, tz: {type: string}, max_age_s: {type: number}, contiguous: {type: boolean, description: 'Needed for lists of numbers: null marks every gap'}, step_seconds: {type: number}, budget: {type: object, additionalProperties: true}, sensor: {type: [object, 'null'], additionalProperties: {type: number}}, clock_uncertainty_s: {type: number}, hold_s: {type: number}}}
+      responses:
+        '200': {description: 'Residuals', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '422': {$ref: '#/components/responses/Invalid'}
   /api/runs:
     get:
       tags: [runs]
@@ -403,6 +1170,7 @@ paths:
       summary: Create a run and queue its start job
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/ControlOwner'
       requestBody:
         required: true
         content:
@@ -473,6 +1241,7 @@ paths:
       summary: Queue one or more steps (external clock)
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/ControlOwner'
         - $ref: '#/components/parameters/IfMatchVersion'
       requestBody:
         content:
@@ -510,9 +1279,10 @@ paths:
     post:
       tags: [runs]
       operationId: stopRun
-      summary: Queue a stop job
+      summary: Stop a run. Safe to repeat, so it takes no Idempotency-Key
       parameters:
-        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/ControlOwner'
+        - {name: wait, in: query, description: Answer when the engine has ended, schema: {type: boolean, default: true}}
       responses:
         '202':
           description: Stop job queued
@@ -546,7 +1316,7 @@ paths:
       summary: Latest values, or a time range when from and to are given
       parameters:
         - {name: point, in: query, schema: {type: array, items: {type: string}}, style: form, explode: true}
-        - {name: source, in: query, schema: {type: string, enum: [engine, measured, input, override]}}
+        - {name: source, in: query, schema: {type: string, enum: [engine, measured, input, override, applied]}}
         - {name: from, in: query, schema: {type: string, format: date-time}}
         - {name: to, in: query, schema: {type: string, format: date-time}}
         - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 10000, default: 1000}}
@@ -560,6 +1330,73 @@ paths:
                 items: {$ref: '#/components/schemas/PointValue'}
               example:
                 - {point_name: y, ts: '2026-01-01T00:03:00Z', source: engine, value: 0.2592}
+  /api/runs/{run_id}/commands:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+    get:
+      tags: [runs]
+      operationId: listRunCommands
+      summary: Every request to the engine, in the order it was applied
+      description: >-
+        kind is command (sent with an advance), override (sent to inputs) or
+        stale (released by the server). A null value released the point. A
+        command with step_index n was applied after sample n.
+      responses:
+        '200':
+          description: Commands
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {type: object, additionalProperties: true}
+  /api/runs/{run_id}/manifest:
+    get:
+      tags: [runs]
+      operationId: runManifest
+      summary: Everything the run depended on, by SHA-256; written before it started
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200': {description: 'twin-run-manifest/v1', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/runs/{run_id}/control:
+    get:
+      tags: [runs]
+      operationId: runControl
+      summary: Requested, applied and sensed value of every writable point
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200': {description: 'Points with owner native, external or released', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/runs/{run_id}/reproduce:
+    post:
+      tags: [runs]
+      operationId: reproduceRun
+      summary: Repeat a finished run from its stored inputs and commands
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object, properties: {allow_other_engine: {type: boolean, default: false}}}
+      responses:
+        '202': {description: 'The new run, with replay_of', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/runs/{run_id}/compare/{other_id}:
+    get:
+      tags: [runs]
+      operationId: compareRuns
+      summary: Largest and mean difference of every point of two runs
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - {name: other_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Differences and the inputs that were not the same', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/runs/{run_id}/inputs:
     parameters:
       - $ref: '#/components/parameters/RunId'
@@ -573,6 +1410,7 @@ paths:
         client last read it.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKeyRequired'
+        - $ref: '#/components/parameters/ControlOwner'
         - $ref: '#/components/parameters/IfMatchVersion'
       requestBody:
         required: true
@@ -675,7 +1513,531 @@ paths:
           description: Job finished
         '409':
           description: Lease lost; result rejected
+  /api/whoami:
+    get:
+      tags: [service]
+      operationId: whoAmI
+      summary: What this caller may do on this server
+      responses:
+        '200': {description: 'What this caller may do on this server', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/live:
+    get:
+      tags: [live]
+      operationId: getLive
+      summary: State of the live predictions with every clock apart and the score of the last day
+      responses:
+        '200': {description: 'State of the live predictions with every clock apart and the score of the last day', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/live/trend:
+    get:
+      tags: [live]
+      operationId: getLiveTrend
+      summary: Each stored prediction and what was measured afterwards
+      parameters:
+        - {name: point, in: query, schema: {type: string, default: zone_temp}}
+        - {name: minutes, in: query, schema: {type: integer, minimum: 1, maximum: 4320, default: 180}}
+        - {name: setup, in: query, description: 'Predictions of an earlier configuration, from other_setups', schema: {type: string}}
+      responses:
+        '200': {description: 'Each stored prediction and what was measured afterwards', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/live/start:
+    post:
+      tags: [live]
+      operationId: startLive
+      summary: Follow a building from now on
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {version: {type: string, default: active}, header: {type: object}, lead_in_minutes: {type: integer}, weather_max_age_s: {type: number}, correction_minutes: {type: number}, by: {type: string}}}
+      responses:
+        '200': {description: 'Follow a building from now on', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/live/ahead:
+    get:
+      tags: [live]
+      operationId: getLookAhead
+      summary: The newest look ahead, what it assumed, and by horizon how earlier ones compare with the last reading
+      responses:
+        '200': {description: 'State, newest look and score by horizon', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+    post:
+      tags: [live]
+      operationId: lookAhead
+      summary: Predict the coming hours from the readings that have arrived; nothing is commanded
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {minutes: {type: integer, default: 240}, weather: {type: string, enum: [yesterday, persistence]}, plan: {type: array, items: {type: object}}, thermostat: {type: object}, repeat_minutes: {type: integer, default: 0}}}
+      responses:
+        '202': {description: 'It is being made', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/live/stop:
+    post:
+      tags: [live]
+      operationId: stopLive
+      summary: Stop; what is stored stays
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {by: {type: string}}}
+      responses:
+        '200': {description: 'Stop; what is stored stays', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/live/segment/close:
+    post:
+      tags: [live]
+      operationId: closeLiveSegment
+      summary: End the running segment so that it can be archived earlier; the next one begins by itself
+      responses:
+        '200': {description: 'End the running segment so that it can be archived earlier; the next one begins by itself', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/live/storage:
+    get:
+      tags: [live]
+      operationId: getLiveStorage
+      summary: Room of the live predictions with budget, free disk, growth and level (ok, warning or paused)
+      responses:
+        '200': {description: 'Room of the live predictions with budget, free disk, growth and level (ok, warning or paused)', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/live/storage/segments:
+    get:
+      tags: [live]
+      operationId: listLiveSegments
+      summary: Stored segments of live predictions, newest first, a page at a time
+      parameters:
+        - {name: before, in: query, required: false, schema: {type: string, maxLength: 40}}
+        - {name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+      responses:
+        '200': {description: 'Stored segments of live predictions, newest first, a page at a time', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/live/storage/policy:
+    put:
+      tags: [live]
+      operationId: setLivePolicy
+      summary: Store a new budget and what a plan may list; it deletes nothing itself
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [expected_version], properties: {expected_version: {type: integer, minimum: 0}, budget_mb: {type: [integer, 'null'], minimum: 10, default: 20000}, warn_share: {type: number, exclusiveMinimum: 0, exclusiveMaximum: 1, default: 0.8}, pause_free_mb: {type: integer, minimum: 200, default: 1000}, warn_free_mb: {type: integer, minimum: 200, default: 5000}, keep: {type: string, enum: [everything, recent], default: everything}, older_than_days: {type: [integer, 'null'], minimum: 2, maximum: 36500}}}
+      responses:
+        '200': {description: 'Store a new budget and what a plan may list; it deletes nothing itself', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/live/storage/export:
+    post:
+      tags: [live]
+      operationId: exportLiveSegments
+      summary: Write finished segments to a checked archive; nothing is deleted
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [segments], properties: {segments: {type: array, minItems: 1, maxItems: 100, items: {type: string, format: uuid}}}}
+      responses:
+        '201': {description: 'Write finished segments to a checked archive; nothing is deleted', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '507': {description: No room for the archive}
+  /api/live/storage/archives/{archive_id}/verify:
+    post:
+      tags: [live]
+      operationId: verifyLiveArchive
+      summary: Read an archive of live predictions again and check every hash, row and chain
+      parameters:
+        - {name: archive_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Read an archive of live predictions again and check every hash, row and chain', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/live/storage/archives/{archive_id}/copy:
+    post:
+      tags: [live]
+      operationId: copyLiveArchive
+      summary: Copy an archive to another disk, read it there and restore it for a test; a cleanup needs this
+      parameters:
+        - {name: archive_id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [where], properties: {where: {type: string, minLength: 3, maxLength: 200}}}
+      responses:
+        '201': {description: 'Copy an archive to another disk, read it there and restore it for a test; a cleanup needs this', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '507': {description: No room for the copy or its test restore}
+  /api/live/storage/cleanup/plan:
+    post:
+      tags: [live]
+      operationId: planLiveCleanup
+      summary: A dry run of a cleanup of live predictions with the hash that apply needs
+      responses:
+        '200': {description: 'A dry run of a cleanup of live predictions with the hash that apply needs', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/live/storage/cleanup/apply:
+    post:
+      tags: [live]
+      operationId: applyLiveCleanup
+      summary: Delete what the plan with this hash lists
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [plan_hash, confirm], properties: {plan_hash: {type: string, pattern: '^[0-9a-f]{64}$'}, confirm: {type: string, maxLength: 100}}}
+      responses:
+        '200': {description: 'Delete what the plan with this hash lists', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/live/readings:
+    post:
+      tags: [live]
+      operationId: addLiveReadings
+      summary: Take readings in; the same one twice counts once
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [readings], properties: {readings: {type: array, maxItems: 1000, items: {type: object}}, sent_at: {type: string}}}
+      responses:
+        '202': {description: 'Take readings in; the same one twice counts once', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/traces:
+    get:
+      tags: [forecast]
+      operationId: listTraces
+      summary: Stored recordings
+      responses:
+        '200': {description: 'Stored recordings', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+    post:
+      tags: [forecast]
+      operationId: addTrace
+      summary: Store a recording as JSON lines, twin-telemetry/v1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [text], properties: {text: {type: string}, name: {type: string}}}
+      responses:
+        '201': {description: 'Store a recording as JSON lines, twin-telemetry/v1', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '507': {description: Traces and forecasts use all the space they may}
+  /api/traces/{trace_id}:
+    get:
+      tags: [forecast]
+      operationId: getTrace
+      summary: A recording, and which point of a model each of its points stands for
+      parameters:
+        - {name: trace_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: version, in: query, description: 'active, baseline, a version id, revision:<n>, candidate:<id> or run:<id>', schema: {type: string, default: active}}
+      responses:
+        '200': {description: 'A recording, and which point of a model each of its points stands for', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/forecasts:
+    get:
+      tags: [forecast]
+      operationId: listForecasts
+      summary: One-minute forecasts
+      responses:
+        '200': {description: 'One-minute forecasts', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+    post:
+      tags: [forecast]
+      operationId: startForecast
+      summary: Predict each next minute of a recording before it is looked at
+      parameters:
+        - {name: Idempotency-Key, in: header, schema: {type: string, maxLength: 255}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [trace_id, first_issue_at], properties: {trace_id: {type: string, format: uuid}, version: {type: string, default: active}, title: {type: string}, first_issue_at: {type: string, format: date-time}, lead_in_minutes: {type: integer, default: 720, minimum: 0, maximum: 2880}, intervals: {type: integer, default: 60, minimum: 1, maximum: 2880}, weather: {type: string, enum: [persistence, forecast, retrospective, weather_file], default: persistence}, weather_max_age_s: {type: number, default: 3600}, correction_minutes: {type: number, default: 5}, targets: {type: array, items: {type: string}}}}
+      responses:
+        '202': {description: 'Predict each next minute of a recording before it is looked at', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '429': {description: Too many experiments wait}
+        '507': {description: Traces and forecasts use all the space they may}
+  /api/forecasts/{forecast_id}:
+    get:
+      tags: [forecast]
+      operationId: getForecast
+      summary: State, inputs, bindings and score
+      parameters:
+        - {name: forecast_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'State, inputs, bindings and score', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [forecast]
+      operationId: cancelForecast
+      summary: Stop; stored minutes stay
+      parameters:
+        - {name: forecast_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Stop; stored minutes stay', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/forecasts/{forecast_id}/graph:
+    get:
+      tags: [forecast]
+      operationId: getForecastGraph
+      summary: Zones and equipment of the model that made it
+      parameters:
+        - {name: forecast_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Zones and equipment of the model that made it', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/forecasts/{forecast_id}/series:
+    get:
+      tags: [forecast]
+      operationId: getForecastSeries
+      summary: "One point: predicted, measured afterwards, and the usual error known at each decision time"
+      parameters:
+        - {name: forecast_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: point, in: query, required: true, schema: {type: string}}
+      responses:
+        '200': {description: 'One point: predicted, measured afterwards, and the usual error known at each decision time', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/forecasts/{forecast_id}/commands:
+    get:
+      tags: [forecast]
+      operationId: getForecastCommands
+      summary: "Each change of a command: asked for, used, and held by the actuator"
+      parameters:
+        - {name: forecast_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Each change of a command: asked for, used, and held by the actuator', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/forecasts/{forecast_id}/steps/{k}:
+    get:
+      tags: [forecast]
+      operationId: getForecastStep
+      summary: The stored evidence of one minute
+      parameters:
+        - {name: forecast_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: k, in: path, required: true, schema: {type: integer, minimum: 0}}
+      responses:
+        '200': {description: 'The stored evidence of one minute', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/forecasts/{forecast_id}/resume:
+    post:
+      tags: [forecast]
+      operationId: resumeForecast
+      summary: Go on after an interruption
+      parameters:
+        - {name: forecast_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '202': {description: 'Go on after an interruption', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {description: Too many experiments wait}
+  /api/runs/{run_id}/airside:
+    get:
+      tags: [runs]
+      operationId: getRunAirside
+      summary: Heat balances of coils, fans and terminals in the newest minute, and what each terminal does
+      parameters:
+        - {$ref: '#/components/parameters/RunId'}
+      responses:
+        '200': {description: 'Heat balances of coils, fans and terminals in the newest minute, and what each terminal does', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/diagnosis/references:
+    get:
+      tags: [diagnosis]
+      operationId: listReferences
+      summary: The sets of healthy days that were named
+      responses:
+        '200': {description: 'The sets of healthy days that were named', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+    post:
+      tags: [diagnosis]
+      operationId: addReference
+      summary: Name finished forecasts as healthy days and learn their limits
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [title, forecast_ids, checked_by_note], additionalProperties: false, properties: {title: {type: string, minLength: 1, maxLength: 200}, forecast_ids: {type: array, minItems: 2, maxItems: 30, items: {type: string, format: uuid}}, checked_by_note: {type: string, minLength: 3, maxLength: 2000}}}
+      responses:
+        '201': {description: 'Name finished forecasts as healthy days and learn their limits', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '507': {description: No room for another one}
+  /api/diagnosis/references/{reference_id}:
+    get:
+      tags: [diagnosis]
+      operationId: getReference
+      summary: A reference with its learned limits and hashes
+      parameters:
+        - {name: reference_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'A reference with its learned limits and hashes', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/forecasts/{forecast_id}/events:
+    get:
+      tags: [diagnosis]
+      operationId: getForecastEvents
+      summary: Deviations from the healthy days, each with its readings; no proof of a fault
+      parameters:
+        - {name: forecast_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: reference, in: query, required: true, schema: {type: string, format: uuid}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+        - {name: cursor, in: query, description: 'next_cursor of the page before', schema: {type: string}}
+      responses:
+        '200': {description: 'Deviations from the healthy days, each with its readings; no proof of a fault', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/forecasts/{forecast_id}/diagnosis:
+    get:
+      tags: [diagnosis]
+      operationId: getForecastDiagnosis
+      summary: A retrospective review of the stored minutes; a cause only with independent support
+      parameters:
+        - {name: forecast_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: reference, in: query, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'A retrospective review of the stored minutes; a cause only with independent support', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/forecasts/{forecast_id}/equipment/{equipment_id}:
+    get:
+      tags: [diagnosis]
+      operationId: getForecastEquipment
+      summary: Neighbours, values with their source and commands of one stored minute
+      parameters:
+        - {name: forecast_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: equipment_id, in: path, required: true, description: 'An equipment or zone id of the graph', schema: {type: string}}
+        - {name: k, in: query, schema: {type: integer, minimum: 0}}
+      responses:
+        '200': {description: 'Neighbours, values with their source and commands of one stored minute', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/runs/{run_id}/equipment/{equipment_id}:
+    get:
+      tags: [diagnosis]
+      operationId: getRunEquipment
+      summary: Neighbours, values with their source and commands of the newest step of a run
+      parameters:
+        - {$ref: '#/components/parameters/RunId'}
+        - {name: equipment_id, in: path, required: true, description: 'An equipment or zone id of the graph', schema: {type: string}}
+      responses:
+        '200': {description: 'Neighbours, values with their source and commands of the newest step of a run', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '501': {description: This engine does not read EnergyPlus models}
+  /api/storage:
+    get:
+      tags: [storage]
+      operationId: getStorage
+      summary: Bytes and rows per kind, limit, free disk, measured growth and the day on which the limit is reached
+      responses:
+        '200': {description: 'Bytes and rows per kind, limit, free disk, measured growth and the day on which the limit is reached', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/storage/policy:
+    get:
+      tags: [storage]
+      operationId: getStoragePolicy
+      summary: What a cleanup plan may list; the default keeps everything
+      responses:
+        '200': {description: 'What a cleanup plan may list; the default keeps everything', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+    put:
+      tags: [storage]
+      operationId: setStoragePolicy
+      summary: Store a new version of the policy; it deletes nothing itself
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [expected_version, keep], properties: {expected_version: {type: integer, minimum: 0}, keep: {type: string, enum: [everything, recent]}, older_than_days: {type: integer, minimum: 1, maximum: 36500}, keep_newest: {type: integer, minimum: 0, default: 0}}}
+      responses:
+        '200': {description: 'Store a new version of the policy; it deletes nothing itself', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/storage/export:
+    post:
+      tags: [storage]
+      operationId: exportForecasts
+      summary: Write forecasts with all they came from to a checked archive; nothing is deleted
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [forecast_ids], properties: {forecast_ids: {type: array, minItems: 1, maxItems: 200, items: {type: string, format: uuid}}}}
+      responses:
+        '201': {description: 'Write forecasts with all they came from to a checked archive; nothing is deleted', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '507': {description: No room for the archive}
+  /api/storage/archives:
+    get:
+      tags: [storage]
+      operationId: listArchives
+      summary: Archives, whether their files are there, and what was removed after it was archived
+      responses:
+        '200': {description: 'Archives, whether their files are there, and what was removed after it was archived', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/storage/archives/{archive_id}/verify:
+    post:
+      tags: [storage]
+      operationId: verifyArchive
+      summary: Read an archive again and check every hash and chain
+      parameters:
+        - {name: archive_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 'Read an archive again and check every hash and chain', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/storage/archives/{archive_id}/copy:
+    post:
+      tags: [storage]
+      operationId: copyArchive
+      summary: Copy an archive to another disk, read it there and restore it for a test; a cleanup needs this
+      parameters:
+        - {name: archive_id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [where], properties: {where: {type: string, minLength: 3, maxLength: 200}}}
+      responses:
+        '201': {description: 'Copy an archive to another disk, read it there and restore it for a test; a cleanup needs this', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '507': {description: No room for the copy or its test restore}
+  /api/storage/cleanup/plan:
+    post:
+      tags: [storage]
+      operationId: planCleanup
+      summary: A dry run of a cleanup, what stays and why, and the hash of all that
+      responses:
+        '200': {description: 'A dry run of a cleanup, what stays and why, and the hash of all that', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/storage/cleanup/apply:
+    post:
+      tags: [storage]
+      operationId: applyCleanup
+      summary: Delete what the plan with this hash lists; links then answer 410 and name the archive
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [plan_hash, confirm], properties: {plan_hash: {type: string, pattern: '^[0-9a-f]{64}$'}, confirm: {type: string, maxLength: 100}}}
+      responses:
+        '200': {description: 'Delete what the plan with this hash lists; links then answer 410 and name the archive', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '507': {description: 'It ended early; what was removed has its tombstone, the rest is as it was'}
 components:
+  securitySchemes:
+    bearerToken: {type: http, scheme: bearer, description: Needed only when the server has TWIN_API_KEY or TWIN_TOKENS_FILE}
   parameters:
     RunId:
       name: run_id
@@ -687,6 +2049,8 @@ components:
       in: path
       required: true
       schema: {type: integer}
+    ControlOwner:
+      {name: X-Control-Owner, in: header, required: false, description: 'Must match control_owner of the run, if it has one', schema: {type: string, maxLength: 120}}
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -738,6 +2102,7 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
   schemas:
+    Reading: {type: object, required: [ts], properties: {ts: {type: string}, value: {type: [number, 'null']}, arrival: {type: [string, 'null'], format: date-time}, quality: {type: string, enum: [good, uncertain, bad]}, fold: {type: [integer, 'null']}}}
     Error:
       type: object
       required: [error]
@@ -767,20 +2132,23 @@ components:
             created_at: {type: string, format: date-time}
     RunCreate:
       type: object
-      required: [model_id, step_seconds]
       description: >-
-        A server with one built-in model may default model_id and step_seconds.
+        This server fills in every field that is left out. A server with several
+        models needs model_id and step_seconds.
       properties:
         model_id: {type: string, format: uuid}
         asset_id: {type: string, format: uuid}
         step_seconds: {type: integer, minimum: 1}
-        clock_mode: {type: string, enum: [external, realtime, batch], default: external}
-        duration_s: {type: integer, minimum: 1, description: Model time after which the run ends}
+        clock_mode: {type: string, enum: [external, realtime, batch], default: realtime}
+        controller_id: {type: string, description: Label of the client that controls}
+        fan_mode: {type: string, enum: [auto, 'on'], default: auto}
+        control_owner: {type: [string, 'null'], description: Client id that later requests repeat in X-Control-Owner}
+        duration_s: {type: integer, minimum: 60, description: Model time after which the run ends}
         inputs: {type: object, additionalProperties: true, description: Overrides from the first step on}
         config:
           type: object
           additionalProperties: true
-          description: Adapter settings, for example start_at (now, MM-DD or MM-DDTHH:MM) and speed
+          description: Adapter settings, for example start_at (now, MM-DD or MM-DDTHH:MM), speed, steps_per_second and input_stale_s. They are refused outside config
     Run:
       type: object
       properties:

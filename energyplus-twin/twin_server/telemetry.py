@@ -1,0 +1,376 @@
+"""Recorded building data as this service reads it: who measured what, when it happened, and when anybody could know it.
+
+A trace is a header with the points and a list of readings. A file holds one JSON object per line, the header first. MemorySource and
+FileSource give the same readings in the same order. Nothing here writes to a building or knows a building system; a program that talks
+to one makes readings of this form and nothing else.
+
+Two times are kept for each reading. `event` is when the value was true. `receipt` is when it arrived. A question asked at time t sees
+only what had arrived by t. A mean value is true at the END of its interval, also when its sender stamps the beginning.
+A reading without `receipt` is taken to have arrived at its event time and is marked `receipt_assumed`, because nobody recorded it.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import heapq
+import json
+import math
+import re
+from bisect import bisect_right
+from pathlib import Path
+from typing import Any, Iterable, Mapping
+
+from . import clock
+
+FORMAT = "twin-telemetry/v1"
+KINDS = {"observation": "an independent measurement", "command": "what a controller asked for", "feedback": "what the device reports about itself", "forecast": "a prediction by somebody else, known before its event"}
+INTERVALS = {"instant": "true at the event time", "mean_end": "mean of the interval that ends at the event time", "mean_begin": "mean of the interval that begins at the event time"}
+ORIGINS = ("synthetic", "recorded")
+MAX_READINGS = 500_000
+MAX_HEADER = 1_000_000  # characters
+LONGEST_INTERVAL_S = 86400 * 31
+OUTSIDE = "outside the range of the sensor"
+SKEW_S = 2.0  # an arrival may lie this much before its event, because two clocks never agree exactly
+# (from, to): value * a + b
+UNITS = {("degF", "degC"): (5 / 9, -160 / 9), ("K", "degC"): (1, -273.15), ("kW", "W"): (1000, 0), ("%", "1"): (0.01, 0), ("1", "%"): (100, 0), ("mph", "m/s"): (0.44704, 0), ("kt", "m/s"): (0.514444, 0),
+         ("km/h", "m/s"): (1 / 3.6, 0), ("Btu/h", "W"): (0.29307107, 0), ("g/kg", "kg/kg"): (0.001, 0), ("lb/min", "kg/s"): (0.45359237 / 60, 0), ("kW/m2", "W/m2"): (1000, 0)}
+UTC = dt.timezone.utc
+
+
+def convert(value: float, unit: str | None, wanted: str | None) -> float:
+    """A value in the unit of the model. A pair that needs more knowledge, such as an air density, is refused."""
+    if unit == wanted:
+        return value
+    if (unit, wanted) not in UNITS:
+        raise ValueError(f"no conversion from {unit or 'no unit'} to {wanted or 'no unit'}")
+    a, b = UNITS[unit, wanted]
+    return value * a + b
+
+
+def _finite(v: Any) -> bool:
+    try:
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    except OverflowError:  # a whole number with hundreds of digits
+        return False
+
+
+def _occupied(doc: Any, tz: str | None) -> dict[str, Any]:
+    """The hours of use, checked before anything is computed with them."""
+    if not isinstance(doc, Mapping):
+        raise ValueError("occupied must be an object with from and to")
+    out = {"tz": tz, "days": list(range(7)), **doc}
+    if not isinstance(out["tz"], str) or not out["tz"]:
+        raise ValueError("occupied needs a time zone: tz here or in the header")
+    clock.zone(out["tz"])
+    for key in ("from", "to"):
+        if not isinstance(out.get(key), str) or not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]|24:00", out[key]):
+            raise ValueError(f"occupied: {key} must be a time such as 07:00")
+    if not isinstance(out["days"], list) or any(isinstance(d, bool) or d not in range(7) for d in out["days"]):
+        raise ValueError("occupied: days are numbers from 0, Monday, to 6")
+    return out
+
+
+class Header:
+    """The points of a trace. `twin` names a point of the model, or 'weather.<driver>'."""
+
+    def __init__(self, doc: Mapping[str, Any]):
+        if doc.get("format") != FORMAT:
+            raise ValueError(f"the first object must have format {FORMAT}")
+        if doc.get("origin") not in ORIGINS:
+            raise ValueError("origin must be synthetic or recorded, so that nobody takes one for the other")
+        if len(json.dumps(doc)) > MAX_HEADER:
+            raise ValueError(f"the header has more than {MAX_HEADER} characters")
+        self.tz = doc.get("tz") or None
+        if self.tz is not None and not isinstance(self.tz, str):
+            raise ValueError("tz must be the name of a time zone")
+        if self.tz:
+            clock.zone(self.tz)
+        self.points: dict[str, dict[str, Any]] = {}
+        for p in doc.get("points") or ():
+            name = p.get("point")
+            if not isinstance(name, str) or not name or name in self.points:
+                raise ValueError(f"every point needs its own name; {name!r} has none or is there twice")
+            if any(p.get(k) is not None and not isinstance(p[k], str) for k in ("kind", "twin", "unit", "interval")):
+                raise ValueError(f"{name}: kind, twin, unit and interval are texts")
+            if p.get("kind") not in KINDS:
+                raise ValueError(f"{name}: kind must be one of {', '.join(KINDS)}")
+            if p.get("interval", "instant") not in INTERVALS:
+                raise ValueError(f"{name}: interval must be one of {', '.join(INTERVALS)}")
+            if p.get("interval", "instant") != "instant" and not (_finite(p.get("interval_s")) and 0 < p["interval_s"] <= LONGEST_INTERVAL_S):
+                raise ValueError(f"{name}: a mean value needs interval_s, at most {LONGEST_INTERVAL_S}")
+            if p.get("expires_s") is not None and not (_finite(p["expires_s"]) and 0 <= p["expires_s"] <= LONGEST_INTERVAL_S):
+                raise ValueError(f"{name}: expires_s is a number of seconds, at most {LONGEST_INTERVAL_S}")
+            if (span := p.get("range")) is not None and not (isinstance(span, list) and len(span) == 2 and all(map(_finite, span)) and span[0] < span[1]):
+                raise ValueError(f"{name}: range is two numbers in the unit of the point, the lower one first")
+            self.points[name] = {"twin": None, "unit": None, "interval": "instant", **p}
+        if not self.points:
+            raise ValueError("the trace has no points")
+        self.doc = {**doc, "points": list(self.points.values())}
+        if doc.get("occupied") is not None:
+            self.doc["occupied"] = _occupied(doc["occupied"], self.tz)
+
+
+def read_row(row: Mapping[str, Any], header: Header) -> dict[str, Any]:
+    """One reading with both times in UTC. ValueError says why it can not be used."""
+    name = row.get("point")
+    p = header.points.get(name)
+    if p is None:
+        raise ValueError("unknown point")
+
+    if row.get("fold") not in (None, 0, 1):
+        raise ValueError("fold is 0 for the first or 1 for the second time")
+    if any(row.get(k) is not None and not isinstance(row[k], str) for k in ("unit", "quality")):
+        raise ValueError("unit and quality are texts")
+
+    def instant(key: str) -> dt.datetime:
+        text = row.get(key)
+        if not isinstance(text, str):
+            raise ValueError(f"no {key} time")
+        try:
+            if dt.datetime.fromisoformat(text.replace("Z", "+00:00")).tzinfo is None:
+                if not header.tz:
+                    raise ValueError(f"{key} time without offset, and the trace names no time zone")
+                return clock.from_site_time(text, header.tz, row.get("fold"))
+            return clock.parse_utc(text)
+        except OverflowError as exc:
+            raise ValueError(f"{key} time out of range") from exc
+
+    event = instant("event")
+    receipt = instant("receipt") if row.get("receipt") is not None else event
+    if p["interval"] == "mean_begin":
+        try:
+            event += dt.timedelta(seconds=p["interval_s"])
+        except OverflowError as exc:
+            raise ValueError("event time out of range") from exc
+        if row.get("receipt") is None:
+            receipt = event
+    if p["kind"] != "forecast" and (event - receipt).total_seconds() > SKEW_S:
+        raise ValueError("arrived before it happened")
+    revision = row.get("revision", 0)
+    if not isinstance(revision, int) or isinstance(revision, bool) or revision < 0:
+        raise ValueError("revision must be a whole number")
+    return {**({"receipt_assumed": True} if row.get("receipt") is None else {}), "point": name, "event": event, "receipt": receipt, "value": row.get("value"), "unit": row.get("unit") or p["unit"], "quality": row.get("quality") or "good", "source": row.get("source"), "revision": revision}
+
+
+class MemorySource:
+    """Readings that somebody adds. poll(t) gives those that had arrived by t and were not given before, in order of arrival."""
+
+    def __init__(self, header: Mapping[str, Any], rows: Iterable[Mapping[str, Any]] = ()):
+        self.header = Header(header)
+        self._waiting: list[tuple[dt.datetime, int, dict[str, Any]]] = []
+        self.refused: list[dict[str, Any]] = []
+        self.per_point: dict[str, list[int]] = {}  # point -> readings, and those without a receipt time
+        self.count, self._hash = 0, hashlib.sha256(json.dumps(self.header.doc, sort_keys=True).encode())
+        self.add(rows)
+
+    def add(self, rows: Iterable[Mapping[str, Any]]) -> None:
+        for row in rows:
+            self.count += 1
+            if self.count > MAX_READINGS:
+                raise ValueError(f"a trace has at most {MAX_READINGS} readings")
+            self._hash.update(json.dumps(row, sort_keys=True).encode())
+            try:
+                reading = read_row(row, self.header)
+            except (ValueError, TypeError) as exc:
+                self.refused.append({"number": self.count, "point": str(row.get("point"))[:200], "event": str(row.get("event"))[:60], "why": str(exc)[:200]})
+                continue
+            counts = self.per_point.setdefault(reading["point"], [0, 0])
+            counts[0] += 1
+            counts[1] += reading.get("receipt_assumed", False)
+            heapq.heappush(self._waiting, (reading["receipt"], self.count, reading))
+
+    def poll(self, until: dt.datetime) -> list[dict[str, Any]]:
+        out = []
+        while self._waiting and self._waiting[0][0] <= until:
+            out.append(heapq.heappop(self._waiting)[2])
+        return out
+
+    @property
+    def sha256(self) -> str:
+        return self._hash.hexdigest()
+
+    def span(self) -> tuple[dt.datetime, dt.datetime] | None:
+        events = [r["event"] for _, _, r in self._waiting]
+        return (min(events), max(events)) if events else None
+
+
+def parse_lines(text: str) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
+    """Header, rows and notes. A last line that was cut off while it was written is left out and named; any other bad line is an error."""
+    lines = [(n, line) for n, line in enumerate(text.splitlines(), 1) if line.strip()]
+    docs, notes = [], []
+    for at, (number, line) in enumerate(lines):
+        try:
+            doc = json.loads(line, parse_constant=lambda _: None)
+            if not isinstance(doc, dict):
+                raise ValueError("not an object")
+        except ValueError as exc:
+            if at and at == len(lines) - 1 and not text.endswith("\n"):
+                notes.append(f"line {number} is incomplete and was left out")
+                break
+            raise ValueError(f"line {number} is not a JSON object: {exc}") from exc
+        docs.append(doc)
+    if not docs:
+        raise ValueError("the trace is empty")
+    return docs[0], docs[1:], notes
+
+
+class FileSource(MemorySource):
+    def __init__(self, path: Path):
+        header, rows, self.notes = parse_lines(Path(path).read_text(encoding="utf-8"))
+        super().__init__(header, rows)
+
+
+class Known:
+    """Everything that has arrived so far. Readings only come in; an answer given earlier can not change what is stored here, nor the reverse."""
+
+    def __init__(self, header: Header, units: Mapping[str, str | None]):
+        self.header, self.units = header, dict(units)  # units: point -> unit of the model
+        self.rows: dict[str, dict[dt.datetime, list[dict[str, Any]]]] = {}
+        self.order: dict[str, list[dt.datetime]] = {}
+        self.excluded: dict[str, int] = {}
+        self.changed: dict[str, dt.datetime] = {}  # the first event of a point that got another version; whoever built on it takes it out
+
+    def _limit(self, name: str, value: float) -> float:
+        unit = self.header.points[name]["unit"]
+        return convert(float(value), unit, self.units.get(name, unit))
+
+    def exclude(self, why: str) -> None:
+        self.excluded[why] = self.excluded.get(why, 0) + 1
+
+    def accept(self, readings: Iterable[Mapping[str, Any]]) -> None:
+        for r in readings:
+            name, row = r["point"], dict(r)
+            released = self.header.points[name]["kind"] == "command" and row["value"] is None and row["quality"] == "good"
+            row["good"], row["why"] = True, None
+            if row["quality"] != "good":
+                row["good"], row["why"] = False, f"quality {row['quality']}"
+            elif not released and not _finite(row["value"]):
+                row["good"], row["why"] = False, "no finite number"
+            elif not released:
+                try:
+                    row["value"] = convert(float(row["value"]), row["unit"], self.units.get(name, row["unit"]))
+                except ValueError as exc:
+                    row["good"], row["why"] = False, str(exc)
+                else:
+                    span = self.header.points[name].get("range")
+                    if span and not self._limit(name, span[0]) <= row["value"] <= self._limit(name, span[1]):
+                        row["good"], row["why"] = False, OUTSIDE
+            if not row["good"]:
+                self.exclude(row["why"])
+            same = self.rows.setdefault(name, {}).setdefault(row["event"], [])
+            if any((s["revision"], s["value"], s["good"]) == (row["revision"], row["value"], row["good"]) for s in same):
+                self.exclude("duplicate")
+                continue
+            if same:
+                self.exclude("replaced by a later revision")
+                self.changed[name] = min(self.changed.get(name, row["event"]), row["event"])
+            else:
+                order = self.order.setdefault(name, [])
+                if order and row["event"] < order[-1]:
+                    self.exclude("out of order, put in its place")
+                    at = next(i for i in range(len(order), -1, -1) if i == 0 or order[i - 1] < row["event"])
+                    order.insert(at, row["event"])
+                else:
+                    order.append(row["event"])
+            same.append(row)
+
+    def at(self, name: str, event: dt.datetime) -> dict[str, Any]:
+        """The version of one event that counts: highest revision, then latest arrival, then the last one given."""
+        return max(reversed(self.rows[name][event]), key=lambda r: (r["revision"], r["receipt"]))
+
+    def newest(self, name: str, until: dt.datetime, after: dt.datetime | None = None, max_age_s: float | None = None) -> dict[str, Any] | None:
+        """The newest good reading with after < event <= until. Bad ones on the way are counted in `passed`."""
+        passed = 0
+        for event in reversed(self.order.get(name, ())):
+            if event > until:
+                continue
+            if after is not None and event <= after or max_age_s is not None and (until - event).total_seconds() > max_age_s:
+                return None
+            row = self.at(name, event)
+            if row["good"]:
+                return {**row, "age_s": (until - event).total_seconds(), "passed": passed}
+            passed += 1
+        return None
+
+    def forecast_for(self, name: str, target: dt.datetime, max_gap_s: float) -> dict[str, Any] | None:
+        """The forecast nearest to a future time, from those that have arrived."""
+        near = sorted((abs((e - target).total_seconds()), e) for e in self.order.get(name, ()) if abs((e - target).total_seconds()) <= max_gap_s)
+        return next(({**self.at(name, e), "gap_s": gap} for gap, e in near if self.at(name, e)["good"]), None)
+
+
+# --- the reading that counts ----------------------------------------------------------------------
+HOUSE = "zone_temp_c"  # the points of the little house carry no zone
+LIMITS_C = (-40.0, 60.0)  # of a room sensor, when the recording gives no range. Ours
+MINUTE = dt.timedelta(minutes=1)
+
+
+def minute_of(event: dt.datetime) -> dt.datetime:
+    """The end of the minute in which a reading was made: the target it is compared with. Each reading has exactly one."""
+    whole = event.astimezone(dt.timezone.utc).replace(second=0, microsecond=0)
+    return whole if whole == event else whole + MINUTE
+
+
+def truth(known: Known, name: str, target: dt.datetime) -> dict[str, Any] | None:
+    """The reading that counts for a target: the newest usable one of its minute."""
+    order = known.order.get(name, ())
+    at, about = bisect_right(order, target), known.header.points[name]
+    while at and order[at - 1] > target - MINUTE:
+        row = known.at(name, order[at - 1])
+        if row["good"]:
+            twin = str(about.get("twin") or "")
+            room = twin == HOUSE or twin.endswith(".temp_c")
+            return row if not room or about.get("range") or LIMITS_C[0] <= row["value"] <= LIMITS_C[1] else None
+        at -= 1
+    return None
+
+
+# --- which point of the model a point of the trace stands for --------------------------------------
+def bind(header: Header, points: Iterable[Mapping[str, Any]], graph: Mapping[str, Any] | None = None, unavailable: Iterable[str] = ()) -> list[dict[str, Any]]:
+    """Each point of the trace with its place in the model, or why it has none. Nothing is guessed and no other building stands in.
+
+    unavailable: points that the loaded engine did not find.
+    """
+    table, gone = {p["name"]: p for p in points}, set(unavailable)
+    items = {e["id"]: e for e in (graph or {}).get("equipment", ())}
+    zones = {z["id"]: z for z in (graph or {}).get("zones", ())}
+    users: dict[tuple[str, str], list[str]] = {}
+    for p in header.points.values():
+        if p["twin"] and not p.get("secondary"):
+            users.setdefault((p["twin"], p["kind"]), []).append(p["point"])
+    out = []
+    for p in header.points.values():
+        twin = table.get(p["twin"]) if p["twin"] else None
+        row = {"point": p["point"], "kind": p["kind"], "twin": p["twin"], "unit": p["unit"], "twin_unit": twin.get("unit") if twin else None, "status": "ok", "why": "", "candidates": [],
+               "node": twin.get("key") if twin else None, "variable": twin.get("variable") if twin else None, "actuator": twin.get("actuator") if twin else None, "object": twin.get("object") if twin else None, "equipment": [], "zones": []}
+        place = items.get(row["object"])
+        while place:  # the terminal of a coil, then the air loop
+            row["equipment"].append(place["id"])
+            row["zones"] = row["zones"] or list(place.get("serves", ()))
+            place = items.get(place.get("parent"))
+        if row["object"] in zones:
+            row["zones"] = [row["object"]]
+            row["equipment"] = [e["id"] for e in items.values() if e.get("serves") == [row["object"]]]
+        state = None
+        if not p["twin"]:
+            state = "unmapped", "the trace does not say which point of the model this is"
+            row["candidates"] = [n for n, t in table.items() if t.get("unit") == p["unit"] and t["direction"] == ("input" if p["kind"] == "command" else "output")][:20]
+        elif twin is None:
+            state = "missing", f"the model has no point {p['twin']}"
+            last = p["twin"].rpartition(".")[2]
+            row["candidates"] = [n for n in table if n.rpartition(".")[2] == last][:20]
+        elif p["twin"] in gone:
+            state = "unavailable", "the loaded EnergyPlus model does not offer this variable or actuator"
+        elif p["kind"] == "command" and not twin.get("writable"):
+            state = "wrong direction", "a command needs a writable point"
+        elif p["kind"] in ("observation", "feedback") and twin.get("writable") and not p["twin"].startswith("weather."):
+            state = "wrong direction", f"an actuator is no measurement; compare with {twin.get('senses') or 'an output'}"
+        elif len(users.get((p["twin"], p["kind"]), ())) > 1 and not p.get("secondary"):
+            state = "ambiguous", f"{', '.join(users[p['twin'], p['kind']])} all name {p['twin']}; mark all but one as secondary"
+        elif p["unit"] != twin.get("unit") and (p["unit"], twin.get("unit")) not in UNITS:
+            state = "unit", f"no conversion from {p['unit'] or 'no unit'} to {twin.get('unit') or 'no unit'}"
+        elif p.get("secondary"):
+            state = "secondary", "kept for reading, not used"
+        if state:
+            row["status"], row["why"] = state
+        out.append(row)
+    return out

@@ -52,7 +52,12 @@ def validate_controller_clock(_controller_id: str, _clock_mode: str) -> str | No
     return None
 
 
-def weather_summary() -> dict[str, str]:
+def weather_summary(weather_sha: str | None = None) -> dict[str, str]:
+    if weather_sha:
+        from . import model_workspace, project_config
+
+        ref = project_config._weather_from_epw(model_workspace.ensure_baseline().blob(weather_sha))
+        return {"file": ref.epw_file, "location": ref.station_label, "kind": ref.kind, "source": ref.source}
     meta = model.calibration()["model"]
     fn = meta["weather_file"]
     location = "Chicago O'Hare, IL"

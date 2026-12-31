@@ -1,5 +1,4 @@
-"""The shared CDL thermostat gives the same answers in every copy: thermostat_core.js, the packaged Normal Framework
-hook, the Python controller service, and the FMU backend fails clearly when it can not run."""
+"""The shared CDL thermostat gives the same answers in every copy: thermostat_core.js, the browser, the Python controller service, and the FMU backend fails clearly when it can not run."""
 from __future__ import annotations
 
 import importlib.util
@@ -54,7 +53,7 @@ class ControllerParity(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_javascript_copies_match_vectors(self):
-        done = subprocess.run(["node", str(ROOT / "tests" / "js" / "controller_parity.test.js")], capture_output=True, text=True, timeout=120)
+        done = subprocess.run(["node", str(ROOT / "tests" / "js" / "portable_controller.test.js")], capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def test_http_step_matches_vectors(self):

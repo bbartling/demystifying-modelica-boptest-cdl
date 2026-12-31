@@ -1,19 +1,30 @@
+import { ScoreBadge } from './ScoreBadge';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TwinServer } from '../lib/twinServer';
 import { MODE_LABEL, RUNS_ON_LABEL, STATUS_CLASS, type TwinProjectBundle } from '../lib/projectConfig';
 import { CodePanel } from './CodePanel';
 import { DiagramPane } from './DiagramPane';
+import { PointChoice } from './hvac/PointChoice';
+import { AirAndWater } from './hvac/Questions';
+import { Equipment } from './workbench/Equipment';
+import { ModelHistory } from './workbench/ModelHistory';
+import { ModelImport } from './workbench/ModelImport';
+import { RunHistory } from './workbench/RunHistory';
 
-type Pane = 'topology' | 'idf' | 'modelica' | 'cdl';
+type Pane = 'topology' | 'import' | 'history' | 'runs' | 'equipment' | 'hvac' | 'idf' | 'modelica' | 'cdl';
+const PANES: Record<Pane, string> = {
+  topology: 'Where it runs', import: 'Import & check', history: 'History', runs: 'Runs', equipment: 'Equipment & points', hvac: 'Air & water', idf: 'IDF', modelica: 'Modelica house', cdl: 'CDL thermostat',
+};
 
 type Props = {
   server: TwinServer;
+  first?: Pane;
   activeControllerId: string;
   activeControllerLabel: string;
 };
 
-export default function ModelsTab({ server, activeControllerId, activeControllerLabel }: Props) {
-  const [pane, setPane] = useState<Pane>('topology');
+export default function ModelsTab({ server, first = 'topology', activeControllerId, activeControllerLabel }: Props) {
+  const [pane, setPane] = useState<Pane>(first);
   const [bundle, setBundle] = useState<TwinProjectBundle | null>(null);
   const [idf, setIdf] = useState('');
   const [mo, setMo] = useState('');
@@ -102,9 +113,9 @@ export default function ModelsTab({ server, activeControllerId, activeController
   return (
     <main className="models-tab" data-testid="models-tab">
       <nav className="models-subtabs" role="tablist" aria-label="Model sources">
-        {(['topology', 'idf', 'modelica', 'cdl'] as const).map((p) => (
+        {(Object.keys(PANES) as Pane[]).map((p) => (
           <button key={p} type="button" role="tab" aria-selected={pane === p} data-testid={`models-${p}`} onClick={() => setPane(p)}>
-            {p === 'topology' ? 'Where it runs' : p === 'idf' ? 'IDF' : p === 'modelica' ? 'Modelica house' : 'CDL thermostat'}
+            {PANES[p]}
           </button>
         ))}
       </nav>
@@ -134,12 +145,10 @@ export default function ModelsTab({ server, activeControllerId, activeController
               <dt>Mode config</dt>
               <dd className={validation.mode_configuration_ok ? 'good' : 'bad'}>{validation.mode_configuration_ok ? 'ok' : 'blocked'}</dd>
               <dt>Guideline 14 IDF</dt>
-              <dd className={calibration.matches_guideline14_baseline ? 'good' : 'warn'} data-testid="calibration-status">
+              <dd data-testid="calibration-status">
                 {config.simulation_mode === 'modelica_only'
                   ? 'not scored (Modelica-only)'
-                  : calibration.matches_guideline14_baseline
-                    ? 'matches calibrated baseline'
-                    : 'drifted from baseline'}
+                  : <ScoreBadge score={calibration.score} />}
               </dd>
             </dl>
             {!validation.mode_configuration_ok && (
@@ -190,6 +199,11 @@ export default function ModelsTab({ server, activeControllerId, activeController
         </section>
       )}
 
+      {pane === 'import' && <ModelImport server={server} />}
+      {pane === 'history' && <ModelHistory server={server} />}
+      {pane === 'runs' && <RunHistory server={server} />}
+      {pane === 'equipment' && <><PointChoice server={server} /><Equipment server={server} /></>}
+      {pane === 'hvac' && <AirAndWater server={server} onIdf={() => setPane('idf')} />}
       {pane === 'idf' && <CodePanel code={idf || 'Loading…'} language="idf" label="EnergyPlus IDF (working copy on twin host)" />}
       {pane === 'modelica' && (
         <>

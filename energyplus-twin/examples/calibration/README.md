@@ -2,6 +2,10 @@
 
 This starter fits physical parameters against billing intervals. Keep actual bills and site models outside the repository. `synthetic_bills.csv` contains the synthetic Lesson 0 bill values from `data/guideline14.json`, assigned to 2025 for this example. The bundled house was previously calibrated on all 12 bills. The split demonstrates the workflow retrospectively and cannot establish independent validation.
 
+## A complete plan for two fuels
+
+[`billing_plan.py`](billing_plan.py) goes through all steps for a made building with gas heating: which numbers bills can decide, what stays fixed and why, a fit from three starts, a second year that was not used, and a pair of numbers that look alike in a bill. [RESULTS.md](RESULTS.md) has the outcome. It takes a few minutes and ends with a candidate file. It publishes nothing. [Tutorial 0](../../../demystifying-modelica-boptest-cdl/labs/tutorial00/README.md) introduces the same fit for one fuel and one year.
+
 ## Input and API
 
 CSV columns are `start,end,fuel,kwh,split`. Dates use YYYY-MM-DD, with an exclusive end. Fuel is `electricity` or `gas`, and split is `train` or `validation`. Supply finite nonnegative kWh, with gas converted to kWh on a consistent heating-value basis. Zero-use months are valid. Each fuel must have a positive mean training bill for normalization. Intervals must not overlap within a fuel. Each included fuel needs both splits, and all validation intervals must follow all training intervals. The program rejects missing periods in simulator output. Gaps between bills are allowed.

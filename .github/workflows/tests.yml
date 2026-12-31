@@ -30,14 +30,6 @@ jobs:
         run: python run_all.py --list
       - name: Dry run every lesson
         run: python run_all.py --dry-run
-      - name: Lesson 10 evidence tier
-        run: |
-          python -m unittest discover -s tests -p test_lesson10_evidence.py -k configured_run
-          python - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
-          import json
-          print("Lesson 10 FPT in CI, evidence tier:", json.load(open("demystifying-modelica-boptest-cdl/labs/tutorial10/results/runner_status.json"))["evidence_tier"])
-          print("Docker BOPTEST: skipped in CI. Live Normal Framework: skipped in CI.")
-          PY
 
   lesson15-canonical-idf:
     name: Lesson 15 canonical IDF tests (no OMC/EP required)
@@ -62,7 +54,7 @@ jobs:
       - name: Health, pages, Guideline 14 and one fast day
         run: python3 energyplus-twin/examples/smoke.py http://127.0.0.1:5010
       - name: Model revisions survive container replacement
-        run: python3 energyplus-twin/examples/persistence_check.py energyplus-twin:0.2
+        run: python3 energyplus-twin/examples/persistence_check.py energyplus-twin:0.3
       - name: Server log
         if: failure()
         working-directory: energyplus-twin

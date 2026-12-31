@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from repo_paths import APP as EPLUS_APP, COURSE, LABS
 
 LABS = LABS
-for folder in ("tutorial02", "tutorial03", "tutorial09", "tutorial10"):
+for folder in ("tutorial02", "tutorial03", "tutorial09"):
     sys.path.insert(0, str(LABS / folder))
 
 import thermostat_trace as reference  # noqa: E402
@@ -25,18 +25,16 @@ from heat_pump_case import Supervisor, c_to_k, k_to_c  # noqa: E402
 
 TRACE = json.loads(reference.TRACE.read_text(encoding="utf-8"))
 GENERATED = LABS / "tutorial04" / "normal_hook.js"
-HOOK = LABS / "tutorial10" / "nf_app" / "hooks" / "boptest_twin.js"
 
 # Replays every case of the trace; interleaved cases advance step by step next to each other.
 NODE = """
 const [trace, generated, hookPath] = process.argv.slice(1);
 const { cases, interleaved } = JSON.parse(require('fs').readFileSync(trace));
-const js = require(generated), hook = require(hookPath);
+const js = require(generated);
 const K = (c) => c + 273.15, C = (k) => k - 273.15;
 const routes = {
   generated: () => { const t = js.createThermostat(); return (h, c, r) => t.step(h, c, r); },
   generated_kelvin: () => { const t = js.createThermostat(); return (h, c, r) => t.step(h, c, C(K(r))); },
-  nf_hook: () => { let m = { heating: false, cooling: false }; return (h, c, r) => (m = hook.thermostat(m, h, c, C(K(r)))); },
 };
 const partner = Object.fromEntries(interleaved.flatMap((g) => g.map((n) => [n, g])));
 const out = {};
@@ -56,8 +54,7 @@ for (const [route, make] of Object.entries(routes)) {
 }
 js.resetHvac();
 out.single_zone = cases.heating_edges.map(([h, c, r]) => { const y = js.stepHvac(h, c, r); return [y.heating, y.cooling]; });
-out.label = hook.THERMOSTAT;
-out.bands = [js.DEFAULT_BAND_K, hook.DEFAULT_PROFILE.band_k];
+out.bands = [js.DEFAULT_BAND_K];
 console.log(JSON.stringify(out));
 """
 
@@ -118,19 +115,17 @@ class ThermostatParityTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_javascript_routes(self):
-        done = subprocess.run(["node", "-e", NODE, str(reference.TRACE), str(GENERATED), str(HOOK)],
+        done = subprocess.run(["node", "-e", NODE, str(reference.TRACE), str(GENERATED), ""],
                               capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         out = json.loads(done.stdout)
-        for route in ("generated", "generated_kelvin", "nf_hook"):
+        for route in ("generated", "generated_kelvin"):
             self.assertEqual(out[route], self.expected, route)
         self.assertEqual(out["single_zone"], self.expected["heating_edges"])
-        self.assertEqual(out["bands"], [0.5, 0.5])
-        self.assertEqual(out["label"]["route"], "hand port")
+        self.assertEqual(out["bands"], [0.5])
 
     def test_every_route_is_labelled(self):
-        for path, label in ((GENERATED, r"Route: generated"), (LABS / "tutorial09" / "cdl_thermostat.py", r"Route: hand port"),
-                            (HOOK, r"route: 'hand port'")):
+        for path, label in ((GENERATED, r"Route: generated"), (LABS / "tutorial09" / "cdl_thermostat.py", r"Route: hand port")):
             self.assertTrue(re.search(label, path.read_text(encoding="utf-8")), path)
 
     def test_exact_edge_holds_the_last_call(self):

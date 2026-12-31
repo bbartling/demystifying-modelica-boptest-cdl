@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from enum import Enum
@@ -92,13 +93,17 @@ class TwinProjectConfig(BaseModel):
 
 
 def _parse_idf_site(idf: str) -> BuildingSite:
+    idf = re.sub(r"![^\r\n]*", "", idf)
     m = re.search(
-        r"Site:Location,\s*\n\s*([^,\n]+),\s*\n\s*([-\d.]+),\s*([-\d.]+),\s*([-\d.]+),\s*([-\d.]+);",
+        r"(?:^|;)\s*Site:Location\s*,\s*([^,;]+),\s*([-+\d.e]+)\s*,\s*([-+\d.e]+)\s*,\s*([-+\d.e]+)\s*,\s*([-+\d.e]+)\s*;",
         idf,
         re.I,
     )
     if not m:
-        raise ValueError("IDF has no Site:Location block")
+        # A weather-file run can legitimately omit Site:Location.
+        site = BuildingSite(idf_building_name=_parse_idf_building(idf))
+        site.display_name = _building_display_name(site)
+        return site
     name, lat, lon, tz, elev = m.groups()
     bname = _parse_idf_building(idf)
     site = BuildingSite(
@@ -114,7 +119,7 @@ def _parse_idf_site(idf: str) -> BuildingSite:
 
 
 def _parse_idf_building(idf: str) -> str:
-    m = re.search(r"Building,\s*\n\s*([^,\n]+),", idf, re.I)
+    m = re.search(r"(?:^|;)\s*Building\s*,\s*([^,;]+)[,;]", idf, re.I)
     return m.group(1).strip() if m else "Building"
 
 
@@ -127,7 +132,8 @@ def _site_display_name(site: BuildingSite, weather: WeatherRef | None) -> str:
     if not _idf_site_is_placeholder(site):
         return (site.idf_site_name or "").strip()
     if weather and weather.station_label:
-        return f"{weather.station_label} (from EPW; IDF Site:Location is a placeholder)"
+        reason = "a placeholder" if site.idf_site_name else "absent"
+        return f"{weather.station_label} (from EPW; IDF Site:Location is {reason})"
     if site.latitude is not None and site.longitude is not None:
         return f"Site {site.latitude:.2f}°, {site.longitude:.2f}°"
     return "Site (see EPW station)"
@@ -183,7 +189,22 @@ def _building_display_name(site: BuildingSite) -> str:
     return " ".join(parts)
 
 
-def _weather_from_epw() -> WeatherRef:
+def _weather_from_epw(data: bytes | None = None) -> WeatherRef:
+    if data is not None:
+        header = data.partition(b"\n")[0].decode("utf-8-sig", errors="replace").strip()
+        fields = header.split(",")
+        ref = WeatherRef(epw_file="published.epw", source="Published model revision", kind="EPW",
+                         station_label="Unknown EPW station")
+        if len(fields) >= 9 and fields[0] == "LOCATION" and fields[1].strip():
+            ref.station_label = from_epw_header(header)
+            ref.kind = fields[4].strip() or "EPW"
+            try:
+                coords = tuple(float(x) for x in fields[6:9])
+                if all(math.isfinite(x) for x in coords):
+                    ref.latitude, ref.longitude, ref.time_zone_hours = coords
+            except ValueError:
+                pass
+        return ref
     meta = model.calibration()["model"]
     fn = meta["weather_file"]
     label = "Chicago O'Hare, IL"
@@ -291,13 +312,14 @@ def load_file_config() -> dict[str, Any]:
     return {}
 
 
-def resolved_config() -> TwinProjectConfig:
+def resolved_config(active: Any = None) -> TwinProjectConfig:
     raw = load_file_config()
     raw = {k: v for k, v in raw.items() if k != "building"}  # never freeze site label in JSON
     from . import model_workspace
 
-    site = _parse_idf_site(model_workspace.current_idf())
-    weather = _weather_from_epw()
+    active = active or model_workspace.resolve("active")
+    site = _parse_idf_site(active.text)
+    weather = _weather_from_epw(active.weather)
     cfg = TwinProjectConfig.model_validate(
         {
             **raw,
@@ -347,16 +369,16 @@ def validate_runtime(cfg: TwinProjectConfig) -> list[dict[str, str]]:
     return issues
 
 
-def _calibration_status() -> dict[str, Any]:
+def _calibration_status(snap: Any, adapter: Any) -> dict[str, Any]:
     from . import model_workspace
 
-    model_workspace.ensure_baseline()
-    on_disk = model.sha256(model_workspace.current_idf())
-    scored = model.calibration()["model"]["idf_sha256"]
+    decision = model_workspace.score_of(snap, adapter)
     return {
-        "matches_guideline14_baseline": on_disk == scored,
-        "active_sha256": on_disk,
-        "baseline_sha256": scored,
+        "matches_guideline14_baseline": decision["applies"] is True and decision["status"] == "reference",
+        "score": decision,
+        "active_sha256": snap.sha256,
+        "active_weather_sha256": snap.weather_sha256,
+        "baseline_sha256": model.calibration()["model"]["idf_sha256"],
         "applies_in_mode": "energyplus_only and mixed use this IDF; modelica_only does not score this EnergyPlus file.",
     }
 
@@ -454,17 +476,17 @@ def _algorithm_rows(cfg: TwinProjectConfig, active_controller: str | None) -> li
     return rows
 
 
-def public_bundle(active_controller: str | None = None) -> dict[str, Any]:
+def public_bundle(active_controller: str | None = None, adapter: Any = None) -> dict[str, Any]:
     from . import model_workspace
 
     model_workspace.ensure_baseline()
-    cfg = resolved_config()
+    active = model_workspace.resolve("active")
+    cfg = resolved_config(active)
     weather = cfg.weather or _weather_from_epw()
     mismatch = _site_weather_mismatch(cfg.building, weather)
     issues = validate_runtime(cfg)
     mode_ok = _mode_implemented(cfg.simulation_mode, cfg)
     blocking = [i for i in issues if i["level"] == "error"]
-    model_revision = model.sha256(model_workspace.current_idf())
     return {
         "schema": "energyplus-twin-config/v1",
         "config": cfg.model_dump(mode="json"),
@@ -480,10 +502,10 @@ def public_bundle(active_controller: str | None = None) -> dict[str, Any]:
             "implemented_in_image": mode_ok,
             "label": "Runs in this container" if mode_ok else "Not available in the default image",
         },
-        "calibration": _calibration_status(),
+        "calibration": _calibration_status(active, adapter),
         "validation": {"mode_configuration_ok": not blocking, "issues": issues},
         "algorithms": _algorithm_rows(cfg, active_controller),
-        "model_revision": model_revision,
+        "model_revision": active.sha256,
         "sources_index": "/api/sources",
         "json_schema": "/api/config/schema",
     }

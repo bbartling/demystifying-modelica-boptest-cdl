@@ -62,7 +62,7 @@ export async function runHookOnce(
   args: Record<string, string | boolean | number>,
   onQueued?: () => void,
   hookId = 'eplus-twin',
-): Promise<{ ok: boolean; result?: unknown; error?: string }> {
+): Promise<{ ok: boolean; result?: unknown; error?: string; unanswered?: boolean }> {
   const hook = hookBase() + hookId;
   // randomUUID exists only on HTTPS and localhost; a Normal Framework box on the LAN is plain HTTP.
   const requestId = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -75,11 +75,11 @@ export async function runHookOnce(
       body: JSON.stringify(text),
     });
     if (tr.status >= 400 && tr.status < 500) return { ok: false, error: 'refused' };
-    if (!tr.ok) return { ok: false, error: `HTTP ${tr.status}` };
+    if (!tr.ok) return { ok: false, error: `HTTP ${tr.status}`, unanswered: true };
     const trigger = await tr.json();
     pid = String(trigger.pid || '');
   } catch (e) {
-    return { ok: false, error: String(e) };
+    return { ok: false, error: String(e), unanswered: true };
   }
   let late = 0;
   const until = Date.now() + (args.action === 'start' ? 240_000 : 120_000);
@@ -93,5 +93,5 @@ export async function runHookOnce(
     if (!result && ++late < 5) continue;
     return { ok: seen.state === 'STATE_SUCCESS', result };
   }
-  return { ok: false, error: 'timeout' };
+  return { ok: false, error: 'timeout', unanswered: true };
 }

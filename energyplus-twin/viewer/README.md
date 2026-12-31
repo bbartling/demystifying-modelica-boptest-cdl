@@ -7,6 +7,16 @@ One build, two pages. They share the 3D house.
 | **EnergyPlus twin** | Normal Framework (`energyplus-twin` static app), local `npm run dev` with `?twin=<server>`, or any static host of this build | Lesson 0 house in EnergyPlus on the **twin host** (Docker) | **Edge:** CDL in the `eplus-twin` hook or any client posting `/api/runs/{id}/inputs` (see [`examples/edge_client.py`](../examples/edge_client.py)) |
 | **BOPTEST twin** | On the Lesson 9 Flask server, or with `?boptest=<server>` | BOPTEST heat pump case on the BOPTEST host | Native case thermostat or CDL through the hook (Lesson 9/10) |
 
+
+## Two workspaces, one code
+
+| Opened from | Heading | Pages | Can it reach outputs? |
+| --- | --- | --- | --- |
+| Normal Framework | Edge · Live operations | digital twin, schematic, wiring check | only after a person arms reviewed outputs |
+| Twin server, `/viewer/` | Engineering · Simulation only | models, calibration, heat transfer, forecast, operator, 3D preview, schematic | no |
+
+The page asks the twin server which calls it has. A page that the server can not fill is closed and names what is missing. `build.json` holds the build of the package: when it differs from the build of the open page, the page asks for a reload.
+
 ## EnergyPlus twin
 
 Blue round letters are the simulator. Amber typewriter letters are a real BACnet device. Callouts are fixed to the house and turn with it; those behind it fade. **Orbit** turns the house slowly.
@@ -23,6 +33,10 @@ A `twin_config.json` beside the page can hold the same names, so that the plain 
 **HVAC schematic** draws `public/schematic.json` with the same run, setpoint and fan switch: simulator values in blue, bound device points in amber. Relay readouts and unit loads are on the drawing itself; **Arm relays** sits on the schematic control strip when relay outputs are configured. Without device points the amber parts are left out. [File format](../bindings/README.md).
 
 The colours of the walls are inside temperatures and the roof is the outside of the roof. EnergyPlus solves a plain box with a flat roof and no window; the drawing is the Lesson 1 house.
+
+**Forecast** replays a recording: what was predicted for each minute, what the sensor showed afterwards, the usual error as a band, gaps, commands and the stored evidence of the chosen minute. The air system is drawn from the model that made the forecast. See [FORECAST.md](../FORECAST.md).
+
+**Operator** follows one forecast through the air system to a zone, minute by minute, with its alarms, their evidence and the shape of the model. **First steps** and **Calibrate** (bills, holdout, fit, candidate) are parts of the same page. The address after `#operator` names forecast, minute and object, so it can be shared. Alarms need at least two days that a person has named healthy. After a lost connection the old values stay with their age until **Load the values of now** is pressed.
 
 # BOPTEST twin
 
@@ -46,14 +60,18 @@ The Lesson 14 Docker image serves the same build at `http://<host>:5010/viewer/`
 import { createHouseViewer, emptySignals } from './dist/embed/house-viewer.js';
 
 const viewer = await createHouseViewer({ container: document.getElementById('house')! });
-viewer.setSignals({ ...emptySignals('running'), zoneC: 21.5, outdoorC: -2 });
+const model = await (await fetch('/api/model/identity')).json();
+viewer.setModel(model);
+viewer.setSignals({ ...emptySignals('running'), zoneC: 21.5, outdoorC: -2 }, model);
 viewer.setTheme('light');
 viewer.destroy();
 ```
 
+The default drawing shows the bundled house only, and values appear on it only after the page has said which model runs: `setModel` with the answer of `/api/model/identity`, or `model` in the options. Until then, and for another building, the drawing carries no values. Another model (another `version_id` or `revision`, or null) drops the readings. Pass the model as the second argument of `setSignals` when the two can arrive out of order: such readings are shown only while that model is set, and are held if it has not been set yet. With your own `geometryUrl` the page answers for what the drawing shows; readings are still dropped when the model changes. **Changed since 2026-12-27:** a page that calls only `setSignals` used to get values with a note. It now gets none until it calls `setModel`. `node scripts/check-embed.mjs` checks this in the installed Edge, frame by frame.
+
 After `npm run build`, see `examples/embed-basic.html`. Geometry defaults to `streaming/geometry.json` beside the page.
 
-`labs/tutorial10/deploy_nf.py --package-only` runs this build automatically when `dist/` is missing.
+[The NF package build](https://github.com/normalframework/nf-hvac-functional-test) runs this build automatically when `dist/` is missing.
 
 ## Runtime
 
@@ -113,6 +131,9 @@ Normal Framework writes at its own BACnet priority (`BACNET_PRIORITY`, 12 by def
 ```bash
 npm test                                            # setpoints, units, session states, relay logic
 ARTIFACTS=/tmp/shots node scripts/headless-screenshots.mjs   # ten checked screenshots against a mock; CHROME_PATH=... to use an installed Chrome
+node scripts/check-edge.mjs <package folder> http://127.0.0.1:<test server> - shots   # the packaged edge page against a made platform; fails when a page or a check sends anything but a read
+python scripts/make-operator-days.py days          # three healthy days and one with a made fault, needs EnergyPlus
+node scripts/check-operator.mjs 5091 shots days -- <command that serves an empty store on 5091>   # walks the Operator page on both sizes and restarts that server; FIT=1 fits the bills too
 ```
 
 Attribution: [ATTRIBUTION.md](./ATTRIBUTION.md).

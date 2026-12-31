@@ -16,6 +16,7 @@ import threading
 import unittest
 import warnings
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -348,12 +349,12 @@ class RunPinTests(Case):
             ws.run_idf("sha256:" + "0" * 64)
 
     def test_a_model_the_engine_can_not_start_leaves_no_folder(self):
-        ws.ensure_baseline().publish(HOUSE.replace("Timestep,4;", "Timestep,6;"), "")
+        ws.ensure_baseline().publish(HOUSE + "\nHVACTemplate:Thermostat, Comfort, , 21, , 24;\n", "")
         epw = self.root / "station.epw"
         epw.write_text("LOCATION,a,b,c,d,e,41.98,-87.92,-6.0,201.0\n", encoding="utf-8")
-        config = mock.Mock(step_seconds=60, config={"start_at": "01-15"}, model_uri="active")
+        config = mock.Mock(step_seconds=60, config={"start_at": "01-15"}, model_uri="active", artifacts={})
         with mock.patch.object(model, "weather_file", return_value=epw), \
-                mock.patch("twin_server.eplus_adapter.tempfile.mkdtemp") as mkdtemp, self.assertRaises(RuntimeError):
+                mock.patch("twin_server.workdir.tempfile.mkdtemp") as mkdtemp, self.assertRaisesRegex(ValueError, "HVACTemplate"):
             EnergyPlusAdapter(self.root).start(config)
         mkdtemp.assert_not_called()
 
@@ -550,6 +551,20 @@ class RestoreKeepsRunsTests(RecoveryCase):
             damage(bad)
             with self.unchanged():
                 self.assertEqual(self.cli("model-restore", bad, "--replace", "--accept-loss")[0], 1)
+
+    def test_a_paired_backup_says_when_it_was_taken_not_when_the_model_was_published(self):
+        """PR #77 follow-up: two backups around a new run, without an edit, had the same date."""
+        clock = [datetime(2026, 3, 8, 6, 59, 59, 250000, tzinfo=timezone.utc), datetime(2026, 11, 1, 7, 0, tzinfo=timezone.utc)]
+        with self.server() as c:
+            for name, now in zip(("first", "second"), clock):
+                self.finished_run(c)
+                with mock.patch.object(recovery, "_now", return_value=now):
+                    self.assertEqual(self.cli("model-backup", self.root / name, "--with-runs")[0], 0)
+        first, second = (json.loads((self.root / name / "manifest.json").read_text(encoding="utf-8")) for name in ("first", "second"))
+        self.assertEqual([m["created_at"] for m in (first, second)], ["2026-03-08T06:59:59.250000+00:00", "2026-11-01T07:00:00+00:00"])
+        self.assertEqual((first["active"], second["runs"]), (second["active"], first["runs"] + 1))
+        self.assertNotEqual(first["active"]["published_at"], first["created_at"])
+        self.assertEqual(self.cli("model-restore", self.root / "first", "--replace")[0], 0)
 
     def test_a_pair_restores_over_damaged_databases(self):
         with self.server() as c:
@@ -1081,7 +1096,7 @@ class RunInputTests(PendingRestoreCase):
 
     def test_no_file_plays_two_parts(self):
         link = self.root / "link.db"
-        os.symlink(self.run_db, link)
+        (os.link if os.name == "nt" else os.symlink)(self.run_db, link)  # a symbolic link needs extra rights on Windows
         for source, runs in ((self.path, None), (self.path, self.pair / "twin.db"), (self.pair / "models.db", link), (self.pair / "models.db", self.pair / "models.db")):
             with self.subTest(source=source.name, runs=runs), self.unchanged():
                 extra = ("--runs", runs) if runs else ()
@@ -1403,6 +1418,7 @@ class TokenTests(RecoveryCase):
         file.write_text(A, encoding="utf-8")
         token = self.cli("history")[1]["active_token"]
         self.assertEqual(self.cli("apply-idf", file, "--if-version", "1")[0], 1)
+        self.assertEqual(self.cli("apply-idf", file, "--if-version", "")[0], 1)
         self.assertEqual(self.cli("apply-idf", file, "--if-version", token)[0], 0)
         self.assertEqual(self.cli("reset-model", "--if-version", token)[0], 1)
 

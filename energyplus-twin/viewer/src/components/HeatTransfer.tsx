@@ -1,29 +1,14 @@
-import { useEffect, useState } from 'react';
 import type { TwinServer } from '../lib/twinServer';
+import { EngineeringReport } from './workbench/EngineeringReport';
+import { PhysicsSettings } from './workbench/PhysicsSettings';
 import './heat-transfer.css';
 
-type Setting = { label: string; object: string; value: string; source: string; description: string };
-type HeatTransferDoc = { sha256: string; engine_version: string; live_step_seconds: number; settings: Setting[] };
-
 export default function HeatTransfer({ server }: { server: TwinServer }) {
-  const [doc, setDoc] = useState<HeatTransferDoc | null>(null);
-  const [error, setError] = useState('');
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    const controller = new AbortController();
-    setDoc(null);
-    setError('');
-    fetch(server.url + '/api/model/heat-transfer', { cache: 'no-store', signal: controller.signal })
-      .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json() as Promise<HeatTransferDoc>; })
-      .then(setDoc)
-      .catch(e => { if (!controller.signal.aborted) setError(String(e.message || e)); });
-    return () => controller.abort();
-  }, [server, attempt]);
   return <main className="heat-transfer" data-testid="heat-transfer">
     <header className="heat-intro">
       <div className="heat-kicker">Model guide · Physics</div>
       <h1>Heat transfer</h1>
-      <p>Follow heat through the house and inspect the assumptions used by the active EnergyPlus model.</p>
+      <p>Follow heat through the building and inspect the assumptions used by the active EnergyPlus model.</p>
       <a className="heat-link" href="?lab=physics">Explore the heat balance lab →</a>
     </header>
     <section className="heat-section">
@@ -36,16 +21,11 @@ export default function HeatTransfer({ server }: { server: TwinServer }) {
     </section>
     <section className="heat-section">
       <h2>Active model settings</h2>
-      {error ? <p role="alert">Could not load model settings ({error}). <button onClick={() => setAttempt(n => n+1)}>Retry</button></p>
-        : !doc ? <p role="status">Loading model settings…</p> : <>
-          <div className="heat-meta"><span>EnergyPlus {doc.engine_version}</span><span>Live zone timestep <b>{doc.live_step_seconds} s</b></span></div>
-          <p>These are global settings. Individual zones and surfaces can override them.</p>
-          <p className="heat-sha">Working IDF SHA-256 <code>{doc.sha256}</code></p>
-          <div className="heat-settings">{doc.settings.map((s, i) => <article key={s.object + i}>
-            <div className="heat-setting-head"><h3>{s.label}</h3><span className={'heat-badge ' + (/default/i.test(s.source) ? 'heat-default' : '')}>{/default/i.test(s.source) ? s.source : 'Explicit IDF'}</span></div>
-            <strong>{s.value}</strong><code>{s.object}</code><p>{s.description}</p>
-          </article>)}</div>
-        </>}
+      <PhysicsSettings key={server.url} server={server} />
+    </section>
+    <section className="heat-section">
+      <h2>What to change, and what to leave alone</h2>
+      <EngineeringReport key={server.url} server={server} />
     </section>
     <section className="heat-section heat-note">
       <h2>Time steps and interpretation</h2>

@@ -43,6 +43,7 @@ export type TwinProjectBundle = {
   simulation_mode_status: { selected: SimulationMode; implemented_in_image: boolean; label: string };
   calibration: {
     matches_guideline14_baseline: boolean;
+    score?: import('./identity').Score;
     active_sha256: string;
     baseline_sha256: string;
     applies_in_mode: string;

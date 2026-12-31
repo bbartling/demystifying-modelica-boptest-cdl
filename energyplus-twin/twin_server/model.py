@@ -14,6 +14,8 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from .idf import Model
+
 LAB = Path(__file__).resolve().parents[1]
 REPO_ROOT = LAB.parent
 COURSE_LABS = REPO_ROOT / "demystifying-modelica-boptest-cdl" / "labs"
@@ -24,7 +26,7 @@ MODEL_YEAR = 2026  # any year without a leap day; the weather file is a typical 
 MAX_DAYS = 32
 STEPS_PER_HOUR = 60
 RUN_CONTROL_CHANGES = [
-    "Timestep: 4 -> 60 per hour (one-minute steps)",
+    "Timestep: 60 per hour (one-minute steps)",
     "RunPeriod: full year -> the requested start date",
     "Output requests: not needed, values are read through the EnergyPlus Python API",
 ]
@@ -38,12 +40,15 @@ def weather_file(root: Path | None = None) -> Path:
     return (root or energyplus_dir()) / "WeatherData" / calibration()["model"]["weather_file"]
 
 
-def location(epw: Path) -> tuple[float, float, float, float]:
+def location(epw: Path | bytes) -> tuple[float, float, float, float]:
     """Latitude, longitude, time zone and elevation from the weather file."""
-    with epw.open(encoding="utf-8", errors="replace") as handle:
-        fields = handle.readline().split(",")
-    if fields[0] != "LOCATION":
-        raise RuntimeError(f"{epw} has no LOCATION header")
+    if isinstance(epw, bytes):
+        fields = epw.split(b"\n", 1)[0].decode("utf-8", errors="replace").split(",")
+    else:
+        with epw.open(encoding="utf-8", errors="replace") as handle:
+            fields = handle.readline().split(",")
+    if fields[0] != "LOCATION" or len(fields) < 10:
+        raise RuntimeError(f"{'the weather file' if isinstance(epw, bytes) else epw} has no LOCATION header")
     return float(fields[6]), float(fields[7]), float(fields[8]), float(fields[9])
 
 
@@ -75,25 +80,28 @@ def sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _replace_once(text: str, pattern: str, new: str) -> str:
-    out, n = re.subn(pattern, new, text, flags=re.S)
-    if n != 1:
-        raise RuntimeError(f"expected one match for {pattern!r}, found {n}")
-    return out
-
-
 def one_minute(idf: str) -> str:
     """Same building and equipment, 60 steps per hour."""
-    return _replace_once(idf, r"Timestep,4;", f"Timestep,{STEPS_PER_HOUR};")
+    m = Model(idf)
+    step = m.one("Timestep")
+    return (m.set(step, 0, STEPS_PER_HOUR) if step else m.append("Timestep", [STEPS_PER_HOUR])).text
 
 
 def live_idf(idf: str, start: dt.date, days: int = MAX_DAYS) -> str:
     """One-minute model for a run that starts on the given day. Only run control changes, never the building."""
+    m = Model(one_minute(idf))
+    if any(i.kind.casefold().startswith("hvactemplate:") for i in m.items):
+        raise ValueError("the model has HVACTemplate objects; run ExpandObjects first")
     end = start + dt.timedelta(days=days - 1)
-    period = (f"RunPeriod,\n  Live, {start.month}, {start.day}, {start.year}, {end.month}, {end.day}, {end.year}, , "
-              "Yes, Yes, No, Yes, Yes;")
-    text = _replace_once(one_minute(idf), r"RunPeriod,\s*Annual,[^;]*;", period)
-    return re.sub(r"Output:(Meter|Variable),[^;]*;\n", "", text)
+    m = m.without("RunPeriod", *{i.kind for i in m.items if i.kind.casefold().startswith("output:")})
+    control = m.one("SimulationControl")
+    if control is None:
+        m = m.append("SimulationControl", ["No", "No", "No", "No", "Yes"])
+    else:
+        for index, value in ((3, "No"), (4, "Yes")):  # design days would come before the run, or replace it
+            if control.get(index).casefold() != value.casefold():
+                m = m.set(m.one("SimulationControl"), index, value)
+    return m.append("RunPeriod", ["Live", start.month, start.day, start.year, end.month, end.day, end.year, "", "Yes", "Yes", "No", "Yes", "Yes"]).text
 
 
 def parse_start(value: str | None, utc_offset_h: float, now: dt.datetime | None = None) -> dt.datetime:
