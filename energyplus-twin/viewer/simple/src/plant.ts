@@ -227,9 +227,9 @@ export function realOf(plant: Plant, readings: Reading[]): Real {
 }
 
 /** Every point of a drawing: what is read from and written to the building, and what EnergyPlus says for the same thing. */
-export interface Row { label: string; way: 'read' | 'write' | 'output'; // output: what the building commands by itself
+export interface Row { label: string; way: 'read' | 'write' | 'output' | 'web'; // output: what the building commands by itself. web: from a weather service, not measured here
    kind: 'temp' | 'state' | 'percent' | 'air' | 'water' | 'power'; real: number | null; model: number | null }
-export function pointsOf(plant: Plant, model: Model, day: Day | null, t: number, real: Real | null, control: Control | null): Row[] {
+export function pointsOf(plant: Plant, model: Model, day: Day | null, t: number, real: Real | null, control: Control | null, web = false): Row[] {
   const rows: Row[] = [], said = (name: string | undefined) => (real ? at(real.day, name, 0) : null), sim = (name: string | undefined) => (real ? at(real.sim, name, 0) : at(day, name, t));
   const add = (label: string, way: Row['way'], kind: Row['kind'], own: number | null, name: string | undefined, as = (v: number) => v) => { const m = sim(name); if ((own !== null || name) && !rows.some((r) => r.label === label)) rows.push({ label, way, kind, real: own, model: m === null ? null : as(m) }); };
   const running = (v: number) => Number(v > 50), rooms = plant.nodes.filter((n) => n.kind === 'rooms'), one = rooms.length === 1 && rooms[0].zones!.length === 1 ? model.zones[rooms[0].zones![0]] : null;
@@ -241,7 +241,7 @@ export function pointsOf(plant: Plant, model: Model, day: Day | null, t: number,
   const twice = (kind: Kind) => plant.nodes.filter((n) => n.kind === kind).length > 1;
   for (const n of plant.nodes) {
     const s = slug(n.ref ?? n.id), name = twice(n.kind) ? `${n.label} ${plant.nodes.filter((x) => x.label === n.label).length > 1 ? plain(n.name) : ''}`.trim() : n.label, leaves = [...(n.leaves ?? [`${s}.outlet_temp_c`])].find((x) => (real ? sim(x) !== null || said(x) !== null : day?.series[x]));
-    if (n.kind === 'outdoor') add('Outdoor air', 'read', 'temp', said(n.main), real ? undefined : n.main);
+    if (n.kind === 'outdoor') add('Outdoor air', web ? 'web' : 'read', 'temp', said(n.main), real ? undefined : n.main);
     if (n.kind === 'ahu') add('Air from the air handler', 'read', 'temp', leaves ? said(leaves) : null, leaves);
     if (n.kind === 'damper') { add('Damper', 'output', 'percent', said(n.main) === null ? null : said(n.main)! * 100, n.main, (v) => v * 100); add('Air flow', 'read', 'air', null, n.extra[0][1]); }
     if (n.kind === 'cool' || n.kind === 'heat') {
@@ -261,5 +261,6 @@ export function pointsOf(plant: Plant, model: Model, day: Day | null, t: number,
     if (e.temp && ['chiller', 'boiler'].includes(from.kind)) add(`Water from ${from.label.toLowerCase()}`, 'read', 'temp', said(e.temp), e.temp);
     if (e.flow && e.medium === 'water') add('Water flow', 'read', 'water', null, e.flow);
   }
+  if (real) add('Outdoor air', web ? 'web' : 'read', 'temp', said('site.outdoor_temp_c') ?? said('outdoor_temp_c'), undefined); // a room unit draws no outdoor air, and EnergyPlus follows it all the same
   return rows;
 }

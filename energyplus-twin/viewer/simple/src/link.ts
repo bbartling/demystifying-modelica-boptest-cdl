@@ -7,7 +7,7 @@ export const isFresh = (p: { at: string; good: boolean }, now: number) => p.good
 export const zoneOf = (zones: { id: string }[], twin: string) => (twin === 'zone_temp_c' ? (zones.length === 1 ? 0 : -1) : zones.findIndex((z) => twin === `${z.id.slice(z.id.indexOf(':') + 1)}.temp_c`));
 
 /** What the office and the site both know: how far the project is, and what the sensors say. */
-export interface Live { state: 'off' | 'warming' | 'live' | 'silent' | 'other'; practice: boolean; can_practice: boolean; text: string; age_s: number | null; source?: Source; control?: Control | null; raw: { points: { point: string; kind: string; twin: string }[] } }
+export interface Live { state: 'off' | 'warming' | 'live' | 'silent' | 'other'; practice: boolean; can_practice: boolean; text: string; age_s: number | null; source?: Source; outdoor?: 'web'; control?: Control | null; raw: { points: { point: string; kind: string; twin: string }[] } }
 /** Where the readings come from. sensor: somebody sends them as measured, and this page can not check that. bacnet: the hook on this platform read them and sent them. */
 export type Source = 'practice' | 'bacnet' | 'sensor';
 /** What became of a turned thermostat. unsure: it may have been taken. replaced: somebody else turned it meanwhile. */

@@ -9,7 +9,7 @@ curl -X POST http://127.0.0.1:5010/api/live/readings -H 'Content-Type: applicati
 curl http://127.0.0.1:5010/api/live
 ~~~
 
-Without a `header`, the points are `zone_temp`, `outdoor_temp` and the commands of the little house. Another building sends its own list, as in the [first line of a trace](FORECAST.md). The [edge service](edge/README.md) sends these readings by itself once `twin_url` is set.
+Without a `header`, the points are `zone_temp`, `outdoor_temp` and the commands of the little house. Another building sends its own list, as in the [first line of a trace](FORECAST.md). The [edge service](edge/README.md) sends these readings by itself once `twin_url` is set. The outdoor temperature always comes from that side: this server asks no weather service.
 
 **One session at a time.** Each start answers with a `session`, and `GET /api/live` names it with its `origin`. `"replaces": ""` starts only when nothing runs, and `"replaces": "<session>"` only in place of that one. A stop or readings that name a `session` count for that one alone. With `"exclusive": true` readings without the right session are refused. Otherwise the answer is `409` and nothing changes. Made readings use all of this and `"origin": "synthetic"`, so they never mix with those of a building. Without these fields everything works as before.
 
@@ -39,7 +39,7 @@ Differences are **measured minus predicted**. `GET /api/live/trend` lists every 
 
 `score` covers the last day, per point: how many could be judged (`compared`), why the others were not (`not_scored`), the mean difference (`bias`) and its size (`rmse`). **Compare `rmse` with `rmse_of_no_change`**, which simply repeats the last reading. A room changes little in a minute, so that is hard to beat. If the model is worse, it does not fit this building yet, or commands arrive late. [ACCURACY.md](examples/forecast/ACCURACY.md) says in which made buildings and how far ahead the twin was better.
 
-- `withheld`: the outdoor temperature was too old, or the minute was reached more than 60 s late. Such a minute is not made up for.
+- `withheld`: the outdoor temperature was too old (`weather_max_age_s` of the start, 15 minutes by default; the office app allows an hour, because a weather service has a new value only every 15 minutes), or the minute was reached more than 60 s late. Such a minute is not made up for.
 - `not_predicted`: the server was off, or a new day began.
 - `warming`: EnergyPlus needs the recorded weather and commands of at least 12 hours before walls and floor are right. Predictions of that time are shown and not scored.
 

@@ -619,6 +619,9 @@ def point_list(building: str) -> dict:
     return {"building": building, "bindings": [{"id": n if ":" in n or "." not in n and n not in points or n in ("zone_temp", "outdoor_temp") else f"room:{n}" if n in points else f"damper:{n}" if n.endswith(".damper_fraction") else f"temp:{n}", "real_point": "", "real_unit": ""} for n in names]}
 
 
+WEATHER_OLD_S = 3600  # the outdoor temperature may come from a weather service with a value every 15 minutes
+
+
 def link(building: str, on: bool) -> None:
     """Follow a real building: outdoor air and every room. What is not sent is simply not compared."""
     if stored(f"{building}-practice.json"):
@@ -629,7 +632,7 @@ def link(building: str, on: bool) -> None:
         return
     header, _ = practice_header(building, winter(building))
     try:
-        ask(building, "/api/live/start", {"by": "office", "replaces": "", "header": {**header, "origin": "recorded", "title": "Live readings"}})
+        ask(building, "/api/live/start", {"by": "office", "replaces": "", "weather_max_age_s": WEATHER_OLD_S, "header": {**header, "origin": "recorded", "title": "Live readings"}})
     except urllib.error.HTTPError as exc:
         raise ValueError("A building is linked already") if exc.code == 409 else exc
 

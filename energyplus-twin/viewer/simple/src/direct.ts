@@ -3,7 +3,7 @@ import { runHookOnce } from '../../src/lib/nfHook';
 import { readEdge, readHold, readOnly } from '../../src/lib/opsRead';
 import type { Control, Took } from './link';
 
-export interface EdgeStatus { mode: string; setpoints?: { heat_c: number; cool_c: number; source?: string }; enable?: { on: boolean }; field_outputs?: boolean; tick_at?: number; twin?: { ok?: boolean | null } | null; want?: { heat: boolean; cool: boolean } | null; call?: { heat: boolean; cool: boolean } | null }
+export interface EdgeStatus { mode: string; setpoints?: { heat_c: number; cool_c: number; source?: string }; enable?: { on: boolean }; field_outputs?: boolean; tick_at?: number; twin?: { ok?: boolean | null; web_weather?: { at?: number } } | null; want?: { heat: boolean; cool: boolean } | null; call?: { heat: boolean; cool: boolean } | null }
 interface Row { [key: string]: unknown }
 interface Packed { id: string; name: string; model_sha256: string; weather_sha256?: string; calibration: Row; model: Row; days: Record<string, unknown> }
 interface Zone { point: string; twin: string; sensor: string; state?: string[]; age_s?: (number | null)[]; measured?: (number | null)[]; simulated?: (number | null)[] }
@@ -57,7 +57,7 @@ export async function answer({ twin, doc }: { twin: string; doc: Packed }, path:
   if (first === doc.id && what === 'day' && doc.days[more]) return doc.days[more];
   if (first === doc.id && what === 'live' && twin) {
     const [link, edge] = await Promise.all([json(`${twin}/api/live`).then((s) => linkOf(s, doc.model_sha256, doc.weather_sha256)), onPlatform() ? readEdge(readOnly()).then((s) => s as unknown as EdgeStatus | null, () => null) : null]), control = controlOf(edge);
-    return { ...link, control, source: link.source === 'sensor' && control && !control.silent && edge?.twin?.ok ? 'bacnet' : link.source };
+    return { ...link, control, outdoor: link.practice || !edge?.twin?.web_weather?.at ? undefined : 'web', source: link.source === 'sensor' && control && !control.silent && edge?.twin?.ok ? 'bacnet' : link.source };
   }
   if (first === doc.id && what === 'live') return { state: 'off', practice: false, can_practice: false, text: '', age_s: null, raw: { points: [] } };
   if (first === doc.id && what === 'now') {

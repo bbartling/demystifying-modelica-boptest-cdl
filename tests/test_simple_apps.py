@@ -143,7 +143,7 @@ class SimpleApps(unittest.TestCase):
         with patch.object(serve, "ask", ask), patch.object(serve, "winter", return_value=series):
             self.assertEqual([r["id"] for r in serve.point_list("house")["bindings"]], ["outdoor_temp", "room:room_0", "room:room_1", "room:room_2", "temp:cc.outlet_temp_c", "temp:box.outlet_temp_c", "temp:dry.outlet_temp_c", "damper:box.damper_fraction", "valve:cc", "status:sf"])  # the fourth has no temperature, and what only EnergyPlus knows needs no point
             serve.link("house", True)
-            self.assertEqual((sent[-1][1]["replaces"], sent[-1][1]["header"]["origin"]), ("", "recorded"))
+            self.assertEqual((sent[-1][1]["replaces"], sent[-1][1]["header"]["origin"], sent[-1][1]["weather_max_age_s"]), ("", "recorded", 3600))
             self.assertEqual([p["point"] for p in sent[-1][1]["header"]["points"]], ["outdoor_temp", "room_0", "room_1", "room_2", "cc.outlet_temp_c", "box.outlet_temp_c", "dry.outlet_temp_c", "box.damper_fraction", "valve:cc", "status:sf", "physics:box.outlet_flow_kg_s", "physics:cc.total_cooling_w"])
             serve.keep("house-practice.json", {"since": "now"})
             with self.assertRaises(ValueError):

@@ -180,7 +180,7 @@ export default function App() {
     if (f) { setKind(f.id); setWhich((w) => ({ ...w, [f.id]: f.items.find((i) => i.zone === zone)!.id })); setPart(null); } else setRoom(zone);
   };
   const real = useMemo(() => (now && plant ? realOf(plant, points) : null), [now, plant, points]);
-  const table = useMemo(() => (model && plant && screen === 'system' ? pointsOf(plant, model, day, t, real, control) : []), [model, plant, screen, day, t, real, control]);
+  const table = useMemo(() => (model && plant && screen === 'system' ? pointsOf(plant, model, day, t, real, control, link?.outdoor === 'web') : []), [model, plant, screen, day, t, real, control, link?.outdoor]);
   const physics = useMemo((): Physics[] => (model && physical ? surfacePoints(model).flatMap((s) => { const v = now ? at(real?.sim ?? null, s.name, 0) : at(day, s.name, t); return v === null || (s.name === 'roof_in_c' && !roof) ? [] : [{ key: s.name, name: s.label, at: s.at, value: degrees(v, unit) }]; }) : []), [model, physical, now, real, day, t, unit, roof]);
   const where = model?.place.latitude ?? 42, date = day?.date ?? (season === 'winter' ? '2026-01-15' : '2026-07-15');
   const clockNow = new Date(Date.now() + ((model?.place.longitude ?? -88) / 15) * 3600000), minute = clockNow.getUTCHours() * 60 + clockNow.getUTCMinutes();
