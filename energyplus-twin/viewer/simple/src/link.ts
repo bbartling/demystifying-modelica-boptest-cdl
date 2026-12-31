@@ -25,6 +25,8 @@ export async function trend(id: string, point: string): Promise<Minute[]> {
 }
 /** The newest minute of a room that has both: what the sensor says and what EnergyPlus says. */
 export interface Pair { point: string; twin: string; at: string; sensor: number; model: number; good: boolean }
+/** The newest value of any point of the link: a sensor, a command, or what a relay or a valve reports. */
+export interface Reading { point: string; kind: string; twin: string | null; unit: string | null; value: number; age_s: number; simulated: number | null }
 export const roomSensors = (live: Live) => live.raw.points.filter((p) => p.kind === 'observation' && /(^zone_temp_c|\.temp_c)$/.test(p.twin));
 
 /** How far the model is from the sensor: the mean size of the difference and its direction, in °C. */

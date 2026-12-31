@@ -373,14 +373,14 @@ def rooms_now(building: str) -> dict:
         doc = ask(building, "/api/live/zones?minutes=15")
     except urllib.error.HTTPError as exc:
         if exc.code == 409:  # not linked
-            return {"rooms": []}
+            return {"rooms": [], "points": []}
         raise
     out = []
     for z in doc["zones"]:
         both = [i for i, (a, b) in enumerate(zip(z.get("measured") or [], z.get("simulated") or [])) if a is not None and b is not None]
         if both:
             out.append({"point": z["point"], "twin": z["twin"], "at": doc["minutes"][both[-1]]["target"], "sensor": z["measured"][both[-1]], "model": z["simulated"][both[-1]], "good": z["sensor"] == "ok"})
-    return {"rooms": out}
+    return {"rooms": out, "points": [p for p in ask(building, "/api/live/latest")["points"] if p["value"] is not None]}
 
 
 @lru_cache(8)
@@ -414,15 +414,32 @@ def project(building: str) -> dict:
 
 
 # --- a practice link: made readings, never a real building ------------------------------------------
-def practice_header(building: str, series: dict) -> tuple[dict | None, dict[str, str]]:
-    """The made sensors: outdoor air, and the air of every room. The house needs no list, the server knows its points."""
+DRAWN = {"cooling coil": "valve", "heating coil": "valve", "fan": "status", "pump": "status", "chiller": "status", "boiler": "status", "cooling tower": "status"}
+
+
+def equipment_points(graph: dict) -> list[dict]:
+    """What a bigger system can report: leaving temperatures to compare with the model, and valves (%) and running states (0 or 1), which are only shown."""
+    kind = {e["id"]: (e["category"], e.get("type", "")) for e in graph["equipment"]}
+    temps = [p["name"] for p in graph["points"] if p["name"].endswith((".outlet_temp_c", ".supply_temp_c")) and (kind.get(p["object"], ("", ""))[0] in ("cooling coil", "heating coil", "air loop", "plant loop") or ":reheat" in kind.get(p["object"], ("", ""))[1].lower())]
+    says = [f"{DRAWN[c]}:{i.split(':', 1)[1]}" for i, (c, _) in kind.items() if c in DRAWN]
+    return [{"point": n, "kind": "observation", "unit": "degC", "twin": n} for n in temps] + [{"point": n, "kind": "feedback", "unit": "%" if n.startswith("valve:") else None, "twin": None} for n in says]
+
+
+HOUSE_MORE = [{"point": "supply_air_temp", "kind": "observation", "unit": "degC", "twin": "supply_air_temp_c"}, *({"point": n, "kind": "feedback", "unit": None, "twin": None} for n in ("heat_relay", "cool_relay"))]
+
+
+def practice_header(building: str, series: dict) -> tuple[dict, dict[str, str]]:
+    """The points of a link, and which of them are the outdoor air and the air of a room."""
     if "zone_temp_c" in series:
-        return None, {"zone_temp": "zone_temp_c", "outdoor_temp": "outdoor_temp_c"}
-    rooms = [n["id"].split(":", 1)[1] for n in ask(building, "/api/model/graph")["zones"]]
+        commands = [{"point": n, "kind": "command", "unit": u, "twin": n, "expires_s": 300} for n, u in (("heating_setpoint_c", "degC"), ("cooling_setpoint_c", "degC"), ("unit_enable", None))]
+        air = [{"point": p, "kind": "observation", "unit": "degC", "twin": t} for p, t in (("zone_temp", "zone_temp_c"), ("outdoor_temp", "weather.dry_bulb_c"))]
+        return {"format": "twin-telemetry/v1", "origin": "recorded", "title": "Practice readings", "tz": "UTC", "points": [*air, *commands, *HOUSE_MORE]}, {"zone_temp": "zone_temp_c", "outdoor_temp": "outdoor_temp_c"}
+    graph = ask(building, "/api/model/graph")
+    rooms = [n["id"].split(":", 1)[1] for n in graph["zones"]]
     points = {r: f"{r}.temp_c" for r in rooms if f"{r}.temp_c" in series}
     rows = [("outdoor_temp", "weather.dry_bulb_c"), *points.items()]
     return {"format": "twin-telemetry/v1", "origin": "recorded", "title": "Practice readings", "tz": "UTC",
-            "points": [{"point": p, "kind": "observation", "unit": "degC", "twin": t} for p, t in rows]}, {"outdoor_temp": "site.outdoor_temp_c", **points}
+            "points": [{"point": p, "kind": "observation", "unit": "degC", "twin": t} for p, t in rows] + equipment_points(graph)}, {"outdoor_temp": "site.outdoor_temp_c", **points}
 
 
 def practice_readings(series: dict, when: datetime, points: dict[str, str], hours: float = -6, model_now: dict[str, float] | None = None) -> list[dict]:
@@ -439,9 +456,36 @@ def practice_readings(series: dict, when: datetime, points: dict[str, str], hour
     return [{"point": p, "value": round((model_now or {}).get(p, series[n][i] * (1 - f) + series[n][i + 1] * f) + off(p) + random.gauss(0, 0.05), 2), "event": when.isoformat()} for p, n in points.items() if series[n][i] is not None and series[n][i + 1] is not None]
 
 
+def practice_equipment(series: dict, when: datetime, hours: float, latest: dict[str, dict], hold: dict) -> list[dict]:
+    """The made equipment. In the house a made thermostat reads the made sensor, switches its relays, and EnergyPlus gets what the relays do, as from a real controller."""
+    here = when.astimezone(timezone(timedelta(hours=hours)))
+    i, rows = int((here.hour * 60 + here.minute) / STEP_MIN), {}
+    if "heat_relay" in latest:
+        room = latest["zone_temp"]["value"]
+        if room is None:
+            return []
+        hold["heat"] = room < 20.5 or (bool(hold.get("heat")) and room < 21.5)
+        hold["cool"] = room > 24.5 or (bool(hold.get("cool")) and room > 23.5)
+        heat, cool = hold["heat"], hold["cool"]
+        rows = {"heat_relay": heat, "cool_relay": cool, "heating_setpoint_c": 21 + (5 if heat else -5), "cooling_setpoint_c": 24 + (-5 if cool else 5), "unit_enable": heat or cool}
+    most = {n: max((x for x in v if x is not None), default=0) for n, v in series.items() if n.endswith(("_w", "flow_kg_s"))}
+    for name, p in latest.items():
+        what, _, part = name.partition(":")
+        if p["kind"] == "observation" and "." in name or name == "supply_air_temp":
+            value = p["simulated"] if p["simulated"] is not None else (series.get(p["twin"]) or [None] * (i + 1))[i]
+            if value is not None:
+                rows[name] = round(value + random.Random(name).uniform(-0.6, 0.6) + random.gauss(0, 0.05), 2)
+        elif part:
+            busy = next((n for n in (f"{part}.{x}" for x in ("total_cooling_w", "heating_w", "power_w", "cooling_w", "flow_kg_s")) if n in series), None)
+            if busy and series[busy][i] is not None:
+                share = series[busy][i] / most[busy] if most[busy] > 1e-6 else 0
+                rows[name] = round(100 * share) if what == "valve" else share > 0.01
+    return [{"point": n, "value": float(v), "event": when.isoformat()} for n, v in rows.items()]
+
+
 def practise(building: str) -> None:
     """One reading a minute for as long as the practice link is on."""
-    flag, data = f"{building}-practice.json", None
+    flag, data, hold = f"{building}-practice.json", None, {}
     while stored(flag):
         try:
             if data is None:
@@ -452,7 +496,7 @@ def practise(building: str) -> None:
                 data = json.loads(gzip.decompress(body))["series"]
                 header, points = practice_header(building, data)
                 hours = ask(building, "/api/config")["config"]["building"].get("time_zone_hours") or 0
-                begin = {"by": "practice link", **({"header": header} if header else {})}
+                begin = {"by": "practice link", "header": header}
                 if ask(building, "/api/live")["on"]:
                     continue  # this page was restarted, the link was not
                 now = datetime.now(timezone.utc)
@@ -461,7 +505,9 @@ def practise(building: str) -> None:
                 for i in range(0, len(past), 800):
                     ask(building, "/api/live/readings", {"readings": past[i:i + 800]})
                 ask(building, "/api/live/start", begin)  # again: walls and floor are warmed with the made half day that is there now
-            ask(building, "/api/live/readings", {"readings": practice_readings(data, datetime.now(timezone.utc), points, hours, {r["point"]: r["model"] for r in rooms_now(building)["rooms"]})})
+            now, latest = datetime.now(timezone.utc), {p["point"]: p for p in ask(building, "/api/live/latest")["points"]}
+            model = {n: p["simulated"] for n, p in latest.items() if p["simulated"] is not None}
+            ask(building, "/api/live/readings", {"readings": practice_readings(data, now, points, hours, model) + practice_equipment(data, now, hours, latest, hold)})
         except Exception as exc:
             print(f"practice link of {building}: {exc} {exc.read().decode(errors='replace')[:300] if isinstance(exc, urllib.error.HTTPError) else ''}", flush=True)
         for _ in range(60):
@@ -480,8 +526,9 @@ def winter(building: str) -> dict:
 
 def point_list(building: str) -> dict:
     """The sensors that a link can bring, to be filled in with the points of the building: "real_point" is a name, an object such as ai.3, or a UUID."""
-    _, points = practice_header(building, winter(building))
-    return {"building": building, "bindings": [{"id": p if p in ("zone_temp", "outdoor_temp") else f"room:{p}", "real_point": "", "real_unit": ""} for p in points]}
+    header, points = practice_header(building, winter(building))
+    names = [{"heat_relay": "heat_call", "cool_relay": "cool_call"}.get(p["point"], p["point"]) for p in header["points"] if p["kind"] != "command"]
+    return {"building": building, "bindings": [{"id": n if ":" in n or "." not in n and n not in points or n in ("zone_temp", "outdoor_temp") else f"room:{n}" if n in points else f"temp:{n}", "real_point": "", "real_unit": ""} for n in names]}
 
 
 def link(building: str, on: bool) -> None:
@@ -494,7 +541,7 @@ def link(building: str, on: bool) -> None:
     if ask(building, "/api/live")["on"]:
         raise ValueError("A building is linked already")
     header, _ = practice_header(building, winter(building))
-    ask(building, "/api/live/start", {"by": "office", **({"header": {**header, "title": "Live readings"}} if header else {})})
+    ask(building, "/api/live/start", {"by": "office", "header": {**header, "title": "Live readings"}})
 
 
 def practice(building: str, on: bool) -> None:

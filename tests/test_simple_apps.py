@@ -21,6 +21,11 @@ def package(**change):
             "model": {"sha256": "a" * 64, "zones": [{"name": "Z"}], "surfaces": [{"name": "S"}]}, "days": {"winter": day, "summer": day}, **change}
 
 
+PLANT = {"equipment": [{"id": "cooling_coil:cc", "category": "cooling coil"}, {"id": "terminal:box", "category": "air terminal", "type": "AirTerminal:SingleDuct:VAV:Reheat"},
+                       {"id": "terminal:dry", "category": "air terminal", "type": "AirTerminal:SingleDuct:VAV:NoReheat"}, {"id": "fan:sf", "category": "fan"}],
+         "points": [{"name": f"{n}.outlet_temp_c", "object": o} for n, o in (("cc", "cooling_coil:cc"), ("box", "terminal:box"), ("dry", "terminal:dry"))]}
+
+
 class SimpleApps(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -109,8 +114,9 @@ class SimpleApps(unittest.TestCase):
     def test_the_newest_minute_with_both(self):
         zone = {"point": "a", "twin": "a.temp_c", "sensor": "ok", "measured": [20.0, 21.0, 22.0], "simulated": [19.0, 20.5, None]}
         doc = {"minutes": [{"target": "t0"}, {"target": "t1"}, {"target": "t2"}], "zones": [zone, {**zone, "simulated": [None] * 3}]}
-        with patch.object(serve, "ask", return_value=doc):
-            self.assertEqual(serve.rooms_now("house"), {"rooms": [{"point": "a", "twin": "a.temp_c", "at": "t1", "sensor": 21.0, "model": 20.5, "good": True}]})
+        relay, silent = {"point": "heat_relay", "value": 0.0}, {"point": "cool_relay", "value": None}
+        with patch.object(serve, "ask", side_effect=lambda b, path: {"points": [relay, silent]} if path == "/api/live/latest" else doc):
+            self.assertEqual(serve.rooms_now("house"), {"rooms": [{"point": "a", "twin": "a.temp_c", "at": "t1", "sensor": 21.0, "model": 20.5, "good": True}], "points": [relay]})
 
     def test_rooms_that_miss_their_setpoint(self):
         import gzip
@@ -130,14 +136,24 @@ class SimpleApps(unittest.TestCase):
 
         def ask(building, path, body=None):
             sent.append((path, body))
-            return {"/api/model/graph": {"zones": [{"id": f"zone:room_{i}"} for i in range(4)]}, "/api/live": {"on": False}}.get(path, {})
+            return {"/api/model/graph": {"zones": [{"id": f"zone:room_{i}"} for i in range(4)], **PLANT}, "/api/live": {"on": False}}.get(path, {})
         with patch.object(serve, "ask", ask), patch.object(serve, "winter", return_value=series):
-            self.assertEqual([r["id"] for r in serve.point_list("house")["bindings"]], ["outdoor_temp", "room:room_0", "room:room_1", "room:room_2"])  # the fourth has no temperature
+            self.assertEqual([r["id"] for r in serve.point_list("house")["bindings"]], ["outdoor_temp", "room:room_0", "room:room_1", "room:room_2", "temp:cc.outlet_temp_c", "temp:box.outlet_temp_c", "valve:cc", "status:sf"])  # the fourth has no temperature
             serve.link("house", True)
-            self.assertEqual([p["point"] for p in sent[-1][1]["header"]["points"]], ["outdoor_temp", "room_0", "room_1", "room_2"])
+            self.assertEqual([p["point"] for p in sent[-1][1]["header"]["points"]], ["outdoor_temp", "room_0", "room_1", "room_2", "cc.outlet_temp_c", "box.outlet_temp_c", "valve:cc", "status:sf"])
             serve.keep("house-practice.json", {"since": "now"})
             with self.assertRaises(ValueError):
                 serve.link("house", True)
+
+    def test_the_made_thermostat_switches_the_made_relays(self):
+        latest = {n: {"kind": k, "value": None, "simulated": None, "twin": n} for n, k in (("zone_temp", "observation"), ("heat_relay", "feedback"), ("cool_relay", "feedback"))}
+        hold, noon, seen = {}, serve.datetime(2026, 1, 15, 12, tzinfo=serve.timezone.utc), []
+        for room in (22, 20, 21, 22, 25, 24, 23):
+            latest["zone_temp"]["value"] = room
+            rows = {r["point"]: r["value"] for r in serve.practice_equipment({}, noon, 0, latest, hold)}
+            seen.append((rows["heat_relay"], rows["cool_relay"]))
+            self.assertEqual(rows["heating_setpoint_c"] > 21, rows["heat_relay"] == 1)
+        self.assertEqual(seen, [(0, 0), (1, 0), (1, 0), (0, 0), (0, 1), (0, 1), (0, 0)])
 
     def test_setpoints_that_never_change(self):
         found = serve.objects("Schedule:Constant,Lo,T,20;Schedule:Constant,Hi,T,24;ThermostatSetpoint:DualSetpoint,D,Lo,Hi;ZoneControl:Thermostat,C,Room,S,ThermostatSetpoint:DualSetpoint,D;")

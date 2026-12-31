@@ -153,6 +153,12 @@ class LiveTests(LiveCase):
         self.assertEqual(s.score()["issued_warm"], 0)  # 70 minutes are no 12 hours
         self.assertIn("warming", s.text)
 
+        with mock.patch.object(s.base, "now", return_value=clock.now()):
+            now = {r["point"]: r for r in s.latest()}
+        self.assertEqual({p for p in now if now[p]["value"] is not None} >= {"zone_temp", "outdoor_temp"}, True)
+        self.assertTrue(0 <= now["zone_temp"]["age_s"] <= 120, now)
+        self.assertEqual(now["zone_temp"]["simulated"], s.last["predictions"]["zone_temp"]["simulated"])
+
         got = s.comparison(60)  # the same minutes zone by zone, from the readings on disk
         doc = comparison.build("live", got["built"], got["bindings"], got["records"], got["known"], origin=got["origin"], tz=got["tz"])
         zone = doc["zones"][0]

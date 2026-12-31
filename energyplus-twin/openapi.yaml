@@ -1539,6 +1539,14 @@ paths:
       summary: State of the live predictions with every clock apart and the score of the last day
       responses:
         '200': {description: 'State of the live predictions with every clock apart and the score of the last day', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/live/latest:
+    get:
+      tags: [live]
+      operationId: getLiveLatest
+      summary: Newest reading of every point of the link, and EnergyPlus alone beside it
+      responses:
+        '200': {description: 'points, each with point, kind, twin, unit, value, event, age_s and simulated; value is null when nobody sent one in the last 15 minutes', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {description: No link}
   /api/live/trend:
     get:
       tags: [live]

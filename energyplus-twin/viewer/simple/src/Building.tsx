@@ -178,6 +178,15 @@ function Place({ shape, tags, hide }: { shape: Shape; tags: React.RefObject<HTML
   return null;
 }
 
+/** Draws the building in the part of the screen that a list on the left leaves free. */
+function Beside({ list }: { list: boolean }) {
+  const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera, { width, height } = useThree((s) => s.size);
+  useEffect(() => {
+    if (list && width > 900) camera.setViewOffset(width, height, -150, 0, width, height); else camera.clearViewOffset();
+  }, [camera, list, width, height]);
+  return null;
+}
+
 function Sun({ shape, height, direction, north }: { shape: Shape; height: number; direction: number; north: number }) {
   const light = useRef<THREE.DirectionalLight>(null), r = shape.box.getSize(new THREE.Vector3()).length() * 0.62, c = shape.box.getCenter(new THREE.Vector3());
   const scene = useThree((s) => s.scene), day = THREE.MathUtils.clamp((height + 2) / 14, 0, 1);
@@ -203,8 +212,8 @@ function Sun({ shape, height, direction, north }: { shape: Shape; height: number
   );
 }
 
-export default function Building({ model, day, t, range, unit, picked, onPick, roof, readings, says, level, active, light, dial }: {
-  model: Model; day: Day | null; t: number; range: Range; unit: Unit; picked: number | null; onPick: (zone: number | null) => void; roof: boolean; readings: (number | null)[] | null; says?: (v: number) => string; dial: Dial | null; level: number | null; active: boolean; light: { height: number; direction: number };
+export default function Building({ model, day, t, range, unit, picked, onPick, roof, readings, says, level, active, light, dial, list }: {
+  model: Model; day: Day | null; t: number; range: Range; unit: Unit; picked: number | null; onPick: (zone: number | null) => void; roof: boolean; readings: (number | null)[] | null; says?: (v: number) => string; dial: Dial | null; list: boolean; level: number | null; active: boolean; light: { height: number; direction: number };
 }) {
   const shape = useMemo(() => build(model, level), [model, level]);
   useEffect(() => () => dispose(shape), [shape]);
@@ -235,6 +244,7 @@ export default function Building({ model, day, t, range, unit, picked, onPick, r
         <OrbitControls makeDefault enableDamping dampingFactor={0.08} autoRotate={!touched && picked === null} autoRotateSpeed={0.45} maxPolarAngle={1.45} />
         <Fit shape={shape} />
         <Fly to={spot} />
+        <Beside list={list} />
         <Place shape={shape} tags={tags} hide={spot !== null} />
         {spot && dial && <Thermostat spot={spot} dial={dial} />}
       </Canvas>

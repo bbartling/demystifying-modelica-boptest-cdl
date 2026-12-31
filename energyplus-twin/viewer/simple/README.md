@@ -15,6 +15,13 @@ Two small apps for a twin server. Everything else stays in the full viewer, behi
 
 On the site page every room shows its temperature. Click one: the view goes to its thermostat. The arrows simulate the day once more with that setpoint held; nothing is sent to a building. With a link, the page lists sensor, model and difference of every room, once a minute.
 
+With a link, **System** draws the real building and nothing else: relays and valves as they were read back, and measured temperatures, with the model beside them on a click. What nobody measures stays empty. The loop is closed on the building side:
+
+1. The CDL thermostat in the hook on the IoT device reads the room sensor and decides.
+2. It writes the relays over BACnet, when a person has allowed that, and reads them back.
+3. The sensor, the relays and what they mean for the model go to `POST /api/live/readings`.
+4. EnergyPlus sets its actuators to that, simulates the minute and answers with its own room temperature.
+
 ## Without the page
 
 Every step is an HTTP call, so an agent or a script can do it. Office at `:5200`, site at `:5300`; `house` is the id from `SIMPLE_BUILDINGS`.
@@ -30,7 +37,7 @@ Every step is an HTTP call, so an agent or a script can do it. Office at `:5200`
 | Wait for a building | `POST /data/house/link` with `true`, then readings to `POST /api/live/readings` of the twin server |
 | Hand over | `GET /data/house/package` (office), then `POST /data/package` (site) |
 | Try a setpoint | `POST /data/house/try/winter` (site) with `{"<room>": [20, 25]}` in °C; send it again until it says 200 |
-| Compare live | `GET /data/house/live` and `/now`: sensor and model of every room |
+| Compare live | `GET /data/house/live` and `/now`: sensor and model of every room, and the newest value of every other point |
 
 ## Packed into another app
 

@@ -22,6 +22,8 @@ Without a `header`, the points are `zone_temp`, `outdoor_temp` and the commands 
 | `predicted_for` | *t* + 60 s. EnergyPlus simulated exactly this minute |
 | `compared_at` | when the newest usable reading of that minute was laid beside it |
 
+`GET /api/live/latest` gives the newest reading of every point: sensors, commands, and what a relay or a valve reports (kind `feedback`, which may have no point in the model). Nothing is filled in.
+
 Differences are **measured minus predicted**. `GET /api/live/trend` lists every prediction with the reading that counts for it.
 
 ## Which reading counts

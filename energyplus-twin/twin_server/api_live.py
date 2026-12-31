@@ -110,6 +110,14 @@ def add_routes(app: FastAPI, adapter: Any, run_db: Path | None, fail: Any, may_r
         except KeyError as exc:
             raise fail(404, "not found", str(exc).strip("'\"")) from exc
 
+    @app.get("/api/live/latest", tags=["live"])
+    def live_latest():
+        """The newest reading of every point of the link: sensors, what a controller asked for, and what a relay or valve reports. simulated is EnergyPlus alone. Nothing is filled in."""
+        try:
+            return {"points": service.latest()}
+        except live.Off as exc:
+            raise fail(409, "conflict", "there is no live prediction; POST /api/live/start first") from exc
+
     @app.get("/api/live/zones", tags=["live"])
     def live_zones(minutes: int = Query(180, ge=2, le=1440), zone: Optional[str] = Query(None, max_length=200, description="Also the commands and the equipment of this zone"), setup: Optional[str] = Query(None, max_length=40, description=SETUP)):
         """Every zone over the last minutes: sensor, EnergyPlus alone, prediction as it was stored, and difference. Same form as of a replay."""

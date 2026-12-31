@@ -133,6 +133,7 @@ def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: b
             "forecast_start": "POST /api/forecasts",
             "forecast": "/api/forecasts/{forecast_id}",
             "forecast_zones": "/api/forecasts/{forecast_id}/zones?first=&limit=&zone=",
+            "live_latest": "/api/live/latest",
             "live_zones": "/api/live/zones?minutes=&zone=",
             "live_ahead": "/api/live/ahead",
             "live_look_ahead": "POST /api/live/ahead",

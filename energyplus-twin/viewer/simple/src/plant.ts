@@ -1,3 +1,4 @@
+import type { Reading } from './link';
 import { at, type Day, first, type Link, type Model, type Network, type Part, slug } from './data';
 
 /** The one drawing of air and water: pipes, splitters and mixers become lines, and all rooms of an air system become one box. */
@@ -139,4 +140,27 @@ export function works(node: Node, edges: Edge[], day: Day | null, t: number): bo
   }
   if (node.main && node.kind !== 'outdoor') return (at(day, node.main, t) ?? 0) > (node.kind === 'pump' ? 0.01 : 1);
   return flows.length ? Math.max(...flows) > 0.001 : null;
+}
+
+/** What the building itself says about the drawing. What nobody measures stays empty: no simulated value stands in for it. */
+export interface Real { day: Day; parts: Record<string, { on: boolean | null; says: string; temp: Reading | null; supply: Reading | null }>; moves: (e: Edge) => boolean }
+export const FRESH_S = 300; // an older relay or valve is not shown as its state now
+export function realOf(plant: Plant, readings: Reading[]): Real {
+  const byPoint = new Map(readings.map((r) => [r.point, r])), byTwin = new Map(readings.filter((r) => r.kind === 'observation' && r.twin).map((r) => [r.twin!, r])), series: Day['series'] = {};
+  byTwin.forEach((r, twin) => { for (const n of twin === 'weather.dry_bulb_c' ? ['site.outdoor_temp_c', 'outdoor_temp_c'] : [twin]) series[n] = [r.value]; });
+  const fresh = (name: string) => { const r = byPoint.get(name); return r && r.age_s <= FRESH_S ? r.value : null; };
+  const parts: Real['parts'] = {};
+  for (const n of plant.nodes) {
+    const s = slug(n.id), valve = fresh(`valve:${s}`), relay = n.kind === 'cool' ? fresh('cool_relay') : n.kind === 'heat' && n.label !== 'Backup heat' ? fresh('heat_relay') : null, state = fresh(`status:${s}`) ?? relay;
+    const makes = ['cool', 'heat', 'chiller', 'boiler'].includes(n.kind), leaving = plant.edges.find((e) => e.from === n.id)?.temp;
+    parts[n.id] = { on: valve !== null ? valve > 0 : state === null ? null : state > 0, says: valve !== null ? `${Math.round(valve)}%` : state === null ? '' : state > 0 ? 'On' : 'Off',
+      temp: makes ? byTwin.get(`${s}.outlet_temp_c`) ?? (relay === null && n.label !== 'Backup heat' ? byTwin.get(leaving ?? '') : null) ?? null : null,
+      supply: relay === null ? null : byTwin.get('supply_air_temp_c') ?? null }; // one unit: its coils share the air that leaves it
+  }
+  const running = new Set<string>(), net = (e: Edge) => (e.id.startsWith('out:') ? e.id.slice(4) : e.id.split(/[|]|:\d+$/)[0]);
+  for (const e of plant.edges) for (const id of [e.from, e.to]) {
+    const kind = plant.nodes.find((n) => n.id === id)!.kind;
+    if (parts[id].on && (e.medium === 'air' ? ['fan', 'cool', 'heat'] : ['pump', 'chiller', 'boiler']).includes(kind)) running.add(net(e));
+  }
+  return { day: { date: '', step_min: 10, series }, parts, moves: (e) => running.has(net(e)) };
 }

@@ -586,6 +586,24 @@ class Live:
         return {"built": built, "bindings": bound, "records": records, "known": known, "origin": source.header.doc["origin"], "tz": source.header.tz,
                 "more": {"setup": setup, "setup_is_current": setup == self.setup, "other_setups": list(others.values()), "overlapping": twice, "policy": self.policy(), "model": target}}
 
+    def latest(self, max_age_s: int = 900) -> list[dict[str, Any]]:
+        """The newest usable reading of every point of the link, as it came in, and what EnergyPlus alone said last. A point that nobody sent has no value."""
+        s = self.settings
+        if not s:
+            raise Off
+        now = self.base.now().astimezone(UTC)
+        with self.gate:
+            source = telemetry.MemorySource(s["header"], self._carried(now - dt.timedelta(seconds=max_age_s)))
+        si = {p["point"]: next((b for a, b in telemetry.UNITS if a == p["unit"] and p.get("twin")), p["unit"]) for p in s["header"]["points"]}  # without a twin it stays as it came
+        known, said = telemetry.Known(source.header, si), self.last.get("predictions") or {}
+        known.accept(source.poll(now + STEP))
+        out = []
+        for p in s["header"]["points"]:
+            row = known.newest(p["point"], now + STEP, max_age_s=max_age_s + STEP.total_seconds())
+            out.append({"point": p["point"], "kind": p["kind"], "twin": p.get("twin"), "unit": si[p["point"]], "value": row["value"] if row else None, "event": iso(row["event"]) if row else None,
+                        "age_s": round((now - row["event"]).total_seconds(), 1) if row else None, "simulated": (said.get(p["point"]) or {}).get("simulated")})
+        return out
+
     @staticmethod
     def policy() -> dict[str, Any]:
         return {**comparison.POLICY, "not_scored": comparison.NOT_SCORED, "old_reading_shown_minutes": int(comparison.stale() / STEP), "warm_after_minutes": WARM_MINUTES, "provisional_minutes": int(SETTLE / STEP), "corrections_count_for_hours": int(REVISE / dt.timedelta(hours=1)),

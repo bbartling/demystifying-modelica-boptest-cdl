@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Building, { type Dial } from './Building';
 import { at, clock, type Day, degrees, first, isDark, slug, loadBuildings, loadDay, loadModel, type Model, plain, power, rangeOf, roomPoints, type Season, sky, sun, tint, turn, type Turned, type Unit } from './data';
 import Duo from './Duo';
-import { get, LIMIT_C, type Live, type Minute, miss, type Pair, send, trend } from './link';
-import { plantOf } from './plant';
+import { get, LIMIT_C, type Reading, type Live, type Minute, miss, type Pair, send, trend } from './link';
+import { plantOf, realOf } from './plant';
 import System, { flowText } from './System';
 
 const kept = <T extends string>(key: string, other: T) => (localStorage.getItem(`simple-${key}`) as T | null) ?? other;
@@ -88,21 +88,22 @@ export default function App() {
   const [link, setLink] = useState<Live | null>(null);
   const [now, setNow] = useState(false); // the screen shows the sensors instead of a simulated day
   const [pairs, setPairs] = useState<Record<number, Pair>>({}), [rows, setRows] = useState<Minute[]>([]), [byGap, setByGap] = useState(false);
+  const [said, setSaid] = useState<Reading[]>([]);
   const chosen = useRef(false);
   useEffect(() => {
     if (!id || !model) return;
     let alive = true;
     chosen.current = false;
-    setLink(null); setPairs({}); setNow(false); setByGap(false);
+    setLink(null); setPairs({}); setSaid([]); setNow(false); setByGap(false);
     const read = async () => {
       try {
-        const l = await get<Live>(`${id}/live`), found: Record<number, Pair> = {};
-        if (l.state !== 'off' && l.state !== 'other') for (const p of (await get<{ rooms: Pair[] }>(`${id}/now`)).rooms) {
+        const l = await get<Live>(`${id}/live`), found: Record<number, Pair> = {}, live = l.state !== 'off' && l.state !== 'other' ? await get<{ rooms: Pair[]; points: Reading[] }>(`${id}/now`) : { rooms: [], points: [] };
+        for (const p of live.rooms) {
           const zone = model.zones.findIndex((z) => p.twin === 'zone_temp_c' || p.twin === `${slug(z.id)}.temp_c`);
           if (zone >= 0) found[zone] = p;
         }
         if (!alive) return;
-        setLink(l); setPairs(found);
+        setLink(l); setPairs(found); setSaid(live.points);
         if (!Object.keys(found).length) setNow(false); else if (!chosen.current) { chosen.current = true; setNow(true); }
       } catch { if (alive) setLink((l) => l && { ...l, state: 'silent' }); }
     };
@@ -145,6 +146,7 @@ export default function App() {
   const range = useMemo(() => (now && byGap ? { low: -2.2, high: 2.2 } : model && !now ? rangeOf(day, model.zones) : { low: Math.floor(Math.min(18, ...Object.values(pairs).map((p) => p.sensor))), high: Math.ceil(Math.max(26, ...Object.values(pairs).map((p) => p.sensor))) }), [day, model, now, byGap, pairs]);
   const readings = now && model ? model.zones.map((_, z) => (pairs[z] ? (byGap ? gap(pairs[z]) : pairs[z].sensor) : null)) : null;
   const plant = useMemo(() => (model ? plantOf(model, day) : null), [model, day]);
+  const real = useMemo(() => (now && plant ? realOf(plant, said) : null), [now, plant, said]);
   const where = model?.place.latitude ?? 42, date = day?.date ?? (season === 'winter' ? '2026-01-15' : '2026-07-15');
   const clockNow = new Date(Date.now() + ((model?.place.longitude ?? -88) / 15) * 3600000), minute = clockNow.getUTCHours() * 60 + clockNow.getUTCMinutes();
   const light = now ? sun(clockNow.toISOString().slice(0, 10), minute, where) : sun(date, t, where), dark = isDark(light.height);
@@ -165,6 +167,11 @@ export default function App() {
     }
     const n = plant?.nodes.find((x) => x.id === part);
     if (!n) return null;
+    if (real) {
+      const { says, supply } = real.parts[n.id], temp = real.parts[n.id].temp ?? supply, air = n.kind === 'outdoor' ? at(real.day, 'site.outdoor_temp_c', 0) : null, state = n.kind === 'cool' || n.kind === 'heat' ? (says.endsWith('%') ? 'Valve' : 'Relay') : 'Runs';
+      const facts: [string, string][] = [...(says ? [[state, says] as [string, string]] : []), ...(temp ? [[supply ? 'Supply air' : 'Leaving', degrees(temp.value, unit, 1)] as [string, string], ...(temp.simulated === null ? [] : [['Model', degrees(temp.simulated, unit, 1)], ['Difference', gapText(temp.value - temp.simulated)]] as [string, string][])] : [])];
+      return { title: n.label, big: air !== null ? degrees(air, unit) : facts.length ? '' : 'No sensor', word: '', color: '', facts, rows: undefined, curve: undefined, low: undefined, high: undefined, close: () => setPart(null) };
+    }
     const water = n.kind === 'chiller' || n.kind === 'boiler';
     const facts = n.extra.flatMap(([label, point, kind]): [string, string][] => { const v = at(day, first(day, point ?? ''), t); return v === null ? [] : [[label, kind === 'temp' ? degrees(v, unit) : kind === 'flow' ? flowText(v, water, unit) : power(v)]]; });
     const main = n.main ?? (water ? n.extra[0]?.[1] : undefined), v = at(day, main, t);
@@ -185,8 +192,8 @@ export default function App() {
     <main onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true); } }} onDragLeave={(e) => { if (e.target === e.currentTarget || !e.relatedTarget) setOver(false); }} onDrop={(e) => { e.preventDefault(); void load(e.dataTransfer.files[0]); }} data-dark={dark || undefined} style={{ background: `radial-gradient(120% 90% at 50% 35%, ${sky(light.height)}, color-mix(in srgb, ${sky(light.height)} 82%, #6d6256))` }}>
       {model && plant && (
         <>
-          <Building key={model.id} model={model} day={day} t={t} range={range} unit={unit} picked={room} onPick={pickRoom} roof={roof} readings={readings} says={now && byGap ? gapText : undefined} dial={dial()} level={level} active={screen === 'building'} light={light} />
-          <System key={`s-${model.id}`} model={model} plant={plant} day={day} t={t} range={range} unit={unit} picked={room} onPick={pickRoom} part={part} onPart={(p) => { setPart(p); setRoom(null); }} active={screen === 'system'} />
+          <Building key={model.id} model={model} day={day} t={t} range={range} unit={unit} picked={room} onPick={pickRoom} roof={roof} readings={readings} says={now && byGap ? gapText : undefined} dial={dial()} list={compared.length > 0} level={level} active={screen === 'building'} light={light} />
+          <System key={`s-${model.id}`} model={model} plant={plant} day={real?.day ?? day} t={real ? 0 : t} real={real} range={range} unit={unit} picked={room} onPick={pickRoom} part={part} onPart={(p) => { setPart(p); setRoom(null); }} active={screen === 'system'} />
         </>
       )}
       {over && <div className="drop">Drop it</div>}
@@ -200,7 +207,7 @@ export default function App() {
           {link && <p className="link" data-state={link.state}><i />{link.state === 'off' ? `Not linked · simulated${model?.calibration?.pass ? '' : ' · not calibrated'}` : link.state === 'other' ? 'Office has a newer model' : link.state === 'silent' ? 'No readings' : link.state === 'warming' && !canLive ? 'Warming up' : link.practice ? 'Practice link' : 'Linked'}</p>}
           {menu && <div className="menu">{list.map((b) => <button key={b.id} aria-current={b.id === id || undefined} onClick={() => { setId(b.id); setMenu(false); }}>{b.name}</button>)}{opener}</div>}
         </div>
-        <nav>{(['building', 'system'] as const).map((s) => <button key={s} aria-pressed={screen === s} onClick={() => { setScreen(s); if (s === 'system') setNow(false); }}>{s === 'building' ? 'Building' : 'System'}</button>)}</nav>
+        <nav>{(['building', 'system'] as const).map((s) => <button key={s} aria-pressed={screen === s} onClick={() => setScreen(s)}>{s === 'building' ? 'Building' : 'System'}</button>)}</nav>
         <div className="end">
           <button onClick={() => setUnit(unit === 'F' ? 'C' : 'F')} aria-label="Change between Fahrenheit and Celsius">°{unit}</button>
         </div>
@@ -241,7 +248,7 @@ export default function App() {
             <div className="says"><b>{clock(t)}</b><span>{outside !== null && `${degrees(outside, unit)} outside`}</span></div>
             <input type="range" min={0} max={1439} value={t} aria-label="Time of day" style={{ background: track }} onChange={(e) => { setPlay(false); setT(Number(e.target.value)); }} />
           </div>
-          <div className="season">{canLive && <button aria-pressed={now} onClick={() => { setNow(true); setPlay(false); setScreen('building'); }}>Live</button>}{(['winter', 'summer'] as const).map((s) => <button key={s} aria-pressed={!now && season === s} onClick={() => { setNow(false); setSeason(s); }}>{s === 'winter' ? 'Winter' : 'Summer'}</button>)}</div>
+          <div className="season">{canLive && <button aria-pressed={now} onClick={() => { setNow(true); setPlay(false); }}>Live</button>}{(['winter', 'summer'] as const).map((s) => <button key={s} aria-pressed={!now && season === s} onClick={() => { setNow(false); setSeason(s); }}>{s === 'winter' ? 'Winter' : 'Summer'}</button>)}</div>
           <div className="scale"><span>{now && byGap ? gapText(range.low) : degrees(range.low, unit)}</span><i style={{ background: `linear-gradient(90deg, ${[0, 0.25, 0.5, 0.75, 1].map((x) => tint(range.low + x * (range.high - range.low), range)).join(',')})` }} /><span>{now && byGap ? gapText(range.high) : degrees(range.high, unit)}</span></div>
         </footer>
       )}
