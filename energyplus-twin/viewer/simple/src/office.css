@@ -100,3 +100,20 @@ select { font: inherit; font-size: 20px; width: 100%; padding: 8px 6px; border: 
 section { position: relative; z-index: 2; }
 .parts li button { width: 100%; } .cut ol { padding: 0; } .cut li { width: 100%; }
 .side { scrollbar-width: thin; }
+.details { background: #fff; border: 1.5px solid var(--line); margin-top: 34px; padding: 24px 28px; min-height: 380px; display: flex; flex-direction: column; gap: 22px; }
+.details .switch { max-width: 460px; } .details .switch button { font-size: 17px; padding: 9px; }
+.facts { display: flex; gap: 14px 54px; flex-wrap: wrap; margin-bottom: 20px; } .facts p { margin: 0; color: var(--soft); } .facts b { display: block; font-size: 26px; font-weight: 600; color: var(--ink); }
+.year { position: relative; height: 230px; } .year svg { width: 100%; height: 100%; display: block; } .year .grid { stroke: var(--line); fill: none; }
+.year .mark { position: absolute; left: 0; transform: translateY(-100%); font-size: 13px; color: var(--soft); background: rgb(255 255 255 / 0.8); padding: 0 4px; }
+.year .says { bottom: auto; top: -14px; }
+rect.temp { fill: #5b8def; } rect.temp[data-on] { fill: var(--ink); } rect.sunny { fill: #e0a100; } .key i.temp { background: #5b8def; } .key i.sunny { background: #e0a100; }
+.names { display: grid; grid-template-columns: repeat(12, 1fr); text-align: center; color: var(--soft); border-top: 1.5px solid var(--ink); padding-top: 6px; margin-bottom: 16px; } .weather .key { margin: 0; }
+.settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 0 44px; } .settings > div { display: block; padding: 14px 0; } .settings dt { font-size: 15px; } .settings dd { font-size: 20px; font-weight: 600; overflow-wrap: anywhere; } .settings p { margin: 4px 0 0; font-size: 15px; color: var(--soft); }
+.idf { display: flex; flex-direction: column; gap: 14px; } .idf form { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.idf input { flex: 1 1 240px; font: inherit; font-size: 18px; padding: 9px 12px; border: 1.5px solid var(--ink); color: var(--ink); min-width: 0; } .idf form span { color: var(--soft); } .idf form button { width: 40px; height: 40px; border: 1.5px solid var(--ink); font-size: 18px; } .idf form button:disabled { opacity: 0.3; cursor: default; } .idf select { width: 210px; font-size: 16px; }
+.idf .text { height: min(64vh, 620px); overflow: auto; border: 1.5px solid var(--line); background: #fbfcfd; } .idf .text > div { position: relative; min-width: max-content; }
+.lines { content-visibility: auto; display: flex; } .lines pre, .lines i { margin: 0; font: 13px/20px Consolas, 'SF Mono', monospace; font-style: normal; white-space: pre; tab-size: 4; } .lines pre { padding: 0 16px; }
+.lines i { width: 64px; flex: none; text-align: right; padding-right: 10px; color: #8a94a3; border-right: 1.5px solid var(--line); } .lines i::before { content: attr(data-numbers); }
+.idf .text em { position: absolute; left: 0; right: 0; height: 20px; background: rgb(255 208 74 / 0.55); pointer-events: none; }
+@media (max-width: 760px) { .details { padding: 16px 14px; } .names { font-size: 11px; } }
+.ways { display: flex; gap: 12px 26px; flex-wrap: wrap; justify-content: center; } .ways > * { color: var(--soft); border-bottom: 1.5px solid var(--line); }

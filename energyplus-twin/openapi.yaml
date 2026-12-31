@@ -129,6 +129,18 @@ paths:
           description: IDF text
           content:
             text/plain: {schema: {type: string}}
+  /api/model/weather:
+    get:
+      tags: [models]
+      operationId: getWeather
+      summary: Weather file (EPW) that the active model is simulated with
+      responses:
+        '200':
+          description: EPW text
+          content:
+            text/plain: {schema: {type: string}}
+        '404':
+          description: This engine has no weather file
   /api/model/heat-transfer:
     get:
       tags: [models]

@@ -1,11 +1,12 @@
+import { answer, direct } from './direct';
 export interface Face { name: string; type: string; zone: string; vertices: number[]; boundary?: string; boundary_object?: string; parent?: string }
-export interface Zone { id: string; name: string; floor: number; floor_area_m2: number }
+export interface Zone { id: string; name: string; floor: number; floor_area_m2: number; hold?: [number | null, number | null] | null }
 export interface Part { id: string; name: string; category: string; bypass?: boolean; zones?: string[] }
 export interface Link { from: string; to: string; section: string; points: { temp_c?: string; flow_kg_s?: string } }
 export interface Network { id: string; name: string; medium: string; parts: Part[]; links: Link[] }
 export interface Model {
   id: string; name: string; advanced?: string; place: { latitude: number; longitude: number }; north: number;
-  calibration?: { pass?: boolean; practice?: boolean };
+  calibration?: { pass?: boolean; practice?: boolean }; can_try?: boolean;
   zones: Zone[]; surfaces: Face[]; windows: Face[]; shading: { vertices: number[] }[]; networks: Network[]; alone: Part[];
 }
 export interface Day { date: string; step_min: number; series: Record<string, (number | null)[]> }
@@ -61,6 +62,8 @@ export const tint = (c: number | null, r: Range) => {
   const x = (c - r.low) / (r.high - r.low);
   return x < 0.5 ? mix(COLD, MILD, x * 2) : mix(MILD, HOT, x * 2 - 1);
 };
+/** Ink that can be read on such a colour. */
+export const inkOn = (hex: string) => { const [r, g, b] = rgb(hex); return 0.299 * r + 0.587 * g + 0.114 * b < 150 ? '#ffffff' : '#2b2a28'; };
 /** The colours span what the rooms do on this day, but never less than 4 °C: small differences must not look like big ones. */
 export function rangeOf(day: Day | null, zones: Zone[]): Range {
   const all = zones.flatMap((z) => { const p = roomPoints(day, z).temp; return p ? day!.series[p].filter((v): v is number => v !== null) : []; }).sort((a, b) => a - b);
@@ -80,17 +83,28 @@ export function sun(date: string, t: number, latitude: number) {
 export const sky = (height: number) => (height < -2 ? mix('#141c30', '#b98a80', (height + 12) / 10) : mix('#b98a80', '#e4ebea', (height + 2) / 14));
 export const isDark = (height: number) => height < -3;
 
-const get = async (path: string) => {
-  const r = await fetch(path);
-  const body = await r.json();
-  if (!r.ok) throw new Error(body.error || r.statusText);
-  return { status: r.status, body };
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Any = any;
+const get = async (path: string, body?: unknown) => {
+  const own = await direct();
+  if (own) return { status: 200, body: (await answer(own, path.replace(/^data\//, ''))) as Any };
+  const r = await fetch(path, body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const said = await r.json();
+  if (!r.ok) throw new Error(said.error || r.statusText);
+  return { status: r.status, body: said as Any };
 };
 export const loadBuildings = async () => (await get('data/buildings')).body as { id: string; name: string }[];
 export const loadModel = async (id: string) => (await get(`data/${id}/model`)).body as Model;
-export async function loadDay(id: string, season: Season, onProgress: (pct: number) => void, alive: () => boolean): Promise<Day | null> {
+/** Thermostats that were turned on the page: heat to and cool to, in °C, by room. */
+export type Turned = Record<string, [number, number]>;
+/** One press of an arrow: a whole degree of the unit on the screen. The other setpoint gives way. */
+export function turn([low, high]: [number, number], which: 0 | 1, by: 1 | -1, unit: Unit): [number, number] {
+  const move = (c: number) => (unit === 'F' ? (Math.round(c * 1.8 + 32) + by - 32) / 1.8 : Math.round(c) + by), next = Math.min(which ? 32 : 30, Math.max(which ? 14 : 12, move(which ? high : low)));
+  return which ? [Math.min(low, next - 10 / 9), next] : [next, Math.max(high, next + 10 / 9)];
+}
+export async function loadDay(id: string, season: Season, onProgress: (pct: number) => void, alive: () => boolean, turned?: Turned): Promise<Day | null> {
   while (alive()) {
-    const { status, body } = await get(`data/${id}/day/${season}`);
+    const { status, body } = await (turned ? get(`data/${id}/try/${season}`, turned) : get(`data/${id}/day/${season}`));
     if (status === 200) return body as Day;
     onProgress(body.progress);
     await new Promise((r) => setTimeout(r, 1000));

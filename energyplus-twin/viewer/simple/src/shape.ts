@@ -44,6 +44,23 @@ function wall(s: Face, windows: Face[], thick: number, part: number, inside: boo
   return { solid: new THREE.ExtrudeGeometry(shape, { depth: thick, bevelEnabled: false }).applyMatrix4(place(inside ? -thick / 2 : -thick)), panes, n };
 }
 
+/** Where the thermostat of a room hangs: on its widest wall without a window, facing the room. */
+export function spotOf(model: Model, zone: string, thick: number) {
+  const glazed = new Set(model.windows.map((w) => w.parent?.toUpperCase()));
+  let best: { at: THREE.Vector3; into: THREE.Vector3; score: number } | null = null;
+  for (const s of model.surfaces) {
+    if (s.zone.toUpperCase() !== zone.toUpperCase() || s.type.toLowerCase() !== 'wall') continue;
+    const p = points(s.vertices), n = normalOf(p), u = new THREE.Vector3().crossVectors(UP, n);
+    if (u.length() < 0.5) continue;
+    const along = p.map((q) => q.dot(u.normalize())), wide = Math.max(...along) - Math.min(...along), score = wide * (glazed.has(s.name.toUpperCase()) ? 0.2 : 1);
+    if (best && best.score >= score) continue;
+    const at = p.reduce((a, q) => a.add(q), new THREE.Vector3()).divideScalar(p.length), into = n.clone().negate();
+    at.y = Math.min(...p.map((q) => q.y)) + 0.95;
+    best = { at: at.addScaledVector(into, s.boundary?.toLowerCase() === 'surface' ? thick * 0.3 : thick), into, score };
+  }
+  return best;
+}
+
 /** A level outline: `up` metres thick, standing on its own height plus `lift`. */
 function slab(vertices: number[], up: number, lift: number) {
   const p = points(vertices), shape = new THREE.Shape(p.map((q) => new THREE.Vector2(q.x, -q.z)));
@@ -55,7 +72,7 @@ const join = (g: THREE.BufferGeometry[]) => (g.length ? mergeGeometries(g.map((x
 export interface Side { normal: THREE.Vector3; solid: THREE.BufferGeometry; glass: THREE.BufferGeometry | null }
 export interface Shape {
   sides: Side[]; inner: THREE.BufferGeometry | null; base: THREE.BufferGeometry | null; roof: THREE.BufferGeometry | null; around: THREE.BufferGeometry | null;
-  rooms: { zone: number; floor: THREE.BufferGeometry; volume: THREE.BufferGeometry }[]; box: THREE.Box3; ground: number;
+  rooms: { zone: number; floor: THREE.BufferGeometry; volume: THREE.BufferGeometry }[]; box: THREE.Box3; ground: number; thick: number;
 }
 
 /** What is drawn of one storey, or of all when `level` is null. */
@@ -103,7 +120,7 @@ export function build(model: Model, level: number | null): Shape {
     g.computeVertexNormals();
     around.push(g);
   }
-  return { sides: [...sides.values()].map((s) => ({ normal: s.normal, solid: join(s.solid)!, glass: join(s.glass) })), inner: join(inner), base: join(base), roof: join(roof), around: join(around), rooms, box, ground };
+  return { sides: [...sides.values()].map((s) => ({ normal: s.normal, solid: join(s.solid)!, glass: join(s.glass) })), inner: join(inner), base: join(base), roof: join(roof), around: join(around), rooms, box, ground, thick };
 }
 function flatten(p: THREE.Vector3[]) {
   const n = normalOf(p), x = new THREE.Vector3().subVectors(p[1], p[0]).normalize(), y = new THREE.Vector3().crossVectors(n, x);

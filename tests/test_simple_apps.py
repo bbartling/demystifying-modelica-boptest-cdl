@@ -8,6 +8,7 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("simple_serve", Path(__file__).resolve().parents[1] / "energyplus-twin/viewer/simple/serve.py")
 serve = importlib.util.module_from_spec(spec)
@@ -81,6 +82,66 @@ class SimpleApps(unittest.TestCase):
             self.assertEqual(self.ask(office + "/data/house/bills", wrong)[0], 422, wrong)
         self.assertEqual(self.ask(office + "/data/house/bills", [5] * 12)[0], 200)
         self.assertEqual(serve.stored("house-bills.json"), [5] * 12)
+
+    def test_only_a_sensible_setpoint_reaches_a_run(self):
+        one = [{"name": f"zone_one.{x}_setpoint_c", "writable": True} for x in ("heating", "cooling")]
+        two = one + [{"name": f"zone_two.{x}_setpoint_c", "writable": True} for x in ("heating", "cooling")]
+        with patch.object(serve, "ask", return_value={"points": one}):
+            self.assertEqual(serve.setpoints("house", {"zone_one": [20, 25.0]}), {"heating_setpoint_c": 20, "cooling_setpoint_c": 25.0})
+            for wrong in (None, {}, {"zone_one": [25, 20]}, {"zone_one": [20]}, {"zone_one": [5, 25]}, {"zone_one": [True, 25]}, {"zone_one": [float("nan"), 25]}, {"other": [20, 25]}):
+                with self.assertRaises(ValueError, msg=str(wrong)):
+                    serve.setpoints("house", wrong)
+        with patch.object(serve, "ask", return_value={"points": two}):
+            self.assertEqual(serve.setpoints("house", {"zone_two": [20, 25]}), {"zone_two.heating_setpoint_c": 20, "zone_two.cooling_setpoint_c": 25})
+
+    def test_a_try_needs_the_model_of_the_package(self):
+        with patch.object(serve, "ask", return_value={"sha256": "b" * 64}), self.assertRaises(ValueError):
+            serve.day("house", "winter", {"heating_setpoint_c": 20}, "a" * 64)
+        self.assertEqual(self.ask(self.start(False) + "/data/house/try/winter", {"zone_one": [20, 25]})[0], 404)  # the office has no thermostats
+
+    def test_weather_by_day(self):
+        rows = [f"2002,1,{d},{h},60,x,{t},0,0,0,0,0,0,{sun},0" for d, h, t, sun in ((1, 1, -5, 0), (1, 12, 3, 500), (2, 1, -7, 0), (2, 12, 1, 9999))]
+        with patch.object(serve, "text_of", return_value="\n".join(["LOCATION,Town,ON,CAN,Made,1,43.0,-79.0,-5.0,170.0", *["x"] * 7, *rows])):
+            w = serve.weather("house")
+        self.assertEqual((w["place"], w["elevation_m"]), ("Town, ON, CAN", 170.0))
+        self.assertEqual(w["days"], [{"month": 1, "day": 1, "low": -5.0, "high": 3.0, "sun": 0.5}, {"month": 1, "day": 2, "low": -7.0, "high": 1.0, "sun": 0.0}])
+
+    def test_the_newest_minute_with_both(self):
+        zone = {"point": "a", "twin": "a.temp_c", "sensor": "ok", "measured": [20.0, 21.0, 22.0], "simulated": [19.0, 20.5, None]}
+        doc = {"minutes": [{"target": "t0"}, {"target": "t1"}, {"target": "t2"}], "zones": [zone, {**zone, "simulated": [None] * 3}]}
+        with patch.object(serve, "ask", return_value=doc):
+            self.assertEqual(serve.rooms_now("house"), {"rooms": [{"point": "a", "twin": "a.temp_c", "at": "t1", "sensor": 21.0, "model": 20.5, "good": True}]})
+
+    def test_rooms_that_miss_their_setpoint(self):
+        import gzip
+        path, flat = serve.CACHE / "day.gz", lambda v: [v] * 145
+        series = {f"{room}{x}": flat(v) for room, t in (("cold", 5.0), ("fine", 21.0), ("warm", 30.0)) for x, v in ((".temp_c", t), (".heating_setpoint_sensed_c", 20.0), (".cooling_setpoint_sensed_c", 24.0))}
+        path.write_bytes(gzip.compress(json.dumps({"series": {**series, "supply.temp_c": flat(13.0)}}).encode()))
+        self.assertEqual(serve.off_setpoint(path, 0), {"rooms": 3, "cold": 1, "warm": 1})
+
+    def test_practice_follows_the_running_model(self):
+        series, noon = {"a.temp_c": [10.0] * 145}, serve.datetime(2026, 1, 15, 12, tzinfo=serve.timezone.utc)
+        before, now = (serve.practice_readings(series, noon, {"a": "a.temp_c"}, 0, m)[0]["value"] for m in (None, {"a": 20.0}))
+        self.assertAlmostEqual(now - before, 10, delta=0.5)
+
+    def test_a_link_brings_every_room(self):
+        series = {f"room_{i}.temp_c": [20.0] * 145 for i in range(3)}
+        sent = []
+
+        def ask(building, path, body=None):
+            sent.append((path, body))
+            return {"/api/model/graph": {"zones": [{"id": f"zone:room_{i}"} for i in range(4)]}, "/api/live": {"on": False}}.get(path, {})
+        with patch.object(serve, "ask", ask), patch.object(serve, "winter", return_value=series):
+            self.assertEqual([r["id"] for r in serve.point_list("house")["bindings"]], ["outdoor_temp", "room:room_0", "room:room_1", "room:room_2"])  # the fourth has no temperature
+            serve.link("house", True)
+            self.assertEqual([p["point"] for p in sent[-1][1]["header"]["points"]], ["outdoor_temp", "room_0", "room_1", "room_2"])
+            serve.keep("house-practice.json", {"since": "now"})
+            with self.assertRaises(ValueError):
+                serve.link("house", True)
+
+    def test_setpoints_that_never_change(self):
+        found = serve.objects("Schedule:Constant,Lo,T,20;Schedule:Constant,Hi,T,24;ThermostatSetpoint:DualSetpoint,D,Lo,Hi;ZoneControl:Thermostat,C,Room,S,ThermostatSetpoint:DualSetpoint,D;")
+        self.assertEqual(serve.held(found), {"ROOM": (20.0, 24.0)})
 
 
 if __name__ == "__main__":

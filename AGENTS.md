@@ -10,6 +10,7 @@ EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Sta
 
 | Folder | Lesson | Runner |
 | --- | --- | --- |
+| 2026-12-31 | this change | Site page: every room shows its temperature, a thermostat on its wall reruns the day with another setpoint, and a link lists sensor, model and difference of all rooms. Office: weather, heat balance settings, the whole IDF with a search, a warning when a model misses its own setpoints, a point list and a link for a real building. New `GET /api/model/weather`. The site page can be packed into another app (`direct.ts`). |
 | 2026-12-31 | this change | Two small apps beside the full viewer, in [viewer/simple](energyplus-twin/viewer/simple/README.md): an office app with four lights (model, calibrate, link, live) and an x-ray of every room, and a site app with the building in 3D and one drawing of air and water. A building package carries a model from one to the other. |
 | [labs/tutorial00](demystifying-modelica-boptest-cdl/labs/tutorial00/README.md) | Synthetic monthly bill fit, then limited setpoint search | `run_all.py` |
 | [labs/tutorial01](demystifying-modelica-boptest-cdl/labs/tutorial01/README.md) | OpenStudio box comparison and house | `run_all.py` |

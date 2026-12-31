@@ -6,7 +6,8 @@ system, with sensor readings beside the model once a building is linked.
     SIMPLE_BUILDINGS='[{"id": "house", "name": "House", "twin": "http://127.0.0.1:5010", "advanced": "http://127.0.0.1:5010/viewer/"}]' python serve.py [office port] [site port]
 
 A day of the year is simulated once on the twin server, read every ten minutes and kept in SIMPLE_CACHE, so the page plays it at once. It starts runs on
-the twin server and changes nothing else there: no model, no setpoint, no equipment. "practice": true in SIMPLE_BUILDINGS allows a practice link, which
+the twin server and changes nothing else there: no model, no equipment. A thermostat that is turned on the page simulates the day once more with that
+setpoint; the twin server keeps such a run like any other. "practice": true in SIMPLE_BUILDINGS allows a practice link, which
 sends made readings to the twin server. They are called practice wherever they are shown. Bills typed in here stay in SIMPLE_CACHE.
 """
 from __future__ import annotations
@@ -27,6 +28,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -64,10 +66,33 @@ def number(fields: list[str], i: int) -> float | None:
         return None
 
 
+def text_of(building: str, path: str) -> str:
+    with urllib.request.urlopen(BUILDINGS[building]["twin"] + path, timeout=60) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+def weather(building: str) -> dict:
+    """The weather file of the published model, a day at a time: lowest and highest temperature in °C, and sun on level ground in kWh/m²."""
+    lines = text_of(building, "/api/model/weather").splitlines()
+    head, days = lines[0].split(","), {}
+    for line in lines[8:]:
+        f = line.split(",")
+        if len(f) > 13:
+            days.setdefault((int(f[1]), int(f[2])), []).append((float(f[6]), float(f[13]) if float(f[13]) < 9999 else 0.0))
+    return {"place": ", ".join(x for x in head[1:4] if x and x != "-"), "source": head[4], "latitude": float(head[6]), "longitude": float(head[7]), "elevation_m": float(head[9]),
+            "days": [{"month": m, "day": d, "low": min(t for t, _ in v), "high": max(t for t, _ in v), "sun": round(sum(g for _, g in v) / 1000, 2)} for (m, d), v in sorted(days.items())]}
+
+
+def held(idf: dict) -> dict[str, tuple]:
+    """Setpoints that never change, by zone. A schedule with hours in it is seen in the simulated day instead."""
+    constant = {f[0].upper(): number(f, 2) for f in idf.get("schedule:constant", [])}
+    dual = {f[0].upper(): (constant.get(f[1].upper()), constant.get(f[2].upper())) for f in idf.get("thermostatsetpoint:dualsetpoint", []) if len(f) > 2}
+    return {f[1].upper(): dual[name.upper()] for f in idf.get("zonecontrol:thermostat", []) for name in f[3:] if name.upper() in dual}
+
+
 def anatomy(building: str) -> dict:
     """What every zone is made of, and how its heat is calculated: from the model text, the geometry and the resolved physics settings."""
-    with urllib.request.urlopen(BUILDINGS[building]["twin"] + "/api/model/idf", timeout=60) as r:
-        idf = objects(r.read().decode("utf-8", "replace"))
+    idf = objects(text_of(building, "/api/model/idf"))
     g, physics = ask(building, "/api/model/geometry"), ask(building, "/api/model/physics")
     layers: dict[str, dict] = {}
     for kind, thick, value in (("material", 2, lambda f: number(f, 2) / number(f, 3)), ("material:nomass", None, lambda f: number(f, 2)), ("material:airgap", None, lambda f: number(f, 1)),
@@ -164,11 +189,12 @@ def install(doc) -> str:
 def model(building: str) -> dict:
     """Shape, rooms and air and water of the published model, without what the page does not draw."""
     g, flow, graph, config = (ask(building, p) for p in ("/api/model/geometry", "/api/model/flow", "/api/model/graph", "/api/config"))
+    fixed = held(objects(text_of(building, "/api/model/idf")))
     face = lambda s, *more: {k: s.get(k) for k in ("name", "type", "zone", "vertices", *more)}
     return {
         "id": building, "name": BUILDINGS[building]["name"], "advanced": BUILDINGS[building].get("advanced"), "sha256": g["sha256"],
         "place": {k: config["config"]["building"].get(k) for k in ("latitude", "longitude")}, "north": g.get("north_axis") or 0,
-        "zones": [{**{k: z.get(k) for k in ("name", "floor", "floor_area_m2")}, "id": n["id"]} for z in g["zones"] for n in graph["zones"] if n["name"].upper() == z["name"].upper()],
+        "zones": [{**{k: z.get(k) for k in ("name", "floor", "floor_area_m2")}, "id": n["id"], "hold": fixed.get(z["name"].upper())} for z in g["zones"] for n in graph["zones"] if n["name"].upper() == z["name"].upper()],
         "surfaces": [face(s, "boundary", "boundary_object") for s in g["surfaces"]],
         "windows": [face(s, "parent") for s in g["fenestration"]],
         "shading": [{"vertices": s["vertices"]} for s in g["shading"]],
@@ -177,16 +203,20 @@ def model(building: str) -> dict:
     }
 
 
-def file_of(building: str, season: str, sha: str) -> Path:
+def file_of(building: str, season: str, sha: str, inputs: dict | None = None) -> Path:
     twin = hashlib.sha256(BUILDINGS[building]["twin"].encode()).hexdigest()[:8]
-    return CACHE / f"{building}-{twin}-{season}-{sha[:16]}.json.gz"
+    tried = "try-" + hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()[:12] + "-" if inputs else ""
+    return CACHE / f"{tried}{building}-{twin}-{season}-{sha[:16]}.json.gz"
 
 
-def simulate(building: str, season: str, sha: str, job: dict) -> None:
+def simulate(building: str, season: str, sha: str, job: dict, key: tuple, inputs: dict) -> None:
     try:
-        run = ask(building, "/api/runs", {"clock_mode": "batch", "duration_s": 2 * 86400, "step_seconds": 60, "config": {"start_at": SEASONS[season]}})["run_id"]
+        run = ask(building, "/api/runs", {"clock_mode": "batch", "duration_s": 2 * 86400, "step_seconds": 60 * STEP_MIN, "config": {"start_at": SEASONS[season]}, "inputs": inputs})["run_id"]
         while True:
             now = ask(building, f"/api/runs/{run}")
+            if job.get("stop"):
+                ask(building, f"/api/runs/{run}/stop", {})
+                return
             job["progress"] = round(0.9 * (now.get("progress_pct") or 0))
             if now.get("finished") or now["status"] in ("stopped", "failed"):
                 break
@@ -197,8 +227,9 @@ def simulate(building: str, season: str, sha: str, job: dict) -> None:
         count = 1440 // STEP_MIN + 1
 
         def frame(i: int) -> dict:
-            at = urllib.parse.quote((end - timedelta(days=1) + timedelta(minutes=i * STEP_MIN)).isoformat())
-            return {v["point_name"]: v["value"] for v in ask(building, f"/api/runs/{run}/values?source=engine&limit=10000&from={at}&to={at}")}
+            at = end - timedelta(days=1) + timedelta(minutes=i * STEP_MIN)
+            span = "&".join(f"{k}={urllib.parse.quote((at + timedelta(minutes=m)).isoformat())}" for k, m in (("from", 0), ("to", 1)))  # a step is stamped with the minute after it
+            return {v["point_name"]: v["value"] for v in ask(building, f"/api/runs/{run}/values?source=engine&limit=10000&{span}")}
         with ThreadPoolExecutor(4) as pool:
             frames = []
             for i, one in enumerate(pool.map(frame, range(count))):
@@ -206,32 +237,61 @@ def simulate(building: str, season: str, sha: str, job: dict) -> None:
                 job["progress"] = 90 + round(10 * i / count)
         names = sorted({n for f in frames for n in f})
         series = {n: [round(v, 2 if abs(v) >= 1 else 4) if isinstance(v := f.get(n), (int, float)) else None for f in frames] for n in names}
+        if not any(any(x is not None for x in v) for v in series.values()):
+            raise RuntimeError("the run left no values")
         out = {"format": FORMAT, "season": season, "date": (end - timedelta(days=1)).date().isoformat(), "step_min": STEP_MIN,
                "series": {n: s for n, s in series.items() if any(x is not None for x in s)}}
         CACHE.mkdir(parents=True, exist_ok=True)
-        path = file_of(building, season, sha)
+        path = file_of(building, season, sha, inputs)
         part = path.with_suffix(".part")
         part.write_bytes(gzip.compress(json.dumps(out, separators=(",", ":")).encode()))
         part.replace(path)
-        with lock:
-            jobs.pop((building, season), None)
+        for old in sorted(CACHE.glob("try-*.json.gz"), key=lambda p: p.stat().st_mtime)[:-20]:
+            old.unlink(missing_ok=True)
     except Exception as exc:  # the page says it, and the next request tries again
         job["error"] = f"{type(exc).__name__}: {exc}"[:300]
+        return
+    finally:
+        with lock:
+            if jobs.get(key) is job and not job.get("error"):
+                jobs.pop(key)
 
 
-def day(building: str, season: str) -> tuple[int, bytes, bool]:
-    sha = ask(building, "/api/model/identity")["sha256"]
-    path = file_of(building, season, sha)
+def setpoints(building: str, wanted) -> dict:
+    """What a page asks for, {"room": [heat to, cool to]} in °C, as inputs of a run. Only thermostats, and only sensible numbers."""
+    names = {p["name"]: p for p in ask(building, "/api/model/graph")["points"] if p.get("writable")}
+    single, out = not (isinstance(wanted, dict) and len(wanted) > 1) and len([n for n in names if n.endswith("heating_setpoint_c")]) == 1, {}
+    if not isinstance(wanted, dict) or not 1 <= len(wanted) <= 200:
+        raise ValueError("No thermostat was turned")
+    for room, pair in wanted.items():
+        if not (isinstance(pair, list) and len(pair) == 2 and all(type(x) in (int, float) and 10 <= x <= 35 for x in pair) and pair[1] - pair[0] >= 1):
+            raise ValueError("Heating must be at least 1 °C below cooling, both between 10 and 35 °C")
+        for name, value in zip(("heating_setpoint_c", "cooling_setpoint_c"), pair):
+            if f"{room}.{name}" not in names:
+                raise ValueError("This room has no thermostat")
+            out[name if single else f"{room}.{name}"] = round(value, 2)  # the points of a house with one room have no prefix in a run
+    return out
+
+
+def day(building: str, season: str, inputs: dict | None = None, only: str = "") -> tuple[int, bytes, bool]:
+    sha, inputs = ask(building, "/api/model/identity")["sha256"], inputs or {}
+    if only and only != sha:
+        raise ValueError("The office has a newer model. Load its package first")
+    path, key = file_of(building, season, sha, inputs), (building, season, json.dumps(inputs, sort_keys=True))
     if path.is_file():
         return 200, path.read_bytes(), True
     with lock:
-        job = jobs.get((building, season))
+        job = jobs.get(key)
         if job and job.get("error"):
-            jobs.pop((building, season))
+            jobs.pop(key)
             return 502, json.dumps({"error": job["error"]}).encode(), False
         if not job:
-            job = jobs[(building, season)] = {"progress": 0}
-            threading.Thread(target=simulate, args=(building, season, sha, job), daemon=True).start()
+            if inputs:  # the thermostat was turned further: what it said before is of no use any more
+                for (b, _, tried), other in list(jobs.items()):
+                    if b == building and tried != "{}":
+                        other["stop"] = True
+            job = jobs[key] = {"progress": 0}
+            threading.Thread(target=simulate, args=(building, season, sha, job, key, inputs), daemon=True).start()
     return 202, json.dumps({"progress": job["progress"]}).encode(), False
 
 
@@ -307,20 +367,76 @@ def live(building: str) -> dict:
     return {"state": state, "practice": practice, "can_practice": bool(BUILDINGS[building].get("practice")), "text": s["text"], "age_s": s["clocks"]["last_reading_age_s"], "raw": s}
 
 
+def rooms_now(building: str) -> dict:
+    """Of every room with a sensor: the newest minute that has both a reading and EnergyPlus alone, side by side."""
+    try:
+        doc = ask(building, "/api/live/zones?minutes=15")
+    except urllib.error.HTTPError as exc:
+        if exc.code == 409:  # not linked
+            return {"rooms": []}
+        raise
+    out = []
+    for z in doc["zones"]:
+        both = [i for i, (a, b) in enumerate(zip(z.get("measured") or [], z.get("simulated") or [])) if a is not None and b is not None]
+        if both:
+            out.append({"point": z["point"], "twin": z["twin"], "at": doc["minutes"][both[-1]]["target"], "sensor": z["measured"][both[-1]], "model": z["simulated"][both[-1]], "good": z["sensor"] == "ok"})
+    return {"rooms": out}
+
+
+@lru_cache(8)
+def off_setpoint(path: Path, changed: float) -> dict[str, int]:
+    """Rooms that miss their own setpoint by more than 2 °C on average between 9:00 and 17:00: the system of the model does not reach them."""
+    s, out = json.loads(gzip.decompress(path.read_bytes()))["series"], {"rooms": 0, "cold": 0, "warm": 0}
+    for name in (n[:-7] for n in s if n.endswith(".temp_c")):
+        hours = [(t, lo, hi) for t, lo, hi in zip(*(s.get(name + x, [])[54:103] for x in (".temp_c", ".heating_setpoint_sensed_c", ".cooling_setpoint_sensed_c"))) if None not in (t, lo, hi)]
+        if hours:
+            out["rooms"] += 1
+            out["cold"] += sum(lo - t for t, lo, _ in hours) / len(hours) > 2
+            out["warm"] += sum(t - hi for t, _, hi in hours) / len(hours) > 2
+    return out
+
+
+def comfort(building: str, sha: str) -> list[dict]:
+    """Of the days that were simulated already. An empty list: nothing is known to be wrong."""
+    out = []
+    for season in SEASONS:
+        path = file_of(building, season, sha)
+        if path.is_file():
+            got = off_setpoint(path, path.stat().st_mtime)
+            out += [{"season": season, "what": what, "count": got[what], "rooms": got["rooms"]} for what in ("cold", "warm") if got[what]]
+    return out
+
+
 def project(building: str) -> dict:
     who, config, graph = (ask(building, p) for p in ("/api/model/identity", "/api/config", "/api/model/graph"))
-    return {"id": building, "name": BUILDINGS[building]["name"], "advanced": BUILDINGS[building].get("advanced"), "site": BUILDINGS[building].get("site"), "rooms": len(graph["zones"]),
+    return {"id": building, "name": BUILDINGS[building]["name"], "advanced": BUILDINGS[building].get("advanced"), "site": BUILDINGS[building].get("site"), "rooms": len(graph["zones"]), "comfort": comfort(building, who["sha256"]),
             "calibration": calibration(building, who["sha256"]), "live": live(building)}
 
 
 # --- a practice link: made readings, never a real building ------------------------------------------
-def practice_readings(series: dict, when: datetime) -> list[dict]:
-    """The simulated winter day at this time of day, with the noise of a sensor and a room that is a little warmer than the model thinks."""
-    here = when.astimezone(timezone(timedelta(hours=-6)))  # the standard time of the house in Chicago
+def practice_header(building: str, series: dict) -> tuple[dict | None, dict[str, str]]:
+    """The made sensors: outdoor air, and the air of every room. The house needs no list, the server knows its points."""
+    if "zone_temp_c" in series:
+        return None, {"zone_temp": "zone_temp_c", "outdoor_temp": "outdoor_temp_c"}
+    rooms = [n["id"].split(":", 1)[1] for n in ask(building, "/api/model/graph")["zones"]]
+    points = {r: f"{r}.temp_c" for r in rooms if f"{r}.temp_c" in series}
+    rows = [("outdoor_temp", "weather.dry_bulb_c"), *points.items()]
+    return {"format": "twin-telemetry/v1", "origin": "recorded", "title": "Practice readings", "tz": "UTC",
+            "points": [{"point": p, "kind": "observation", "unit": "degC", "twin": t} for p, t in rows]}, {"outdoor_temp": "site.outdoor_temp_c", **points}
+
+
+def practice_readings(series: dict, when: datetime, points: dict[str, str], hours: float = -6, model_now: dict[str, float] | None = None) -> list[dict]:
+    """What the running model says now, or before that the simulated winter day at this time, with the noise of a sensor. Each room is a little off, one in twelve far off."""
+    here = when.astimezone(timezone(timedelta(hours=hours)))  # the standard time of the building
     at = (here.hour * 60 + here.minute) / STEP_MIN
     i, f = int(at), at % 1
-    value = lambda name: series[name][i] * (1 - f) + series[name][i + 1] * f
-    return [{"point": p, "value": round(value(name) + off + random.gauss(0, 0.05), 2), "event": when.isoformat()} for p, name, off in (("zone_temp", "zone_temp_c", 0.3), ("outdoor_temp", "outdoor_temp_c", 0.0))]
+
+    def off(point: str) -> float:
+        if point in ("outdoor_temp", "zone_temp"):
+            return 0.3 if point == "zone_temp" else 0.0
+        own = random.Random(point)
+        return own.choice((-1, 1)) * (own.uniform(1.4, 2.2) if own.random() < 1 / 12 else own.uniform(0, 0.6))
+    return [{"point": p, "value": round((model_now or {}).get(p, series[n][i] * (1 - f) + series[n][i + 1] * f) + off(p) + random.gauss(0, 0.05), 2), "event": when.isoformat()} for p, n in points.items() if series[n][i] is not None and series[n][i + 1] is not None]
 
 
 def practise(building: str) -> None:
@@ -334,15 +450,18 @@ def practise(building: str) -> None:
                     time.sleep(3)
                     continue
                 data = json.loads(gzip.decompress(body))["series"]
+                header, points = practice_header(building, data)
+                hours = ask(building, "/api/config")["config"]["building"].get("time_zone_hours") or 0
+                begin = {"by": "practice link", **({"header": header} if header else {})}
                 if ask(building, "/api/live")["on"]:
                     continue  # this page was restarted, the link was not
                 now = datetime.now(timezone.utc)
-                past = [{**r, "receipt": r["event"]} for m in range(800, 0, -1) for r in practice_readings(data, now - timedelta(minutes=m))]
-                ask(building, "/api/live/start", {"by": "practice link"})
+                past = [{**r, "receipt": r["event"]} for m in range(800, 0, -1) for r in practice_readings(data, now - timedelta(minutes=m), points, hours)]
+                ask(building, "/api/live/start", begin)
                 for i in range(0, len(past), 800):
                     ask(building, "/api/live/readings", {"readings": past[i:i + 800]})
-                ask(building, "/api/live/start", {"by": "practice link"})  # again: walls and floor are warmed with the made half day that is there now
-            ask(building, "/api/live/readings", {"readings": practice_readings(data, datetime.now(timezone.utc))})
+                ask(building, "/api/live/start", begin)  # again: walls and floor are warmed with the made half day that is there now
+            ask(building, "/api/live/readings", {"readings": practice_readings(data, datetime.now(timezone.utc), points, hours, {r["point"]: r["model"] for r in rooms_now(building)["rooms"]})})
         except Exception as exc:
             print(f"practice link of {building}: {exc} {exc.read().decode(errors='replace')[:300] if isinstance(exc, urllib.error.HTTPError) else ''}", flush=True)
         for _ in range(60):
@@ -350,6 +469,32 @@ def practise(building: str) -> None:
                 break
             time.sleep(1)
     ask(building, "/api/live/stop", {})
+
+
+def winter(building: str) -> dict:
+    code, body, _ = day(building, "winter")
+    if code != 200:
+        raise ValueError("The winter day is still being simulated. Try again in a minute")
+    return json.loads(gzip.decompress(body))["series"]
+
+
+def point_list(building: str) -> dict:
+    """The sensors that a link can bring, to be filled in with the points of the building: "real_point" is a name, an object such as ai.3, or a UUID."""
+    _, points = practice_header(building, winter(building))
+    return {"building": building, "bindings": [{"id": p if p in ("zone_temp", "outdoor_temp") else f"room:{p}", "real_point": "", "real_unit": ""} for p in points]}
+
+
+def link(building: str, on: bool) -> None:
+    """Follow a real building: outdoor air and every room. What is not sent is simply not compared."""
+    if stored(f"{building}-practice.json"):
+        raise ValueError("The practice link is on. Unlink it first")
+    if not on:
+        ask(building, "/api/live/stop", {})
+        return
+    if ask(building, "/api/live")["on"]:
+        raise ValueError("A building is linked already")
+    header, _ = practice_header(building, winter(building))
+    ask(building, "/api/live/start", {"by": "office", **({"header": {**header, "title": "Live readings"}} if header else {})})
 
 
 def practice(building: str, on: bool) -> None:
@@ -393,6 +538,11 @@ class Page(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 64_000_000 if self.server.site else 20000)) or b"null")
             if parts == ["data", "package"] and self.server.site:
                 return self.send(200, json.dumps({"id": install(body)}).encode())
+            if len(parts) == 4 and parts[0] == "data" and parts[2] == "try" and parts[3] in SEASONS and parts[1] in BUILDINGS and self.server.site:
+                doc = stored(f"package-{parts[1]}.json")
+                if doc:
+                    code, out, packed = day(parts[1], parts[3], setpoints(parts[1], body), doc["model_sha256"])
+                    return self.send(code, out, packed=packed)
             if len(parts) == 3 and parts[0] == "data" and parts[1] in BUILDINGS and not self.server.site:
                 if parts[2] == "bills":
                     good = isinstance(body, list) and len(body) == 12 and all(type(x) in (int, float) and math.isfinite(x) and x >= 0 for x in body) and sum(body) > 0
@@ -402,6 +552,9 @@ class Page(BaseHTTPRequestHandler):
                         return self.send(422, b'{"error":"Twelve numbers are needed, January to December"}')
                     else:
                         keep(f"{parts[1]}-bills.json", body)
+                    return self.send(200, b"{}")
+                if parts[2] == "link":
+                    link(parts[1], bool(body))
                     return self.send(200, b"{}")
                 if parts[2] == "practice" and BUILDINGS[parts[1]].get("practice"):
                     practice(parts[1], bool(body))
@@ -421,13 +574,15 @@ class Page(BaseHTTPRequestHandler):
         if not doc:
             return self.send(404, b'{"error":"This building is not loaded here"}')
         if parts[1:] == ["model"]:
-            return self.send(200, json.dumps({**doc["model"], "calibration": doc["calibration"]}).encode())
+            return self.send(200, json.dumps({**doc["model"], "calibration": doc["calibration"], "can_try": parts[0] in BUILDINGS}).encode())
         if len(parts) == 3 and parts[1] == "day" and parts[2] in SEASONS:
             return self.send(200, json.dumps(doc["days"][parts[2]]).encode())
         if parts[0] in BUILDINGS and parts[1:] == ["live"]:
             now = live(parts[0])
             other = now["state"] != "off" and (now["raw"].get("model") or {}).get("sha256") != doc["model_sha256"]
             return self.send(200, json.dumps({**now, "state": "other"} if other else now).encode())
+        if parts[0] in BUILDINGS and parts[1:] == ["now"]:
+            return self.send(200, json.dumps(rooms_now(parts[0])).encode())
         if parts[0] in BUILDINGS and len(parts) == 3 and parts[1] == "trend":
             return self.send(200, json.dumps(ask(parts[0], "/api/live/trend?minutes=180&point=" + urllib.parse.quote(parts[2]))).encode())
         self.send(404, b'{"error":"not here"}')
@@ -440,6 +595,12 @@ class Page(BaseHTTPRequestHandler):
                     return self.on_site(parts[1:])
                 if len(parts) == 3 and parts[1] in BUILDINGS and parts[2] == "anatomy":
                     return self.send(200, json.dumps(anatomy(parts[1])).encode())
+                if len(parts) == 3 and parts[1] in BUILDINGS and parts[2] in ("weather", "physics", "now"):
+                    return self.send(200, json.dumps({"weather": weather, "physics": lambda b: ask(b, "/api/model/physics"), "now": rooms_now}[parts[2]](parts[1])).encode())
+                if len(parts) == 3 and parts[1] in BUILDINGS and parts[2] == "points":
+                    return self.send(200, json.dumps(point_list(parts[1]), indent=1).encode(), save=f"{parts[1]}-points.json")
+                if len(parts) == 3 and parts[1] in BUILDINGS and parts[2] == "idf":
+                    return self.send(200, text_of(parts[1], "/api/model/idf").encode(), "text/plain; charset=utf-8")
                 if len(parts) == 3 and parts[1] in BUILDINGS and parts[2] == "package":
                     try:
                         return self.send(200, json.dumps(package(parts[1]), separators=(",", ":")).encode(), save=f"{parts[1]}.building")
@@ -477,4 +638,6 @@ if __name__ == "__main__":
         server = ThreadingHTTPServer((os.environ.get("SIMPLE_HOST", "127.0.0.1"), port), Page)
         server.first_page, server.site = page, page == "index.html"
         print(f"http://127.0.0.1:{port} {page}", flush=True)
-        threading.Thread(target=server.serve_forever).start()
+        if page == "index.html":
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+    server.serve_forever()  # in the main thread: once that ends, Python starts no more workers

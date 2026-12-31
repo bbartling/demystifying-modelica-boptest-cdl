@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import Building from './Building';
-import { at, clock, type Day, degrees, first, isDark, loadBuildings, loadDay, loadModel, type Model, plain, power, rangeOf, roomPoints, type Season, sky, sun, tint, type Unit } from './data';
+import Building, { type Dial } from './Building';
+import { at, clock, type Day, degrees, first, isDark, slug, loadBuildings, loadDay, loadModel, type Model, plain, power, rangeOf, roomPoints, type Season, sky, sun, tint, turn, type Turned, type Unit } from './data';
 import Duo from './Duo';
-import { get, type Live, type Minute, miss, roomSensors, send, trend } from './link';
+import { get, LIMIT_C, type Live, type Minute, miss, type Pair, send, trend } from './link';
 import { plantOf } from './plant';
 import System, { flowText } from './System';
 
@@ -33,7 +33,9 @@ export default function App() {
   const [id, setId] = useState<string | null>(null);
   const [model, setModel] = useState<Model | null>(null);
   const [season, setSeason] = useState<Season>(kept('season', 'summer'));
-  const [day, setDay] = useState<Day | null>(null);
+  const [base, setDay] = useState<Day | null>(null);
+  const [turned, setTurned] = useState<Turned>({}), [trial, setTrial] = useState<Day | null>(null), [trying, setTrying] = useState<number | null>(null);
+  const day = trial ?? base;
   const [wait, setWait] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [again, setAgain] = useState(0);
@@ -51,14 +53,14 @@ export default function App() {
     if (!file) return;
     try { await send('package', JSON.parse(await file.text())); setError(''); localStorage.removeItem('simple-building'); setId(null); location.hash = ''; setAgain((a) => a + 1); } catch (e) { setError(e instanceof SyntaxError ? 'This is no building package' : String((e as Error).message)); }
   };
-  const opener = <label className="load">Load a building<input type="file" accept=".building,.json" onChange={(e) => { void load(e.target.files?.[0]); e.target.value = ''; }} /></label>;
+  const opener = document.querySelector('meta[name="site-source"][content="packed"]') ? null : <label className="load">Load a building<input type="file" accept=".building,.json" onChange={(e) => { void load(e.target.files?.[0]); e.target.value = ''; }} /></label>;
   useEffect(() => { Object.entries({ season, unit, ...(id ? { building: id } : {}) }).forEach(([k, v]) => localStorage.setItem(`simple-${k}`, v)); }, [season, unit, id]);
 
   useEffect(() => { loadBuildings().then((b) => { setList(b); setBare(!b.length); if (b.length) setId(b.find((x) => x.id === (location.hash.slice(1) || kept('building', '')))?.id ?? b[0].id); }, (e) => setError(String(e.message ?? e))); }, [again]);
   useEffect(() => {
     if (!id) return;
     let alive = true;
-    setModel(null); setDay(null); setRoom(null); setPart(null); setError('');
+    setModel(null); setDay(null); setTurned({}); setTrial(null); setRoom(null); setPart(null); setError('');
     loadModel(id).then((m) => {
       if (!alive) return;
       const floors = [...new Set(m.zones.map((z) => z.floor))];
@@ -70,39 +72,55 @@ export default function App() {
   useEffect(() => {
     if (!id) return;
     let alive = true;
-    setWait(0);
+    setWait(0); setTrial(null);
     loadDay(id, season, (p) => alive && setWait(p), () => alive).then((d) => { if (alive && d) { setDay(d); setWait(null); } }, (e) => { if (alive) { setWait(null); setError(String(e.message ?? e)); } });
     return () => { alive = false; };
   }, [id, season, again]);
 
+  useEffect(() => { // a thermostat was turned: the day is simulated once more, a moment after the last press
+    if (!id || !Object.keys(turned).length) { setTrial(null); setTrying(null); return; }
+    let alive = true;
+    setTrying(0);
+    const timer = setTimeout(() => loadDay(id, season, (p) => alive && setTrying(p), () => alive, turned).then((d) => { if (alive && d) { setTrial(d); setTrying(null); } }, (e) => { if (alive) { setTrying(null); setTurned({}); setError(String(e.message ?? e)); } }), 900);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [id, season, turned]);
+
   const [link, setLink] = useState<Live | null>(null);
   const [now, setNow] = useState(false); // the screen shows the sensors instead of a simulated day
-  const [sensors, setSensors] = useState<Record<number, Minute[]>>({});
+  const [pairs, setPairs] = useState<Record<number, Pair>>({}), [rows, setRows] = useState<Minute[]>([]), [byGap, setByGap] = useState(false);
   const chosen = useRef(false);
   useEffect(() => {
     if (!id || !model) return;
     let alive = true;
     chosen.current = false;
-    setLink(null); setSensors({}); setNow(false);
+    setLink(null); setPairs({}); setNow(false); setByGap(false);
     const read = async () => {
       try {
-        const l = await get<Live>(`${id}/live`), rows: Record<number, Minute[]> = {};
-        if (l.state !== 'off' && l.state !== 'other') await Promise.all(roomSensors(l).slice(0, 80).map(async (p) => {
-          const zone = model.zones.findIndex((z) => p.twin === 'zone_temp_c' || p.twin === `${z.id.slice(z.id.indexOf(':') + 1)}.temp_c`);
-          if (zone >= 0) rows[zone] = await trend(id, p.point);
-        }));
+        const l = await get<Live>(`${id}/live`), found: Record<number, Pair> = {};
+        if (l.state !== 'off' && l.state !== 'other') for (const p of (await get<{ rooms: Pair[] }>(`${id}/now`)).rooms) {
+          const zone = model.zones.findIndex((z) => p.twin === 'zone_temp_c' || p.twin === `${slug(z.id)}.temp_c`);
+          if (zone >= 0) found[zone] = p;
+        }
         if (!alive) return;
-        setLink(l); setSensors(l.state === 'other' ? {} : rows);
-        const any = Object.values(rows).some((r) => r.some((m) => m.measured !== null));
-        if (!any) setNow(false); else if (!chosen.current) { chosen.current = true; setNow(true); }
+        setLink(l); setPairs(found);
+        if (!Object.keys(found).length) setNow(false); else if (!chosen.current) { chosen.current = true; setNow(true); }
       } catch { if (alive) setLink((l) => l && { ...l, state: 'silent' }); }
     };
     read();
-    const timer = setInterval(read, 15000);
+    const timer = setInterval(read, 10000);
     return () => { alive = false; clearInterval(timer); };
   }, [id, model]);
-  const newest = (z: number) => { const r = sensors[z]?.filter((m) => m.measured !== null); return r?.length ? r[r.length - 1] : null; };
-  const canLive = Object.keys(sensors).some((z) => newest(Number(z)));
+  const canLive = Object.keys(pairs).length > 0, sensor = room !== null && now ? pairs[room]?.point : undefined;
+  useEffect(() => {
+    setRows([]);
+    if (!id || !sensor) return;
+    let alive = true;
+    const read = () => trend(id, sensor).then((r) => alive && setRows(r), () => undefined);
+    read();
+    const timer = setInterval(read, 20000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [id, sensor]);
+  const gap = (p: Pair) => p.sensor - p.model, gapText = (c: number) => { const v = (c * (unit === 'F' ? 1.8 : 1)).toFixed(1).replace(/^-0\.0$/, '0.0'); return `${v.startsWith('-') ? v.replace('-', '\u2212') : `+${v}`}°`; };
 
   const last = useRef(0);
   useEffect(() => {
@@ -124,8 +142,8 @@ export default function App() {
     return () => removeEventListener('keydown', key);
   }, []);
 
-  const range = useMemo(() => (model && !now ? rangeOf(day, model.zones) : { low: 18, high: 26 }), [day, model, now]);
-  const readings = now && model ? model.zones.map((_, z) => newest(z)?.measured ?? null) : null;
+  const range = useMemo(() => (now && byGap ? { low: -2.2, high: 2.2 } : model && !now ? rangeOf(day, model.zones) : { low: Math.floor(Math.min(18, ...Object.values(pairs).map((p) => p.sensor))), high: Math.ceil(Math.max(26, ...Object.values(pairs).map((p) => p.sensor))) }), [day, model, now, byGap, pairs]);
+  const readings = now && model ? model.zones.map((_, z) => (pairs[z] ? (byGap ? gap(pairs[z]) : pairs[z].sensor) : null)) : null;
   const plant = useMemo(() => (model ? plantOf(model, day) : null), [model, day]);
   const where = model?.place.latitude ?? 42, date = day?.date ?? (season === 'winter' ? '2026-01-15' : '2026-07-15');
   const clockNow = new Date(Date.now() + ((model?.place.longitude ?? -88) / 15) * 3600000), minute = clockNow.getUTCHours() * 60 + clockNow.getUTCMinutes();
@@ -138,8 +156,8 @@ export default function App() {
   const card = () => {
     if (!model || !day) return null;
     if (room !== null && now) {
-      const m = newest(room), off = miss(sensors[room] ?? []);
-      return { title: plain(model.zones[room].name), big: m ? degrees(m.measured, unit, 1) : 'No sensor', word: '', color: '', facts: (m ? [['Model', degrees(m.simulated, unit, 1)], ...(off ? [['Usually apart', `${(off.size * (unit === 'F' ? 1.8 : 1)).toFixed(1)}°`]] : [])] : []) as [string, string][], rows: sensors[room], curve: undefined, low: undefined, high: undefined, close: () => setRoom(null) };
+      const m = pairs[room], off = miss(rows);
+      return { title: plain(model.zones[room].name), big: m ? '' : 'No sensor', word: '', color: '', facts: (m ? [['Sensor', degrees(m.sensor, unit, 1)], ['Model', degrees(m.model, unit, 1)], ['Difference', gapText(gap(m))], ...(off ? [['Usually apart', gapText(off.size).slice(1)]] : [])] : []) as [string, string][], rows, curve: undefined, low: undefined, high: undefined, close: () => setRoom(null) };
     }
     if (room !== null) {
       const p = roomPoints(day, model.zones[room]), temp = at(day, p.temp, t), heat = at(day, p.heat, t) ?? 0, cool = at(day, p.cool, t) ?? 0, warms = heat > 20 && (temp ?? 0) < (at(day, p.low, t) ?? 99) + 1; // warm supply air into a room that is warm already is no call for heat
@@ -153,11 +171,21 @@ export default function App() {
     return { title: n.label, big: n.kind === 'outdoor' || (water && !n.main) ? degrees(v, unit) : n.kind === 'pump' ? flowText(v, true, unit) : main ? power(v) : '', word: '', color: '', facts, rows: undefined, curve: main && day.series[main] ? main : undefined, low: undefined, high: undefined, close: () => setPart(null) };
   };
   const c = card();
+  const dial = (): Dial | null => {
+    if (!model || room === null) return null;
+    if (now) return pairs[room] ? { big: degrees(pairs[room].sensor, unit, 1), rows: [{ name: 'Model', value: degrees(pairs[room].model, unit, 1), tone: '' }, { name: 'Difference', value: gapText(gap(pairs[room])), tone: '' }], note: link?.practice ? 'Practice sensor' : 'Live sensor', busy: null } : null;
+    const z = model.zones[room], p = roomPoints(day, z), key = slug(z.id), low = turned[key]?.[0] ?? at(day, p.low, t) ?? z.hold?.[0], high = turned[key]?.[1] ?? at(day, p.high, t) ?? z.hold?.[1];
+    const press = (which: 0 | 1, by: 1 | -1) => (model.can_try && low != null && high != null ? () => setTurned((all) => ({ ...all, [key]: turn(all[key] ?? [low, high], which, by, unit) })) : undefined);
+    const row = (name: string, v: number | null | undefined, which: 0 | 1, tone: string) => (v == null || v < 0 || v > 45 ? [] : [{ name, value: degrees(v, unit), up: press(which, 1), down: press(which, -1), tone }]);
+    return { big: degrees(at(day, p.temp, t), unit, 1), rows: [...row('Heat to', low, 0, 'heat'), ...row('Cool to', high, 1, 'cool')], note: turned[key] ? 'Held all day' : 'Simulated', busy: trying };
+  };
+  const compared = now && room === null && screen === 'building' && model ? Object.entries(pairs).map(([z, p]) => ({ z: Number(z), p, d: gap(p) })).sort((a, b) => Math.abs(b.d) - Math.abs(a.d)) : [];
+  const newest = compared.reduce((a, x) => Math.max(a, Date.parse(x.p.at)), 0);
   return (
     <main onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true); } }} onDragLeave={(e) => { if (e.target === e.currentTarget || !e.relatedTarget) setOver(false); }} onDrop={(e) => { e.preventDefault(); void load(e.dataTransfer.files[0]); }} data-dark={dark || undefined} style={{ background: `radial-gradient(120% 90% at 50% 35%, ${sky(light.height)}, color-mix(in srgb, ${sky(light.height)} 82%, #6d6256))` }}>
       {model && plant && (
         <>
-          <Building key={model.id} model={model} day={day} t={t} range={range} unit={unit} picked={room} onPick={pickRoom} roof={roof} readings={readings} level={level} active={screen === 'building'} light={light} />
+          <Building key={model.id} model={model} day={day} t={t} range={range} unit={unit} picked={room} onPick={pickRoom} roof={roof} readings={readings} says={now && byGap ? gapText : undefined} dial={dial()} level={level} active={screen === 'building'} light={light} />
           <System key={`s-${model.id}`} model={model} plant={plant} day={day} t={t} range={range} unit={unit} picked={room} onPick={pickRoom} part={part} onPart={(p) => { setPart(p); setRoom(null); }} active={screen === 'system'} />
         </>
       )}
@@ -185,6 +213,15 @@ export default function App() {
         </aside>
       )}
 
+      {compared.length > 0 && (
+        <section className="card pairs" aria-label="Sensor and model, room by room">
+          <div><table><thead><tr><th>{compared.length > 1 ? `${compared.length} rooms` : 'Room'}</th><th>Sensor</th><th>Model</th><th>Diff</th></tr></thead>
+            <tbody>{compared.map(({ z, p, d }) => <tr key={z} data-far={Math.abs(d) > LIMIT_C || undefined} onClick={() => pickRoom(z)}><td>{plain(model!.zones[z].name)}</td><td>{degrees(p.sensor, unit, 1)}</td><td>{degrees(p.model, unit, 1)}</td><td><span>{gapText(d)}</span></td></tr>)}</tbody></table></div>
+          <p>{link?.practice ? 'Practice' : 'Live'}, {new Date(newest).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}<button aria-pressed={byGap} onClick={() => setByGap(!byGap)}>Color by difference</button></p>
+        </section>
+      )}
+      {!now && Object.keys(turned).length > 0 && <div className="turned">{Object.keys(turned).length === 1 ? 'Thermostat changed' : `${Object.keys(turned).length} thermostats changed`}<button onClick={() => setTurned({})}>Reset</button></div>}
+
       {c && (
         <section className="card" data-low={screen === 'system' || undefined} key={c.title}>
           <button className="close" onClick={c.close} aria-label="Close">×</button>
@@ -205,7 +242,7 @@ export default function App() {
             <input type="range" min={0} max={1439} value={t} aria-label="Time of day" style={{ background: track }} onChange={(e) => { setPlay(false); setT(Number(e.target.value)); }} />
           </div>
           <div className="season">{canLive && <button aria-pressed={now} onClick={() => { setNow(true); setPlay(false); setScreen('building'); }}>Live</button>}{(['winter', 'summer'] as const).map((s) => <button key={s} aria-pressed={!now && season === s} onClick={() => { setNow(false); setSeason(s); }}>{s === 'winter' ? 'Winter' : 'Summer'}</button>)}</div>
-          <div className="scale"><span>{degrees(range.low, unit)}</span><i style={{ background: `linear-gradient(90deg, ${[0, 0.25, 0.5, 0.75, 1].map((x) => tint(range.low + x * (range.high - range.low), range)).join(',')})` }} /><span>{degrees(range.high, unit)}</span></div>
+          <div className="scale"><span>{now && byGap ? gapText(range.low) : degrees(range.low, unit)}</span><i style={{ background: `linear-gradient(90deg, ${[0, 0.25, 0.5, 0.75, 1].map((x) => tint(range.low + x * (range.high - range.low), range)).join(',')})` }} /><span>{now && byGap ? gapText(range.high) : degrees(range.high, unit)}</span></div>
         </footer>
       )}
       {wait !== null && model && <div className="busy" role="status"><i style={{ width: `${Math.max(3, wait)}%` }} /><span>Simulating a {season} day</span></div>}

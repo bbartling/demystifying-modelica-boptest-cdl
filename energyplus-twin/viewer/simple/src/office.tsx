@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { loadBuildings, loadModel, type Model } from './data';
+import Details from './Details';
 import Duo from './Duo';
 import Xray from './Xray';
 import { type Calibration, get, LIMIT_C, type Minute, miss, type Project, roomSensors, send, trend } from './link';
@@ -95,8 +96,9 @@ function Office() {
   }, [id, sensor, state]);
 
   const c = now?.calibration, live = now?.live, off = miss(rows);
+  const odd = now?.comfort[0];
   const lamps: [Lamp, string][] = !now ? STEPS.map(() => ['grey', '']) : [
-    ['green', 'Ready'],
+    odd ? ['amber', `${odd.count === odd.rooms ? (odd.rooms > 1 ? 'All rooms' : 'Room') : `${odd.count} of ${odd.rooms} rooms`} too ${odd.what} in ${odd.season}`] : ['green', 'Ready'],
     c!.pass ? ['green', c!.practice ? 'Passes · practice bills' : 'Passes'] : c!.pass === false ? ['red', 'Not there yet'] : ['amber', c!.working ? 'Simulating a year' : 'Needs bills'],
     live!.state === 'off' ? ['grey', 'Not linked'] : live!.state === 'silent' ? ['red', 'Went silent'] : ['green', live!.practice ? 'Practice link' : 'Linked'],
     live!.state === 'off' || live!.state === 'silent' ? ['grey', 'Waiting'] : !off ? ['amber', 'Warming up'] : off.size > LIMIT_C ? ['red', 'Drifting'] : ['green', 'In tune'],
@@ -145,8 +147,8 @@ function Office() {
             <div className="cable" data-on={live.state !== 'off' || undefined} data-lost={live.state === 'silent' || undefined}>
               <div><b>EnergyPlus</b><span>Office</span></div><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20H300" vectorEffect="non-scaling-stroke" /></svg><div><b>{live.practice ? 'Practice' : 'Edge'}</b><span>{live.practice ? 'Made readings' : 'Normal Framework'}</span></div>
               <footer>
-                {live.state === 'off' ? <>{<Package id={id} ok={Boolean(c.pass)} />}{live.can_practice ? <button disabled={busy} onClick={() => act(send(`${id}/practice`, true))}>Try a practice link</button> : null}</>
-                  : <><h2 data-tone={live.state === 'silent' ? 'red' : 'green'}>{live.state === 'silent' ? 'No readings arrive' : 'Linked'}</h2>{now.site && <a className="main" href={now.site} target="_blank" rel="noreferrer">Open the site app</a>}{live.practice && <button disabled={busy} onClick={() => act(send(`${id}/practice`, false))}>Unlink</button>}</>}
+                {live.state === 'off' ? <>{<Package id={id} ok={Boolean(c.pass)} />}<div className="ways"><a href={`data/${id}/points`} download>Point list</a><button disabled={busy} onClick={() => act(send(`${id}/link`, true))}>Wait for readings</button>{live.can_practice ? <button disabled={busy} onClick={() => act(send(`${id}/practice`, true))}>Try a practice link</button> : null}</div></>
+                  : <><h2 data-tone={live.state === 'silent' ? 'red' : 'green'}>{live.state === 'silent' ? 'No readings arrive' : 'Linked'}</h2>{now.site && <a className="main" href={now.site} target="_blank" rel="noreferrer">Open the site app</a>}<button disabled={busy} onClick={() => act(send(`${id}/${live.practice ? 'practice' : 'link'}`, false))}>Unlink</button></>}
               </footer>
             </div>
           )}
@@ -158,6 +160,7 @@ function Office() {
           ))}
         </section>
       )}
+      {id && now && <Details key={`d${id}`} id={id} />}
     </main>
   );
 }

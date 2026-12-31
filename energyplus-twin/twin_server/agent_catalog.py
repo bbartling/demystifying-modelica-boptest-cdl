@@ -73,6 +73,7 @@ def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: b
             "io_map": "/api/model/io_map",
             "heat_transfer": "/api/model/heat-transfer",
             "idf": "/api/model/idf",
+            "weather": "/api/model/weather",
             "validate": "POST /api/model/validate",
             "apply": "POST /api/model/apply",
             "history": "/api/model/history",
