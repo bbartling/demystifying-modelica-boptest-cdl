@@ -1,5 +1,5 @@
 {
   "extends": "../tsconfig.app.json",
   "compilerOptions": { "tsBuildInfoFile": "../node_modules/.tmp/tsconfig.simple.tsbuildinfo", "types": ["vite/client"] },
-  "include": ["src"]
+  "include": ["src", "../src/build.d.ts"]
 }

@@ -23,7 +23,7 @@ def package(**change):
 
 PLANT = {"equipment": [{"id": "cooling_coil:cc", "category": "cooling coil"}, {"id": "terminal:box", "category": "air terminal", "type": "AirTerminal:SingleDuct:VAV:Reheat"},
                        {"id": "terminal:dry", "category": "air terminal", "type": "AirTerminal:SingleDuct:VAV:NoReheat"}, {"id": "fan:sf", "category": "fan"}],
-         "points": [{"name": f"{n}.outlet_temp_c", "object": o} for n, o in (("cc", "cooling_coil:cc"), ("box", "terminal:box"), ("dry", "terminal:dry"))]}
+         "points": [{"name": f"{n}.outlet_temp_c", "object": o} for n, o in (("cc", "cooling_coil:cc"), ("box", "terminal:box"), ("dry", "terminal:dry"))] + [{"name": "box.damper_fraction", "object": "terminal:box"}, {"name": "box.outlet_flow_kg_s", "object": "terminal:box"}, {"name": "cc.total_cooling_w", "object": "cooling_coil:cc"}]}
 
 
 class SimpleApps(unittest.TestCase):
@@ -114,9 +114,10 @@ class SimpleApps(unittest.TestCase):
     def test_the_newest_minute_with_both(self):
         zone = {"point": "a", "twin": "a.temp_c", "sensor": "ok", "measured": [20.0, 21.0, 22.0], "simulated": [19.0, 20.5, None]}
         doc = {"minutes": [{"target": "t0"}, {"target": "t1"}, {"target": "t2"}], "zones": [zone, {**zone, "simulated": [None] * 3}]}
-        relay, silent = {"point": "heat_relay", "value": 0.0}, {"point": "cool_relay", "value": None}
-        with patch.object(serve, "ask", side_effect=lambda b, path: {"points": [relay, silent]} if path == "/api/live/latest" else doc):
-            self.assertEqual(serve.rooms_now("house"), {"rooms": [{"point": "a", "twin": "a.temp_c", "at": "t1", "sensor": 21.0, "model": 20.5, "good": True}], "points": [relay]})
+        relay, silent = {"point": "heat_relay", "value": 0.0, "simulated": None}, {"point": "cool_relay", "value": None, "simulated": None}
+        wall = {"point": "physics:south_wall_in_c", "value": None, "simulated": 15.5}
+        with patch.object(serve, "ask", side_effect=lambda b, path: {"points": [relay, silent, wall]} if path == "/api/live/latest" else doc):
+            self.assertEqual(serve.rooms_now("house"), {"rooms": [{"point": "a", "twin": "a.temp_c", "at": "t1", "sensor": 21.0, "model": 20.5, "good": True}], "points": [relay, wall]})
 
     def test_rooms_that_miss_their_setpoint(self):
         import gzip
@@ -138,9 +139,9 @@ class SimpleApps(unittest.TestCase):
             sent.append((path, body))
             return {"/api/model/graph": {"zones": [{"id": f"zone:room_{i}"} for i in range(4)], **PLANT}, "/api/live": {"on": False}}.get(path, {})
         with patch.object(serve, "ask", ask), patch.object(serve, "winter", return_value=series):
-            self.assertEqual([r["id"] for r in serve.point_list("house")["bindings"]], ["outdoor_temp", "room:room_0", "room:room_1", "room:room_2", "temp:cc.outlet_temp_c", "temp:box.outlet_temp_c", "valve:cc", "status:sf"])  # the fourth has no temperature
+            self.assertEqual([r["id"] for r in serve.point_list("house")["bindings"]], ["outdoor_temp", "room:room_0", "room:room_1", "room:room_2", "temp:cc.outlet_temp_c", "temp:box.outlet_temp_c", "temp:dry.outlet_temp_c", "damper:box.damper_fraction", "valve:cc", "status:sf"])  # the fourth has no temperature, and what only EnergyPlus knows needs no point
             serve.link("house", True)
-            self.assertEqual([p["point"] for p in sent[-1][1]["header"]["points"]], ["outdoor_temp", "room_0", "room_1", "room_2", "cc.outlet_temp_c", "box.outlet_temp_c", "valve:cc", "status:sf"])
+            self.assertEqual([p["point"] for p in sent[-1][1]["header"]["points"]], ["outdoor_temp", "room_0", "room_1", "room_2", "cc.outlet_temp_c", "box.outlet_temp_c", "dry.outlet_temp_c", "box.damper_fraction", "valve:cc", "status:sf", "physics:box.outlet_flow_kg_s", "physics:cc.total_cooling_w"])
             serve.keep("house-practice.json", {"since": "now"})
             with self.assertRaises(ValueError):
                 serve.link("house", True)
@@ -154,6 +155,25 @@ class SimpleApps(unittest.TestCase):
             seen.append((rows["heat_relay"], rows["cool_relay"]))
             self.assertEqual(rows["heating_setpoint_c"] > 21, rows["heat_relay"] == 1)
         self.assertEqual(seen, [(0, 0), (1, 0), (1, 0), (0, 0), (0, 1), (0, 1), (0, 0)])
+
+    def test_the_made_thermostat_can_be_turned(self):
+        latest = {n: {"kind": k, "value": v, "simulated": None, "twin": n} for n, k, v in (("zone_temp", "observation", 21), ("heat_relay", "feedback", None), ("cool_relay", "feedback", None))}
+        noon, heats = serve.datetime(2026, 1, 15, 12, tzinfo=serve.timezone.utc), lambda pair: next(r["value"] for r in serve.practice_equipment({}, noon, 0, latest, {"setpoints": pair}) if r["point"] == "heat_relay")
+        self.assertEqual([heats(None), heats([24.0, 27.0]), heats([15.0, 27.0])], [0, 1, 0])
+        serve.BUILDINGS["house"] = serve.BUILDINGS.get("house") or {}
+        with patch.object(serve, "winter", return_value={"zone_temp_c": [20.0]}):
+            self.assertIsNone(serve.control("house"))  # no practice link: nothing to turn
+            serve.keep("house-practice.json", {"since": "now"})
+            site, office = self.start(True), self.start(False)
+            self.assertEqual(self.ask(f"{site}/data/house/hold", [22.0, 25.0])[0], 200)
+            self.assertEqual(serve.control("house"), {"heat_c": 22.0, "cool_c": 25.0, "held": True, "writes": "practice"})
+            for bad in ([22, 22.5], [5, 25], [22, 40], [22], ["22", 25], [True, 25], {"heat": 1}):
+                self.assertEqual(self.ask(f"{site}/data/house/hold", bad)[0], 422, bad)
+            self.assertNotEqual(self.ask(f"{office}/data/house/hold", [20.0, 25.0])[0], 200)
+            self.assertEqual(serve.control("house")["heat_c"], 22.0)
+            self.assertEqual(self.ask(f"{site}/data/house/hold", [21.0, 24.0])[0], 200)
+            serve.turn("house", None)
+            self.assertFalse(serve.control("house")["held"])
 
     def test_setpoints_that_never_change(self):
         found = serve.objects("Schedule:Constant,Lo,T,20;Schedule:Constant,Hi,T,24;ThermostatSetpoint:DualSetpoint,D,Lo,Hi;ZoneControl:Thermostat,C,Room,S,ThermostatSetpoint:DualSetpoint,D;")

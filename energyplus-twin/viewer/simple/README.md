@@ -13,9 +13,11 @@ Two small apps for a twin server. Everything else stays in the full viewer, behi
 3. **Link.** Download the building package and load it in the site app. `"practice": true` offers a practice link with made readings, and it is called practice wherever it shows.
 4. **Live.** Sensor against EnergyPlus alone. More than 1.1 °C (2 °F) apart on average asks for a new calibration. This limit is ours and not part of Guideline 14.
 
-On the site page every room shows its temperature. Click one: the view goes to its thermostat. The arrows simulate the day once more with that setpoint held; nothing is sent to a building. With a link, the page lists sensor, model and difference of every room, once a minute.
+On the site page every room shows its temperature. Click one: the view goes to its thermostat. On a simulated day the arrows simulate it once more with that setpoint held; nothing is sent to a building. With a link, the page lists sensor, model and difference of every room, once a minute. Values that only EnergyPlus knows, like the inside of a wall, stand in the building as open purple diamonds. A sensor is a filled tag with a green dot.
 
-With a link, **System** draws the real building and nothing else: relays and valves as they were read back, and measured temperatures, with the model beside them on a click. What nobody measures stays empty. The loop is closed on the building side:
+**System** has one drawing for each kind of system: air handler, VAV box, VAV box with reheat, chilled water, hot water, room unit. A list chooses which one of them it shows, so fifty boxes need one drawing. A room of the air handler leads to its box. With a link it draws the real building and nothing else: relays, valves and dampers as they were read back, and measured temperatures. The table beside it has every value with what EnergyPlus says for the same thing. *write* is what the thermostat commands, *output* is what the building commands by itself. What nobody measures stays empty.
+
+**The arrows with a link** turn the thermostat that controls: they ask the CDL thermostat for other setpoints (`hold`, two hours), and it decides at its next minute what the relays do. The page never writes a relay. *Back to schedule* ends it. On a device that only watches, the page shows what the thermostat wants. The practice link has a made thermostat with the same rule. The loop is closed on the building side:
 
 1. The CDL thermostat in the hook on the IoT device reads the room sensor and decides.
 2. It writes the relays over BACnet, when a person has allowed that, and reads them back.
@@ -37,11 +39,12 @@ Every step is an HTTP call, so an agent or a script can do it. Office at `:5200`
 | Wait for a building | `POST /data/house/link` with `true`, then readings to `POST /api/live/readings` of the twin server |
 | Hand over | `GET /data/house/package` (office), then `POST /data/package` (site) |
 | Try a setpoint | `POST /data/house/try/winter` (site) with `{"<room>": [20, 25]}` in °C; send it again until it says 200 |
-| Compare live | `GET /data/house/live` and `/now`: sensor and model of every room, and the newest value of every other point |
+| Turn the thermostat | `POST /data/house/hold` (site) with `[21, 24]` in °C, or `null` for its own setpoints: practice link only. On the device: action `hold` or `resume` of the edge service |
+| Compare live | `GET /data/house/live` and `/now`: sensor and model of every room, and the newest value of every other point. A point `physics:<name>` comes from EnergyPlus alone; nobody sends it |
 
 ## Packed into another app
 
-With `<meta name="site-source" content="packed">` the site page needs no server of its own: it reads `building.json` and `site.json` (`{"twin": "http://<host>:5010"}`) beside it and asks that twin server directly. Set `TWIN_CORS` there to the address of the page. The thermostat then shows its setpoints without arrows. [Normal Framework functional testing](https://github.com/normalframework/nf-hvac-functional-test) packs it this way.
+With `<meta name="site-source" content="packed">` the site page needs no server of its own: it reads `building.json` and `site.json` (`{"twin": "http://<host>:5010"}`) beside it and asks that twin server directly. Set `TWIN_CORS` there to the address of the page. On the platform it reads the stored status of the edge service for the thermostat, and its arrows start the hook with `hold`. [Normal Framework functional testing](https://github.com/normalframework/nf-hvac-functional-test) packs it this way.
 
 A package contains the shape and names of all rooms. Treat it like the model file.
 

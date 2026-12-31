@@ -134,7 +134,7 @@ function Fly({ to }: { to: Spot | null }) {
 }
 
 /** What hangs on the wall. The arrows are there when a day can be simulated with other setpoints. */
-export interface Dial { big: string; rows: { name: string; value: string; up?: () => void; down?: () => void; tone: string }[]; note: string; busy: number | null }
+export interface Dial { lamps?: { name: string; on: boolean | null; tone: string }[]; big: string; rows: { name: string; value: string; up?: () => void; down?: () => void; tone: string }[]; note: string; busy: number | null }
 function Thermostat({ spot, dial }: { spot: Spot; dial: Dial }) {
   const turned = useMemo(() => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0).cross(spot.into).normalize(), new THREE.Vector3(0, 1, 0), spot.into)), [spot]);
   const mine = (e: { stopPropagation: () => void }) => e.stopPropagation();
@@ -147,7 +147,8 @@ function Thermostat({ spot, dial }: { spot: Spot; dial: Dial }) {
           {dial.rows.map((r) => (
             <div key={r.name} data-tone={r.tone}><span>{r.name}</span><strong>{r.value}</strong>{r.up && <><button onClick={r.up} aria-label={`${r.name} warmer`}><svg viewBox="0 0 24 24"><path d="M5 15l7-7 7 7" /></svg></button><button onClick={r.down} aria-label={`${r.name} cooler`}><svg viewBox="0 0 24 24"><path d="M5 9l7 7 7-7" /></svg></button></>}</div>
           ))}
-          <p>{dial.busy === null ? dial.note : <><i style={{ width: `${Math.max(4, dial.busy)}%` }} />Simulating</>}</p>
+          {dial.lamps && <ul>{dial.lamps.map((l) => <li key={l.name} data-tone={l.on ? l.tone : undefined}><i />{l.name} {l.on === null ? '–' : l.on ? 'on' : 'off'}</li>)}</ul>}
+          <p>{dial.busy === null ? dial.note : <><i style={{ width: `${Math.max(4, dial.busy)}%` }} />{dial.lamps ? 'Sending' : 'Simulating'}</>}</p>
         </div>
       </Html>
     </group>
@@ -175,6 +176,20 @@ function Place({ shape, tags, hide }: { shape: Shape; tags: React.RefObject<HTML
     }
     tags.current?.querySelectorAll<HTMLElement>('[data-zone]').forEach((el) => { el.style.visibility = shown.has(el.dataset.zone!) ? 'visible' : 'hidden'; });
   });
+  return null;
+}
+
+/** What EnergyPlus works out where no sensor is. Never drawn like a sensor: an open diamond instead of a filled tag. */
+export interface Physics { key: string; name: string; at: THREE.Vector3; value: string }
+function Diamonds({ list, chips }: { list: Physics[]; chips: React.RefObject<HTMLDivElement | null> }) {
+  const p = useMemo(() => new THREE.Vector3(), []);
+  useFrame(({ camera, size }) => chips.current?.querySelectorAll<HTMLElement>('[data-key]').forEach((el) => {
+    const s = list.find((x) => x.key === el.dataset.key);
+    if (!s) return;
+    p.copy(s.at).project(camera);
+    el.style.visibility = p.z > 1 ? 'hidden' : 'visible';
+    el.style.transform = `translate(${(((p.x + 1) / 2) * size.width).toFixed(1)}px, ${(((1 - p.y) / 2) * size.height).toFixed(1)}px) translate(-50%, -50%)`;
+  }));
   return null;
 }
 
@@ -212,13 +227,15 @@ function Sun({ shape, height, direction, north }: { shape: Shape; height: number
   );
 }
 
-export default function Building({ model, day, t, range, unit, picked, onPick, roof, readings, says, level, active, light, dial, list }: {
-  model: Model; day: Day | null; t: number; range: Range; unit: Unit; picked: number | null; onPick: (zone: number | null) => void; roof: boolean; readings: (number | null)[] | null; says?: (v: number) => string; dial: Dial | null; list: boolean; level: number | null; active: boolean; light: { height: number; direction: number };
+export const Diamond = () => <svg className="diamond" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1l5 5-5 5-5-5z" /></svg>;
+
+export default function Building({ model, day, t, range, unit, picked, onPick, roof, readings, says, level, active, light, dial, list, physics, models }: {
+  model: Model; day: Day | null; t: number; range: Range; unit: Unit; picked: number | null; onPick: (zone: number | null) => void; roof: boolean; readings: (number | null)[] | null; says?: (v: number) => string; dial: Dial | null; list: boolean; physics: Physics[]; models: (string | null)[] | null; level: number | null; active: boolean; light: { height: number; direction: number };
 }) {
   const shape = useMemo(() => build(model, level), [model, level]);
   useEffect(() => () => dispose(shape), [shape]);
   const [hover, setHover] = useState<{ zone: number; x: number; y: number } | null>(null);
-  const [touched, setTouched] = useState(false), tags = useRef<HTMLDivElement>(null);
+  const [touched, setTouched] = useState(false), tags = useRef<HTMLDivElement>(null), chips = useRef<HTMLDivElement>(null);
   const spot = useMemo(() => (picked === null ? null : spotOf(model, model.zones[picked].name, shape.thick)), [model, picked, shape]);
   const tag = (z: number) => (temps[z] === null ? '–' : says ? says(temps[z]!) : degrees(temps[z], unit));
   const temps = readings ?? model.zones.map((z) => at(day, roomPoints(day, z).temp, t));
@@ -246,9 +263,11 @@ export default function Building({ model, day, t, range, unit, picked, onPick, r
         <Fly to={spot} />
         <Beside list={list} />
         <Place shape={shape} tags={tags} hide={spot !== null} />
+        {!spot && <Diamonds list={physics} chips={chips} />}
         {spot && dial && <Thermostat spot={spot} dial={dial} />}
       </Canvas>
-      <div className="tags" ref={tags}>{shape.rooms.map((r) => <button key={r.zone} data-zone={r.zone} style={{ background: tint(temps[r.zone], range), color: inkOn(tint(temps[r.zone], range)) }} onClick={() => onPick(r.zone)} aria-label={`${plain(model.zones[r.zone].name)} ${tag(r.zone)}`}>{tag(r.zone)}</button>)}</div>
+      <div className="tags" ref={tags}>{shape.rooms.map((r) => <button key={r.zone} data-zone={r.zone} style={{ background: tint(temps[r.zone], range), color: inkOn(tint(temps[r.zone], range)) }} onClick={() => onPick(r.zone)} aria-label={`${plain(model.zones[r.zone].name)} ${tag(r.zone)}`}>{models?.[r.zone] ? <span><i />{tag(r.zone)}</span> : tag(r.zone)}{models?.[r.zone] && <em><Diamond />{models[r.zone]}</em>}</button>)}</div>
+      {!spot && physics.length > 0 && <div className="chips" ref={chips}>{physics.map((p) => <span key={p.key} data-key={p.key}><Diamond /><i>{p.name}</i> <b>{p.value}</b></span>)}</div>}
       {active && hover && !spot && <div className="tip" style={{ left: hover.x, top: hover.y }}>{plain(model.zones[hover.zone].name)} <b>{tag(hover.zone)}</b></div>}
     </div>
   );

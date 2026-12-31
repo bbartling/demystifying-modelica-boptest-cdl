@@ -1,7 +1,7 @@
 import { answer, direct } from './direct';
 export interface Face { name: string; type: string; zone: string; vertices: number[]; boundary?: string; boundary_object?: string; parent?: string }
 export interface Zone { id: string; name: string; floor: number; floor_area_m2: number; hold?: [number | null, number | null] | null }
-export interface Part { id: string; name: string; category: string; bypass?: boolean; zones?: string[] }
+export interface Part { id: string; name: string; category: string; object?: string; bypass?: boolean; zones?: string[] }
 export interface Link { from: string; to: string; section: string; points: { temp_c?: string; flow_kg_s?: string } }
 export interface Network { id: string; name: string; medium: string; parts: Part[]; links: Link[] }
 export interface Model {

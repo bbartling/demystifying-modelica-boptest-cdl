@@ -594,7 +594,7 @@ class Live:
         now = self.base.now().astimezone(UTC)
         with self.gate:
             source = telemetry.MemorySource(s["header"], self._carried(now - dt.timedelta(seconds=max_age_s)))
-        si = {p["point"]: next((b for a, b in telemetry.UNITS if a == p["unit"] and p.get("twin")), p["unit"]) for p in s["header"]["points"]}  # without a twin it stays as it came
+        si = {p["point"]: next((b for a, b in telemetry.UNITS if a == p["unit"] and a not in ("%", "1") and p.get("twin")), p["unit"]) for p in s["header"]["points"]}  # without a twin it stays as it came
         known, said = telemetry.Known(source.header, si), self.last.get("predictions") or {}
         known.accept(source.poll(now + STEP))
         out = []

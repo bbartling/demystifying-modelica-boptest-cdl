@@ -61,6 +61,17 @@ export function spotOf(model: Model, zone: string, thick: number) {
   return best;
 }
 
+/** The surfaces whose temperature the model tells, with the place of each. The points of the small house are named after the side they face. */
+export function surfacePoints(model: Model): { name: string; label: string; at: THREE.Vector3 }[] {
+  if (model.zones.length !== 1) return [];
+  return model.surfaces.flatMap((s) => {
+    const p = points(s.vertices), n = normalOf(p), at = p.reduce((a, q) => a.add(q), new THREE.Vector3()).divideScalar(p.length), kind = s.type.toLowerCase();
+    const side = Math.abs(n.x) > Math.abs(n.z) ? (n.x > 0 ? 'east' : 'west') : n.z > 0 ? 'south' : 'north';
+    if (kind === 'wall') at.y = Math.max(...p.map((q) => q.y));
+    return kind === 'wall' ? [{ name: `${side}_wall_in_c`, label: `${side[0].toUpperCase()}${side.slice(1)} wall`, at }] : kind === 'floor' ? [{ name: 'floor_in_c', label: 'Floor', at: at.add(new THREE.Vector3(2.5, 0.05, 2)) }] : kind === 'roof' || kind === 'ceiling' ? [{ name: 'roof_in_c', label: 'Roof', at: at.add(new THREE.Vector3(0, 0.6, 0)) }] : [];
+  });
+}
+
 /** A level outline: `up` metres thick, standing on its own height plus `lift`. */
 function slab(vertices: number[], up: number, lift: number) {
   const p = points(vertices), shape = new THREE.Shape(p.map((q) => new THREE.Vector2(q.x, -q.z)));

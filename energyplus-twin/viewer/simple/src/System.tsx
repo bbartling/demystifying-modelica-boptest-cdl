@@ -15,6 +15,8 @@ export function Icon({ kind, on }: { kind: Kind; on: boolean | null }) {
     case 'heat': case 'boiler': return <path d="M1 -21C4 -12 14 -8 14 5C14 15 7 20 0 20C-8 20 -14 14 -14 6C-14 0 -11 -4 -8 -7C-7 -2 -5 0 -3 1C-4 -8 -3 -16 1 -21Z" />;
     case 'outdoor': return <><circle r="9" /><g stroke="currentColor" strokeWidth="3" strokeLinecap="round">{[0, 45, 90, 135, 180, 225, 270, 315].map((a) => <path key={a} transform={`rotate(${a})`} d="M0 -15V-20" />)}</g></>;
     case 'mixbox': return <g fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="M-19 -11H-9C2 -11 0 0 18 0M-19 11H-9C2 11 0 0 18 0M11 -7L18 0L11 7" /></g>;
+    case 'damper': return <g fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round"><path d="M-20 -17H20M-20 17H20M-12 -9L-4 9M-4 -9L4 9M4 -9L12 9" /></g>;
+    case 'ahu': return <g fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><rect x="-19" y="-13" width="38" height="26" rx="5" /><path d="M-9 0H8M2 -6L8 0L2 6" /></g>;
     case 'tower': return <g fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round"><path d="M-14 18L-8 -4H8L14 18ZM-7 -12C-3 -16 3 -8 7 -12M-7 -19C-3 -23 3 -15 7 -19" /></g>;
     default: return <rect x="-15" y="-15" width="30" height="30" rx="7" fill="none" stroke="currentColor" strokeWidth="3" />;
   }
@@ -41,10 +43,10 @@ function curve(a: Box, b: Box, water: 'out' | 'back' | null, side: boolean) {
 }
 const clampTo = (v: number, start: number, len: number, big: boolean) => (big ? Math.min(start + len - 40, Math.max(start + 40, v)) : start + len / 2);
 
-export default function System({ model, plant, day, t, range, unit, picked, onPick, part, onPart, active, real }: {
-  model: Model; plant: Plant; day: Day | null; t: number; range: Range; unit: Unit; picked: number | null; onPick: (zone: number | null) => void; part: string | null; onPart: (id: string | null) => void; active: boolean; real: Real | null; // with it `day` holds what was measured, and nothing else
+export default function System({ model, plant, day, t, range, unit, picked, onPick, part, onPart, active, real, layout, beside, onRoom }: {
+  model: Model; plant: Plant; day: Day | null; t: number; range: Range; unit: Unit; picked: number | null; onPick: (zone: number | null) => void; part: string | null; onPart: (id: string | null) => void; active: boolean; layout: string; beside: { right: number; bottom: number }; onRoom?: (zone: number) => void; real: Real | null; // with it `day` holds what was measured, and nothing else
 }) {
-  const store = `simple-layout-${model.id}`;
+  const store = `simple-layout-${layout}`;
   const [spot, setSpot] = useState<Spot>(() => { try { return JSON.parse(localStorage.getItem(store) || '{}'); } catch { return {}; } });
   const [view, setView] = useState<{ x: number; y: number; k: number } | null>(null); // null: everything fits
   const [size, setSize] = useState({ w: 1200, h: 700 });
@@ -57,9 +59,9 @@ export default function System({ model, plant, day, t, range, unit, picked, onPi
   }, []);
   const box = (n: Node): Box => ({ ...n, ...spot[n.id] });
   const fit = useMemo(() => {
-    const top = 96, low = 150, k = Math.max(0.55, Math.min(1.35, (size.w - 90) / plant.width, (size.h - top - low) / plant.height)); // on a phone it stays readable and is pulled along
-    return { k, x: Math.max(20, (size.w - plant.width * k) / 2), y: top + (size.h - top - low - plant.height * k) / 2 };
-  }, [size, plant]);
+    const top = 130, low = 130 + beside.bottom, wide = size.w - beside.right, k = Math.max(0.55, Math.min(1.35, (wide - 90) / plant.width, (size.h - top - low) / plant.height)); // on a phone it stays readable and is pulled along
+    return { k, x: Math.max(20, (wide - plant.width * k) / 2), y: top + (size.h - top - low - plant.height * k) / 2 };
+  }, [size, plant, beside.right, beside.bottom]);
   const v = view ?? fit, now = useRef(v);
   now.current = v;
   useEffect(() => {
@@ -97,7 +99,8 @@ export default function System({ model, plant, day, t, range, unit, picked, onPi
     if (!d) return;
     if (d.moved) { if (d.id) localStorage.setItem(store, JSON.stringify(spot)); return; }
     const tile = document.elementsFromPoint(e.clientX, e.clientY).find((x) => x.hasAttribute('data-zone'))?.getAttribute('data-zone');
-    if (tile) onPick(picked === Number(tile) ? null : Number(tile));
+    if (tile && onRoom) onRoom(Number(tile));
+    else if (tile) onPick(picked === Number(tile) ? null : Number(tile));
     else onPart(d.id && byId.get(d.id)!.kind !== 'rooms' && d.id !== part ? d.id : null);
   };
   const moved = view !== null || Object.keys(spot).length > 0;
@@ -107,7 +110,7 @@ export default function System({ model, plant, day, t, range, unit, picked, onPi
     const a = box(byId.get(e.from)!), b = box(byId.get(e.to)!), flow = at(day, e.flow, t), on = real ? real.moves(e) : (flow ?? 0) > 0.001, warm = real && b0(e) ? at(day, e.temp, t) : null, water = e.medium === 'water', color = on ? flowTint(at(day, e.temp, t)) : '#c4c1b8';
     const makes = ['chiller', 'boiler', 'tower'].includes(byId.get(e.from)!.kind), mix = byId.get(e.to)!.kind === 'mixbox' || byId.get(e.to)!.kind === 'other';
     const over = `M${a.x + a.w / 2} ${a.y}C${a.x + a.w / 2} ${Math.min(a.y, b.y) - 130} ${b.x + b.w / 2} ${Math.min(a.y, b.y) - 130} ${b.x + b.w / 2} ${b.y}`;
-    const d = e.over ? over : curve(a, b, water ? (makes ? 'out' : 'back') : null, !water && mix && a.y + a.h < b.y), wide = water ? 9 : 17;
+    const d = e.over ? over : curve(a, b, water && !e.flat ? (makes ? 'out' : 'back') : null, !water && mix && a.y + a.h < b.y), wide = water ? 9 : 17;
     return (
       <g key={e.id} className="pipe">
         <path d={d} stroke={color} strokeWidth={wide} opacity={on ? 1 : 0.55} />
@@ -133,7 +136,7 @@ export default function System({ model, plant, day, t, range, unit, picked, onPi
         </g>
       );
     }
-    const text = own && n.kind !== 'outdoor' ? (own.temp ? degrees(own.temp.value, unit) : own.says || (n.kind === 'mixbox' ? '' : '–')) : n.kind === 'outdoor' ? degrees(main, unit) : n.kind === 'pump' ? (on ? flowText(main, true, unit) : 'Off') : n.kind === 'mixbox' ? '' : on === false ? 'Off' : n.main ? power(main) : n.kind === 'chiller' || n.kind === 'boiler' ? degrees(at(day, plant.edges.find((e) => e.from === n.id)?.temp, t), unit) : '';
+    const text = own && n.kind !== 'outdoor' ? (own.temp ? degrees(own.temp.value, unit) : own.says || (n.kind === 'mixbox' ? '' : '–')) : n.kind === 'outdoor' ? degrees(main, unit) : n.kind === 'pump' ? (on ? flowText(main, true, unit) : 'Off') : n.kind === 'mixbox' ? '' : n.kind === 'ahu' ? degrees(main, unit) : n.kind === 'damper' ? (main === null ? '' : `${Math.round(main * 100)}%`) : on === false ? 'Off' : n.main ? power(main) : n.kind === 'chiller' || n.kind === 'boiler' ? degrees(at(day, plant.edges.find((e) => e.from === n.id)?.temp, t), unit) : '';
     const color = on === false || (own && on === null && n.kind !== 'outdoor') ? '#a9a79f' : { cool: '#2f7fc1', chiller: '#2f7fc1', heat: '#e2622b', boiler: '#e2622b', outdoor: '#e5a02c' }[n.kind as string] ?? '#3d3a35';
     return (
       <g key={n.id} transform={`translate(${b.x} ${b.y})`} className="box" data-on={part === n.id || undefined} {...grab}>

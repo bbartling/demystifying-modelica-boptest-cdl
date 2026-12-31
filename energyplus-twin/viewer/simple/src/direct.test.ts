@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { answer, linkOf, newestPairs } from './direct';
+import { answer, controlOf, holdHook, linkOf, newestPairs } from './direct';
 import { inkOn, turn } from './data';
 
 const doc = { id: 'shed', name: 'Shed', model_sha256: 'a', calibration: { pass: true }, model: { zones: [] }, days: { winter: { step_min: 10 } } };
@@ -20,6 +20,16 @@ describe('the packed site page', () => {
     const s = { on: true, connected: true, state: 'running', text: '', clocks: { last_reading_age_s: 1 }, model: { sha256: 'a' } };
     expect([linkOf(s, 'a').state, linkOf(s, 'b').state, linkOf({ ...s, connected: false }, 'a').state, linkOf({ ...s, on: false }, 'b').state]).toEqual(['live', 'other', 'silent', 'off']);
   });
+});
+describe('the thermostat of the edge service', () => {
+  const status = { mode: 'field', setpoints: { heat_c: 20, cool_c: 24, source: 'operator hold' }, enable: { on: true }, field_outputs: true, call: { heat: true, cool: false }, want: { heat: false, cool: false } };
+  it('says that it switches relays only when all of it is on', () => {
+    expect(controlOf(status)).toEqual({ heat_c: 20, cool_c: 24, held: true, writes: 'relays', wants: status.want });
+    for (const off of [{ mode: 'shadow' }, { enable: { on: false } }, { field_outputs: false }]) expect(controlOf({ ...status, ...off })?.writes).toBe('nothing');
+    expect(controlOf({ ...status, mode: 'shadow' })?.wants).toEqual(status.call);
+    expect([controlOf(null), controlOf({ ...status, mode: 'bench' })]).toEqual([null, null]);
+  });
+  it('is not turned from a page outside of the platform', () => expect(holdHook([20, 24])).rejects.toThrow('no thermostat'));
 });
 describe('thermostat', () => {
   it('turns by one degree of the screen and keeps the setpoints apart', () => {
