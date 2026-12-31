@@ -23,7 +23,7 @@ def sources(suffixes: tuple[str, ...]) -> list[Path]:
     while open_:
         for path in open_.pop().iterdir():
             if path.is_dir():
-                if path.name not in ("node_modules", "dist", "dist-read-only", "static", "results", "__pycache__") and not path.name.startswith("."):
+                if path.name not in ("node_modules", "dist", "dist-read-only", "dist-simple", "static", "results", "__pycache__") and not path.name.startswith("."):
                     open_.append(path)
             elif path.name.endswith(suffixes):
                 found.append(path)
