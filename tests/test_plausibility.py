@@ -11,14 +11,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import isolated_twin  # noqa: E402,F401
+from energyplus_root import HAS_EP, ROOT  # noqa: E402
 from repo_paths import APP  # noqa: E402
 
 sys.path[:0] = [str(APP), str(APP / "examples" / "buildings")]
 import make  # noqa: E402
 from twin_server import graph, idf, plausibility, schedules  # noqa: E402
 
-ROOT = Path(os.environ.get("ENERGYPLUS_DIR") or r"C:\EnergyPlusV26-1-0")
-HAS_EP = (ROOT / ("energyplus.exe" if os.name == "nt" else "energyplus")).is_file() and (ROOT / "Energy+.schema.epJSON").is_file()
 DAY = ["Through: 12/31", "For: Weekdays", "Until: 7:00", 0, "Until: 18:00", 1, "Until: 24:00", 0, "For: AllOtherDays", "Until: 24:00", 0]
 
 

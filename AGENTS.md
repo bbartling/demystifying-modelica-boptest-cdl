@@ -53,6 +53,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-31 | this change | Tests: one EnergyPlus for the guard of a test and for the service that it starts (`tests/energyplus_root.py`). A wrong `ENERGYPLUS_DIR` is an error; only what is not installed is skipped. A CI job with the complete EnergyPlus fails when the conversion of older models is skipped. |
 | 2026-12-30 | this change | Move Lesson 10 and platform integration tests to [NF functional testing](https://github.com/normalframework/nf-hvac-functional-test). Score forecasts by setup, point and horizon. |
 | 2026-12-30 | this change | Lesson 10: a Commissioning page with modes, evidence, made relay tests and guards; tests of unattended control through lost simulator, network and sensor; device health; a local [demonstration](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/EDGE_DEMO.md); `edge_release.py` for look, install, check and way back; a test of where platform code may be. |
 | 2026-12-30 | this change | Lesson 14: a cleanup looks at the archive and its second copy again right before every deletion (`second_copy.Pair`). A copy on a disk that nobody can tell apart is kept and restorable, and lets nothing be deleted. |
