@@ -4,7 +4,7 @@ import { Html } from '@react-three/drei';
 import * as THREE from 'three';
 import type { UnitMode } from '../lib/units';
 import { formatTemp } from '../lib/units';
-import { nearness, type Vec3 } from '../lib/pins';
+import { insideShift, nearness, type Vec3 } from '../lib/pins';
 import { cssVar } from '../lib/themeVars';
 
 type Props = {
@@ -39,12 +39,13 @@ export function Bubble({ portal, anchor, tip, center, label, valueC, unit, sourc
   }, [anchor, tip]);
   const at = useMemo(() => new THREE.Vector3(...tip), [tip]);
 
-  useFrame(({ camera }) => {
+  useFrame(({ camera, size: view }) => {
     const near = free ? 1 : nearness(tip, center, [camera.position.x, camera.position.y, camera.position.z]);
     const size = Math.min(1.1, Math.max(0.7, FULL_SIZE_M / camera.position.distanceTo(at)));
     if (box.current) {
       box.current.style.opacity = (0.45 + 0.55 * near).toFixed(3);
-      box.current.style.transform = `scale(${size.toFixed(3)})`;
+      const x = ((at.clone().project(camera).x + 1) / 2) * view.width;
+      box.current.style.transform = `translateX(${insideShift(x, (box.current.offsetWidth * size) / 2, view.width).toFixed(1)}px) scale(${size.toFixed(3)})`;
     }
     parts.current?.traverse((o) => {
       const m = (o as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;

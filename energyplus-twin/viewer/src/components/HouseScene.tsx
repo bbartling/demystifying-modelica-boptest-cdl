@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { Bubble } from './Bubble';
 import { SetpointStepper } from './SetpointStepper';
 import { activeSetpoint, centerOf } from '../lib/setpoints';
-import { placePin, type PinId, type PinPlace, type PinSpec } from '../lib/pins';
+import { insideShift, overviewCamera, placePin, type PinId, type PinPlace, type PinSpec } from '../lib/pins';
 import {
   houseBounds,
   normName,
@@ -179,6 +179,12 @@ function Thermostat({
   const call = controls.call;
   const accent = call ? callColor[call] : '#3dba9d';
   const shown = activeSetpoint({ heat: controls.heatSp, cool: controls.coolSp }, call);
+  const tag = useRef<HTMLButtonElement>(null);
+  useFrame(({ camera, size }) => {
+    if (!tag.current) return;
+    const x = ((new THREE.Vector3(...position).project(camera).x + 1) / 2) * size.width;
+    tag.current.style.transform = `translateX(${insideShift(x, tag.current.offsetWidth / 2, size.width).toFixed(1)}px)`;
+  });
   return (
     <group position={position} rotation={[0, Math.PI / 2, 0]}>
       <mesh
@@ -258,6 +264,7 @@ function Thermostat({
       ) : controls.hideTag ? null : (
         <Html key="tag" portal={portal} center position={[0, 0, 0.06]} zIndexRange={[15, 11]}>
           <button
+            ref={tag}
             type="button"
             onClick={onOpen}
             style={{
@@ -298,19 +305,23 @@ function CameraRig({
   bounds: HouseBounds;
   thermoPos: [number, number, number];
 }) {
-  const { camera } = useThree();
+  const { camera, size } = useThree();
+  const narrow = overviewCamera(bounds, size.width / Math.max(1, size.height));
+  const moved = useRef(false); // by hand. Then a window that turns does not move the camera
   const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null);
   const animating = useRef(false);
   const prevView = useRef(`${focus}/${resets}`);
   const overview = useMemo(() => {
     const [cx, cy, cz] = bounds.center;
-    const [sx, sy, sz] = bounds.size;
-    const r = Math.max(sx, sz, sy) * 1.45;
+    const sy = bounds.size[1];
     return {
-      pos: new THREE.Vector3(cx - r * 0.85, cy + sy * 0.85 + 2, cz + r), // south-west: window, thermostat wall and most pins in view
+      pos: new THREE.Vector3(...narrow),
       look: new THREE.Vector3(cx, cy - sy * 0.08, cz),
     };
-  }, [bounds]);
+  }, [bounds, ...narrow]);
+  useEffect(() => {
+    if (!moved.current && focus === 'overview') camera.position.copy(overview.pos);
+  }, [overview]);
   const close = useMemo(() => {
     const [tx, ty, tz] = thermoPos;
     return {
@@ -323,6 +334,7 @@ function CameraRig({
     const view = `${focus}/${resets}`;
     if (prevView.current !== view) {
       animating.current = true;
+      moved.current = false;
       prevView.current = view;
     }
   }, [focus, resets]);
@@ -356,6 +368,7 @@ function CameraRig({
       maxDistance={60}
       onStart={() => {
         animating.current = false;
+        moved.current = true;
       }}
     />
   );
@@ -435,10 +448,7 @@ export function HouseScene({
     { id: 'zone', label: 'Zone Air', valueC: signals.zoneC },
   ];
 
-  const overviewCam = useMemo(() => {
-    const r = Math.max(sx, sz, sy) * 1.45;
-    return [cx - r * 0.85, cy + sy * 0.85 + 2, cz + r] as [number, number, number];
-  }, [bounds, cx, cy, cz, sx, sy, sz]);
+  const overviewCam = useMemo(() => overviewCamera(bounds, 2), [bounds]); // the rig corrects it for the window
 
   return (
     <div ref={overlay} style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}>

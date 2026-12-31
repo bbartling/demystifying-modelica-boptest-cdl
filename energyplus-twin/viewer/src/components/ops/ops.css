@@ -42,10 +42,19 @@
 @media (max-width: 760px) {
   .ops-panel { top: auto; bottom: 56px; left: 8px; right: 8px; width: auto; max-height: 52%; }
   .ops-panel > summary, .ops-page button { min-height: 44px; align-content: center; }
+  /* The drawing ends above the closed status line, so that nothing of the house lies under it. */
+  .ops-panel:not([open]) { padding-block: 2px; }
+  .twin[data-tab='live'] .ops-panel { bottom: 8px; }
+  .twin[data-tab='live']:has(.ops-panel) .stage { bottom: 66px; }
+  .twin[data-tab='live']:has(.ops-panel) .stage-tools { bottom: 70px; }
+  .twin[data-tab='schematic'] .points { bottom: 114px; } /* above the status line; the legend has the lowest line */
+  .twin:has(.ops-panel[open]) :is(.stage-tools, .points) { display: none; }
+  .twin a, .twin summary { min-height: 24px; align-content: center; } /* words inside of a line keep their height */
 }
 @media (min-width: 1000px) { .twin:has(.ops-panel[open]) .stage { right: 374px; } } /* the drawing moves aside for the open panel */
 @media (max-width: 760px) {
-  .plant { padding-top: 66px; }
+  .plant { padding: 66px 8px 160px; overflow-y: auto; }
+  .plant .schematic { flex: none; height: auto; min-height: 200px; }
   .twin .legend { left: 12px; transform: none; padding: 7px 10px; gap: 8px; font-size: 11px; }
   .twin[data-tab='schematic'] .legend .sim, .twin[data-tab='schematic'] .legend .real { font-size: 11px; }
 }
