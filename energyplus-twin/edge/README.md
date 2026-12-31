@@ -7,6 +7,7 @@ The thermostat of the page works only while a tab is open. This service runs onc
 | [`sequence_core.js`](sequence_core.js) | One decision from one set of values: setpoints by schedule, sensor checks, thermostat, minimum times, never both outputs. No clock, network or platform in it. |
 | [`service.js`](service.js) | One minute of work: claims the minute, holds the outputs, decides, switches, reads back, stores its status, then tells the twin server. |
 | [`nf_ports.js`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/platform/energyplus-twin/edge/nf_ports.js) | Normal Framework: points, BACnet reads, commands, stored keys. The only file that knows its addresses. |
+| [`units.js`](units.js) | The unit of a temperature. The page, the decision and the readings for the twin server all use it. Names that do not agree are refused. |
 | [`fake_outputs.js`](fake_outputs.js) | Simulated relays with 16 priorities and a lease. |
 | [`health.js`](health.js) | Free memory, load and temperature of the device, read once a minute from Linux files. What can not be read is reported as not known. |
 

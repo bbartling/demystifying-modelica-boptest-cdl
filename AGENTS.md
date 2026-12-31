@@ -53,6 +53,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-31 | this change | Lesson 14: one rule for the unit of a temperature (`edge/units.js`) for the page, the decision of the edge service and the readings for the twin server. Device, review and configuration have to agree; a missing or unknown unit is an error and never a guess. |
 | 2026-12-31 | this change | The page takes only the plain address of a twin server, and no request follows an answer that leads elsewhere. The scan of the read-only build refuses the address of the commands everywhere but where they are listed. |
 | 2026-12-31 | this change | Viewer: `npm run build:read-only` makes a page for a device that only watches. The code that commands an output is left out, the address of the page can name no real point, and the build fails when such code comes back. The status shows whether a comparison is possible. |
 | 2026-12-31 | this change | Viewer on phones: the camera steps back in a narrow window and labels of the house stay inside it, the status line, buttons and legend no longer lie on each other, and the schematic scrolls. `check-phone.mjs` measures every element, press and focus at 390, 360 and 320 px. |

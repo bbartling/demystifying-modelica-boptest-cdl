@@ -14,7 +14,7 @@ PLATFORM_NAME = re.compile(r"normal ?framework|\bbacnet\b", re.I)
 ADAPTERS = {  # the only files of the core folder that call the platform
     "viewer/src/lib/binding.ts", "viewer/src/lib/nfApi.ts", "viewer/src/lib/nfHook.ts", "viewer/src/lib/opsRead.ts", "viewer/src/lib/relay.ts",
 }
-PORTABLE = ("controller/thermostat_core.js", "edge/sequence_core.js", "edge/service.js", "edge/fake_outputs.js", "edge/health.js")
+PORTABLE = ("controller/thermostat_core.js", "edge/sequence_core.js", "edge/service.js", "edge/fake_outputs.js", "edge/health.js", "edge/units.js")
 
 
 def sources(suffixes: tuple[str, ...]) -> list[Path]:

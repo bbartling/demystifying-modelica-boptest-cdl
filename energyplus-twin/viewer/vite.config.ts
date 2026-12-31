@@ -6,7 +6,7 @@ import path from 'node:path';
 
 /** The same sources give the same name, on every computer: line ends do not count. */
 const here = import.meta.dirname;
-const SOURCES = ['src', 'public', 'index.html', 'package-lock.json', 'vite.config.ts', '../controller/thermostat_core.js', '../edge/sequence_core.js', '../edge/fake_outputs.js'];
+const SOURCES = ['src', 'public', 'index.html', 'package-lock.json', 'vite.config.ts', '../controller/thermostat_core.js', '../edge/sequence_core.js', '../edge/fake_outputs.js', '../edge/units.js'];
 function buildName(): string {
   const files = SOURCES.flatMap((s) => (statSync(path.join(here, s)).isDirectory() ? readdirSync(path.join(here, s), { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.relative(here, path.join(f.parentPath, f.name))) : [s]));
   const hash = createHash('sha256');
