@@ -5,7 +5,7 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
   plugins: [react()],
   // The library runs in a plain page, which has no `process`.
-  define: { 'process.env.NODE_ENV': '"production"' },
+  define: { 'process.env.NODE_ENV': '"production"', __TWIN_READ_ONLY__: 'false' },
   build: {
     emptyOutDir: false,
     outDir: 'dist/embed',

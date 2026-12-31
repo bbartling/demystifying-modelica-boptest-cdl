@@ -23,7 +23,7 @@ def sources(suffixes: tuple[str, ...]) -> list[Path]:
     while open_:
         for path in open_.pop().iterdir():
             if path.is_dir():
-                if path.name not in ("node_modules", "dist", "static", "results", "__pycache__") and not path.name.startswith("."):
+                if path.name not in ("node_modules", "dist", "dist-read-only", "static", "results", "__pycache__") and not path.name.startswith("."):
                     open_.append(path)
             elif path.name.endswith(suffixes):
                 found.append(path)
@@ -50,7 +50,7 @@ class BoundaryTests(unittest.TestCase):
     def test_only_the_adapters_call_the_platform(self):
         found = {p.relative_to(TWIN).as_posix() for p in sources((".js", ".ts", ".tsx", ".mjs"))
                  if not re.search(r"\.test\.|/scripts/|/examples/|/dist/|/public/", p.as_posix()) and PLATFORM_CALL.search(code_of(p))}
-        expected = ADAPTERS | ({"edge/nf_ports.js"} if NF_APP.is_dir() and (TWIN / "edge/nf_ports.js").is_file() else set())
+        expected = ADAPTERS | {rel for rel in ("edge/nf_ports.js", "edge/nf_outputs.js") if NF_APP.is_dir() and (TWIN / rel).is_file()}
         self.assertEqual(found, expected)
 
     def test_portable_control_needs_only_portable_control(self):

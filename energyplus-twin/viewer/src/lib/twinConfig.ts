@@ -24,8 +24,14 @@ export type TwinConfig = {
 /** Older files name three points one by one; these are their binding ids. */
 const NAMED = { zone_temp: 'zoneTemp', heat_call: 'heatRelay', cool_call: 'coolRelay' } as const;
 
-export function mergeConfig(search: string, file: Partial<TwinConfig>, lastTwin: string | null): TwinConfig {
+/** Points of a real device that only the package may name when it only watches. */
+const FIELD = ['zoneTemp', 'bench', 'zoneTempUnit', 'bench_unit', 'heatRelay', 'coolRelay'];
+
+/** `readOnly`: the address of the page names no real point then, and an output is dropped wherever it is named. */
+export function mergeConfig(search: string, given: Partial<TwinConfig>, lastTwin: string | null, readOnly = __TWIN_READ_ONLY__): TwinConfig {
   const q = new URLSearchParams(search);
+  const file = readOnly ? { ...given, heatRelay: '', coolRelay: '', bindings: (Array.isArray(given.bindings) ? given.bindings : []).filter((b) => b?.id !== 'heat_call' && b?.id !== 'cool_call') } : given;
+  if (readOnly) FIELD.forEach((k) => q.delete(k));
   const bindings = (Array.isArray(file.bindings) ? file.bindings : []).filter((b) => b?.id && b.real_point);
   const bound = (id: string) => bindings.find((b) => b.id === id)?.real_point ?? '';
   const pick = (key: Exclude<keyof TwinConfig, 'bindings' | 'combined'>, ...more: string[]) => [key, ...more].map((k) => q.get(k)?.trim()).find(Boolean) || String(file[key] ?? '').trim();

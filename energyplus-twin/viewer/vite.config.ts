@@ -13,14 +13,17 @@ function buildName(): string {
   for (const f of files.map((x) => x.replaceAll('\\', '/')).filter((x) => !x.startsWith('public/streaming/')).sort()) hash.update(`${f}\0`).update(readFileSync(path.join(here, f), 'latin1').replaceAll('\r\n', '\n')).update('\0');
   return hash.digest('hex').slice(0, 12);
 }
+/** TWIN_READ_ONLY=1: the page of a device that only watches. The code that commands an output is left out, so no setting and no address can bring it back. */
+const READ_ONLY = process.env.TWIN_READ_ONLY === '1';
 const BUILD = buildName();
 
 export default defineConfig({
-  plugins: [react(), { name: 'build-name', generateBundle() { this.emitFile({ type: 'asset', fileName: 'build.json', source: `${JSON.stringify({ build: BUILD })}\n` }); } }],
-  define: { __TWIN_BUILD__: JSON.stringify(BUILD) },
+  plugins: [react(), { name: 'build-name', generateBundle() { this.emitFile({ type: 'asset', fileName: 'build.json', source: `${JSON.stringify({ build: BUILD, read_only: READ_ONLY })}\n` }); } }],
+  define: { __TWIN_BUILD__: JSON.stringify(BUILD), __TWIN_READ_ONLY__: JSON.stringify(READ_ONLY) },
   server: { fs: { allow: ['..'] } },
   base: './',
   build: {
+    outDir: READ_ONLY ? 'dist-read-only' : 'dist',
     target: 'es2022',
     assetsInlineLimit: 4096,
     rollupOptions: {

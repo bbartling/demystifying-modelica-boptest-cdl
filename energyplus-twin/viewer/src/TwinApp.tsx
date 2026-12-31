@@ -222,7 +222,7 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
   const relay = useMemo(() => {
     const pin = (id: string, point: string) => config.bindings.find((b) => b.id === id && b.real_point === point)?.pin;
     const wanted = { ...(config.heatRelay ? { heat: { point: config.heatRelay, pin: pin('heat_call', config.heatRelay) } } : {}), ...(config.coolRelay ? { cool: { point: config.coolRelay, pin: pin('cool_call', config.coolRelay) } } : {}) };
-    return onNf && Object.keys(wanted).length ? new RelayController(wanted, setRelays) : null;
+    return !__TWIN_READ_ONLY__ && onNf && Object.keys(wanted).length ? new RelayController(wanted, setRelays) : null;
   }, [config.heatRelay, config.coolRelay, config.bindings]);
   const fresh = now - decidedAt < 150000;
 
@@ -393,7 +393,7 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
   const where = config.twin || (onNf ? 'no server' : 'this computer');
   const edgeRuns = edgeAlive(edge.status, nfNow());
   const mode = !relays.armed && (relays.release === 'pending' || relays.release === 'unknown') ? 'Outputs switched off, release not confirmed' : relays.armed ? `Outputs armed${silentSince ? ', simulation disconnected' : ''}` : silentSince ? 'Disconnected from the simulation' : active ? 'Simulation only' : watch.state.phase === 'starting' || watch.state.phase === 'pending' ? 'Simulation starting' : onNf && edgeRuns ? `Page stopped, edge service in ${edge.status!.mode} mode` : 'Stopped';
-  const holder = relays.relays.some((r) => holds(r)) ? 'this page' : edge.owner?.held ? 'the edge service or another page' : edge.owner ? 'nobody' : 'owner not known';
+  const holder = __TWIN_READ_ONLY__ ? 'none, this package only watches' : relays.relays.some((r) => holds(r)) ? 'this page' : edge.owner?.held ? 'the edge service or another page' : edge.owner ? 'nobody' : 'owner not known';
   const combined = onNf && config.combined;
   const tabs = onNf ? EDGE_TABS : [...ENGINEERING_TABS, ['live', '3D preview'], ['schematic', 'HVAC schematic']] as [Tab, string][];
   const need = NEEDS_OF[tab];
@@ -531,7 +531,7 @@ function Twin({ config, onConfig, tab, setTab: openTab }: { config: TwinConfig; 
             </div>
             <span className="note">{!active ? '' : !controls ? 'Watching, not sent' : applied === key ? 'In use' : 'Sending…'}</span>
             <button type="button" data-testid="sp-mode" aria-pressed={separate} onClick={() => setSeparate((s) => !s)}>{separate ? 'Separate heat/cool' : 'Single setpoint'}</button>
-            {relay && view === 'house' && (
+            {!__TWIN_READ_ONLY__ && relay && view === 'house' && (
               <RelayArmButton state={relays} clock={clock}
                 onArm={() => void relay.arm().then(() => relay.sync(latestCalls.current))} onRelease={() => void relay.release()} />
             )}

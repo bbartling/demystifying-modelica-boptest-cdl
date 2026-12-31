@@ -26,6 +26,10 @@ export type EdgeStatus = {
   release?: { state: 'confirmed' | 'pending' | 'unknown' | 'other_holder'; at: number; text: string; ended?: boolean } | null;
   lease_until: number | null; enable: { on: boolean; by?: string }; lockout: string;
   twin: { at: number; ok: boolean | null; error: string } | null;
+  /** The package has no code that commands an output. Older services do not say. */
+  watch_only?: boolean;
+  /** Whether what was measured is enough to compare the simulation with the building. */
+  comparison?: { state: 'ready' | 'blocked'; missing: string[]; text: string };
 };
 
 export type PageEvidence = {

@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-read-only/
 public/streaming/
 *.log
 .build.lock

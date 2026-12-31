@@ -7,6 +7,7 @@
     "dev": "vite",
     "prebuild": "node scripts/copy-streaming.mjs",
     "build": "tsc -b && vite build && npm run build:embed",
+    "build:read-only": "node scripts/build.mjs --read-only",
     "build:embed": "vite build --config vite.embed.config.ts",
     "test": "vitest run",
     "lint": "oxlint",

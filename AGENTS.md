@@ -53,6 +53,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-31 | this change | Viewer: `npm run build:read-only` makes a page for a device that only watches. The code that commands an output is left out, the address of the page can name no real point, and the build fails when such code comes back. The status shows whether a comparison is possible. |
 | 2026-12-31 | this change | Viewer on phones: the camera steps back in a narrow window and labels of the house stay inside it, the status line, buttons and legend no longer lie on each other, and the schematic scrolls. `check-phone.mjs` measures every element, press and focus at 390, 360 and 320 px. |
 | 2026-12-31 | this change | Tests: one EnergyPlus for the guard of a test and for the service that it starts (`tests/energyplus_root.py`). A wrong `ENERGYPLUS_DIR` is an error; only what is not installed is skipped. A CI job with the complete EnergyPlus fails when the conversion of older models is skipped. |
 | 2026-12-30 | this change | Move Lesson 10 and platform integration tests to [NF functional testing](https://github.com/normalframework/nf-hvac-functional-test). Score forecasts by setup, point and horizon. |

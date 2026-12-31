@@ -48,6 +48,7 @@ Minimal **offline-capable** 3D building twin for Lessons 9 and 10. The course Un
 cd energyplus-twin/viewer
 npm ci
 npm run build   # copies Lesson 5 StreamingAssets into public/streaming, then Vite build → dist/ and dist/embed/house-viewer.js
+npm run build:read-only   # dist-read-only/: the page of a device that only watches; it fails when code that commands an output is left in it
 ```
 
 The Lesson 14 Docker image serves the same build at `http://<host>:5010/viewer/`. The edge static app `energyplus-twin` is the other copy of this build.
