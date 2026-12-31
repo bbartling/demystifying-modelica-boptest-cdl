@@ -21,12 +21,15 @@ export function installed(root) {
     && Object.entries(want).every(([name, p]) => !name || p.optional || p.devOptional || p.peer || name in have);
 }
 
-/** What a page needs to command an output, by the names that a build can not shorten. To list the active commands is a read and stays. */
-export const OUTPUT_CODE = [/\/api\/v2\/command\//, /new_expiration/, /cancel_on_conflict/, /command_id/, /writeproperty/i];
+/** What a page needs to command an output, by the names that a build can not shorten. */
+export const OUTPUT_CODE = [/new_expiration/, /cancel_on_conflict/, /command_?id/i, /writeproperty/i];
+/** To list the active commands is a read and stays (lib/opsRead.ts). Their address in any other place is refused, whatever is done with it there. */
+const OUTPUT_LIST = /(?<![\w$.])(?!(?:post|put|patch|delete|write)\b)[\w$]+\(\s*(['"`])\/api\/v2\/command\1\s*\)\s*,\s*(['"`])command list\2/g;
+export const outputWords = (text) => [...OUTPUT_CODE.filter((r) => r.test(text)).map((r) => r.source), ...(/v2\/+command/i.test(text.replace(OUTPUT_LIST, '')) ? ['the address of the commands, and not to list them'] : [])];
 export function outputCode(dist) {
   return readdirSync(dist, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && /\.(js|mjs|html)$/.test(f.name)).flatMap((f) => {
     const text = readFileSync(path.join(f.parentPath, f.name), 'utf8');
-    return OUTPUT_CODE.filter((r) => r.test(text)).map((r) => `${f.name} ${r.source}`);
+    return outputWords(text).map((word) => `${f.name} ${word}`);
   });
 }
 

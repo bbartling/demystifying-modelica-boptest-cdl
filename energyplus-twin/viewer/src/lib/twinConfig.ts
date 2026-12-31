@@ -27,6 +27,18 @@ const NAMED = { zone_temp: 'zoneTemp', heat_call: 'heatRelay', cool_call: 'coolR
 /** Points of a real device that only the package may name when it only watches. */
 const FIELD = ['zoneTemp', 'bench', 'zoneTempUnit', 'bench_unit', 'heatRelay', 'coolRelay'];
 
+/** The address of a twin server, or '' when it could lead a request of this page to something else, for example to the platform that serves the page. */
+export function plainAddress(given: string): string {
+  const text = given.trim().replace(/\/+$/, '');
+  if (/[?#\\]/.test(text) || /%2e|%2f/i.test(text) || !/^https?:\/\//i.test(text)) return '';
+  try {
+    const url = new URL(text);
+    return url.username || url.password || /^\/api(\/|$)/i.test(url.pathname) ? '' : text;
+  } catch {
+    return '';
+  }
+}
+
 /** `readOnly`: the address of the page names no real point then, and an output is dropped wherever it is named. */
 export function mergeConfig(search: string, given: Partial<TwinConfig>, lastTwin: string | null, readOnly = __TWIN_READ_ONLY__): TwinConfig {
   const q = new URLSearchParams(search);
@@ -37,7 +49,7 @@ export function mergeConfig(search: string, given: Partial<TwinConfig>, lastTwin
   const pick = (key: Exclude<keyof TwinConfig, 'bindings' | 'combined'>, ...more: string[]) => [key, ...more].map((k) => q.get(k)?.trim()).find(Boolean) || String(file[key] ?? '').trim();
   const unit = pick('zoneTempUnit', 'bench_unit').toUpperCase();
   const config: TwinConfig = {
-    twin: (pick('twin') || lastTwin || '').replace(/\/+$/, ''),
+    twin: [q.get('twin'), file.twin, lastTwin].map((t) => plainAddress(String(t ?? ''))).find(Boolean) ?? '',
     zoneTemp: pick('zoneTemp', 'bench') || bound('zone_temp'), // bench= is the name from the BOPTEST page
     zoneTempUnit: unit === 'C' || unit === 'F' ? unit : '',
     heatRelay: pick('heatRelay') || bound('heat_call'),
