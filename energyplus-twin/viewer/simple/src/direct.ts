@@ -32,7 +32,7 @@ export function controlOf(status: EdgeStatus | null): Control | null {
 }
 export async function holdHook(setpoints: [number, number] | null) {
   if (!onPlatform()) throw new Error('There is no thermostat to turn here');
-  const got = await runHookOnce(setpoints ? { action: 'hold', by: 'site page', heat_c: setpoints[0], cool_c: setpoints[1], hours: 2 } : { action: 'resume', by: 'site page' }, undefined, 'edge-twin');
+  const got = await runHookOnce(setpoints ? { action: 'hold', by: 'site page', heat_c: setpoints[0], cool_c: setpoints[1], hours: 2 } : { action: 'resume', by: 'site page' });
   if (!got.ok) throw new Error(got.error ?? 'The thermostat did not take it');
 }
 

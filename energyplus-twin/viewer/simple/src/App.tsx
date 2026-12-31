@@ -50,6 +50,7 @@ export default function App() {
   const [roof, setRoof] = useState(false);
   const [level, setLevel] = useState<number | null>(null);
   const [kind, setKind] = useState<string | null>(null), [which, setWhich] = useState<Record<string, string>>({});
+  const [sorry, setSorry] = useState(false); // the thermostat did not take new setpoints
   const [wide, setWide] = useState(innerWidth);
   useEffect(() => { const f = () => setWide(innerWidth); addEventListener('resize', f); return () => removeEventListener('resize', f); }, []);
   const [physical, setPhysical] = useState(true); // the values of EnergyPlus in the building
@@ -122,9 +123,10 @@ export default function App() {
   const control = link?.control ?? null;
   useEffect(() => { // the live thermostat was turned: it is told once, a moment after the last press
     if (!id || !asked || asked.sent) return;
-    const timer = setTimeout(() => hold(id, asked.to).then(() => { setAsked((a) => (a === asked ? { ...a, sent: true } : a)); setTimeout(() => reread.current(), 1500); }, (e) => { setAsked(null); setError(String(e.message ?? e)); }), 900);
+    const timer = setTimeout(() => hold(id, asked.to).then(() => { setAsked((a) => (a === asked ? { ...a, sent: true } : a)); setTimeout(() => reread.current(), 1500); }, () => { setAsked(null); setSorry(true); }), 900);
     return () => clearTimeout(timer);
   }, [id, asked]);
+  useEffect(() => { if (!sorry) return; const timer = setTimeout(() => setSorry(false), 8000); return () => clearTimeout(timer); }, [sorry]);
   useEffect(() => { // it answered
     if (asked?.sent && control && (asked.to ? Math.abs(control.heat_c - asked.to[0]) + Math.abs(control.cool_c - asked.to[1]) < 0.02 : !control.held)) setAsked(null);
   }, [asked, control]);
@@ -267,7 +269,8 @@ export default function App() {
           <Points rows={table} live={now} practice={!!link?.practice} unit={unit} halves={wide > 900 && wide <= 1250} />
         </>
       )}
-      {now && asked === null && control?.held && <div className="turned">Thermostat held<button onClick={() => setAsked({ to: null, sent: false })}>Back to schedule</button></div>}
+      {now && sorry && <div className="turned">The thermostat did not answer. Nothing was changed<button onClick={() => setSorry(false)}>OK</button></div>}
+      {now && !sorry && asked === null && control?.held && <div className="turned">Thermostat held<button onClick={() => setAsked({ to: null, sent: false })}>Back to schedule</button></div>}
 
       {c && (
         <section className="card" data-low={screen === 'system' || undefined} key={c.title}>

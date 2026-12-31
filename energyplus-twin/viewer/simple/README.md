@@ -39,7 +39,7 @@ Every step is an HTTP call, so an agent or a script can do it. Office at `:5200`
 | Wait for a building | `POST /data/house/link` with `true`, then readings to `POST /api/live/readings` of the twin server |
 | Hand over | `GET /data/house/package` (office), then `POST /data/package` (site) |
 | Try a setpoint | `POST /data/house/try/winter` (site) with `{"<room>": [20, 25]}` in °C; send it again until it says 200 |
-| Turn the thermostat | `POST /data/house/hold` (site) with `[21, 24]` in °C, or `null` for its own setpoints: practice link only. On the device: action `hold` or `resume` of the edge service |
+| Turn the thermostat | `POST /data/house/hold` (site) with `[21, 24]` in °C, or `null` for its own setpoints: practice link only. On the device: action `hold` or `resume` of the hook `eplus-twin`, which hands it to the edge service |
 | Compare live | `GET /data/house/live` and `/now`: sensor and model of every room, and the newest value of every other point. A point `physics:<name>` comes from EnergyPlus alone; nobody sends it |
 
 ## Packed into another app

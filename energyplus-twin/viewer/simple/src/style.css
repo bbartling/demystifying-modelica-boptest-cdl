@@ -154,3 +154,4 @@ footer[data-now] { grid-template-columns: auto auto auto; align-items: center; }
 .tags button span { display: flex; align-items: center; justify-content: center; gap: 6px; } .tags button i { width: 11px; height: 11px; border-radius: 50%; background: #1f9d63; border: 1.5px solid #fffdf8; }
 .chips i { font-style: normal; }
 @media (max-width: 620px) { .chips i { display: none; } .chips span { padding: 3px 6px; } .points { padding: 10px 14px; font-size: 14px; } .points th, .points td { padding-left: 6px; } }
+.face { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }

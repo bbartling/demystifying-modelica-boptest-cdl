@@ -135,13 +135,13 @@ function Fly({ to }: { to: Spot | null }) {
 
 /** What hangs on the wall. The arrows are there when a day can be simulated with other setpoints. */
 export interface Dial { lamps?: { name: string; on: boolean | null; tone: string }[]; big: string; rows: { name: string; value: string; up?: () => void; down?: () => void; tone: string }[]; note: string; busy: number | null }
-function Thermostat({ spot, dial }: { spot: Spot; dial: Dial }) {
+function Thermostat({ spot, dial, face }: { spot: Spot; dial: Dial; face: React.RefObject<HTMLDivElement | null> }) {
   const turned = useMemo(() => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0).cross(spot.into).normalize(), new THREE.Vector3(0, 1, 0), spot.into)), [spot]);
   const mine = (e: { stopPropagation: () => void }) => e.stopPropagation();
   return (
     <group position={spot.at} quaternion={turned}>
       <RoundedBox args={[0.62, 0.74, 0.06]} radius={0.028} position={[0, 0, 0.03]} castShadow raycast={none}><meshStandardMaterial color="#fffdf8" emissive="#fffdf8" emissiveIntensity={0.55} roughness={0.5} /></RoundedBox>
-      <Html transform distanceFactor={0.8} position={[0, 0, 0.064]} zIndexRange={[2, 0]}>
+      <Html portal={face as React.RefObject<HTMLElement>} transform distanceFactor={0.8} position={[0, 0, 0.064]} zIndexRange={[2, 0]}>
         <div className="dial" onPointerDown={mine} onPointerUp={mine} onClick={mine} onWheel={mine}>
           <b>{dial.big}</b>
           {dial.rows.map((r) => (
@@ -235,7 +235,7 @@ export default function Building({ model, day, t, range, unit, picked, onPick, r
   const shape = useMemo(() => build(model, level), [model, level]);
   useEffect(() => () => dispose(shape), [shape]);
   const [hover, setHover] = useState<{ zone: number; x: number; y: number } | null>(null);
-  const [touched, setTouched] = useState(false), tags = useRef<HTMLDivElement>(null), chips = useRef<HTMLDivElement>(null);
+  const [touched, setTouched] = useState(false), tags = useRef<HTMLDivElement>(null), chips = useRef<HTMLDivElement>(null), face = useRef<HTMLDivElement>(null); // one fixed place for the face of the thermostat: a place that changes while the page loads leaves it empty
   const spot = useMemo(() => (picked === null ? null : spotOf(model, model.zones[picked].name, shape.thick)), [model, picked, shape]);
   const tag = (z: number) => (temps[z] === null ? '–' : says ? says(temps[z]!) : degrees(temps[z], unit));
   const temps = readings ?? model.zones.map((z) => at(day, roomPoints(day, z).temp, t));
@@ -264,8 +264,9 @@ export default function Building({ model, day, t, range, unit, picked, onPick, r
         <Beside list={list} />
         <Place shape={shape} tags={tags} hide={spot !== null} />
         {!spot && <Diamonds list={physics} chips={chips} />}
-        {spot && dial && <Thermostat spot={spot} dial={dial} />}
+        {spot && dial && <Thermostat spot={spot} dial={dial} face={face} />}
       </Canvas>
+      <div className="face" ref={face} />
       <div className="tags" ref={tags}>{shape.rooms.map((r) => <button key={r.zone} data-zone={r.zone} style={{ background: tint(temps[r.zone], range), color: inkOn(tint(temps[r.zone], range)) }} onClick={() => onPick(r.zone)} aria-label={`${plain(model.zones[r.zone].name)} ${tag(r.zone)}`}>{models?.[r.zone] ? <span><i />{tag(r.zone)}</span> : tag(r.zone)}{models?.[r.zone] && <em><Diamond />{models[r.zone]}</em>}</button>)}</div>
       {!spot && physics.length > 0 && <div className="chips" ref={chips}>{physics.map((p) => <span key={p.key} data-key={p.key}><Diamond /><i>{p.name}</i> <b>{p.value}</b></span>)}</div>}
       {active && hover && !spot && <div className="tip" style={{ left: hover.x, top: hover.y }}>{plain(model.zones[hover.zone].name)} <b>{tag(hover.zone)}</b></div>}

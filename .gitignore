@@ -121,3 +121,6 @@ labs/tutorial08/results/
 
 # Lesson 14 twin — generated IDF workspace (created at runtime)
 energyplus-twin/data/model_workspace/
+
+# The course moved into a folder of its own: what its lessons and tests write
+demystifying-modelica-boptest-cdl/labs/tutorial0[48]/results/
