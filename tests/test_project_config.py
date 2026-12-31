@@ -73,6 +73,25 @@ class ProjectConfigTests(unittest.TestCase):
         schema = c.get("/api/config/schema").json()
         self.assertEqual(schema["title"], "TwinProjectConfig")
 
+    def test_publication_without_site_uses_its_own_weather_for_config_and_health(self):
+        c = self.client()
+        store = model_workspace.ensure_baseline()
+        made = "Version,26.1; ! Site:Location, Ignored, 0,0,0,0;\nBuilding, Example, 0;"
+        weather = b"LOCATION,Example City,XY,USA,Made,000000,42.5,-83,-5,117\r\n"
+        candidate = store.stage(made, "weather-only site", weather=weather)
+        store.publish_candidate(candidate["id"])
+        bundle = c.get("/api/config").json()
+        self.assertEqual(bundle["model_revision"], candidate["sha256"])
+        self.assertEqual(bundle["building"]["idf_building_name"], "Example")
+        self.assertEqual(bundle["location"]["site_source"], "epw")
+        self.assertEqual(bundle["location"]["latitude"], 42.5)
+        self.assertEqual(bundle["location"]["site_label"], "Example City, XY")
+        self.assertEqual(c.get("/health").json()["weather"]["location"], "Example City, XY")
+
+    def test_site_with_field_comments_is_still_explicit(self):
+        site = project_config._parse_idf_site("Building, Office; Site:Location, Here, ! name\n 35, -90, -6, 123;")
+        self.assertEqual((site.idf_site_name, site.latitude), ("Here", 35))
+
     def test_sources_and_holdout(self):
         hold = calibration_metrics.holdout_months()
         self.assertTrue(hold["scored"])

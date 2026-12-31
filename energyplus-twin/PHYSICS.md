@@ -136,7 +136,7 @@ A simulated zone temperature is the mean of the zone air. A wall sensor feels th
 
 ## Other tools
 
-[EnergyPlus-MCP](https://github.com/LBNL-ETA/EnergyPlus-MCP) (looked at on 2026-12-28: version 0.3.0) lets an assistant read, edit and simulate IDF files. We did not build it in: its default engine is EnergyPlus 26.2 and this service is tied to 26.1, it edits files while this service needs revisions, checks and rollback, and nothing here may depend on an assistant. It can be useful beside the service to draft a model. Set it to 26.1, then bring the file in through `POST /api/model/imports`, where it is checked like any other. We have not run it.
+[EnergyPlus-MCP](https://github.com/LBNL-ETA/EnergyPlus-MCP) (looked at on 2026-12-28: version 0.3.0) lets an assistant read, edit and simulate IDF files. We did not build it in: its default engine is EnergyPlus 26.2 and this service is tied to 26.1, it edits files while this service needs revisions, checks and rollback, and nothing here may depend on an assistant. It can be useful beside the service to draft a model. Set it to 26.1, then bring the file in through `POST /api/model/imports`, where it is checked like any other. See the [tested optional MCP setup](MCP.md) for the startup and sample preflight checks.
 
 ## Limits
 

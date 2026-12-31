@@ -3,6 +3,37 @@ const { strict: assert } = require('node:assert');
 const { test } = require('node:test');
 const path = require('node:path');
 
+test('service page displays the active IDF and keeps reference scores off imports', async () => {
+  const html = require('node:fs').readFileSync(path.join(__dirname, '../../energyplus-twin/twin_server/static/index.html'), 'utf8');
+  const elements = {}, requests = [];
+  const health = { ok: true, model_sha256: 'first', weather: { location: 'A & B' } };
+  const responses = {
+    health, 'api/demo': { models: [{ model_id: 'sample' }] },
+    'api/calibration/guideline14': { monthly: { nmbe_pct: 0, cvrmse_pct: 0, pass: true }, same_model_as_live_twin: false },
+    'api/runs?active=true': [],
+  };
+  let refresh;
+  require('node:vm').runInNewContext(html.split('<script>')[1].split('</script>')[0], {
+    document: { getElementById: id => elements[id] ??= {} },
+    setInterval: fn => { refresh = fn; },
+    twinFetch: async url => responses[url],
+    fetch: async url => {
+      requests.push(url);
+      return { ok: true, text: async () => 'Building,' + health.model_sha256 + ';' };
+    },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(elements.idf.textContent, 'Building,first;');
+  assert.equal(elements['model-summary'].hidden, true);
+  assert.match(elements.gl14.textContent, /unavailable/);
+  assert.match(elements.facts.innerHTML, /A &amp; B/);
+  await refresh();
+  health.model_sha256 = 'second';
+  await refresh();
+  assert.equal(elements.idf.textContent, 'Building,second;');
+  assert.deepEqual(requests, ['api/model/idf', 'api/model/idf']);
+});
+
 const { twinJsonEnvelope, twinFetch } = require(path.join(
   __dirname,
   '../../energyplus-twin/twin_server/static/service_page.js',

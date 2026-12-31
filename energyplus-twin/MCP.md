@@ -5,7 +5,9 @@ of an IDF. It has editing and execution tools too, so use a separate workspace
 and review every proposed change. The commands below are a manual recipe for
 Windows PowerShell with Git and Docker running Linux containers. They do not
 change an existing MCP configuration. The pinned upstream README and Dockerfile
-were inspected, but the image build and MCP handshake were not run here.
+were inspected. A local Docker test with LF shell scripts and the Linux
+environment below initialized server 0.3.0, listed 19 tools and loaded the
+public single-zone sample with six surfaces. Tool counts may vary by profile.
 
 ## Prepare an isolated copy
 
@@ -18,7 +20,7 @@ $sha = 'ee32f2585966d8670b4a95014f631e0c6e0c50de'
 $root = Join-Path ([IO.Path]::GetTempPath()) ("energyplus-mcp-" + [guid]::NewGuid())
 $src = Join-Path $root 'source'
 New-Item -ItemType Directory -Path $root | Out-Null
-git clone --no-checkout https://github.com/LBNL-ETA/EnergyPlus-MCP.git $src
+git clone -c core.autocrlf=false --no-checkout https://github.com/LBNL-ETA/EnergyPlus-MCP.git $src
 if ($LASTEXITCODE -ne 0) { throw 'Clone failed' }
 git -C $src checkout --detach $sha
 if ($LASTEXITCODE -ne 0) { throw 'Checkout failed' }
@@ -30,7 +32,9 @@ $image = docker image inspect --format '{{.Id}}' "energyplus-mcp-review:$sha"
 if ($LASTEXITCODE -ne 0 -or -not $image) { throw 'Image lookup failed' }
 ```
 
-The upstream development image contains the engine and tools. The checkout is
+Keep Linux shell scripts in LF format. Windows CRLF conversion broke the
+transition installer during testing. The upstream development image contains
+the engine and tools. The checkout is
 mounted as the temporary working directory so the server can create its own
 environment and work files. On Linux, the container's `vscode` user needs
 write permission to this disposable checkout. Do not mount your repository,
@@ -49,7 +53,8 @@ $fragment = @{
   mcpServers = @{
     energyplus_review = @{
       command = 'docker'
-      args = @('run','--rm','-i','--mount',"type=bind,source=$src,target=/workspace",
+      args = @('run','--rm','-i','-e','UV_PROJECT_ENVIRONMENT=/tmp/energyplus-venv',
+        '--mount',"type=bind,source=$src,target=/workspace",
         '-w','/workspace/energyplus-mcp-server',$image.Trim(),
         'uv','run','--frozen','python','-m','energyplus_mcp_server.server')
     }

@@ -749,10 +749,11 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         h = adapter.health()
         try:
             active, problem = model_workspace.active_revision(), None
+            weather = catalog.weather_summary(active.get("weather_sha256"))
         except StoreError as exc:
             active, problem = None, str(exc)
+            weather = None
         ok = h.ok and active is not None
-        weather = catalog.weather_summary()
         viewer = (VIEWER / "index.html").is_file()
         return JSONResponse({
             "ok": ok, "detail": problem or h.detail, "version": VERSION, "engine": adapter.engine, "engine_version": adapter.engine_version,
