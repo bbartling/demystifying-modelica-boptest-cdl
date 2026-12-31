@@ -25,6 +25,11 @@ class LiveBody(RequestBody):
     correction_minutes: Optional[float] = Field(None, ge=0, le=1440, description="Only for correction 'recent'")
     correction: Optional[Literal["recent", "learned-v1"]] = Field(None, description="How predictions lean on the readings; learned-v1 when nothing is said")
     by: str = Field("", max_length=80)
+    replaces: Optional[str] = Field(None, max_length=80, description="The session that may be replaced, from GET /api/live. Empty text: only start when nothing runs. Without it whatever runs is replaced")
+    exclusive: bool = Field(False, description="Only readings that name the session of this start are taken. For made readings, so that they never mix with measured ones")
+
+
+SESSION = "The session of GET /api/live. With another one running the answer is 409 and nothing changes"
 
 
 class PlannedCommand(RequestBody):
@@ -55,11 +60,13 @@ class AheadBody(RequestBody):
 
 class StopBody(RequestBody):
     by: str = Field("", max_length=80)
+    session: Optional[str] = Field(None, max_length=80, description=SESSION)
 
 
 class ReadingsBody(RequestBody):
     readings: list[dict[str, Any]] = Field(max_length=inbox.MAX_POLL_ROWS, description="{point, value, event} each; event with UTC offset. quality, revision, unit and receipt as in a trace")
     sent_at: Optional[str] = Field(None, max_length=40, description="The clock of the sender, to see whether it runs ahead")
+    session: Optional[str] = Field(None, max_length=80, description=SESSION)
 
 
 class LivePolicyBody(RequestBody):
@@ -142,7 +149,9 @@ def add_routes(app: FastAPI, adapter: Any, run_db: Path | None, fail: Any, may_r
             raise fail(501, "not supported", "this engine can not follow a building")
         snap = pick(body.version)
         try:
-            service.start(snap.text, snap.weather_bytes(adapter), snap.identity(), body.header, {k: getattr(body, k) for k in ("lead_in_minutes", "weather_max_age_s", "correction_minutes", "correction")}, body.by)
+            service.start(snap.text, snap.weather_bytes(adapter), snap.identity(), body.header, {k: getattr(body, k) for k in ("lead_in_minutes", "weather_max_age_s", "correction_minutes", "correction")}, body.by, body.replaces, body.exclusive)
+        except live.OtherSession as exc:
+            raise fail(409, "conflict", str(exc)) from exc
         except (ValueError, TypeError, AttributeError) as exc:
             raise fail(422, "invalid", str(exc)) from exc
         return service.status()
@@ -170,7 +179,10 @@ def add_routes(app: FastAPI, adapter: Any, run_db: Path | None, fail: Any, may_r
 
     @app.post("/api/live/stop", tags=["live"], dependencies=[may_run])
     def live_stop(body: StopBody):
-        service.switch_off(body.by)
+        try:
+            service.switch_off(body.by, body.session)
+        except live.OtherSession as exc:
+            raise fail(409, "conflict", str(exc)) from exc
         return service.status()
 
     @app.post("/api/live/segment/close", tags=["live"], dependencies=[may_run])
@@ -185,7 +197,9 @@ def add_routes(app: FastAPI, adapter: Any, run_db: Path | None, fail: Any, may_r
     def live_readings(body: ReadingsBody):
         """Take readings in. They are on disk when the answer comes, and the same reading twice counts once."""
         try:
-            got = service.push(body.readings, body.sent_at)
+            got = service.push(body.readings, body.sent_at, body.session)
+        except live.OtherSession as exc:
+            raise fail(409, "conflict", str(exc)) from exc
         except live.Off as exc:
             raise fail(409, "conflict", "live predictions are switched off; POST /api/live/start first") from exc
         except (inbox.Overfull, live_storage.Full) as exc:

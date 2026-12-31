@@ -536,6 +536,23 @@ class RouteTests(unittest.TestCase):
                 self.assertEqual(http.get("/api/live/trend").json()["rows"], [])
                 self.assertEqual(http.post("/api/live/stop", json={}).json()["state"], "off")
 
+    def test_made_and_measured_readings_never_share_a_session(self):
+        now = dt.datetime.now(UTC).isoformat()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"TWIN_LIVE_DIR": tmp + "/live"}), TestClient(api.create_app(ADAPTER)) as http:
+            ask = lambda path, **body: http.post(f"/api/live/{path}", json=body)
+            send = lambda **more: ask("readings", readings=[{"point": "zone_temp", "value": 20.5, "event": now}], **more).status_code
+            real = ask("start", by="a building", replaces="").json()["session"]
+            made = {"header": {**live.HEADER, "origin": "synthetic"}, "exclusive": True}
+            for before in ("", "of last week"):
+                self.assertEqual(ask("start", replaces=before, **made).status_code, 409)
+            self.assertEqual([send(), send(session=real), send(session="of last week")], [202, 202, 409])
+            self.assertEqual(ask("stop", session="of last week").status_code, 409)
+            state = http.get("/api/live").json()
+            self.assertEqual((state["on"], state["session"], state["origin"], state["by"]), (True, real, "recorded", "a building"))
+            mine = ask("start", replaces=real, **made).json()
+            self.assertEqual((mine["origin"], [send(), send(session=real), send(session=mine["session"])]), ("synthetic", [409, 409, 202]))  # a real sensor does not slip into practice either
+            self.assertEqual(ask("stop", session=mine["session"]).json()["session"], None)
+
     def test_who_may(self):
         from twin_server import auth
         tokens = {role: auth.new_token(role, role) for role in ("viewer", "operator")}

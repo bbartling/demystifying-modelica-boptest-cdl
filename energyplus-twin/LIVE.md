@@ -11,6 +11,8 @@ curl http://127.0.0.1:5010/api/live
 
 Without a `header`, the points are `zone_temp`, `outdoor_temp` and the commands of the little house. Another building sends its own list, as in the [first line of a trace](FORECAST.md). The [edge service](edge/README.md) sends these readings by itself once `twin_url` is set.
 
+**One session at a time.** Each start answers with a `session`, and `GET /api/live` names it with its `origin`. `"replaces": ""` starts only when nothing runs, and `"replaces": "<session>"` only in place of that one. A stop or readings that name a `session` count for that one alone. With `"exclusive": true` readings without the right session are refused. Otherwise the answer is `409` and nothing changes. Made readings use all of this and `"origin": "synthetic"`, so they never mix with those of a building. Without these fields everything works as before.
+
 ## Which time is which
 
 | In `GET /api/live` | Meaning |

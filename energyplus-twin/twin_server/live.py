@@ -62,6 +62,10 @@ class Off(Exception):
     """The service is stopped, or its settings changed."""
 
 
+class OtherSession(Exception):
+    """Somebody else's live prediction runs, or none. The request was for another one and changed nothing."""
+
+
 class Waiting(Exception):
     """It can not begin yet, and says why."""
 
@@ -261,8 +265,9 @@ class Live:
             if self.settings["on"]:
                 self._run()
 
-    def start(self, text: str, epw: bytes, identity: Mapping[str, Any], header: Mapping[str, Any] | None, options: Mapping[str, Any], by: str = "") -> None:
-        """ValueError when this model can not follow these points. What ran before then goes on."""
+    def start(self, text: str, epw: bytes, identity: Mapping[str, Any], header: Mapping[str, Any] | None, options: Mapping[str, Any], by: str = "", replaces: str | None = None, exclusive: bool = False) -> None:
+        """ValueError when this model can not follow these points. What ran before then goes on. replaces: only this session, or only when none runs ('').
+        exclusive: only readings that name the session of this start are taken, so made and measured ones can not mix."""
         if self.folder is None:
             raise ValueError("live predictions are kept on disk; set TWIN_DB or TWIN_LIVE_DIR")
         header = dict(header or HEADER)
@@ -275,6 +280,7 @@ class Live:
             first, lead, count = dt.datetime(2026, 1, 5, 12, tzinfo=UTC), 2, 2
         forecast.plan(self.adapter, text, epw, source, {**options, "first_issue_at": iso(first), "lead_in_minutes": lead, "intervals": count})
         with self.turn:
+            self._same(replaces)
             self.stop()
             self.folder.mkdir(parents=True, exist_ok=True)
             with self.gate:
@@ -283,7 +289,7 @@ class Live:
                 sha, weather_sha = model.sha256(text), hashlib.sha256(epw).hexdigest()
                 _keep(self.folder / f"model-{sha[:16]}.idf", text.encode(), self.base.now())
                 _keep(self.folder / f"weather-{weather_sha[:16]}.epw", epw, self.base.now())
-                self.settings = {"on": True, "by": by, "at": iso(self.base.now()), "header": header, "options": options, "model": {**identity, "sha256": sha, "weather_sha256": weather_sha}}
+                self.settings = {"on": True, "session": uuid.uuid4().hex, "exclusive": exclusive, "by": by, "at": iso(self.base.now()), "header": header, "options": options, "model": {**identity, "sha256": sha, "weather_sha256": weather_sha}}
                 if old is not None and old != telemetry.Header(header).doc:
                     self.box = None  # other points: nothing is carried over
                 _write(self.folder / "live.json", json.dumps(self.settings, indent=1).encode())
@@ -294,8 +300,15 @@ class Live:
                     self.last, self.segment = {}, None  # nothing of the setup before is shown as an answer of this one
             self._run()
 
-    def switch_off(self, by: str = "") -> None:
+    def _same(self, session: str | None) -> None:
+        """None: whatever runs. '': nothing may run. Else exactly this one."""
+        now = (self.settings.get("session") or "unnamed") if self.settings and self.settings["on"] else ""
+        if session is not None and session != now:
+            raise OtherSession("a live prediction runs that somebody else started" if now else "this live prediction does not run any more")
+
+    def switch_off(self, by: str = "", session: str | None = None) -> None:
         with self.turn:
+            self._same(session)
             self.stop()
             if self.settings:
                 self.settings = {**self.settings, "on": False, "by": by, "at": iso(self.base.now())}
@@ -358,13 +371,16 @@ class Live:
         with inbox.Inbox(path, readonly=True) as box:
             return [{**doc["row"], "receipt": doc["receipt"]} for _, _, doc in box.entries("reading") if dt.datetime.fromisoformat(doc["event"]) >= since]
 
-    def push(self, readings: list[Mapping[str, Any]], sent_at: str | None = None) -> dict[str, Any]:
+    def push(self, readings: list[Mapping[str, Any]], sent_at: str | None = None, session: str | None = None) -> dict[str, Any]:
         """Take readings in. They are on disk when this returns. The same reading twice counts once."""
         if not self.settings or not self.settings["on"]:
             raise Off
         self.room.take_readings(len(readings))
         now = self.base.now()
-        with self.gate:
+        with self.gate:  # start() changes the settings under the same lock
+            self._same(session)
+            if self.settings.get("exclusive") and session is None:
+                raise OtherSession(f"this live prediction takes only its own readings ({self.settings['header'].get('title') or 'no title'})")
             known = {p["point"] for p in self.settings["header"]["points"]}
             rows = [dict(r) for r in readings if r.get("point") in known]
             ahead = (telemetry.clock.parse_utc(sent_at) - now).total_seconds() if sent_at else None
@@ -646,7 +662,7 @@ class Live:
         age = round((now - at).total_seconds(), 1) if at else None
         truth = self.book.rows("SELECT target, compared_at, event, receipt FROM truths ORDER BY id DESC LIMIT 1") if self.book else []
         s = self.settings
-        return {"state": self.state, "text": self.text, "reason": self.reason, "on": bool(s and s["on"]), "segment": self.segment,
+        return {"session": s.get("session") if s and s["on"] else None, "origin": s["header"].get("origin") if s else None, "state": self.state, "text": self.text, "reason": self.reason, "on": bool(s and s["on"]), "segment": self.segment,
                 "clocks": {"server": iso(now), "last_reading_arrived": iso(at) if at else None, "last_reading_age_s": age, "sender_ahead_s": self.pushed["clock_ahead_s"], "decision": self.last.get("issue_at"), "predicted_for": self.last.get("target"), "stored_at": self.last.get("stored_at"),
                            "last_comparison_for": truth[0][0] if truth else None, "last_measurement": truth[0][2] if truth else None, "compared_at": truth[0][1] if truth else None},
                 "connected": age is not None and age <= FRESH_S, "readings": {**{k: self.pushed[k] for k in ("accepted", "unknown", "refused")}, "corrected_too_late": self.too_late}, "last": {k: v for k, v in self.last.items() if k not in ("issue_at", "target", "stored_at")},

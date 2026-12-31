@@ -156,18 +156,34 @@ PACKAGE = "building-package/v1"
 SAFE = re.compile(r"[a-z0-9-]{1,40}")
 
 
+@lru_cache(32)
+def weather_sha(building: str, token: str) -> str:
+    """The weather file of one publication. Its token changes with every publication, so the file is read once."""
+    with urllib.request.urlopen(BUILDINGS[building]["twin"] + "/api/model/weather", timeout=60) as r:
+        return hashlib.sha256(r.read()).hexdigest()
+
+
+def inputs_of(building: str) -> tuple[str, str]:
+    """What every result here belongs to: the published model and its weather file, by their SHA-256."""
+    who = ask(building, "/api/model/identity")
+    return who["sha256"], weather_sha(building, who["token"])
+
+
 def package(building: str) -> dict:
     """All that the site needs to draw this building without the office: shape, system, two simulated days, and how well it was calibrated."""
+    who = inputs_of(building)
     shape, days = model(building), {}
     for season in SEASONS:
         code, body, packed = day(building, season)
         if code != 200:
-            raise Busy(season)
+            raise Busy(f"The {season} day is still being simulated")
         days[season] = json.loads(gzip.decompress(body) if packed else body)
     shape.pop("advanced", None)
-    c = calibration(building, shape["sha256"])
-    return {"format": PACKAGE, "id": building, "name": shape["name"], "made": datetime.now(timezone.utc).isoformat(timespec="seconds"), "model_sha256": shape["sha256"],
-            "calibration": {k: c.get(k) for k in ("nmbe", "cvrmse", "pass", "practice")}, "model": shape, "days": days}
+    c, points = calibration(building, who), [b["id"] for b in point_list(building)["bindings"]]
+    if shape["sha256"] != who[0] or any((d["model_sha256"], d["weather_sha256"]) != who for d in days.values()) or inputs_of(building) != who:
+        raise Busy("The model or its weather file changed meanwhile. Download it again")
+    return {"format": PACKAGE, "id": building, "name": shape["name"], "made": datetime.now(timezone.utc).isoformat(timespec="seconds"), "model_sha256": who[0], "weather_sha256": who[1], "points": points,
+            "calibration": {k: c.get(k) for k in ("nmbe", "cvrmse", "pass", "practice", "basis")}, "model": shape, "days": days}
 
 
 class Busy(Exception):
@@ -177,7 +193,7 @@ class Busy(Exception):
 def install(doc) -> str:
     """Take a package in on the site. Whatever is no whole package changes nothing."""
     try:
-        ok = doc["format"] == PACKAGE and SAFE.fullmatch(doc["id"]) and isinstance(doc["name"], str) and doc["model"]["sha256"] == doc["model_sha256"] and doc["model"]["zones"] and doc["model"]["surfaces"] and all(doc["days"][s]["series"] for s in SEASONS)
+        ok = doc["format"] == PACKAGE and SAFE.fullmatch(doc["id"]) and isinstance(doc["name"], str) and doc["model"]["sha256"] == doc["model_sha256"] and doc["model"]["zones"] and doc["model"]["surfaces"] and all(doc["days"][s]["series"] and doc["days"][s].get("model_sha256", doc["model_sha256"]) == doc["model_sha256"] for s in SEASONS)
     except (KeyError, TypeError):
         ok = False
     if not ok:
@@ -203,13 +219,13 @@ def model(building: str) -> dict:
     }
 
 
-def file_of(building: str, season: str, sha: str, inputs: dict | None = None) -> Path:
+def file_of(building: str, season: str, who: tuple[str, str], inputs: dict | None = None) -> Path:
     twin = hashlib.sha256(BUILDINGS[building]["twin"].encode()).hexdigest()[:8]
     tried = "try-" + hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()[:12] + "-" if inputs else ""
-    return CACHE / f"{tried}{building}-{twin}-{season}-{sha[:16]}.json.gz"
+    return CACHE / f"{tried}{building}-{twin}-{season}-{who[0][:16]}-{who[1][:8]}.json.gz"
 
 
-def simulate(building: str, season: str, sha: str, job: dict, key: tuple, inputs: dict) -> None:
+def simulate(building: str, season: str, who: tuple[str, str], job: dict, key: tuple, inputs: dict) -> None:
     try:
         run = ask(building, "/api/runs", {"clock_mode": "batch", "duration_s": 2 * 86400, "step_seconds": 60 * STEP_MIN, "config": {"start_at": SEASONS[season]}, "inputs": inputs})["run_id"]
         while True:
@@ -223,6 +239,8 @@ def simulate(building: str, season: str, sha: str, job: dict, key: tuple, inputs
             time.sleep(1)
         if (now.get("progress_pct") or 0) < 100:
             raise RuntimeError(str(now.get("error") or f"the run ended as {now['status']}"))
+        if now["model_sha256"] != who[0] or inputs_of(building) != who:
+            raise RuntimeError("the model or its weather file changed meanwhile")
         end = datetime.fromisoformat(now["model_time"]).replace(hour=0, minute=0)
         count = 1440 // STEP_MIN + 1
 
@@ -239,10 +257,10 @@ def simulate(building: str, season: str, sha: str, job: dict, key: tuple, inputs
         series = {n: [round(v, 2 if abs(v) >= 1 else 4) if isinstance(v := f.get(n), (int, float)) else None for f in frames] for n in names}
         if not any(any(x is not None for x in v) for v in series.values()):
             raise RuntimeError("the run left no values")
-        out = {"format": FORMAT, "season": season, "date": (end - timedelta(days=1)).date().isoformat(), "step_min": STEP_MIN,
+        out = {"format": FORMAT, "season": season, "date": (end - timedelta(days=1)).date().isoformat(), "step_min": STEP_MIN, "model_sha256": who[0], "weather_sha256": who[1],
                "series": {n: s for n, s in series.items() if any(x is not None for x in s)}}
         CACHE.mkdir(parents=True, exist_ok=True)
-        path = file_of(building, season, sha, inputs)
+        path = file_of(building, season, who, inputs)
         part = path.with_suffix(".part")
         part.write_bytes(gzip.compress(json.dumps(out, separators=(",", ":")).encode()))
         part.replace(path)
@@ -274,10 +292,10 @@ def setpoints(building: str, wanted) -> dict:
 
 
 def day(building: str, season: str, inputs: dict | None = None, only: str = "") -> tuple[int, bytes, bool]:
-    sha, inputs = ask(building, "/api/model/identity")["sha256"], inputs or {}
-    if only and only != sha:
+    who, inputs = inputs_of(building), inputs or {}
+    if only and only != who[0]:
         raise ValueError("The office has a newer model. Load its package first")
-    path, key = file_of(building, season, sha, inputs), (building, season, json.dumps(inputs, sort_keys=True))
+    path, key = file_of(building, season, who, inputs), (building, season, *who, json.dumps(inputs, sort_keys=True))
     if path.is_file():
         return 200, path.read_bytes(), True
     with lock:
@@ -287,11 +305,11 @@ def day(building: str, season: str, inputs: dict | None = None, only: str = "") 
             return 502, json.dumps({"error": job["error"]}).encode(), False
         if not job:
             if inputs:  # the thermostat was turned further: what it said before is of no use any more
-                for (b, _, tried), other in list(jobs.items()):
+                for (b, *_, tried), other in list(jobs.items()):
                     if b == building and tried != "{}":
                         other["stop"] = True
             job = jobs[key] = {"progress": 0}
-            threading.Thread(target=simulate, args=(building, season, sha, job, key, inputs), daemon=True).start()
+            threading.Thread(target=simulate, args=(building, season, who, job, key, inputs), daemon=True).start()
     return 202, json.dumps({"progress": job["progress"]}).encode(), False
 
 
@@ -318,9 +336,9 @@ def score(bills: list[float], model_kwh: list[float]) -> dict:
     return {"nmbe": round(nmbe, 2), "cvrmse": round(cv, 2), "pass": abs(nmbe) <= 5 and cv <= 15}
 
 
-def year(building: str, sha: str) -> dict:
+def year(building: str, who: tuple[str, str]) -> dict:
     """Twelve months of the published model. The server simulates them once; the id of that work is kept."""
-    name = f"{building}-year-{sha[:16]}.json"
+    name = f"{building}-year-{who[0][:16]}-{who[1][:8]}.json"
     with lock:
         doc = stored(name)
         if doc and doc.get("model"):
@@ -340,12 +358,16 @@ def year(building: str, sha: str) -> dict:
     rows = (work.get("result") or {}).get("runs")
     if work["state"] not in ("finished", "done", "completed") or not rows:
         return {"working": True}
+    if (work["model_sha256"], work["weather_sha256"]) != who:  # published between the question and the start
+        (CACHE / name).unlink(missing_ok=True)
+        return {"working": True}
     doc = {"id": doc["id"], "model": rows[0]["monthly_kwh"]["electricity"]}
     keep(name, doc)
     return doc
 
 
-def calibration(building: str, sha: str) -> dict:
+def calibration(building: str, who: tuple[str, str]) -> dict:
+    """basis: what a pass stands on. Twelve sums of electricity say nothing about gas, single rooms or minutes."""
     mine = stored(f"{building}-bills.json")
     if not mine:
         known = ask(building, "/api/calibration/guideline14")
@@ -353,18 +375,18 @@ def calibration(building: str, sha: str) -> dict:
         if applies:
             m = known["monthly"]
             return {"bills": [x["bill_kwh"] for x in known["months"]], "model": [x["model_kwh"] for x in known["months"]], "before": [x["baseline_kwh"] for x in known["months"]],
-                    "nmbe": m["nmbe_pct"], "cvrmse": m["cvrmse_pct"], "pass": m["pass"], "practice": known["target"]["kind"] != "measured"}
-    y = year(building, sha)
+                    "nmbe": m["nmbe_pct"], "cvrmse": m["cvrmse_pct"], "pass": m["pass"], "practice": known["target"]["kind"] != "measured", "basis": "Monthly electricity only" if known["target"]["kind"] == "measured" else "Practice bills"}
+    y = year(building, who)
     if not y.get("model"):
         return {"bills": mine, **y}
-    return {"bills": mine, "model": y["model"], "practice": False, **(score(mine, y["model"]) if mine else {})}
+    return {"bills": mine, "model": y["model"], "practice": False, "basis": "Monthly electricity only", **(score(mine, y["model"]) if mine else {})}
 
 
 def live(building: str) -> dict:
     s = ask(building, "/api/live")
-    practice = bool(stored(f"{building}-practice.json"))
+    practice = s["on"] and s.get("origin") == "synthetic"  # the server knows what was started, whoever asks
     state = "off" if not s["on"] else "silent" if not s["connected"] else "warming" if s["state"] in ("starting", "waiting", "warming") else "live"
-    return {"state": state, "practice": practice, "can_practice": bool(BUILDINGS[building].get("practice")), "text": s["text"], "age_s": s["clocks"]["last_reading_age_s"], "control": control(building) if practice else None, "raw": s}
+    return {"state": state, "practice": practice, "can_practice": bool(BUILDINGS[building].get("practice")), "text": s["text"], "age_s": s["clocks"]["last_reading_age_s"], "source": "practice" if practice else "sensor", "control": control(building) if practice else None, "raw": s}
 
 
 def rooms_now(building: str) -> dict:
@@ -378,8 +400,11 @@ def rooms_now(building: str) -> dict:
     out = []
     for z in doc["zones"]:
         both = [i for i, (a, b) in enumerate(zip(z.get("measured") or [], z.get("simulated") or [])) if a is not None and b is not None]
-        if both:
-            out.append({"point": z["point"], "twin": z["twin"], "at": doc["minutes"][both[-1]]["target"], "sensor": z["measured"][both[-1]], "model": z["simulated"][both[-1]], "good": z["sensor"] == "ok"})
+        fine = [i for i in both if z["state"][i] == "ok"]
+        if both:  # an old reading is repeated each minute by the server; its own time is what counts
+            i = (fine or both)[-1]
+            at = datetime.fromisoformat(doc["minutes"][i]["target"]) - timedelta(seconds=0 if fine else z["age_s"][i] or 0)
+            out.append({"point": z["point"], "twin": z["twin"], "at": at.isoformat(), "sensor": z["measured"][i], "model": z["simulated"][i], "good": bool(fine)})
     return {"rooms": out, "points": [p for p in ask(building, "/api/live/latest")["points"] if p["value"] is not None or p["simulated"] is not None]}
 
 
@@ -396,11 +421,11 @@ def off_setpoint(path: Path, changed: float) -> dict[str, int]:
     return out
 
 
-def comfort(building: str, sha: str) -> list[dict]:
+def comfort(building: str, who: tuple[str, str]) -> list[dict]:
     """Of the days that were simulated already. An empty list: nothing is known to be wrong."""
     out = []
     for season in SEASONS:
-        path = file_of(building, season, sha)
+        path = file_of(building, season, who)
         if path.is_file():
             got = off_setpoint(path, path.stat().st_mtime)
             out += [{"season": season, "what": what, "count": got[what], "rooms": got["rooms"]} for what in ("cold", "warm") if got[what]]
@@ -408,9 +433,9 @@ def comfort(building: str, sha: str) -> list[dict]:
 
 
 def project(building: str) -> dict:
-    who, config, graph = (ask(building, p) for p in ("/api/model/identity", "/api/config", "/api/model/graph"))
-    return {"id": building, "name": BUILDINGS[building]["name"], "advanced": BUILDINGS[building].get("advanced"), "site": BUILDINGS[building].get("site"), "rooms": len(graph["zones"]), "comfort": comfort(building, who["sha256"]),
-            "calibration": calibration(building, who["sha256"]), "live": live(building)}
+    who, graph = inputs_of(building), ask(building, "/api/model/graph")
+    return {"id": building, "name": BUILDINGS[building]["name"], "advanced": BUILDINGS[building].get("advanced"), "site": BUILDINGS[building].get("site"), "rooms": len(graph["zones"]), "comfort": comfort(building, who),
+            "calibration": calibration(building, who), "live": live(building)}
 
 
 # --- a practice link: made readings, never a real building ------------------------------------------
@@ -442,12 +467,12 @@ def practice_header(building: str, series: dict) -> tuple[dict, dict[str, str]]:
     if "zone_temp_c" in series:
         commands = [{"point": n, "kind": "command", "unit": u, "twin": n, "expires_s": 300} for n, u in (("heating_setpoint_c", "degC"), ("cooling_setpoint_c", "degC"), ("unit_enable", None))]
         air = [{"point": p, "kind": "observation", "unit": "degC", "twin": t} for p, t in (("zone_temp", "zone_temp_c"), ("outdoor_temp", "weather.dry_bulb_c"))]
-        return {"format": "twin-telemetry/v1", "origin": "recorded", "title": "Practice readings", "tz": "UTC", "points": [*air, *commands, *HOUSE_MORE]}, {"zone_temp": "zone_temp_c", "outdoor_temp": "outdoor_temp_c"}
+        return {"format": "twin-telemetry/v1", "origin": "synthetic", "title": "Practice readings", "tz": "UTC", "points": [*air, *commands, *HOUSE_MORE]}, {"zone_temp": "zone_temp_c", "outdoor_temp": "outdoor_temp_c"}
     graph = ask(building, "/api/model/graph")
     rooms = [n["id"].split(":", 1)[1] for n in graph["zones"]]
     points = {r: f"{r}.temp_c" for r in rooms if f"{r}.temp_c" in series}
     rows = [("outdoor_temp", "weather.dry_bulb_c"), *points.items()]
-    return {"format": "twin-telemetry/v1", "origin": "recorded", "title": "Practice readings", "tz": "UTC",
+    return {"format": "twin-telemetry/v1", "origin": "synthetic", "title": "Practice readings", "tz": "UTC",
             "points": [{"point": p, "kind": "observation", "unit": "degC", "twin": t} for p, t in rows] + equipment_points(graph)}, {"outdoor_temp": "site.outdoor_temp_c", **points}
 
 
@@ -525,8 +550,16 @@ def turn(building: str, wanted) -> None:
 
 
 def practise(building: str) -> None:
-    """One reading a minute for as long as the practice link is on."""
-    flag, data, hold = f"{building}-practice.json", None, {}
+    """One reading a minute for as long as the practice link is on. It has a session of its own on the twin server, which takes no other readings then,
+    and it never touches a link that somebody else started: another session ends the practice."""
+    flag, data, hold, mine = f"{building}-practice.json", None, {}, None
+
+    def begin(replaces: str) -> str:
+        session = ask(building, "/api/live/start", {"by": "practice link", "header": header, "exclusive": True, "replaces": replaces})["session"]
+        with lock:
+            if stored(flag):
+                keep(flag, {**stored(flag), "session": session})
+        return session
     wake = turned[building] = threading.Event()
     while stored(flag):
         try:
@@ -538,22 +571,25 @@ def practise(building: str) -> None:
                 data = json.loads(gzip.decompress(body))["series"]
                 header, points = practice_header(building, data)
                 hours = ask(building, "/api/config")["config"]["building"].get("time_zone_hours") or 0
-                begin = {"by": "practice link", "header": header}
-                if ask(building, "/api/live")["on"]:
-                    if {p["point"] for p in ask(building, "/api/live/latest")["points"]} == {p["point"] for p in header["points"]}:
+                there, known = ask(building, "/api/live"), (stored(flag) or {}).get("session")
+                if known and there["session"] == known:
+                    mine = known
+                    if {p["point"] for p in there["points"]} == {p["point"] for p in header["points"]}:
                         continue  # this page was restarted, the link was not
-                    ask(building, "/api/live/stop", {})  # the practice link of an older page has other points
                 now = datetime.now(timezone.utc)
                 past = [{**r, "receipt": r["event"]} for m in range(800, 0, -1) for r in practice_readings(data, now - timedelta(minutes=m), points, hours)]
-                ask(building, "/api/live/start", begin)
+                mine = begin(mine or "")
                 for i in range(0, len(past), 800):
-                    ask(building, "/api/live/readings", {"readings": past[i:i + 800]})
-                ask(building, "/api/live/start", begin)  # again: walls and floor are warmed with the made half day that is there now
+                    ask(building, "/api/live/readings", {"readings": past[i:i + 800], "session": mine})
+                mine = begin(mine)  # again: walls and floor are warmed with the made half day that is there now
             hold["setpoints"] = (stored(f"{building}-hold.json") or {}).get("setpoints")
             now, latest = datetime.now(timezone.utc), {p["point"]: p for p in ask(building, "/api/live/latest")["points"]}
             model = {n: p["simulated"] for n, p in latest.items() if p["simulated"] is not None}
-            ask(building, "/api/live/readings", {"readings": practice_readings(data, now, points, hours, model) + practice_equipment(data, now, hours, latest, hold)})
+            ask(building, "/api/live/readings", {"readings": practice_readings(data, now, points, hours, model) + practice_equipment(data, now, hours, latest, hold), "session": mine})
         except Exception as exc:
+            if isinstance(exc, urllib.error.HTTPError) and exc.code == 409:  # it was stopped, or somebody linked a building
+                (CACHE / flag).unlink(missing_ok=True)
+                mine = None
             print(f"practice link of {building}: {exc} {exc.read().decode(errors='replace')[:300] if isinstance(exc, urllib.error.HTTPError) else ''}", flush=True)
         for _ in range(60):
             if not stored(flag):
@@ -561,7 +597,12 @@ def practise(building: str) -> None:
             if wake.wait(1):  # somebody turned the thermostat
                 wake.clear()
                 break
-    ask(building, "/api/live/stop", {})
+    if mine:
+        try:
+            ask(building, "/api/live/stop", {"by": "practice link", "session": mine})
+        except urllib.error.HTTPError as exc:
+            if exc.code != 409:
+                raise
 
 
 def winter(building: str) -> dict:
@@ -572,9 +613,9 @@ def winter(building: str) -> dict:
 
 
 def point_list(building: str) -> dict:
-    """The sensors that a link can bring, to be filled in with the points of the building: "real_point" is a name, an object such as ai.3, or a UUID."""
+    """The sensors that a link can bring, only to be read, to be filled in with the points of the building: "real_point" is a name, an object such as ai.3, or a UUID."""
     header, points = practice_header(building, winter(building))
-    names = [{"heat_relay": "heat_call", "cool_relay": "cool_call"}.get(p["point"], p["point"]) for p in header["points"] if p["kind"] != "command" and not p["point"].startswith("physics:")]
+    names = [p["point"] for p in header["points"] if p["kind"] != "command" and not p["point"].startswith("physics:") and p["point"] not in ("heat_relay", "cool_relay")]  # outputs need a review of their own
     return {"building": building, "bindings": [{"id": n if ":" in n or "." not in n and n not in points or n in ("zone_temp", "outdoor_temp") else f"room:{n}" if n in points else f"damper:{n}" if n.endswith(".damper_fraction") else f"temp:{n}", "real_point": "", "real_unit": ""} for n in names]}
 
 
@@ -583,12 +624,14 @@ def link(building: str, on: bool) -> None:
     if stored(f"{building}-practice.json"):
         raise ValueError("The practice link is on. Unlink it first")
     if not on:
-        ask(building, "/api/live/stop", {})
+        if session := ask(building, "/api/live")["session"]:
+            ask(building, "/api/live/stop", {"by": "office", "session": session})
         return
-    if ask(building, "/api/live")["on"]:
-        raise ValueError("A building is linked already")
     header, _ = practice_header(building, winter(building))
-    ask(building, "/api/live/start", {"by": "office", "header": {**header, "title": "Live readings"}})
+    try:
+        ask(building, "/api/live/start", {"by": "office", "replaces": "", "header": {**header, "origin": "recorded", "title": "Live readings"}})
+    except urllib.error.HTTPError as exc:
+        raise ValueError("A building is linked already") if exc.code == 409 else exc
 
 
 def practice(building: str, on: bool) -> None:
@@ -628,6 +671,7 @@ class Page(BaseHTTPRequestHandler):
         try:
             origin = self.headers.get("Origin")
             if self.headers.get("Content-Type", "").split(";")[0] != "application/json" or (origin and urllib.parse.urlsplit(origin).netloc != self.headers.get("Host")):
+                self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 1_000_000))  # else the refusal may be lost with the connection
                 return self.send(403, b'{"error":"only from this page"}')
             body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 64_000_000 if self.server.site else 20000)) or b"null")
             if parts == ["data", "package"] and self.server.site:
@@ -676,7 +720,8 @@ class Page(BaseHTTPRequestHandler):
             return self.send(200, json.dumps(doc["days"][parts[2]]).encode())
         if parts[0] in BUILDINGS and parts[1:] == ["live"]:
             now = live(parts[0])
-            other = now["state"] != "off" and (now["raw"].get("model") or {}).get("sha256") != doc["model_sha256"]
+            runs = now["raw"].get("model") or {}
+            other = now["state"] != "off" and (runs.get("sha256") != doc["model_sha256"] or doc.get("weather_sha256", runs.get("weather_sha256")) != runs.get("weather_sha256"))
             return self.send(200, json.dumps({**now, "state": "other"} if other else now).encode())
         if parts[0] in BUILDINGS and parts[1:] == ["now"]:
             return self.send(200, json.dumps(rooms_now(parts[0])).encode())
@@ -702,7 +747,7 @@ class Page(BaseHTTPRequestHandler):
                     try:
                         return self.send(200, json.dumps(package(parts[1]), separators=(",", ":")).encode(), save=f"{parts[1]}.building")
                     except Busy as exc:
-                        return self.send(409, json.dumps({"error": f"The {exc} day is still being simulated"}).encode())
+                        return self.send(409, json.dumps({"error": str(exc)}).encode())
                 if parts == ["data", "buildings"]:
                     return self.send(200, json.dumps([{k: b.get(k) for k in ("id", "name")} for b in BUILDINGS.values()]).encode())
                 if len(parts) == 3 and parts[1] in BUILDINGS and parts[2] == "model":

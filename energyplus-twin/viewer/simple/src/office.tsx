@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { loadBuildings, loadModel, type Model } from './data';
+import { loadBuildings, loadModel, type Model, plain } from './data';
 import Details from './Details';
 import Duo from './Duo';
 import Xray from './Xray';
-import { type Calibration, get, LIMIT_C, type Minute, miss, type Project, roomSensors, send, trend } from './link';
+import { type Calibration, get, LIMIT_C, type Minute, miss, type Pair, type Project, send, trend, verdict, zoneOf } from './link';
 import './office.css';
 
 type Lamp = 'green' | 'amber' | 'red' | 'grey';
@@ -65,13 +65,13 @@ function Bills({ id, onDone, onClose, had }: { id: string; onDone: () => void; o
 }
 
 /** The file that takes the building from the office to the site. */
-function Package({ id, ok }: { id: string; ok: boolean }) {
-  return <><a className="main" href={`data/${id}/package`} download>Download building package</a><p className="note">{ok ? 'Load it in the site app.' : 'Not calibrated yet. The site app can show it, but do not trust its numbers.'}</p></>;
+function Package({ id, c }: { id: string; c: Calibration }) {
+  return <><a className="main" href={`data/${id}/package`} download>Download building package</a><p className="note">{c.pass ? `Load it in the site app. ${c.practice ? 'It passed with practice bills, so its numbers are for a demonstration.' : `Checked with: ${c.basis?.toLowerCase()}.`}` : 'Not calibrated yet. The site app can show it, but do not trust its numbers.'}</p></>;
 }
 
 function Office() {
   const [list, setList] = useState<{ id: string; name: string }[]>([]), [id, setId] = useState(location.hash.slice(1));
-  const [p, setP] = useState<Project | null>(null), [model, setModel] = useState<Model | null>(null), [rows, setRows] = useState<Minute[]>([]);
+  const [p, setP] = useState<Project | null>(null), [model, setModel] = useState<Model | null>(null), [rows, setRows] = useState<Minute[]>([]), [rooms, setRooms] = useState<Pair[]>([]), [picked, setPicked] = useState<string>();
   const [step, setStep] = useState<Step | null>(null), [edit, setEdit] = useState(false), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const read = useCallback(() => (id ? get<Project>(`${id}/project`).then((x) => { setP(x); setError(''); }, (e) => setError(e.message)) : Promise.resolve()), [id]);
   useEffect(() => { loadBuildings().then((b) => { setList(b); setId((i) => (b.some((x) => x.id === i) ? i : b[0].id)); }, (e) => setError(e.message)); }, []);
@@ -79,13 +79,26 @@ function Office() {
     if (!id) return;
     let alive = true;
     history.replaceState(null, '', `#${id}`);
-    setP(null); setModel(null); setRows([]); setStep(null); setEdit(false);
+    setP(null); setModel(null); setRows([]); setRooms([]); setPicked(undefined); setStep(null); setEdit(false);
     read();
     loadModel(id).then((m) => alive && setModel(m), (e) => alive && setError(e.message));
     const timer = setInterval(read, 5000);
     return () => { alive = false; clearInterval(timer); };
   }, [id, read]);
-  const now = p?.id === id ? p : null, sensor = now ? roomSensors(now.live)[0]?.point : undefined, state = now?.live.state;
+  const now = p?.id === id ? p : null, sensor = picked && rooms.some((r) => r.point === picked) ? picked : undefined, state = now?.live.state;
+  useEffect(() => {
+    if (!id || !state || state === 'off') { setRooms([]); return; }
+    let alive = true;
+    const load = () => get<{ rooms: Pair[] }>(`${id}/now`).then((r) => {
+      if (!alive) return;
+      setRooms(r.rooms);
+      const worst = [...r.rooms].sort((a, b) => Math.abs(b.sensor - b.model) - Math.abs(a.sensor - a.model))[0]; // the curve is that of the room that is furthest off, and stays with it
+      setPicked((old) => (r.rooms.some((x) => x.point === old) ? old : worst?.point));
+    }, () => undefined); // what is there gets old by itself
+    load();
+    const timer = setInterval(load, 15000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [id, state]);
   useEffect(() => {
     if (!sensor || state === 'off') { setRows([]); return; }
     let alive = true;
@@ -95,13 +108,14 @@ function Office() {
     return () => { alive = false; clearInterval(timer); };
   }, [id, sensor, state]);
 
-  const c = now?.calibration, live = now?.live, off = miss(rows);
+  const c = now?.calibration, live = now?.live, off = miss(rows), all = live && live.state !== 'off' ? verdict(live, rooms, rows, Date.now()) : null;
+  const shown = rooms.find((r) => r.point === sensor), zone = shown && model ? model.zones[zoneOf(model.zones, shown.twin)] : undefined, name = zone ? plain(zone.name) : shown?.point ?? '';
   const odd = now?.comfort[0];
   const lamps: [Lamp, string][] = !now ? STEPS.map(() => ['grey', '']) : [
     odd ? ['amber', `${odd.count === odd.rooms ? (odd.rooms > 1 ? 'All rooms' : 'Room') : `${odd.count} of ${odd.rooms} rooms`} too ${odd.what} in ${odd.season}`] : ['green', 'Ready'],
-    c!.pass ? ['green', c!.practice ? 'Passes · practice bills' : 'Passes'] : c!.pass === false ? ['red', 'Not there yet'] : ['amber', c!.working ? 'Simulating a year' : 'Needs bills'],
+    c!.pass ? ['green', c!.practice ? 'Passes · practice bills' : 'Passes · monthly'] : c!.pass === false ? ['red', 'Not there yet'] : ['amber', c!.working ? 'Simulating a year' : 'Needs bills'],
     live!.state === 'off' ? ['grey', 'Not linked'] : live!.state === 'silent' ? ['red', 'Went silent'] : ['green', live!.practice ? 'Practice link' : 'Linked'],
-    live!.state === 'off' || live!.state === 'silent' ? ['grey', 'Waiting'] : !off ? ['amber', 'Warming up'] : off.size > LIMIT_C ? ['red', 'Drifting'] : ['green', 'In tune'],
+    live!.state === 'off' || live!.state === 'silent' ? ['grey', 'Waiting'] : live!.state === 'warming' && !rooms.length ? ['amber', 'Warming up'] : [all!.lamp, all!.text],
   ];
   const last = (key: 'measured' | 'simulated') => { const v = [...rows].reverse().find((r) => r[key] !== null)?.[key]; return v == null ? '–' : `${f(v * 1.8 + 32)}°F`; };
   const next = lamps.findIndex(([l]) => l !== 'green'), open = (step ?? (next < 0 ? 3 : next)) as Step;
@@ -135,7 +149,7 @@ function Office() {
                     <h2 data-tone={c.pass ? 'green' : 'red'}>{c.pass ? 'Passes' : c.nmbe! > 5 ? 'Model uses too little' : c.nmbe! < -5 ? 'Model uses too much' : 'Months are uneven'}</h2>
                     <Gauge name="Year (NMBE)" value={c.nmbe!} limit={5} signed />
                     <Gauge name="Month by month (CV)" value={c.cvrmse!} limit={15} />
-                    <p className="note">Guideline 14 limits{c.practice ? '. Practice bills, not a real building' : ''}</p>
+                    <p className="note">Guideline 14 limits. {c.practice ? 'Practice bills, not a real building' : `${c.basis}: it says nothing about gas or single rooms`}</p>
                     {c.pass ? <button className="main" onClick={() => setStep(2)}>Link the building</button> : now.advanced && <a className="main" href={now.advanced} target="_blank" rel="noreferrer">Adjust the model</a>}
                     <button onClick={() => setEdit(true)}>Use my bills</button>
                   </>
@@ -147,15 +161,15 @@ function Office() {
             <div className="cable" data-on={live.state !== 'off' || undefined} data-lost={live.state === 'silent' || undefined}>
               <div><b>EnergyPlus</b><span>Office</span></div><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20H300" vectorEffect="non-scaling-stroke" /></svg><div><b>{live.practice ? 'Practice' : 'Edge'}</b><span>{live.practice ? 'Made readings' : 'Normal Framework'}</span></div>
               <footer>
-                {live.state === 'off' ? <>{<Package id={id} ok={Boolean(c.pass)} />}<div className="ways"><a href={`data/${id}/points`} download>Point list</a><button disabled={busy} onClick={() => act(send(`${id}/link`, true))}>Wait for readings</button>{live.can_practice ? <button disabled={busy} onClick={() => act(send(`${id}/practice`, true))}>Try a practice link</button> : null}</div></>
+                {live.state === 'off' ? <>{<Package id={id} c={c} />}<div className="ways"><a href={`data/${id}/points`} download>Point list</a><button disabled={busy} onClick={() => act(send(`${id}/link`, true))}>Wait for readings</button>{live.can_practice ? <button disabled={busy} onClick={() => act(send(`${id}/practice`, true))}>Try a practice link</button> : null}</div></>
                   : <><h2 data-tone={live.state === 'silent' ? 'red' : 'green'}>{live.state === 'silent' ? 'No readings arrive' : 'Linked'}</h2>{now.site && <a className="main" href={now.site} target="_blank" rel="noreferrer">Open the site app</a>}<button disabled={busy} onClick={() => act(send(`${id}/${live.practice ? 'practice' : 'link'}`, false))}>Unlink</button></>}
               </footer>
             </div>
           )}
           {open === 3 && (live.state === 'off' ? <div className="empty"><h2>Not linked</h2><button className="main" onClick={() => setStep(2)}>Go to Link</button></div> : (
             <>
-              <div className="wide">{off ? <><p className="key"><i className="sensor" />Sensor <b>{last('measured')}</b><i className="model" />Model <b>{last('simulated')}</b></p><Duo rows={rows} height={240} /></> : <div className="wait"><i />The model is warming up. This takes a few minutes.</div>}</div>
-              <div className="side">{off && <><h2 data-tone={off.size > LIMIT_C ? 'red' : 'green'}>{off.size > LIMIT_C ? 'Drifting' : 'In tune'}</h2><p className="huge">{f(off.size * 1.8)}<small>°F apart</small></p><p className="note">Limit {f(LIMIT_C * 1.8, 0)} °F{live.practice ? '. Practice readings' : ''}</p><button className={off.size > LIMIT_C ? 'main' : ''} onClick={() => setStep(1)}>Calibrate again</button></>}</div>
+              <div className="wide">{off ? <><p className="key"><b>{name}</b><i className="sensor" />Sensor <b>{last('measured')}</b><i className="model" />Model <b>{last('simulated')}</b></p><Duo rows={rows} height={240} /></> : <div className="wait"><i />The model is warming up. This takes a few minutes.</div>}</div>
+              <div className="side">{off && <><h2 data-tone={all!.lamp}>{all!.text}</h2><p className="huge">{f(off.size * 1.8)}<small>°F apart</small></p><p className="note">{name}, {off.count} minutes. Limit {f(LIMIT_C * 1.8, 0)} °F{live.practice ? '. Practice readings' : ''}</p><p className="note">{all!.fresh} of {all!.sensors} {all!.sensors === 1 ? 'room sensor reports' : 'room sensors report'}{all!.far > 0 ? `, ${all!.far} off` : ''}</p>{all!.lamp !== 'green' && now.site && <a className="main" href={now.site} target="_blank" rel="noreferrer">Investigate difference</a>}{all!.lamp !== 'green' && <p className="note">Look at sensor, schedule and equipment before the model.</p>}</>}</div>
             </>
           ))}
         </section>

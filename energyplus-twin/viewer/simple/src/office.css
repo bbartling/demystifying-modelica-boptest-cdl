@@ -117,3 +117,4 @@ rect.temp { fill: #5b8def; } rect.temp[data-on] { fill: var(--ink); } rect.sunny
 .idf .text em { position: absolute; left: 0; right: 0; height: 20px; background: rgb(255 208 74 / 0.55); pointer-events: none; }
 @media (max-width: 760px) { .details { padding: 16px 14px; } .names { font-size: 11px; } }
 .ways { display: flex; gap: 12px 26px; flex-wrap: wrap; justify-content: center; } .ways > * { color: var(--soft); border-bottom: 1.5px solid var(--line); }
+[data-tone='amber'] { color: #8a5a00; }

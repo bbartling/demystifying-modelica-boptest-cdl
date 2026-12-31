@@ -323,7 +323,7 @@ function create(ports) {
         const answer = await ports.twin.push(readings);
         twin = { at: clock.now(), ok: answer.sent === 0 ? null : true, error: '', ...answer }; // null: nothing was sent, so nothing is known
       } catch (e) {
-        twin = { ...(state.twin || {}), at: clock.now(), ok: false, error: text(e) };
+        twin = { ...(state.twin || {}), at: clock.now(), ok: false, error: text(e), ...(e.counts || {}) };
       }
       status.twin = twin;
       if (await stillMine()) {

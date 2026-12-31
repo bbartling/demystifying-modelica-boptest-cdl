@@ -15,13 +15,13 @@ export function apart(r: Row, unit: Unit): { text: string; far: boolean } | null
 }
 
 /** Every value of the drawing: what is read from and written to the building, beside what EnergyPlus says. */
-export default function Points({ rows, live, practice, unit, halves }: { rows: Row[]; live: boolean; practice: boolean; unit: Unit; halves: boolean }) {
+export default function Points({ rows, live, from, unit, halves }: { rows: Row[]; live: boolean; from: string; unit: Unit; halves: boolean }) {
   if (!rows.length) return null;
   const cut = halves ? Math.ceil(rows.length / 2) : rows.length;
   return (
     <section className="card points" aria-label="Values of this drawing">
       {[rows.slice(0, cut), rows.slice(cut)].filter((x) => x.length).map((some, i) => <table key={i}>
-        <thead><tr><th />{live && <th><i />{practice ? 'Practice' : 'BACnet'}</th>}<th><Diamond />EnergyPlus</th>{live && <th>Diff</th>}</tr></thead>
+        <thead><tr><th />{live && <th><i />{from}</th>}<th><Diamond />EnergyPlus</th>{live && <th>Diff</th>}</tr></thead>
         <tbody>{some.map((r) => {
           const d = live ? apart(r, unit) : null;
           return <tr key={r.label} data-far={d?.far || undefined}><td>{r.label}{live && r.way !== 'read' && <em>{r.way}</em>}</td>{live && <td>{show(r, r.real, unit)}</td>}<td>{show(r, r.model, unit)}</td>{live && <td><span>{d?.text}</span></td>}</tr>;

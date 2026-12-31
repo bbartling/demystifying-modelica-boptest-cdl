@@ -155,3 +155,4 @@ footer[data-now] { grid-template-columns: auto auto auto; align-items: center; }
 .chips i { font-style: normal; }
 @media (max-width: 620px) { .chips i { display: none; } .chips span { padding: 3px 6px; } .points { padding: 10px 14px; font-size: 14px; } .points th, .points td { padding-left: 6px; } }
 .face { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.live[data-lost] i { background: #c4321f; box-shadow: none; } .pairs tr[data-old] { color: var(--soft); }

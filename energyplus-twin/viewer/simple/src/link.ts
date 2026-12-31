@@ -1,28 +1,39 @@
 import { answer, direct, holdHook } from './direct';
 
+/** Older than this, a value is history and not "now". The clock of the page decides, also when nothing answers any more. */
+export const FRESH_MS = 300000;
+export const isFresh = (p: { at: string; good: boolean }, now: number) => p.good && Math.abs(now - Date.parse(p.at)) <= FRESH_MS;
+/** The room that a point of the model belongs to. `zone_temp_c` names no room, so it counts only where there is one room. */
+export const zoneOf = (zones: { id: string }[], twin: string) => (twin === 'zone_temp_c' ? (zones.length === 1 ? 0 : -1) : zones.findIndex((z) => twin === `${z.id.slice(z.id.indexOf(':') + 1)}.temp_c`));
+
 /** What the office and the site both know: how far the project is, and what the sensors say. */
-export interface Live { state: 'off' | 'warming' | 'live' | 'silent' | 'other'; practice: boolean; can_practice: boolean; text: string; age_s: number | null; control?: Control | null; raw: { points: { point: string; kind: string; twin: string }[] } }
-/** The thermostat that decides now. `writes`: what its calls reach. `wants`: its calls, when no relay is read. */
-export interface Control { heat_c: number; cool_c: number; held: boolean; writes: 'practice' | 'relays' | 'nothing'; wants?: { heat: boolean; cool: boolean } | null }
-export interface Calibration { bills?: number[] | null; model?: number[]; before?: number[]; nmbe?: number; cvrmse?: number; pass?: boolean; practice?: boolean; working?: boolean; error?: string }
+export interface Live { state: 'off' | 'warming' | 'live' | 'silent' | 'other'; practice: boolean; can_practice: boolean; text: string; age_s: number | null; source?: Source; control?: Control | null; raw: { points: { point: string; kind: string; twin: string }[] } }
+/** Where the readings come from. sensor: somebody sends them as measured, and this page can not check that. bacnet: the hook on this platform read them and sent them. */
+export type Source = 'practice' | 'bacnet' | 'sensor';
+/** What became of a turned thermostat. unsure: it may have been taken. replaced: somebody else turned it meanwhile. */
+export type Took = 'taken' | 'refused' | 'unsure' | 'replaced';
+/** The thermostat that decides now. `silent`: it stopped, and this is what it said last. `writes`: what its calls reach. `wants`: its calls, when no relay is read. */
+export interface Control { heat_c: number; cool_c: number; held: boolean; writes: 'practice' | 'relays' | 'nothing'; wants?: { heat: boolean; cool: boolean } | null; silent?: boolean }
+export interface Calibration { bills?: number[] | null; model?: number[]; before?: number[]; nmbe?: number; cvrmse?: number; pass?: boolean; practice?: boolean; basis?: string; working?: boolean; error?: string }
 export interface Project { id: string; name: string; advanced?: string; site?: string; rooms: number; comfort: { season: string; what: string; count: number; rooms: number }[]; calibration: Calibration; live: Live }
 export interface Minute { target: string; measured: number | null; simulated: number | null; warm: boolean }
 
 export async function get<T>(path: string): Promise<T> {
   const own = await direct();
   if (own) return (await answer(own, path)) as T;
-  const r = await fetch(`data/${path}`), body = await r.json();
+  const r = await fetch(`data/${path}`, { signal: AbortSignal.timeout(20000) }), body = await r.json();
   if (!r.ok) throw new Error(body.error || r.statusText);
   return body;
 }
 export async function send(path: string, body: unknown) {
   if (await direct()) throw new Error('This app comes with its building');
   const r = await fetch(`data/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  if (!r.ok) throw new Error((await r.json()).error || r.statusText);
+  if (!r.ok) throw Object.assign(new Error((await r.json()).error || r.statusText), { status: r.status });
 }
 /** Turns the real thermostat, or gives it back to its schedule. It decides by itself what the relays do. */
-export async function hold(id: string, setpoints: [number, number] | null) {
-  if (await direct()) await holdHook(setpoints); else await send(`${id}/hold`, setpoints);
+export async function hold(id: string, setpoints: [number, number] | null): Promise<Took> {
+  if (await direct()) return holdHook(setpoints);
+  return send(`${id}/hold`, setpoints).then(() => 'taken', (e) => (e.status === 422 || e.status === 404 ? 'refused' : 'unsure'));
 }
 /** The last hours of one sensor beside EnergyPlus alone. The corrected prediction would follow a drifting sensor and hide the drift. */
 export async function trend(id: string, point: string): Promise<Minute[]> {
@@ -40,4 +51,15 @@ export function miss(rows: Minute[]) {
   const d = rows.filter((r) => r.warm && r.measured !== null && r.simulated !== null).map((r) => r.measured! - r.simulated!);
   return d.length ? { count: d.length, size: d.reduce((a, x) => a + Math.abs(x), 0) / d.length, bias: d.reduce((a, x) => a + x, 0) / d.length } : null;
 }
-export const LIMIT_C = 1.1; // about 2 °F: more than this between sensor and model asks for a new calibration
+export const LIMIT_C = 1.1; // about 2 °F: more than this between sensor and model is worth a look
+
+/** What can be said about the whole building. One good room is no building, and one reading is no trend. */
+export function verdict(live: Live, rooms: Pair[], rows: Minute[], now: number): { lamp: 'green' | 'amber' | 'red'; text: string; fresh: number; sensors: number; far: number } {
+  const fresh = rooms.filter((p) => isFresh(p, now)), sensors = roomSensors(live).length, far = fresh.filter((p) => Math.abs(p.sensor - p.model) > LIMIT_C).length, off = miss(rows), n = { fresh: fresh.length, sensors, far };
+  const recent = rows.some((r) => r.measured !== null && now - Date.parse(r.target) < 2 * FRESH_MS);
+  if (rooms.length && !fresh.length) return { lamp: 'red', text: 'No readings now', ...n };
+  if (!off || off.count < 30 || !recent) return { lamp: 'amber', text: 'Not enough readings yet', ...n };
+  if (fresh.length < 0.8 * sensors) return { lamp: 'amber', text: `${fresh.length} of ${sensors} rooms report`, ...n };
+  if (far > 0.1 * fresh.length && off.size > LIMIT_C) return { lamp: 'red', text: 'Drifting', ...n };
+  return far || off.size > LIMIT_C ? { lamp: 'amber', text: sensors > 1 ? `${far || 1} of ${sensors} rooms off` : 'Off right now', ...n } : { lamp: 'green', text: 'In tune', ...n };
+}

@@ -16,12 +16,17 @@ export const readOnly = (send: (url: string, init?: RequestInit) => Promise<Resp
 export const STATUS_KEY = 'energyplus-twin/edge/status';
 const json = async (r: Response, what: string) => { if (!r.ok) throw new Error(`${what}: HTTP ${r.status}`); return r.json(); };
 
+async function readKept(get: Get, key: string, what: string) {
+  const body = await json(await get(`/api/v1/point/configkeys?keys=${encodeURIComponent(key)}`), what), raw = body.values?.[key];
+  return raw ? JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(raw), (c) => c.charCodeAt(0)))) : null;
+}
+/** The setpoints that somebody asked the thermostat to hold, with the id of that order. Null when nobody ever did. */
+export const readHold = (get: Get): Promise<{ id?: string } | null> => readKept(get, 'energyplus-twin/edge/hold', 'stored hold');
+
 /** The last minute of the edge service, as it stored it. Null when there is none. The service itself is not called. */
 export async function readEdge(get: Get): Promise<EdgeStatus | null> {
-  const body = await json(await get(`/api/v1/point/configkeys?keys=${encodeURIComponent(STATUS_KEY)}`), 'stored status');
-  const raw = body.values?.[STATUS_KEY];
-  if (!raw) return null;
-  const doc = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(raw), (c) => c.charCodeAt(0))));
+  const doc = await readKept(get, STATUS_KEY, 'stored status');
+  if (!doc) return null;
   if (doc?.format !== 'edge-status/v1') throw new Error(`the edge service stores ${doc?.format ?? 'an unknown format'}, and this page reads edge-status/v1`);
   return doc;
 }

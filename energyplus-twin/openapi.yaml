@@ -1567,9 +1567,10 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, properties: {version: {type: string, default: active}, header: {type: object}, lead_in_minutes: {type: integer}, weather_max_age_s: {type: number}, correction_minutes: {type: number}, by: {type: string}}}
+            schema: {type: object, properties: {version: {type: string, default: active}, header: {type: object}, lead_in_minutes: {type: integer}, weather_max_age_s: {type: number}, correction_minutes: {type: number}, by: {type: string}, replaces: {type: string, description: 'Start only while this session runs; empty: only while none runs'}, exclusive: {type: boolean, default: false, description: 'Take only readings that name the session of this start'}}}
       responses:
         '200': {description: 'Follow a building from now on', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/Invalid'}
   /api/live/ahead:
     get:
@@ -1600,9 +1601,10 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, properties: {by: {type: string}}}
+            schema: {type: object, properties: {by: {type: string}, session: {type: string, description: 'Stop only this session'}}}
       responses:
         '200': {description: 'Stop; what is stored stays', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/Invalid'}
   /api/live/segment/close:
     post:
@@ -1721,7 +1723,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [readings], properties: {readings: {type: array, maxItems: 1000, items: {type: object}}, sent_at: {type: string}}}
+            schema: {type: object, required: [readings], properties: {readings: {type: array, maxItems: 1000, items: {type: object}}, sent_at: {type: string}, session: {type: string, description: 'Only for this session'}}}
       responses:
         '202': {description: 'Take readings in; the same one twice counts once', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '409': {$ref: '#/components/responses/Conflict'}

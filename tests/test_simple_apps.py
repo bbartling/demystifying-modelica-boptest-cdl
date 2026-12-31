@@ -1,5 +1,6 @@
 """The office and site apps (energyplus-twin/viewer/simple): score, model reading, and the building package between them. No server, no EnergyPlus."""
 import importlib.util
+import io
 import json
 import tempfile
 import threading
@@ -100,7 +101,7 @@ class SimpleApps(unittest.TestCase):
             self.assertEqual(serve.setpoints("house", {"zone_two": [20, 25]}), {"zone_two.heating_setpoint_c": 20, "zone_two.cooling_setpoint_c": 25})
 
     def test_a_try_needs_the_model_of_the_package(self):
-        with patch.object(serve, "ask", return_value={"sha256": "b" * 64}), self.assertRaises(ValueError):
+        with patch.object(serve, "inputs_of", return_value=("b" * 64, "w")), self.assertRaises(ValueError):
             serve.day("house", "winter", {"heating_setpoint_c": 20}, "a" * 64)
         self.assertEqual(self.ask(self.start(False) + "/data/house/try/winter", {"zone_one": [20, 25]})[0], 404)  # the office has no thermostats
 
@@ -112,12 +113,13 @@ class SimpleApps(unittest.TestCase):
         self.assertEqual(w["days"], [{"month": 1, "day": 1, "low": -5.0, "high": 3.0, "sun": 0.5}, {"month": 1, "day": 2, "low": -7.0, "high": 1.0, "sun": 0.0}])
 
     def test_the_newest_minute_with_both(self):
-        zone = {"point": "a", "twin": "a.temp_c", "sensor": "ok", "measured": [20.0, 21.0, 22.0], "simulated": [19.0, 20.5, None]}
-        doc = {"minutes": [{"target": "t0"}, {"target": "t1"}, {"target": "t2"}], "zones": [zone, {**zone, "simulated": [None] * 3}]}
+        zone = {"point": "a", "twin": "a.temp_c", "sensor": "ok", "state": ["ok"] * 3, "age_s": [0] * 3, "measured": [20.0, 21.0, 22.0], "simulated": [19.0, 20.5, None]}
+        doc = {"minutes": [{"target": f"2026-01-01T10:0{i}:00+00:00"} for i in range(3)], "zones": [zone, {**zone, "point": "old", "state": ["stale"] * 3, "age_s": [480, 540, 600]}, {**zone, "simulated": [None] * 3}]}
         relay, silent = {"point": "heat_relay", "value": 0.0, "simulated": None}, {"point": "cool_relay", "value": None, "simulated": None}
         wall = {"point": "physics:south_wall_in_c", "value": None, "simulated": 15.5}
         with patch.object(serve, "ask", side_effect=lambda b, path: {"points": [relay, silent, wall]} if path == "/api/live/latest" else doc):
-            self.assertEqual(serve.rooms_now("house"), {"rooms": [{"point": "a", "twin": "a.temp_c", "at": "t1", "sensor": 21.0, "model": 20.5, "good": True}], "points": [relay, wall]})
+            self.assertEqual(serve.rooms_now("house"), {"rooms": [{"point": "a", "twin": "a.temp_c", "at": "2026-01-01T10:01:00+00:00", "sensor": 21.0, "model": 20.5, "good": True},
+                                                                  {"point": "old", "twin": "a.temp_c", "at": "2026-01-01T09:52:00+00:00", "sensor": 21.0, "model": 20.5, "good": False}], "points": [relay, wall]})
 
     def test_rooms_that_miss_their_setpoint(self):
         import gzip
@@ -141,10 +143,60 @@ class SimpleApps(unittest.TestCase):
         with patch.object(serve, "ask", ask), patch.object(serve, "winter", return_value=series):
             self.assertEqual([r["id"] for r in serve.point_list("house")["bindings"]], ["outdoor_temp", "room:room_0", "room:room_1", "room:room_2", "temp:cc.outlet_temp_c", "temp:box.outlet_temp_c", "temp:dry.outlet_temp_c", "damper:box.damper_fraction", "valve:cc", "status:sf"])  # the fourth has no temperature, and what only EnergyPlus knows needs no point
             serve.link("house", True)
+            self.assertEqual((sent[-1][1]["replaces"], sent[-1][1]["header"]["origin"]), ("", "recorded"))
             self.assertEqual([p["point"] for p in sent[-1][1]["header"]["points"]], ["outdoor_temp", "room_0", "room_1", "room_2", "cc.outlet_temp_c", "box.outlet_temp_c", "dry.outlet_temp_c", "box.damper_fraction", "valve:cc", "status:sf", "physics:box.outlet_flow_kg_s", "physics:cc.total_cooling_w"])
             serve.keep("house-practice.json", {"since": "now"})
             with self.assertRaises(ValueError):
                 serve.link("house", True)
+
+    def practise_against(self, live, refuse=()):
+        """The practice link with a twin server on which something runs already. Returns every change that it asked for."""
+        series, sent = {"zone_temp_c": [20.0] * 145, "outdoor_temp_c": [0.0] * 145}, []
+
+        def ask(building, path, body=None):
+            if body is not None:
+                sent.append((path, body))
+                if path in refuse:
+                    raise urllib.error.HTTPError(path, 409, "conflict", {}, io.BytesIO(b"{}"))
+                if path == "/api/live/start":
+                    return {"session": f"mine-{sum(p == path for p, _ in sent)}"}
+                if path == "/api/live/readings" and len(body["readings"]) < 100:
+                    (serve.CACHE / "house-practice.json").unlink()  # the first minute was sent: somebody unlinks
+                return {}
+            return {"/api/config": {"config": {"building": {}}}, "/api/live": live, "/api/live/latest": {"points": [{"point": "zone_temp", "kind": "observation", "value": 20, "simulated": None, "twin": None}]}}[path]
+        with patch.object(serve, "ask", ask), patch.object(serve, "day", return_value=(200, serve.gzip.compress(json.dumps({"series": series}).encode()), True)):
+            serve.practise("house")
+        return sent
+
+    def test_practice_never_touches_a_link_of_somebody_else(self):
+        serve.keep("house-practice.json", {"since": "before", "session": "mine-0"})  # as after a restart of this page
+        sent = self.practise_against({"on": True, "session": "a building", "points": []}, refuse=("/api/live/start",))
+        self.assertEqual([(p, b["replaces"]) for p, b in sent], [("/api/live/start", "")])  # it asked to start only if nothing runs; no reading, no stop
+        self.assertIsNone(serve.stored("house-practice.json"))
+
+    def test_practice_uses_only_its_own_session(self):
+        serve.keep("house-practice.json", {"since": "now"})
+        sent = self.practise_against({"on": False, "session": None, "points": []})
+        starts = [b for p, b in sent if p == "/api/live/start"]
+        self.assertEqual([(b["replaces"], b["exclusive"], b["header"]["origin"]) for b in starts], [("", True, "synthetic"), ("mine-1", True, "synthetic")])
+        self.assertTrue(all(b["session"] in ("mine-1", "mine-2") for p, b in sent if p == "/api/live/readings"))
+        self.assertEqual(sent[-1], ("/api/live/stop", {"by": "practice link", "session": "mine-2"}))
+
+    def test_a_package_of_two_models_is_refused(self):
+        who, day = ("a" * 64, "w" * 64), {"series": {"zone_temp_c": [20.0]}, "model_sha256": "a" * 64, "weather_sha256": "w" * 64}
+        for days, after, good in ((day, who, True), ({**day, "model_sha256": "b" * 64}, who, False), ({**day, "weather_sha256": "x" * 64}, who, False), (day, ("b" * 64, "w" * 64), False)):
+            with patch.object(serve, "inputs_of", side_effect=[who, after]), patch.object(serve, "model", return_value={"name": "Shed", "sha256": "a" * 64}), patch.object(serve, "day", return_value=(200, json.dumps(days).encode(), False)), \
+                    patch.object(serve, "calibration", return_value={"pass": True, "basis": "Practice bills"}), patch.object(serve, "point_list", return_value={"bindings": [{"id": "zone_temp"}]}):
+                if good:
+                    doc = serve.package("shed")
+                    self.assertEqual((doc["points"], doc["weather_sha256"], doc["calibration"]["basis"]), (["zone_temp"], "w" * 64, "Practice bills"))
+                else:
+                    with self.assertRaises(serve.Busy):
+                        serve.package("shed")
+
+    def test_the_list_of_a_house_names_no_output(self):
+        with patch.object(serve, "winter", return_value={"zone_temp_c": [20.0]}):
+            self.assertEqual([r["id"] for r in serve.point_list("house")["bindings"]], ["zone_temp", "outdoor_temp", "supply_air_temp"])
 
     def test_the_made_thermostat_switches_the_made_relays(self):
         latest = {n: {"kind": k, "value": None, "simulated": None, "twin": n} for n, k in (("zone_temp", "observation"), ("heat_relay", "feedback"), ("cool_relay", "feedback"))}

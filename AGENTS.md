@@ -55,6 +55,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-31 | this change | Live predictions have sessions: practice readings are `synthetic` and never mix with a linked building. The small apps drop a reading after five minutes, say *Change not confirmed* when nobody knows, and judge a building by all its rooms. A building package belongs to one model and one weather file, and lists its points. |
 | 2026-12-31 | this change | Files and functions that nothing used are gone: four helpers of Lesson 15, a panel of the full viewer and single functions. |
 | 2026-12-31 | this change | Lesson 14: one rule for the unit of a temperature (`edge/units.js`) for the page, the decision of the edge service and the readings for the twin server. Device, review and configuration have to agree; a missing or unknown unit is an error and never a guess. |
 | 2026-12-31 | this change | The page takes only the plain address of a twin server, and no request follows an answer that leads elsewhere. The scan of the read-only build refuses the address of the commands everywhere but where they are listed. |
