@@ -1,0 +1,164 @@
+import { useCallback, useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { loadBuildings, loadModel, type Model } from './data';
+import Duo from './Duo';
+import Xray from './Xray';
+import { type Calibration, get, LIMIT_C, type Minute, miss, type Project, roomSensors, send, trend } from './link';
+import './office.css';
+
+type Lamp = 'green' | 'amber' | 'red' | 'grey';
+const STEPS = ['Model', 'Calibrate', 'Link', 'Live'] as const;
+type Step = 0 | 1 | 2 | 3;
+const MONTHS = 'JFMAMJJASOND';
+const f = (n: number, digits = 1) => n.toFixed(digits).replace('-', '−');
+
+function Months({ c }: { c: Calibration }) {
+  const [on, setOn] = useState<number | null>(null);
+  const top = Math.max(...(c.bills ?? []), ...(c.model ?? [])) * 1.08;
+  return (
+    <div className="months" onPointerLeave={() => setOn(null)}>
+      {c.model!.map((m, i) => (
+        <div key={i} className="month" tabIndex={0} onPointerEnter={() => setOn(i)} onFocus={() => setOn(i)} onBlur={() => setOn(null)}>
+          <div className="bars">
+            {c.bills && <i className="bill" style={{ height: `${(c.bills[i] / top) * 100}%` }} />}
+            <i className="made" style={{ height: `${(m / top) * 100}%` }} />
+          </div>
+          <span>{MONTHS[i]}</span>
+          {on === i && <div className="says">{c.bills && <p><i className="bill" />Bill <b>{Math.round(c.bills[i]).toLocaleString('en-US')}</b></p>}<p><i className="made" />Model <b>{Math.round(m).toLocaleString('en-US')}</b> kWh</p></div>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** One number of Guideline 14 on its scale. The shaded part is what is allowed. */
+function Gauge({ name, value, limit, signed }: { name: string; value: number; limit: number; signed?: boolean }) {
+  const far = limit * 2, x = (v: number) => (signed ? 50 + (v / far) * 50 : (v / far) * 100), ok = Math.abs(value) <= limit;
+  return (
+    <div className="gauge">
+      <div className="row"><span>{name}</span><b>{f(value)}%</b></div>
+      <div className="track"><i style={{ left: `${signed ? x(-limit) : 0}%`, right: `${100 - x(limit)}%` }} /><em data-ok={ok || undefined} style={{ left: `${Math.min(100, Math.max(0, x(value)))}%` }} /></div>
+      <small>{signed ? `within ±${limit}%` : `up to ${limit}%`}</small>
+    </div>
+  );
+}
+
+function Bills({ id, onDone, onClose, had }: { id: string; onDone: () => void; onClose?: () => void; had: boolean }) {
+  const [text, setText] = useState<string[]>(Array(12).fill('')), [error, setError] = useState('');
+  const put = (i: number, v: string) => {
+    const many = v.trim().split(/[\s;]+|,(?!\d{3}\b)/).filter(Boolean); // a pasted row or column from a spreadsheet fills the rest
+    setText((old) => (many.length > 1 ? old.map((o, k) => (k >= i && k - i < many.length ? many[k - i] : o)) : old.map((o, k) => (k === i ? v : o))));
+  };
+  const save = (body: number[] | null) => send(`${id}/bills`, body).then(onDone, (e) => setError(e.message));
+  const values = text.map((x) => Number(x.replace(/,/g, '')));
+  return (
+    <form className="bills" onSubmit={(e) => { e.preventDefault(); save(values); }}>
+      <h3>Electricity bills, kWh</h3>
+      <div>{text.map((v, i) => <label key={i}>{'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[i]}<input inputMode="decimal" value={v} onChange={(e) => put(i, e.target.value)} onPaste={(e) => { e.preventDefault(); put(i, e.clipboardData.getData('text')); }} /></label>)}</div>
+      {error && <p className="error">{error}</p>}
+      <button className="main" disabled={text.some((x) => !x.trim()) || values.some((x) => !(x >= 0))}>Compare</button>
+      {had && <button type="button" onClick={() => save(null)}>Remove mine</button>}
+      {onClose && <button type="button" onClick={onClose}>Cancel</button>}
+    </form>
+  );
+}
+
+/** The file that takes the building from the office to the site. */
+function Package({ id, ok }: { id: string; ok: boolean }) {
+  return <><a className="main" href={`data/${id}/package`} download>Download building package</a><p className="note">{ok ? 'Load it in the site app.' : 'Not calibrated yet. The site app can show it, but do not trust its numbers.'}</p></>;
+}
+
+function Office() {
+  const [list, setList] = useState<{ id: string; name: string }[]>([]), [id, setId] = useState(location.hash.slice(1));
+  const [p, setP] = useState<Project | null>(null), [model, setModel] = useState<Model | null>(null), [rows, setRows] = useState<Minute[]>([]);
+  const [step, setStep] = useState<Step | null>(null), [edit, setEdit] = useState(false), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const read = useCallback(() => (id ? get<Project>(`${id}/project`).then((x) => { setP(x); setError(''); }, (e) => setError(e.message)) : Promise.resolve()), [id]);
+  useEffect(() => { loadBuildings().then((b) => { setList(b); setId((i) => (b.some((x) => x.id === i) ? i : b[0].id)); }, (e) => setError(e.message)); }, []);
+  useEffect(() => {
+    if (!id) return;
+    let alive = true;
+    history.replaceState(null, '', `#${id}`);
+    setP(null); setModel(null); setRows([]); setStep(null); setEdit(false);
+    read();
+    loadModel(id).then((m) => alive && setModel(m), (e) => alive && setError(e.message));
+    const timer = setInterval(read, 5000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [id, read]);
+  const now = p?.id === id ? p : null, sensor = now ? roomSensors(now.live)[0]?.point : undefined, state = now?.live.state;
+  useEffect(() => {
+    if (!sensor || state === 'off') { setRows([]); return; }
+    let alive = true;
+    const load = () => trend(id, sensor).then((r) => alive && setRows(r), () => undefined);
+    load();
+    const timer = setInterval(load, 15000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [id, sensor, state]);
+
+  const c = now?.calibration, live = now?.live, off = miss(rows);
+  const lamps: [Lamp, string][] = !now ? STEPS.map(() => ['grey', '']) : [
+    ['green', 'Ready'],
+    c!.pass ? ['green', c!.practice ? 'Passes · practice bills' : 'Passes'] : c!.pass === false ? ['red', 'Not there yet'] : ['amber', c!.working ? 'Simulating a year' : 'Needs bills'],
+    live!.state === 'off' ? ['grey', 'Not linked'] : live!.state === 'silent' ? ['red', 'Went silent'] : ['green', live!.practice ? 'Practice link' : 'Linked'],
+    live!.state === 'off' || live!.state === 'silent' ? ['grey', 'Waiting'] : !off ? ['amber', 'Warming up'] : off.size > LIMIT_C ? ['red', 'Drifting'] : ['green', 'In tune'],
+  ];
+  const last = (key: 'measured' | 'simulated') => { const v = [...rows].reverse().find((r) => r[key] !== null)?.[key]; return v == null ? '–' : `${f(v * 1.8 + 32)}°F`; };
+  const next = lamps.findIndex(([l]) => l !== 'green'), open = (step ?? (next < 0 ? 3 : next)) as Step;
+  const act = (work: Promise<unknown>) => { setBusy(true); work.then(read, (e) => setError(e.message)).finally(() => setBusy(false)); };
+
+  return (
+    <main>
+      <header>
+        <h1>Model desk</h1>
+        <div className="tabs">{list.map((b) => <button key={b.id} aria-pressed={b.id === id} onClick={() => setId(b.id)}>{b.name}</button>)}</div>
+        {now?.advanced && <a href={now.advanced} target="_blank" rel="noreferrer">Advanced</a>}
+      </header>
+      <ol>
+        {STEPS.map((name, i) => (
+          <li key={name} data-lamp={lamps[i][0]} data-open={open === i || undefined}>
+            <button onClick={() => { setStep(i as Step); setEdit(false); }} aria-current={open === i ? 'step' : undefined}><i /><b>{name}</b><span>{lamps[i][1]}</span></button>
+          </li>
+        ))}
+        <li className="edge" aria-hidden="true"><span>Office</span><span>On site</span></li>
+      </ol>
+      {error && <p className="error">{error}</p>}
+      {now && c && live && (
+        <section key={`${id}${open}`}>
+          {open === 0 && (model ? <Xray key={id} model={model} /> : <div className="wait"><i />Opening the model</div>)}
+          {open === 1 && (
+            <>
+              <div className="wide">{c.model ? <><p className="key">{c.bills && <><i className="bill" />Bills</>}<i className="made" />Model</p><Months c={c} /></> : <div className="wait"><i />{c.error ?? 'Simulating a year'}</div>}</div>
+              <div className="side">
+                {edit || (!c.bills && c.model) ? <Bills id={id} had={Boolean(c.bills) && !c.practice} onDone={() => { setEdit(false); read(); }} onClose={c.bills ? () => setEdit(false) : undefined} /> : c.pass !== undefined && (
+                  <>
+                    <h2 data-tone={c.pass ? 'green' : 'red'}>{c.pass ? 'Passes' : c.nmbe! > 5 ? 'Model uses too little' : c.nmbe! < -5 ? 'Model uses too much' : 'Months are uneven'}</h2>
+                    <Gauge name="Year (NMBE)" value={c.nmbe!} limit={5} signed />
+                    <Gauge name="Month by month (CV)" value={c.cvrmse!} limit={15} />
+                    <p className="note">Guideline 14 limits{c.practice ? '. Practice bills, not a real building' : ''}</p>
+                    {c.pass ? <button className="main" onClick={() => setStep(2)}>Link the building</button> : now.advanced && <a className="main" href={now.advanced} target="_blank" rel="noreferrer">Adjust the model</a>}
+                    <button onClick={() => setEdit(true)}>Use my bills</button>
+                  </>
+                )}
+              </div>
+            </>
+          )}
+          {open === 2 && (
+            <div className="cable" data-on={live.state !== 'off' || undefined} data-lost={live.state === 'silent' || undefined}>
+              <div><b>EnergyPlus</b><span>Office</span></div><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20H300" vectorEffect="non-scaling-stroke" /></svg><div><b>{live.practice ? 'Practice' : 'Edge'}</b><span>{live.practice ? 'Made readings' : 'Normal Framework'}</span></div>
+              <footer>
+                {live.state === 'off' ? <>{<Package id={id} ok={Boolean(c.pass)} />}{live.can_practice ? <button disabled={busy} onClick={() => act(send(`${id}/practice`, true))}>Try a practice link</button> : null}</>
+                  : <><h2 data-tone={live.state === 'silent' ? 'red' : 'green'}>{live.state === 'silent' ? 'No readings arrive' : 'Linked'}</h2>{now.site && <a className="main" href={now.site} target="_blank" rel="noreferrer">Open the site app</a>}{live.practice && <button disabled={busy} onClick={() => act(send(`${id}/practice`, false))}>Unlink</button>}</>}
+              </footer>
+            </div>
+          )}
+          {open === 3 && (live.state === 'off' ? <div className="empty"><h2>Not linked</h2><button className="main" onClick={() => setStep(2)}>Go to Link</button></div> : (
+            <>
+              <div className="wide">{off ? <><p className="key"><i className="sensor" />Sensor <b>{last('measured')}</b><i className="model" />Model <b>{last('simulated')}</b></p><Duo rows={rows} height={240} /></> : <div className="wait"><i />The model is warming up. This takes a few minutes.</div>}</div>
+              <div className="side">{off && <><h2 data-tone={off.size > LIMIT_C ? 'red' : 'green'}>{off.size > LIMIT_C ? 'Drifting' : 'In tune'}</h2><p className="huge">{f(off.size * 1.8)}<small>°F apart</small></p><p className="note">Limit {f(LIMIT_C * 1.8, 0)} °F{live.practice ? '. Practice readings' : ''}</p><button className={off.size > LIMIT_C ? 'main' : ''} onClick={() => setStep(1)}>Calibrate again</button></>}</div>
+            </>
+          ))}
+        </section>
+      )}
+    </main>
+  );
+}
+createRoot(document.getElementById('root')!).render(<Office />);

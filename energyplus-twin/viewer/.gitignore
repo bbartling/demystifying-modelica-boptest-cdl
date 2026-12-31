@@ -4,3 +4,5 @@ dist-read-only/
 public/streaming/
 *.log
 .build.lock
+dist-simple/
+simple/.cache/

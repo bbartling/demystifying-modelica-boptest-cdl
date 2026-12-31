@@ -10,6 +10,7 @@ EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Sta
 
 | Folder | Lesson | Runner |
 | --- | --- | --- |
+| 2026-12-31 | this change | Two small apps beside the full viewer, in [viewer/simple](energyplus-twin/viewer/simple/README.md): an office app with four lights (model, calibrate, link, live) and an x-ray of every room, and a site app with the building in 3D and one drawing of air and water. A building package carries a model from one to the other. |
 | [labs/tutorial00](demystifying-modelica-boptest-cdl/labs/tutorial00/README.md) | Synthetic monthly bill fit, then limited setpoint search | `run_all.py` |
 | [labs/tutorial01](demystifying-modelica-boptest-cdl/labs/tutorial01/README.md) | OpenStudio box comparison and house | `run_all.py` |
 | [labs/tutorial02](demystifying-modelica-boptest-cdl/labs/tutorial02/README.md) | CDL thermostat FMU export and bench test (no EnergyPlus) | `run_all.py` |

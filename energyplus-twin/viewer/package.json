@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "prebuild": "node scripts/copy-streaming.mjs",
+    "build:simple": "tsc -p simple/tsconfig.json --noEmit && vite build -c vite.simple.config.ts",
     "build": "tsc -b && vite build && npm run build:embed",
     "build:read-only": "node scripts/build.mjs --read-only",
     "build:embed": "vite build --config vite.embed.config.ts",
