@@ -43,7 +43,9 @@ A command holds for 5 minutes. After that nobody knows what the equipment does, 
 
 ## Hours ahead
 
-`POST /api/live/ahead` predicts each sensor 1, 5, 15, 30, 60, 120 and 240 minutes ahead from what has arrived. It is a run of its own beside the live one and says what it assumed: the weather of the coming hours as the day before (or as now), and the commands as held, as a plan of setpoints, or as a thermostat with a dead band. `GET /api/live/ahead` shows the last looks and, once the readings are there, their errors by distance beside persistence. A distance is judged after 20 looks. It controls nothing.
+`POST /api/live/ahead` predicts each sensor 1, 5, 15, 30, 60, 120 and 240 minutes ahead from what has arrived. It is a run of its own beside the live one and says what it assumed: the weather of the coming hours as the day before (or as now), and the commands as held, as a plan of setpoints, or as a thermostat with a dead band. `GET /api/live/ahead` shows the last looks and, once the readings are there, their errors by distance beside persistence. Each score row identifies the point, unit and horizon. Compatible temperatures are converted to Celsius and their RMSE is reported in K. Other units use the corresponding unit for RMSE. Repeated requests at the same issue time count once per point and horizon. `coverage` is the fraction of distinct issue times with paired prediction, persistence, EnergyPlus and measured values. At least 20 paired issue times are required for a verdict. These times can be correlated and the verdict is descriptive.
+
+The live verdict compares the twin RMSE with persistence using 0.95 and 1.05 thresholds. It is separate from the [synthetic holdout screening rule](examples/forecast/PROTOCOL.md). Comparisons are provisional after the five-minute settling period and can change with revisions for 12 hours after the target. Only the current setup is judged or displayed. Unmatched setups are deferred until they are current again. Issued predictions remain unchanged. It controls nothing.
 
 ## When room runs out
 

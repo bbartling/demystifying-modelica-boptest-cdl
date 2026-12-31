@@ -59,7 +59,7 @@ The log has two hours in a row at full compressor speed. A capacity verdict also
 - A live test is a different job. It needs written site authorization, named equipment, working interlocks, commands that expire, a manual abort and a verified release.
 - Never write a setpoint or retune a loop because of a residual.
 
-Lesson 10 tests lost communication, a restarted worker, a second operator and release, but [on simulators only](../tutorial10/README.md#what-the-hook-promises).
+Lesson 10 tests lost communication, a restarted worker, a second operator and release, but [on simulators only](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/README.md#what-the-hook-promises).
 
 ## Record the data again
 

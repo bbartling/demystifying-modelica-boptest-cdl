@@ -80,4 +80,4 @@ Bundled files live under `data/sources/`. Offline diagrams: `twin_server/diagram
 
 ## Normal Framework deploy (Lesson 10)
 
-`demystifying-modelica-boptest-cdl/labs/tutorial10/deploy_nf.py` packages `energyplus-twin/viewer/dist/` into NF static files. It **rebuilds the viewer when `dist/` is missing or older than `viewer/src/`** (see `twin_viewer_dist_stale()`). Stale local `dist/` with unchanged hashes caused zero-file NF uploads after viewer UI changes — do not skip the rebuild step manually.
+[The NF packager](https://github.com/normalframework/nf-hvac-functional-test) packages `energyplus-twin/viewer/dist/` into NF static files. It **rebuilds the viewer when `dist/` is missing or older than `viewer/src/`** (see `twin_viewer_dist_stale()`). Stale local `dist/` with unchanged hashes caused zero-file NF uploads after viewer UI changes — do not skip the rebuild step manually.

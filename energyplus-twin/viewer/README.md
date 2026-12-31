@@ -71,7 +71,7 @@ The default drawing shows the bundled house only, and values appear on it only a
 
 After `npm run build`, see `examples/embed-basic.html`. Geometry defaults to `streaming/geometry.json` beside the page.
 
-`labs/tutorial10/deploy_nf.py --package-only` runs this build automatically when `dist/` is missing.
+[The NF package build](https://github.com/normalframework/nf-hvac-functional-test) runs this build automatically when `dist/` is missing.
 
 ## Runtime
 

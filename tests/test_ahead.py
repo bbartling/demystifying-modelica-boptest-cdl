@@ -101,9 +101,9 @@ class AheadTests(tl.LiveCase):
         a, s, _ = self.ready()
         db = a._db()
         for n in range(ahead.LEAST):
-            db.execute("INSERT INTO looks VALUES (?, ?, 'x', '{}')", (n + 1, s.setup))
+            db.execute("INSERT INTO looks VALUES (?, ?, ?, ?)", (n + 1, s.setup, str(n), '{"units":{"zone_temp":"degC"}}'))
             for h, value in ((1, 20.0), (5, 20.5), (15, 22.0)):
-                db.execute("INSERT INTO points VALUES (?, 'zone_temp', ?, '9', ?, 21.0, 25.0, 20.0, 1)", (n + 1, h, value))
+                db.execute("INSERT INTO points VALUES (?, 'zone_temp', ?, '2020-01-01T00:00:00+00:00', ?, 21.0, 25.0, 20.0, 1)", (n + 1, h, value))
         db.commit()
         db.close()
         self.assertEqual([x["verdict"].split(" the")[0] for x in a.score()], ["better than", "better than", "worse than"])

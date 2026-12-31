@@ -288,4 +288,3 @@ Disk per import 166707 bytes, a forecast takes 581155 bytes besides its minutes.
 **Time per predicted minute.** 6.52 s for 839 simulated minutes (720 lead-in, 120 predicted), engine start included: 7.8 ms a minute. One step alone: p50 5.38, p99 7.91, largest 32.18 ms. A minute's work fits in a minute 1865 times over at the largest step. From the request to the finished forecast: 63.2 s.
 
 **Disk per day, extrapolated.** Basis: one forecast that runs all day, 1547 compressed bytes a minute (measured over 839 stored minutes) times 1440, plus one stored day of recording (682580 bytes): 2.9 MB a day before database overhead. The limit of 2000 MB for traces and forecasts is then reached after about 687 days.
-

@@ -500,7 +500,7 @@ Because a relay is real, the rules are strict:
 - Stop, an error or closing the page releases both relays. So does a simulation with no new step for 2 minutes.
 
 #figure(
-  image("../labs/tutorial10/images/boptest_twin_relay.png", width: 86%),
+  #link("https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/images/boptest_twin_relay.png")[Open the original figure],
   caption: [The page served by the Raspberry Pi during the live test on December 23, 2026. Heat SP is 26 °C, the twin zone 21.3 °C, and relay 1 is on.],
 ) <relay-live>
 
@@ -552,7 +552,7 @@ Memory on the 1 GB Pi is tight. Around the relay test about 120 to 180 MB were a
 installed above 120 MB. That is enough for one viewer on a test bench and not for much more.
 
 #figure(
-  image("../labs/tutorial10/images/bench_architecture.svg", width: 84%),
+  #link("https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/images/bench_architecture.svg")[Open the original figure],
   caption: [Lesson 10 bench topology: Windows BOPTEST host, LAN firewall, an edge gateway running Normal Framework, BACnet JCI FEC and the engineer's browser.],
 )
 
@@ -582,7 +582,7 @@ The 1 K limit belongs to this scenario and is not a general acceptance value.
 
 The runner stores the evidence with the result: `skipped`, `mocked`, `docker` or `live_nf`. Only a missing `NF_URL`
 counts as skipped; a refused login or an unreachable server is a failure. The edge gateway run is stored as
-`live_nf` in `labs/tutorial10/evidence/fpt_live_nf_2026-12-23.json`. The plant was a simulation.
+`live_nf` in `https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/evidence/fpt_live_nf_2026-12-23.json`. The plant was a simulation.
 
 = Lesson 11: The points a twin can read and write
 

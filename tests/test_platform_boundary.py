@@ -8,10 +8,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TWIN = ROOT / "energyplus-twin"
+NF_APP = ROOT / "demystifying-modelica-boptest-cdl" / "labs" / "tutorial10" / "nf_app"
 PLATFORM_CALL = re.compile(r"/api/v[12]/(point|bacnet|command|apps)\b")
 PLATFORM_NAME = re.compile(r"normal ?framework|\bbacnet\b", re.I)
 ADAPTERS = {  # the only files of the core folder that call the platform
-    "edge/nf_ports.js", "viewer/src/lib/binding.ts", "viewer/src/lib/nfApi.ts", "viewer/src/lib/nfHook.ts", "viewer/src/lib/opsRead.ts", "viewer/src/lib/relay.ts",
+    "viewer/src/lib/binding.ts", "viewer/src/lib/nfApi.ts", "viewer/src/lib/nfHook.ts", "viewer/src/lib/opsRead.ts", "viewer/src/lib/relay.ts",
 }
 PORTABLE = ("controller/thermostat_core.js", "edge/sequence_core.js", "edge/service.js", "edge/fake_outputs.js", "edge/health.js")
 
@@ -49,7 +50,8 @@ class BoundaryTests(unittest.TestCase):
     def test_only_the_adapters_call_the_platform(self):
         found = {p.relative_to(TWIN).as_posix() for p in sources((".js", ".ts", ".tsx", ".mjs"))
                  if not re.search(r"\.test\.|/scripts/|/examples/|/dist/|/public/", p.as_posix()) and PLATFORM_CALL.search(code_of(p))}
-        self.assertEqual(found, ADAPTERS)
+        expected = ADAPTERS | ({"edge/nf_ports.js"} if NF_APP.is_dir() and (TWIN / "edge/nf_ports.js").is_file() else set())
+        self.assertEqual(found, expected)
 
     def test_portable_control_needs_only_portable_control(self):
         for rel in PORTABLE:

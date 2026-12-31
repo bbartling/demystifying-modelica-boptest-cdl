@@ -21,6 +21,17 @@ LEAST = 20  # looks per horizon before a score is given
 GIVE_UP = dt.timedelta(hours=6)  # a reading that is still not there then is not waited for
 
 
+TEMPERATURE = {"degC", "degF", "K"}
+
+
+def to_celsius(value: float, unit: str) -> float:
+    return (value - 32) * 5 / 9 if unit == "degF" else value - 273.15 if unit == "K" else value
+
+
+def from_celsius(value: float, unit: str) -> float:
+    return value * 9 / 5 + 32 if unit == "degF" else value + 273.15 if unit == "K" else value
+
+
 class Busy(Exception):
     pass
 
@@ -41,6 +52,9 @@ class LookAhead:
         db = sqlite3.connect(self.live.folder / "ahead.db", timeout=20)
         db.execute("CREATE TABLE IF NOT EXISTS looks (id INTEGER PRIMARY KEY, setup TEXT NOT NULL, issue TEXT NOT NULL, doc TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS points (look INTEGER NOT NULL, point TEXT NOT NULL, minutes INTEGER NOT NULL, target TEXT NOT NULL, value REAL, last REAL, simulated REAL, measured REAL, judged INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (look, point, minutes))")
+        db.execute("CREATE TABLE IF NOT EXISTS look_units (look INTEGER PRIMARY KEY, units TEXT NOT NULL)")
+        db.execute("INSERT OR IGNORE INTO look_units SELECT id, COALESCE(json_extract(doc, '$.units'), '{}') FROM looks WHERE id NOT IN (SELECT look FROM look_units)")
+        db.commit()
         return db
 
     def _keep(self, setup: str, got: Mapping[str, Any]) -> None:
@@ -48,10 +62,12 @@ class LookAhead:
         try:
             with db:
                 look = db.execute("INSERT INTO looks (setup, issue, doc) VALUES (?, ?, ?)", (setup, got["issue_at"], json.dumps(got))).lastrowid
+                db.execute("INSERT INTO look_units VALUES (?, ?)", (look, json.dumps(got.get("units", {}))))
                 db.executemany("INSERT INTO points (look, point, minutes, target, value, last, simulated) VALUES (?, ?, ?, ?, ?, ?, ?)",
                                [(look, name, a["minutes"], a["at"], a["value"], t["last"], a["simulated"]) for name, t in got["targets"].items() for a in t["ahead"]])
                 db.execute("DELETE FROM points WHERE look <= ?", (look - KEEP,))
                 db.execute("DELETE FROM looks WHERE id <= ?", (look - KEEP,))
+                db.execute("DELETE FROM look_units WHERE look <= ?", (look - KEEP,))
         finally:
             db.close()
 
@@ -126,46 +142,101 @@ class LookAhead:
 
     # --- comparing ------------------------------------------------------------------------------
     def judge(self) -> None:
-        """Lay the readings beside the looks whose minutes are over. A minute without a usable reading is counted, not filled."""
-        db, now = self._db(), self.live.base.now()
-        try:
-            due = db.execute("SELECT look, point, minutes, target FROM points WHERE judged = 0 AND target <= ?", (iso(now - live.SETTLE),)).fetchall()
-            if not due:
+        """Recheck provisional evidence only against the current matching setup."""
+        with self.live.gate:
+            setup, settings, box = self.live.setup, self.live.settings, self.live.box
+            if not setup or not settings or box is None:
                 return
-            since = dt.datetime.fromisoformat(min(d[3] for d in due)) - 2 * STEP
-            s = self.live.settings
-            units = {k: v for (doc,) in db.execute("SELECT doc FROM looks WHERE id IN (SELECT MAX(id) FROM looks GROUP BY setup)") for k, v in json.loads(doc)["units"].items()}
-            known = telemetry.Known(telemetry.Header(s["header"]), units)
-            known.accept(telemetry.MemorySource(s["header"], self.live._carried(since)).poll(now))
-            done = []
-            for look, point, minutes, target in due:
-                at = dt.datetime.fromisoformat(target)
-                row = telemetry.truth(known, point, at) if point in known.header.points else None
-                if row is not None or now - at > GIVE_UP:
-                    done.append((round(row["value"], 4) if row else None, look, point, minutes))
-            with db:
-                db.executemany("UPDATE points SET measured = ?, judged = 1 WHERE look = ? AND point = ? AND minutes = ?", done)
-        finally:
-            db.close()
+            now = self.live.base.now()
+            db = self._db()
+            try:
+                due = db.execute(
+                    "SELECT p.look, p.point, p.minutes, p.target, p.measured, p.judged FROM points p "
+                    "JOIN looks l ON l.id=p.look WHERE l.setup=? AND p.target<=? "
+                    "AND (p.judged=0 OR p.target>=?)",
+                    (setup, iso(now - live.SETTLE), iso(now - live.REVISE))).fetchall()
+                if not due:
+                    return
+                units = {look: json.loads(doc) for look, doc in db.execute(
+                    "SELECT u.look, u.units FROM look_units u JOIN looks l ON l.id=u.look WHERE l.setup=?", (setup,))}
+                recent = [d for d in due if dt.datetime.fromisoformat(d[3]) >= now - live.REVISE]
+                known_by_units = {}
+                if recent:
+                    since = dt.datetime.fromisoformat(min(d[3] for d in recent)) - 2 * STEP
+                    rows = self.live._carried(since, box)
+                    header = telemetry.Header(settings["header"])
+                    source = telemetry.MemorySource(settings["header"], rows).poll(now)
+                canonical_by_look = {look: {name: "degC" if u in TEMPERATURE else u for name, u in doc.items()}
+                                     for look, doc in units.items()}
+                keys_by_look = {look: tuple(sorted(doc.items())) for look, doc in canonical_by_look.items()}
+                done = []
+                for look, point, minutes, target, previous, was_judged in due:
+                    at = dt.datetime.fromisoformat(target)
+                    measured, judged = None, int(now - at > GIVE_UP)
+                    if now - at <= live.REVISE and point in header.points:
+                        issued = units.get(look, {})
+                        unit = issued.get(point)
+                        canonical = canonical_by_look[look]
+                        key = keys_by_look[look]
+                        if key not in known_by_units:
+                            known = telemetry.Known(header, canonical)
+                            known.accept(source)
+                            known_by_units[key] = known
+                        row = telemetry.truth(known_by_units[key], point, at)
+                        if row is not None:
+                            measured = round(from_celsius(row["value"], unit) if unit in TEMPERATURE else row["value"], 4)
+                            judged = 1
+                    if (measured, judged) != (previous, was_judged):
+                        done.append((measured, judged, look, point, minutes))
+                with db:
+                    db.executemany("UPDATE points SET measured=?, judged=? WHERE look=? AND point=? AND minutes=?", done)
+            finally:
+                db.close()
 
     def score(self) -> list[dict[str, Any]]:
-        """By horizon, for the setup of now: the looks beside doing without a model. No verdict from few looks."""
+        """Report paired errors by point, compatible unit and horizon, counting distinct issue times."""
         self.judge()
         db, out = self._db(), []
         try:
-            rows = db.execute("SELECT p.minutes, p.value, p.last, p.simulated, p.measured, p.judged FROM points p JOIN looks l ON l.id = p.look WHERE l.setup = ?", (self.live.setup,)).fetchall()
+            units = {look: json.loads(doc) for look, doc in db.execute(
+                "SELECT u.look, u.units FROM look_units u JOIN looks l ON l.id=u.look WHERE l.setup=?", (self.live.setup,))}
+            rows = db.execute(
+                "SELECT l.id, l.issue, p.point, p.minutes, p.value, p.last, p.simulated, p.measured, p.judged, p.target "
+                "FROM points p JOIN looks l ON l.id=p.look WHERE l.setup=? ORDER BY l.id",
+                (self.live.setup,)).fetchall()
         finally:
             db.close()
-        rmse = lambda e: round(math.sqrt(sum(x * x for x in e) / len(e)), 4)
-        for h in sorted({r[0] for r in rows}):
-            mine = [r for r in rows if r[0] == h]
-            used = [r for r in mine if None not in r[1:5]]
-            entry = {"minutes": h, "looks": len(mine), "waiting": sum(not r[5] for r in mine), "without_reading": sum(bool(r[5]) and r[4] is None for r in mine), "scored": len(used)}
+        groups = {}
+        now = self.live.base.now()
+        for look, issue, point, h, value, last, simulated, measured, judged, target in rows:
+            unit = units.get(look, {}).get(point)
+            group_unit = "degC" if unit in TEMPERATURE else unit
+            group = groups.setdefault((point, group_unit, h), {})
+            # Repeated requests at the same issue time cannot increase coverage.
+            if issue in group:
+                continue
+            vals = (value, last, simulated, measured)
+            if unit in TEMPERATURE:
+                vals = tuple(to_celsius(v, unit) if v is not None else None for v in vals)
+            group[issue] = (*vals, judged, dt.datetime.fromisoformat(target) > now - live.REVISE)
+        for (point, unit, h), issues in sorted(groups.items(), key=lambda x: (x[0][0], str(x[0][1]), x[0][2])):
+            mine = list(issues.values())
+            used = [r for r in mine if None not in r[:4] and r[4]]
+            entry = {"point": point, "unit": unit, "minutes": h, "looks": len(mine),
+                     "issue_times": len(mine), "waiting": sum(not r[4] for r in mine),
+                     "without_reading": sum(bool(r[4]) and r[3] is None for r in mine),
+                     "scored": len(used), "coverage": len(used) / len(mine),
+                     "provisional": any(r[5] for r in mine)}
             if len(used) >= LEAST:
-                twin, last, alone = (rmse([r[i] - r[4] for r in used]) for i in (1, 2, 3))
-                entry |= {"rmse_k": twin, "persistence_rmse_k": last, "energyplus_alone_rmse_k": alone, "verdict": "better than the last reading" if twin < 0.95 * last else "worse than the last reading" if twin > 1.05 * last else "about as good as the last reading"}
+                errors = [math.sqrt(sum((r[i] - r[3]) ** 2 for r in used) / len(used)) for i in (0, 1, 2)]
+                suffix = "k" if unit == "degC" else "unit"
+                twin, last, alone = errors
+                entry |= {f"rmse_{suffix}": round(twin, 4), f"persistence_rmse_{suffix}": round(last, 4),
+                          f"energyplus_alone_rmse_{suffix}": round(alone, 4),
+                          "verdict": "better than the last reading" if twin < 0.95 * last else
+                          "worse than the last reading" if twin > 1.05 * last else "about as good as the last reading"}
             else:
-                entry["verdict"] = f"too few to judge: {len(used)} of {LEAST}"
+                entry["verdict"] = f"too few to judge: {len(used)} of {LEAST} issue times"
             out.append(entry)
         return out
 
@@ -177,7 +248,7 @@ class LookAhead:
         except live.Off:
             return out
         try:
-            row = db.execute("SELECT doc FROM looks ORDER BY id DESC LIMIT 1").fetchone()
+            row = db.execute("SELECT doc FROM looks WHERE setup=? ORDER BY id DESC LIMIT 1", (self.live.setup,)).fetchone()
         finally:
             db.close()
         out["newest"] = json.loads(row[0]) if row else None

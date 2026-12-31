@@ -1,12 +1,12 @@
 # Edge service: control without a browser
 
-The thermostat of the page works only while a tab is open. This service runs once a minute on the edge device itself. It is simulator-first: **real outputs are switched off in the code** (`FIELD_OUTPUTS` in [`edge_twin.js`](../../demystifying-modelica-boptest-cdl/labs/tutorial10/nf_app/hooks/edge_twin.js)), and no setting can change that. Everything below was tested against doubles, never on equipment.
+The thermostat of the page works only while a tab is open. This service runs once a minute on the edge device itself. It is simulator-first: **real outputs are switched off in the code** (`FIELD_OUTPUTS` in [`edge_twin.js`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/nf_app/hooks/edge_twin.js)), and no setting can change that. Everything below was tested against doubles, never on equipment.
 
 | File | What it does |
 | --- | --- |
 | [`sequence_core.js`](sequence_core.js) | One decision from one set of values: setpoints by schedule, sensor checks, thermostat, minimum times, never both outputs. No clock, network or platform in it. |
 | [`service.js`](service.js) | One minute of work: claims the minute, holds the outputs, decides, switches, reads back, stores its status, then tells the twin server. |
-| [`nf_ports.js`](nf_ports.js) | Normal Framework: points, BACnet reads, commands, stored keys. The only file that knows its addresses. |
+| [`nf_ports.js`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/platform/energyplus-twin/edge/nf_ports.js) | Normal Framework: points, BACnet reads, commands, stored keys. The only file that knows its addresses. |
 | [`fake_outputs.js`](fake_outputs.js) | Simulated relays with 16 priorities and a lease. |
 | [`health.js`](health.js) | Free memory, load and temperature of the device, read once a minute from Linux files. What can not be read is reported as not known. |
 
@@ -37,7 +37,7 @@ Every change by a person names who asked, and the last 200 events are kept. The 
 
 ## Events it goes through without help
 
-[`edge_unattended.test.js`](../../tests/js/edge_unattended.test.js) runs the real service and the real platform adapter on doubles with a made clock.
+[`edge_unattended.test.js`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/tests/js/edge_unattended.test.js) runs the real service and the real platform adapter on doubles with a made clock.
 
 | Event | What happens |
 | --- | --- |
@@ -50,7 +50,7 @@ Every change by a person names who asked, and the last 200 events are kept. The 
 
 ## Size
 
-Measured with [`edge_footprint.js`](../../tests/js/edge_footprint.js) on the packaged hook for one day of made minutes, in a container with 160 MB, Node 22 on x86-64: the JavaScript heap grows by 2 MB after the first hour and then stays, the whole process takes 37 MB more than Node with its HTTP client alone, and a minute needs about 10 ms of processor time. With 5 % of one core a minute takes 0.5 s in the middle and 3.4 s at most. **This is not a Raspberry Pi**: how much slower its processor is, and what Normal Framework itself needs, has to be measured there. The hook brings no database, no simulation and no package from outside.
+Measured with [`edge_footprint.js`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/tests/js/edge_footprint.js) on the packaged hook for one day of made minutes, in a container with 160 MB, Node 22 on x86-64: the JavaScript heap grows by 2 MB after the first hour and then stays, the whole process takes 37 MB more than Node with its HTTP client alone, and a minute needs about 10 ms of processor time. With 5 % of one core a minute takes 0.5 s in the middle and 3.4 s at most. **This is not a Raspberry Pi**: how much slower its processor is, and what Normal Framework itself needs, has to be measured there. The hook brings no database, no simulation and no package from outside.
 
 ## Not known about Normal Framework
 

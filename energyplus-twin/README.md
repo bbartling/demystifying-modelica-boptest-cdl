@@ -50,7 +50,7 @@ The service page (`/`), the same React build at [`/viewer/`](viewer/README.md) o
 | `GET /api/runs/{run_id}/values` | Latest or ranged point values |
 | `POST /api/runs/{run_id}/inputs` | Setpoints and overrides (`Idempotency-Key` required) |
 
-Writables such as `heating_setpoint_c` and `cooling_setpoint_c` map to EnergyPlus actuators (see [`model/io_map.json`](model/io_map.json)). Refresh them on your step interval; if a client stops posting, overrides go stale and the IDF schedules resume. Optional `control_owner` on create plus header `X-Control-Owner` on `inputs`, `advance`, and `stop` gives one controlling client per run. Remote hosting can set env `TWIN_API_KEY`; mutating routes then need `Authorization: Bearer …`. The service does not run CDL or FMU loops internally — use [`examples/edge_client.py`](examples/edge_client.py), [`examples/cdl_controller.py`](examples/cdl_controller.py), the [Lesson 10 hook](../demystifying-modelica-boptest-cdl/labs/tutorial10/nf_app/hooks/eplus_twin.js), or [`fmu/README.md`](fmu/README.md).
+Writables such as `heating_setpoint_c` and `cooling_setpoint_c` map to EnergyPlus actuators (see [`model/io_map.json`](model/io_map.json)). Refresh them on your step interval; if a client stops posting, overrides go stale and the IDF schedules resume. Optional `control_owner` on create plus header `X-Control-Owner` on `inputs`, `advance`, and `stop` gives one controlling client per run. Remote hosting can set env `TWIN_API_KEY`; mutating routes then need `Authorization: Bearer …`. The service does not run CDL or FMU loops internally — use [`examples/edge_client.py`](examples/edge_client.py), [`examples/cdl_controller.py`](examples/cdl_controller.py), the [Lesson 10 hook](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/nf_app/hooks/eplus_twin.js), or [`fmu/README.md`](fmu/README.md).
 
 ~~~bash
 # Agent bootstrap JSON (also GET /api/agent)
@@ -81,8 +81,8 @@ The **twin host** is a computer that runs Docker and the `twin` service (EnergyP
 | Building physics, heat pump, fans | Twin host: EnergyPlus in the `twin` container | [`twin_server/eplus_worker.py`](twin_server/eplus_worker.py), [`model/house.idf`](model/house.idf) |
 | Weather | Twin host: Chicago O'Hare TMY3 EPW bundled with EnergyPlus in the image | [`data/guideline14.json`](data/guideline14.json) (`USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw`), [`Dockerfile`](Dockerfile) |
 | Unattended control on the edge device, simulated outputs only | Normal Framework schedule | [`edge/`](edge/README.md) |
-| Control logic (CDL, timers, FMU, BACnet) | Edge or any host that can reach the twin API | [`examples/edge_client.py`](examples/edge_client.py), [`controller/thermostat_core.js`](controller/thermostat_core.js) + [`eplus_twin.js`](../demystifying-modelica-boptest-cdl/labs/tutorial10/nf_app/hooks/eplus_twin.js) |
-| React 3D house page | Browser on edge or on the twin host (`/viewer/`) | [`viewer/`](viewer/README.md); Normal Framework app via [`deploy_nf.py`](../demystifying-modelica-boptest-cdl/labs/tutorial10/deploy_nf.py) |
+| Control logic (CDL, timers, FMU, BACnet) | Edge or any host that can reach the twin API | [`examples/edge_client.py`](examples/edge_client.py), [`controller/thermostat_core.js`](controller/thermostat_core.js) + [`eplus_twin.js`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/nf_app/hooks/eplus_twin.js) |
+| React 3D house page | Browser on edge or on the twin host (`/viewer/`) | [`viewer/`](viewer/README.md); Normal Framework app via [`deploy_nf.py`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/deploy_nf.py) |
 | Optional CDL or FMU **HTTP sidecars** | Separate containers (`--profile cdl` / `fmu`) | [`controller/controller_service.py`](controller/controller_service.py), [`docker-compose.yml`](docker-compose.yml), [`fmu/README.md`](fmu/README.md) |
 | IDF native thermostat fallback | Twin host when inputs are stale or null | [`model/house.idf`](model/house.idf) |
 
@@ -149,7 +149,7 @@ The CDL thermostat is written once, in [`controller/thermostat_core.js`](control
 
 | Client | How it gets the same controller |
 | --- | --- |
-| Normal Framework hook [`eplus_twin.js`](../demystifying-modelica-boptest-cdl/labs/tutorial10/nf_app/hooks/eplus_twin.js) | The source loads `thermostat_core.js`. [`deploy_nf.py`](../demystifying-modelica-boptest-cdl/labs/tutorial10/deploy_nf.py) bundles that file into the packaged hook, so Normal Framework still gets one self-contained file |
+| Normal Framework hook [`eplus_twin.js`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/nf_app/hooks/eplus_twin.js) | The source loads `thermostat_core.js`. [`deploy_nf.py`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/deploy_nf.py) bundles that file into the packaged hook, so Normal Framework still gets one self-contained file |
 | [`examples/cdl_controller.py`](examples/cdl_controller.py) | Runs [`controller/controller_service.py`](controller/controller_service.py), the same loop in standard-library Python |
 | A compiled Modelica/CDL FMU | The same service with `--backend fmu`, in its own small container. The FMU decides the call; the margins and the unit check stay the shared ones |
 
@@ -166,6 +166,7 @@ The controller containers are clients of the twin over HTTP, like any other. The
 
 ~~~bash
 python -m unittest tests.test_controller_parity -v
+# In the prepared nf-hvac-functional-test workspace
 node --test tests/js/controller_parity.test.js
 ~~~
 
@@ -178,7 +179,7 @@ They run the vectors through `thermostat_core.js`, the source hook, the hook pac
 | You want to change | Change this, not the IDF |
 | --- | --- |
 | Setpoints, fan, unit on or off | `POST /api/runs/{run_id}/inputs` |
-| Control sequence (CDL, PID, FPT) | Your client: [`examples/cdl_controller.py`](examples/cdl_controller.py) or the [Lesson 10 hook](../demystifying-modelica-boptest-cdl/labs/tutorial10/nf_app/hooks/eplus_twin.js) |
+| Control sequence (CDL, PID, FPT) | Your client: [`examples/cdl_controller.py`](examples/cdl_controller.py) or the [Lesson 10 hook](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/nf_app/hooks/eplus_twin.js) |
 | A sensor or actuator the API should offer | The tables in [`eplus_worker.py`](twin_server/eplus_worker.py), which use `get_variable_value`, `get_actuator_handle` and `set_actuator_value` of the EnergyPlus Python API |
 | More zones or units, a Modelica FMU, another engine | An adapter behind [`EngineAdapter`](adapter_contract.py). More zones belong in this same IDF, scored again |
 | The building itself | This IDF, through Lesson 0; then `python -m twin_server.guideline14` scores it again |

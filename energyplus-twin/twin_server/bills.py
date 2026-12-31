@@ -297,5 +297,3 @@ def weather_years(facts: Mapping[str, Any], kind: str, years: Sequence[int] | No
             raise ValueError(f"{name} holds the weather of {own}, not of {', '.join(map(str, years))}")
         return [own], []
     return sorted(set(years or needed)), [finding("typical-weather", f"{name} is a typical year. Its July is not the July of a bill, so a difference may be the weather")]
-
-

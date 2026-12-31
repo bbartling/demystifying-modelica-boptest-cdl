@@ -19,10 +19,12 @@ commands recorded 0 to 3 minutes late. Weather has fronts and overcast days, so 
 when an on-off unit switches is not known.
 
 **Measure.** rmse / rmse of persistence for each case (one building, season and sensor), as geometric mean over cases, with the share of cases more than 5 % worse than persistence and
-the worst case. Differences below 0.02 K count as equal. Shown by horizon (1, 5, 15, 30, 60, 120, 240 minutes), by state (unit on, unit off, steady hours, hours of use begin or end)
+the worst case. The implemented ratio floors each RMSE separately at 0.02 K before division. Two errors at or below the floor therefore tie. Differences below 0.02 K above or across the floor need not tie. The earlier wording described an absolute-difference rule and was imprecise. A change to that rule requires a new protocol version. Shown by horizon (1, 5, 15, 30, 60, 120, 240 minutes), by state (unit on, unit off, steady hours, hours of use begin or end)
 and by disturbance (outdoor moves more than 2 K, sun). Also beside EnergyPlus alone, the mean of five minutes and the same time yesterday.
 
 **What may be said afterwards.** "Better than persistence at horizon h" only where the ratio is below 0.95 in the holdout and at most 10 % of the cases are more than 5 % worse. Everything
 else is reported as not shown. None of this is evidence about a real building.
 
 **Not allowed.** Changing the rule, MEMORY, PRIOR or the features after seeing the holdout and reporting the same holdout again; leaving cases out; tuning on the soak's formula building.
+
+**Clarification after review.** The synthetic holdout screening rule remains a ratio below 0.95 and at most 10% of cases above 1.05. It is separate from the live per-point comparison described in [LIVE.md](../../LIVE.md).

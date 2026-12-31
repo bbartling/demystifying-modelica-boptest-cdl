@@ -24,6 +24,7 @@ In Docker, run the commands in the container, and write only to the volume `/dat
 Version 0.2.0 has no backup command, and keeps model edits **inside its container**. The steps below were rehearsed with the installed image on copies; the rehearsal decides nothing and installs nothing.
 
 ~~~bash
+# In the prepared nf-hvac-functional-test workspace
 cd demystifying-modelica-boptest-cdl/labs/tutorial10
 python rehearse_upgrade.py pair --old-image energyplus-twin:0.2 --new-image energyplus-twin:0.3 --old-package <kept package> --new-package <new package> --installed-manifest live.json --out <new folder>
 ~~~
@@ -36,7 +37,7 @@ It refuses when anything below is not proven: the kept package equals the instal
 | 2. Stop | `docker compose stop twin` in the old checkout. Do not use `down` or `up --build` | the container is stopped and still there |
 | 3. Back up | with `docker cp`: `/data`, `/app/energyplus-twin/data/model_workspace` and `/app/energyplus-twin/model/house.idf`. Copy the folder to another disk | the rehearsal accepted the same kind of backup |
 | 4. New server | set `TWIN_CORS` to the origin of the edge page, import the edits ([commands](README.md#upgrade-from-a-version-without-a-model-store)), start | `/health` says 0.3.0; model and runs are there |
-| 5. New page | [edge runbook](../demystifying-modelica-boptest-cdl/labs/tutorial10/EDGE_RUNBOOK.md), with `--memory-command` | hashes agree. Outputs can not be armed until a person adds a reviewed `pin` |
+| 5. New page | [edge runbook](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/EDGE_RUNBOOK.md), with `--memory-command` | hashes agree. Outputs can not be armed until a person adds a reviewed `pin` |
 
 Between 4 and 5 the old page works with the new server. The other order works too: the new page closes what the old server lacks and says why.
 

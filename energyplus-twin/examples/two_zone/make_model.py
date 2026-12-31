@@ -88,7 +88,7 @@ def source() -> dict:
         "ZoneInfiltration:DesignFlowRate": {f"{zone} Infiltration": {"zone_or_zonelist_or_space_or_spacelist_name": zone, "schedule_name": "Always On",
                                                                      "design_flow_rate_calculation_method": "AirChanges/Hour", "air_changes_per_hour": 0.3} for zone in LOADS_W},
         "HVACTemplate:Thermostat": {"Comfort": {"constant_heating_setpoint": 21, "constant_cooling_setpoint": 24}},
-        "HVACTemplate:Zone:VAV": {f"{zone} VAV": {"zone_name": zone, "template_vav_system_name": "AHU", "template_thermostat_name": "Comfort", 
+        "HVACTemplate:Zone:VAV": {f"{zone} VAV": {"zone_name": zone, "template_vav_system_name": "AHU", "template_thermostat_name": "Comfort",
                                                   "zone_minimum_air_flow_input_method": "Scheduled", "minimum_air_flow_fraction_schedule_name": f"{zone} Minimum Flow",
                                                   "outdoor_air_method": "Flow/Zone", "outdoor_air_flow_rate_per_zone": 0.02,
                                                   "reheat_coil_type": "Electric", "damper_heating_action": "Normal"} for zone in LOADS_W},
