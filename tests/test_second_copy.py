@@ -207,7 +207,9 @@ class LostDuringTheCleanup(base.Made):
         elif kind == "receipt changed":
             receipt.write_text(receipt.read_text() + " ")
         elif kind == "now on the first disk":
-            self.enterContext(mock.patch.object(second_copy, "disks", lambda p: (hash(Path(p)), frozenset({1}))))
+            change = mock.patch.object(second_copy, "disks", lambda p: (hash(Path(p)), frozenset({1})))
+            change.start()
+            self.addCleanup(change.stop)
 
     KINDS = ("second copy gone", "first archive gone", "whole disk gone", "replaced by the same bytes", "changed with its old time", "receipt changed", "now on the first disk")
 

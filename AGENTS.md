@@ -2,6 +2,8 @@
 
 Guide for AI agents and contributors. Read before changing lessons; add an enhancement-log entry when you do.
 
+For a new building or a UI change, start with the [engineering checklist](energyplus-twin/AGENTS.md). It covers the offline SciPy and service fitting routes, physics experiments, holdout evidence, live tuning and viewer verification. [EnergyPlus-MCP](energyplus-twin/MCP.md) is optional. The [Normal Framework app](https://github.com/normalframework/nf-hvac-functional-test) has its own source, packaging and release checks.
+
 ## Purpose
 
 EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Standard 231 CDL thermostat and its test. The shared [house inputs](demystifying-modelica-boptest-cdl/labs/house.json) define a box and a more detailed house. Keep synthetic calibration, setpoint tuning and closed-loop simulation distinct.
@@ -18,7 +20,7 @@ EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Sta
 | [labs/tutorial07](demystifying-modelica-boptest-cdl/labs/tutorial07/README.md) | Two-instance FMU memory check and scalability notes | `run_all.py` |
 | [labs/tutorial08](demystifying-modelica-boptest-cdl/labs/tutorial08/README.md) | Optional CDL functional performance testing (`blast.py`, EnergyPlus actuators, deployable NF hook `cdl-fpt-demo`) | `run_all.py` |
 | [labs/tutorial09](demystifying-modelica-boptest-cdl/labs/tutorial09/README.md) | BOPTEST 0.9 Docker + Flask + Unity digital twin (`simulate.py`, `flask_app.py`, shared overlay `twin_ui.js` also packaged by Lesson 10); SKIP when BOPTEST is unreachable | `run_all.py` |
-| [labs/tutorial10](demystifying-modelica-boptest-cdl/labs/tutorial10/README.md) | Normal Framework serves the Unity twin; NF hook drives BOPTEST; FPT (`fpt.py`); bench diagram; shared `twin_ui.js` overlay with optional live bench sensor vs BOPTEST twin delta | `run_all.py` |
+| [labs/tutorial10](demystifying-modelica-boptest-cdl/labs/tutorial10/README.md) | Normal Framework operator app, hooks and functional tests | External repository |
 | [labs/tutorial11](demystifying-modelica-boptest-cdl/labs/tutorial11/README.md) | Standalone EnergyPlus BAS points list (`inventory.py` writes `POINTS_LIST.md`) plus six per-system matrices verified on EnergyPlus 26.1.0 (`vav_box.md`, `ahu.md`, `central_plant.md`, `chiller.md`, `cooling_tower.md`, `heat_pump.md`; 155 readable, 78 writable rows) | run separately |
 | [labs/tutorial12](demystifying-modelica-boptest-cdl/labs/tutorial12/README.md) | Offline field-comparison pilot (`replay.py`, synthetic log); `--publish` refreshes `REPORT.md` and the figure | `run_all.py` |
 | [labs/tutorial13](demystifying-modelica-boptest-cdl/labs/tutorial13/README.md) | Upstream Alfalfa: strengths and limits (reading) | none |

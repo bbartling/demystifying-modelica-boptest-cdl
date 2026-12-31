@@ -22,6 +22,10 @@ def connect(case, root: Path, known: bool = True) -> Path:
     """Connect it for one test, and give its folder."""
     folder = root / SECOND
     folder.mkdir(exist_ok=True)
-    case.enterContext(mock.patch.dict(os.environ, TWIN_ARCHIVE_COPY_DIR=str(folder)))
-    case.enterContext(mock.patch.object(second_copy, "disks", disks if known else lambda p: (disks(p)[0], None)))
+    change = mock.patch.dict(os.environ, TWIN_ARCHIVE_COPY_DIR=str(folder))
+    change.start()
+    case.addCleanup(change.stop)
+    change = mock.patch.object(second_copy, "disks", disks if known else lambda p: (disks(p)[0], None))
+    change.start()
+    case.addCleanup(change.stop)
     return folder

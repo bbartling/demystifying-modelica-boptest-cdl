@@ -4,6 +4,35 @@ Before proposing a model fit, read [the calibration guide](CALIBRATION.md) and t
 
 Read **`GET /api/agent`** (or `agent.json` at the service root) first. It lists bootstrap commands, API paths, defaults, and error shape.
 
+## Agent checklist for a new building
+
+For advanced IDF inspection beyond the service's supported settings, follow [the optional EnergyPlus-MCP procedure](MCP.md). Keep edits in a scratch copy and validate imports with the target engine.
+
+1. **Establish the baseline.** Confirm the intended server, model revision, EnergyPlus build, geometry, HVAC graph, weather and billing boundary. Keep the original IDF and evidence private. For a calibrated import, reproduce the prior fit before proposing changes. For a fresh model, validate a short run and a baseline year. A single modeled floor needs its own metering boundary or a defensible allocation. Whole-building bills alone cannot validate that floor.
+2. **Build the evidence table.** Align bill start and end dates, time zone, fuels, energy units, missing intervals and actual weather. Reserve later periods before fitting. Document estimates and exclusions. Keep design weather and illustrative temperatures out of measured evidence. A fresh annual run or a stored score from the example house cannot qualify an import.
+3. **Choose what can move.** Read [the parameter policy](data/calibration_policy.json) and [calibration guide](CALIBRATION.md). Lock known operating hours, setpoints and equipment sequences. With monthly data start with one baseload and one weather-sensitive parameter, subject to the sensitivity check. Separate lights from plugs only with independent evidence. Require schedules or counts for people, and measured airflow or operating evidence before trading ventilation against infiltration. Record units, initial value, defensible bounds, source, sensitivity and reason for every free or fixed parameter.
+4. **Choose a fitting route.** [Offline SciPy](examples/calibration/README.md) uses `scipy.optimize.minimize` with bounded, scaled Nelder–Mead in [calibration_fit.fit](examples/calibration/calibration_fit.py). Supply a simulator returning interval kWh keyed by start, end and fuel. Adapt the house example's object bindings before using a different IDF. Cap evaluations and compare starts. The [service fit](twin_server/calibration_plan.py) uses bounded damped Gauss–Newton from three starts. The browser's synthetic lab is a separate teaching example. Record which route ran.
+5. **Review the physics.** Use [PHYSICS.md](PHYSICS.md) and the model-specific report. Compare conduction, convection, zone air solver and timestep choices as separate experiments with identical weather and controls. Check material data and affected surfaces before choosing CondFD, EMPD or HAMT. Record requested and effective timesteps, warnings, comfort, capacity and runtime. Never optimize solver names to lower bill error.
+6. **Deliver a decision.** Report per-fuel baseline and candidate NMBE and CVRMSE, sign convention, sample counts, degrees of freedom, applicable acceptance criteria, holdout dates and bound hits. Include the revision diff, reproducible run IDs, limitations and rollback target. With no independent data, mark validation outstanding. Stage the candidate for review.
+7. **Tune in shadow mode.** Follow [LIVE.md](LIVE.md). Use only readings available at issue time. Trend raw and corrected residuals beside persistence by zone, horizon and operating state. Preserve missing and withheld minutes. Freeze learning during suspected faults, stale telemetry or overrides. Test proposed physical changes on a separate revision and replay healthy and fault periods before promotion. A residual alone cannot distinguish a sensor issue from a sequence, airflow or envelope error.
+
+## Maintain and verify the browser
+
+Start with [TwinApp.tsx](viewer/src/TwinApp.tsx) for host-specific tabs, [workbench](viewer/src/components/workbench) for model and physics tools, [geometry](viewer/src/components/geometry) for IDF rendering and [the lab](viewer/src/lab) for calibration examples. Preserve the distinction between example, simulated and observed data. Verify units, stale and unavailable states, zoom and selection, narrow layouts and a multizone model. Keep platform deployment code in [NF functional testing](https://github.com/normalframework/nf-hvac-functional-test).
+
+From the repository root, with Python dependencies installed, run these checks individually.
+
+```sh
+python -m unittest discover -s tests -p "test_calibration*.py"
+python -m unittest discover -s tests -p "test_platform_boundary.py"
+cd energyplus-twin/viewer
+npm ci
+npm test
+npm run build
+```
+
+Read the fixture requirements at the top of the relevant [browser checks](viewer/scripts). Use disposable storage and a dedicated test port. The journey test publishes revisions. Keep it away from an operator's server and private demonstration.
+
 ## Bootstrap (Docker + UI)
 
 From the repository root:

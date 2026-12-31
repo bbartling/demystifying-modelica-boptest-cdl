@@ -92,7 +92,9 @@ class GraphTests(unittest.TestCase):
 
     def test_a_zone_is_added_with_data_only(self):
         """One more line in the load table gives a building with three zones. No code of the service knows it."""
-        self.enterContext(mock.patch.object(sys, "path", [str(APP / "examples" / "two_zone"), *sys.path]))
+        change = mock.patch.object(sys, "path", [str(APP / "examples" / "two_zone"), *sys.path])
+        change.start()
+        self.addCleanup(change.stop)
         import make_model
 
         adapter = EnergyPlusAdapter()

@@ -102,7 +102,9 @@ class Made(unittest.TestCase):
 
     # --- room ------------------------------------------------------------------------------------
     def disk(self, free_mb):
-        self.enterContext(mock.patch.object(live_storage.shutil, "disk_usage", return_value=mock.Mock(free=free_mb * MB)))
+        change = mock.patch.object(live_storage.shutil, "disk_usage", return_value=mock.Mock(free=free_mb * MB))
+        change.start()
+        self.addCleanup(change.stop)
 
 
 class RoomTests(Made):
