@@ -32,8 +32,9 @@ export async function answer({ twin, doc }: { twin: string; doc: Packed }, path:
   if (first === doc.id && what === 'day' && doc.days[more]) return doc.days[more];
   if (first === doc.id && what === 'live') return twin ? linkOf(await json(`${twin}/api/live`), doc.model_sha256) : { state: 'off', practice: false, can_practice: false, text: '', age_s: null, raw: { points: [] } };
   if (first === doc.id && what === 'now') {
+    // 404: a twin server from before this answer; the rooms are still compared
     const off = (e: { status?: number }) => { if (e.status === 409) return null; throw e; };
-    const [zones, latest] = await Promise.all([json(`${twin}/api/live/zones?minutes=15`).catch(off), json(`${twin}/api/live/latest`).catch(off)]);
+    const [zones, latest] = await Promise.all([json(`${twin}/api/live/zones?minutes=15`).catch(off), json(`${twin}/api/live/latest`).catch((e) => (e.status === 404 ? null : off(e)))]);
     return { rooms: zones ? newestPairs(zones) : [], points: (latest?.points ?? []).filter((p: { value: number | null }) => p.value !== null) };
   }
   if (first === doc.id && what === 'trend') return json(`${twin}/api/live/trend?minutes=180&point=${encodeURIComponent(more)}`);

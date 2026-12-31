@@ -1,5 +1,5 @@
 import type { SessionInfo } from './session';
-import { fromLiveMsg, type TwinSignals, emptySignals } from './liveTypes';
+import { fromLiveMsg, type TwinSignals } from './liveTypes';
 
 export type FlaskStatus = {
   status: string;
@@ -69,8 +69,4 @@ export async function flaskLivePoll(): Promise<{ signals: TwinSignals; info: Ses
 
 export async function flaskStart(mode: string, heatSp: number, stepS: number): Promise<void> {
   await flaskCommand({ action: 'start', mode, heat_sp_c: heatSp, step_s: stepS, period: 'peak_heat_day' });
-}
-
-export function flaskSignalsFromError(): TwinSignals {
-  return emptySignals('unavailable');
 }
