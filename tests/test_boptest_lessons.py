@@ -1,6 +1,6 @@
 """Lessons 9 and 10: BOPTEST client, CDL supervisor, Flask bridge, NF app package, and moved Lesson 11.
 
-BOPTEST is replaced by tests/boptest_mock.py and Normal Framework by tests/nf_mock.js, so CI needs no Docker.
+BOPTEST is replaced by tests/boptest_mock.py, so CI needs no Docker.
 """
 from __future__ import annotations
 

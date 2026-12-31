@@ -21,7 +21,7 @@ sys.path.insert(0, str(COURSE))
 
 import run_all  # noqa: E402
 
-NF_LESSON = (LABS / "tutorial10" / "nf_app").is_dir()
+NF_LESSON = (LABS / "tutorial10" / "run_all.py").is_file()
 
 
 def installed_numbers(numbers):

@@ -11,6 +11,8 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import isolated_twin
+from repo_paths import APP
+sys.path.insert(0, str(APP))
 from twin_server import ahead, live
 
 NOW = dt.datetime(2026, 1, 12, 15, tzinfo=dt.timezone.utc)
