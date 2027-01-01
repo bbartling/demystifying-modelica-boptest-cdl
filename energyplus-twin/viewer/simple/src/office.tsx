@@ -72,7 +72,8 @@ function Package({ id, c }: { id: string; c: Calibration }) {
 function Office() {
   const [list, setList] = useState<{ id: string; name: string }[]>([]), [id, setId] = useState(location.hash.slice(1));
   const [p, setP] = useState<Project | null>(null), [model, setModel] = useState<Model | null>(null), [rows, setRows] = useState<Minute[]>([]), [rooms, setRooms] = useState<Pair[]>([]), [picked, setPicked] = useState<string>();
-  const [step, setStep] = useState<Step | null>(null), [edit, setEdit] = useState(false), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const [step, setStep] = useState<Step | null>(null), [edit, setEdit] = useState(false), [error, setError] = useState(''), [refused, setRefused] = useState(''), [busy, setBusy] = useState(false); // refused: what was asked for and not done. The next look at the link does not wipe it away
+  useEffect(() => { if (!refused) return; const timer = setTimeout(() => setRefused(''), 20000); return () => clearTimeout(timer); }, [refused]);
   const asking = useRef(0), drawn = useRef(0);
   const read = useCallback(() => { // a late answer changes nothing
     if (!id) return Promise.resolve();
@@ -84,7 +85,7 @@ function Office() {
     if (!id) return;
     let alive = true;
     history.replaceState(null, '', `#${id}`);
-    setP(null); setModel(null); setRows([]); setRooms([]); setPicked(undefined); setStep(null); setEdit(false);
+    setP(null); setModel(null); setRows([]); setRooms([]); setPicked(undefined); setStep(null); setEdit(false); setRefused('');
     read();
     loadModel(id).then((m) => alive && setModel(m), (e) => alive && setError(e.message));
     const timer = setInterval(read, 5000);
@@ -129,7 +130,7 @@ function Office() {
   ];
   const last = (key: 'measured' | 'simulated') => { const v = [...rows].reverse().find((r) => r[key] !== null)?.[key]; return v == null ? '–' : `${f(v * 1.8 + 32)}°F`; };
   const next = lamps.findIndex(([l]) => l !== 'green'), open = (step ?? (next < 0 ? 3 : next)) as Step;
-  const act = (work: Promise<unknown>) => { setBusy(true); work.then(read, (e) => setError(e.message)).finally(() => setBusy(false)); };
+  const act = (work: Promise<unknown>) => { setBusy(true); setRefused(''); work.catch((e) => setRefused(e.message)).then(read).finally(() => setBusy(false)); };
 
   return (
     <main>
@@ -146,7 +147,7 @@ function Office() {
         ))}
         <li className="edge" aria-hidden="true"><span>Office</span><span>On site</span></li>
       </ol>
-      {error && <p className="error">{error}</p>}
+      {(refused || error) && <p className="error">{refused || error}</p>}
       {now && c && live && (
         <section key={`${id}${open}`}>
           {open === 0 && (model ? <Xray key={id} model={model} /> : <div className="wait"><i />Opening the model</div>)}
@@ -179,7 +180,7 @@ function Office() {
           {open === 3 && (live.state === 'off' ? <div className="empty"><h2>Not linked</h2><button className="main" onClick={() => setStep(2)}>Go to Link</button></div> : (
             <>
               <div className="wide">{off ? <><p className="key"><b>{name}</b><i className="sensor" />Sensor <b>{last('measured')}</b><i className="model" />Model <b>{last('simulated')}</b></p><Duo rows={rows} height={240} /></> : <div className="wait"><i />The model is warming up. This takes a few minutes.</div>}</div>
-              <div className="side">{off && <><h2 data-tone={all!.lamp}>{all!.text}</h2><p className="huge">{f(off.size * 1.8)}<small>°F apart</small></p><p className="note">This room: {name}, {off.count} minutes. Limit {f(LIMIT_C * 1.8, 0)} °F{live.practice ? '. Practice readings' : ''}</p><p className="note">{all!.fresh} of {all!.sensors} {all!.sensors === 1 ? 'room sensor reports' : 'room sensors report'}{all!.far > 0 ? `, ${all!.far} off` : ''}. Enough history: {all!.known} of {all!.sensors}</p>{assumed.length > 0 && <p className="note">Nobody sends all of the weather. EnergyPlus assumes {assumed.join(', ')}.</p>}{all!.lamp !== 'green' && now.site && <a className="main" href={now.site} target="_blank" rel="noreferrer">Investigate difference</a>}{all!.lamp !== 'green' && <p className="note">Look at sensor, schedule and equipment before the model.</p>}</>}</div>
+              <div className="side">{off && <><h2 data-tone={all!.lamp}>{all!.text}</h2><p className="huge">{f(off.size * 1.8)}<small>°F apart</small></p><p className="note">This room: {name}, {off.count} minutes. Limit {f(LIMIT_C * 1.8, 0)} °F{live.practice ? '. Practice readings' : ''}</p><p className="note">{all!.fresh} of {all!.sensors} {all!.sensors === 1 ? 'room sensor reports' : 'room sensors report'}{all!.far > 0 ? `, ${all!.far} off` : ''}. Enough history: {all!.known} of {all!.sensors}</p>{assumed.length > 0 && <p className="note">Nobody sends all of the weather. EnergyPlus assumes {assumed.join(', ')}.</p>}{all!.lamp !== 'green' && live.state !== 'warming' && now.site && <a className="main" href={now.site} target="_blank" rel="noreferrer">Investigate difference</a>}{all!.lamp !== 'green' && live.state !== 'warming' && <p className="note">Look at sensor, schedule and equipment before the model.</p>}</>}</div>
             </>
           ))}
         </section>
