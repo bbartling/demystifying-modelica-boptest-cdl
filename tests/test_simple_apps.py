@@ -114,12 +114,16 @@ class SimpleApps(unittest.TestCase):
 
     def test_the_newest_minute_with_both(self):
         zone = {"point": "a", "twin": "a.temp_c", "sensor": "ok", "state": ["ok"] * 3, "age_s": [0] * 3, "measured": [20.0, 21.0, 22.0], "simulated": [19.0, 20.5, None]}
-        doc = {"minutes": [{"target": f"2026-01-01T10:0{i}:00+00:00"} for i in range(3)], "zones": [zone, {**zone, "point": "old", "state": ["stale"] * 3, "age_s": [480, 540, 600]}, {**zone, "simulated": [None] * 3}]}
+        doc = {"session": "s", "minutes": [{"target": f"2026-01-01T10:0{i}:00+00:00", "status": "issued"} for i in range(3)], "zones": [zone, {**zone, "point": "old", "state": ["stale"] * 3, "age_s": [480, 540, 600]}, {**zone, "simulated": [None] * 3}]}
         relay, silent = {"point": "heat_relay", "value": 0.0, "simulated": None}, {"point": "cool_relay", "value": None, "simulated": None}
         wall = {"point": "physics:south_wall_in_c", "value": None, "simulated": 15.5}
-        with patch.object(serve, "ask", side_effect=lambda b, path: {"points": [relay, silent, wall]} if path == "/api/live/latest" else doc):
-            self.assertEqual(serve.rooms_now("house"), {"rooms": [{"point": "a", "twin": "a.temp_c", "at": "2026-01-01T10:01:00+00:00", "sensor": 21.0, "model": 20.5, "good": True},
-                                                                  {"point": "old", "twin": "a.temp_c", "at": "2026-01-01T09:52:00+00:00", "sensor": 21.0, "model": 20.5, "good": False}], "points": [relay, wall]})
+        with patch.object(serve, "ask", side_effect=lambda b, path: {"session": "s", "points": [relay, silent, wall]} if path == "/api/live/latest" else doc):
+            self.assertEqual(serve.rooms_now("house"), {"session": "s", "rooms": [{"point": "a", "twin": "a.temp_c", "at": "2026-01-01T10:01:00+00:00", "sensor": 21.0, "model": 20.5, "good": True, "held": False},
+                                                                  {"point": "old", "twin": "a.temp_c", "at": "2026-01-01T09:52:00+00:00", "sensor": 21.0, "model": 20.5, "good": False, "held": False}], "points": [relay, wall]})
+            doc["minutes"][1]["status"] = "withheld"  # the outdoor temperature is too old, and the rooms go on
+            self.assertEqual([r["held"] for r in serve.rooms_now("house")["rooms"]], [True, True])
+            doc["session"] = "of another link"
+            self.assertEqual(serve.rooms_now("house"), {"session": None, "rooms": [], "points": []})
 
     def test_rooms_that_miss_their_setpoint(self):
         import gzip
@@ -143,13 +147,14 @@ class SimpleApps(unittest.TestCase):
         with patch.object(serve, "ask", ask), patch.object(serve, "winter", return_value=series):
             self.assertEqual([r["id"] for r in serve.point_list("house")["bindings"]], ["outdoor_temp", "room:room_0", "room:room_1", "room:room_2", "temp:cc.outlet_temp_c", "temp:box.outlet_temp_c", "temp:dry.outlet_temp_c", "damper:box.damper_fraction", "valve:cc", "status:sf"])  # the fourth has no temperature, and what only EnergyPlus knows needs no point
             serve.link("house", True)
-            self.assertEqual((sent[-1][1]["replaces"], sent[-1][1]["header"]["origin"], sent[-1][1]["weather_max_age_s"]), ("", "recorded", 3600))
-            self.assertEqual([p["point"] for p in sent[-1][1]["header"]["points"]], ["outdoor_temp", "room_0", "room_1", "room_2", "cc.outlet_temp_c", "box.outlet_temp_c", "dry.outlet_temp_c", "box.damper_fraction", "valve:cc", "status:sf", "physics:box.outlet_flow_kg_s", "physics:cc.total_cooling_w"])
+            self.assertEqual([p["point"] for p in sent[-1][1]["header"]["points"] if p.get("optional")], ["outdoor_humidity", "sun_direct", "sun_diffuse", "wind_speed", "wind_direction"])
+            self.assertEqual((sent[-1][1]["replaces"], sent[-1][1]["header"]["origin"], "weather_max_age_s" in sent[-1][1]), ("", "recorded", False))  # a sensor that stopped is not good for an hour
+            self.assertEqual([p["point"] for p in sent[-1][1]["header"]["points"] if not p.get("optional")], ["outdoor_temp", "room_0", "room_1", "room_2", "cc.outlet_temp_c", "box.outlet_temp_c", "dry.outlet_temp_c", "box.damper_fraction", "valve:cc", "status:sf", "physics:box.outlet_flow_kg_s", "physics:cc.total_cooling_w"])
             serve.keep("house-practice.json", {"since": "now"})
             with self.assertRaises(ValueError):
                 serve.link("house", True)
 
-    def practise_against(self, live, refuse=()):
+    def practise_against(self, live, refuse=(), answers="synthetic"):
         """The practice link with a twin server on which something runs already. Returns every change that it asked for."""
         series, sent = {"zone_temp_c": [20.0] * 145, "outdoor_temp_c": [0.0] * 145}, []
 
@@ -159,7 +164,7 @@ class SimpleApps(unittest.TestCase):
                 if path in refuse:
                     raise urllib.error.HTTPError(path, 409, "conflict", {}, io.BytesIO(b"{}"))
                 if path == "/api/live/start":
-                    return {"session": f"mine-{sum(p == path for p, _ in sent)}"}
+                    return {"session": f"mine-{sum(p == path for p, _ in sent)}", "origin": answers}
                 if path == "/api/live/readings" and len(body["readings"]) < 100:
                     (serve.CACHE / "house-practice.json").unlink()  # the first minute was sent: somebody unlinks
                 return {}
@@ -181,6 +186,17 @@ class SimpleApps(unittest.TestCase):
         self.assertEqual([(b["replaces"], b["exclusive"], b["header"]["origin"]) for b in starts], [("", True, "synthetic"), ("mine-1", True, "synthetic")])
         self.assertTrue(all(b["session"] in ("mine-1", "mine-2") for p, b in sent if p == "/api/live/readings"))
         self.assertEqual(sent[-1], ("/api/live/stop", {"by": "practice link", "session": "mine-2"}))
+
+    def test_practice_takes_no_session_that_is_not_its_own(self):
+        serve.keep("house-practice.json", {"since": "now"})
+        stop = [0]
+
+        def sleep(_):  # the worker would try again in a minute: somebody unlinks first
+            stop[0] += 1
+            (serve.CACHE / "house-practice.json").unlink(missing_ok=True)
+        with patch.object(serve.threading.Event, "wait", lambda *a: sleep(0) or False):
+            sent = self.practise_against({"on": False, "session": None, "points": []}, answers="recorded")
+        self.assertEqual([p for p, _ in sent], ["/api/live/start"])  # no reading, and no stop
 
     def test_a_package_of_two_models_is_refused(self):
         who, day = ("a" * 64, "w" * 64), {"series": {"zone_temp_c": [20.0]}, "model_sha256": "a" * 64, "weather_sha256": "w" * 64}

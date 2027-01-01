@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Building, { Diamond, type Dial, type Physics } from './Building';
 import { at, clock, type Day, degrees, first, isDark, slug, loadBuildings, loadDay, loadModel, type Model, plain, power, rangeOf, roomPoints, type Season, sky, sun, tint, turn, type Turned, type Unit } from './data';
 import Duo from './Duo';
-import { get, hold, isFresh, LIMIT_C, type Reading, type Took, zoneOf, type Live, type Minute, miss, type Pair, send, trend } from './link';
+import { assumedOf, get, heldWhy, hold, isFresh, LIMIT_C, type Reading, type Took, zoneOf, type Live, type Minute, miss, type Pair, send, trend } from './link';
 import { drawingOf, families, pointsOf, realOf } from './plant';
 import Points from './Points';
 import { surfacePoints } from './shape';
@@ -99,24 +99,31 @@ export default function App() {
   const [now, setNow] = useState(false); // the screen shows the sensors instead of a simulated day
   const [pairs, setPairs] = useState<Record<number, Pair>>({}), [rows, setRows] = useState<Minute[]>([]), [byGap, setByGap] = useState(false);
   const [said, setSaid] = useState<Reading[]>([]);
-  const chosen = useRef(false), reread = useRef<() => void>(() => undefined);
+  const chosen = useRef(false), reread = useRef<() => void>(() => undefined), session = useRef<string | null>(null); // whose readings are on the screen. Nothing of one link is ever shown as another one
   useEffect(() => {
     if (!id || !model) return;
     let alive = true;
     chosen.current = false;
-    setLink(null); setPairs({}); setSaid([]); setNow(false); setByGap(false);
+    let asking = 0, shown = 0;
+    const forget = () => { chosen.current = false; setPairs({}); setSaid([]); setRows([]); setAsked(null); setNow(false); setByGap(false); };
+    session.current = null;
+    setLink(null); forget();
     const read = async () => {
+      const mine = ++asking;
       try {
-        const l = await get<Live>(`${id}/live`), found: Record<number, Pair> = {}, live = l.state !== 'off' && l.state !== 'other' ? await get<{ rooms: Pair[]; points: Reading[] }>(`${id}/now`) : { rooms: [], points: [] };
+        const l = await get<Live>(`${id}/live`), found: Record<number, Pair> = {}, live = l.state !== 'off' && l.state !== 'other' ? await get<{ session: string | null; rooms: Pair[]; points: Reading[] }>(`${id}/now`) : { session: null, rooms: [], points: [] };
         for (const p of live.rooms) {
           const zone = zoneOf(model.zones, p.twin);
           if (zone >= 0) found[zone] = p;
         }
-        if (!alive) return;
-        const linked = l.state !== 'off' && l.state !== 'other';
+        if (!alive || mine < shown) return; // a late answer changes nothing
+        const linked = l.state !== 'off' && l.state !== 'other', whose = linked ? l.raw.session ?? null : null;
+        if (linked && live.session !== whose) return; // another link began between the two answers; the next look sees all of it
+        shown = mine;
+        if (whose !== session.current) { session.current = whose; forget(); }
         setLink(l); setPairs((old) => (linked ? { ...old, ...found } : {})); setSaid(live.points); setHeard(Date.now()); setClockMs(Date.now()); // a room that is not told any more keeps its last reading, with its time
         if (!linked) setNow(false); else if (Object.keys(found).length && !chosen.current) { chosen.current = true; setNow(true); }
-      } catch { if (alive) { setLink((l) => l && { ...l, state: 'silent' }); setHeard(0); } }
+      } catch { if (alive && mine > shown) { setLink((l) => l && { ...l, state: 'silent' }); setHeard(0); } }
     };
     read();
     reread.current = read;
@@ -127,12 +134,14 @@ export default function App() {
   const isNow = (z: number | null) => z !== null && !!pairs[z] && isFresh(pairs[z], clockMs), lives = Object.keys(pairs).filter((z) => isNow(Number(z))).length;
   useEffect(() => { // the live thermostat was turned: it is told once, a moment after the last press
     if (!id || !asked || asked.sent) return;
-    const timer = setTimeout(() => hold(id, asked.to).catch((): Took => 'refused').then((took) => {
+    const timer = setTimeout(() => hold(id, asked.to, session.current).catch((): Took => 'refused').then((took) => {
       const told = { taken: '', refused: 'The thermostat did not take it. Nothing was changed', unsure: 'Change not confirmed. Check the setpoints in a minute', replaced: 'Somebody else turned it at the same time' }[took];
       setAsked((a) => (a !== asked ? a : told ? null : { ...a, sent: Date.now() })); setSorry(told); setTimeout(() => reread.current(), 1500);
     }), 900);
     return () => clearTimeout(timer);
   }, [id, asked]);
+  const canTurn = !!link?.control && !link.control.silent;
+  useEffect(() => { if (!canTurn) setAsked((a) => (a && !a.sent ? null : a)); }, [canTurn]); // an order that waits ends with the thermostat that it was for
   useEffect(() => { if (!sorry) return; const timer = setTimeout(() => setSorry(''), 15000); return () => clearTimeout(timer); }, [sorry]);
   useEffect(() => { // it answered
     if (asked?.sent && control && (asked.to ? Math.abs(control.heat_c - asked.to[0]) + Math.abs(control.cool_c - asked.to[1]) < 0.02 : !control.held)) setAsked(null);
@@ -147,7 +156,7 @@ export default function App() {
     read();
     const timer = setInterval(read, 20000);
     return () => { alive = false; clearInterval(timer); };
-  }, [id, sensor]);
+  }, [id, sensor, link?.raw.session]);
   const gap = (p: Pair) => p.sensor - p.model, gapText = (c: number) => { const v = (c * (unit === 'F' ? 1.8 : 1)).toFixed(1).replace(/^-0\.0$/, '0.0'); return `${v.startsWith('-') ? v.replace('-', '\u2212') : `+${v}`}°`; };
 
   const last = useRef(0);
@@ -171,7 +180,7 @@ export default function App() {
   }, []);
 
   const range = useMemo(() => (now && byGap ? { low: -2.2, high: 2.2 } : model && !now ? rangeOf(day, model.zones) : { low: Math.floor(Math.min(18, ...Object.values(pairs).filter((p) => isFresh(p, clockMs)).map((p) => p.sensor))), high: Math.ceil(Math.max(26, ...Object.values(pairs).filter((p) => isFresh(p, clockMs)).map((p) => p.sensor))) }), [day, model, now, byGap, pairs, clockMs]);
-  const readings = now && model ? model.zones.map((_, z) => (isNow(z) ? (byGap ? gap(pairs[z]) : pairs[z].sensor) : null)) : null;
+  const readings = now && model ? model.zones.map((_, z) => (isNow(z) && !(byGap && pairs[z].held) ? (byGap ? gap(pairs[z]) : pairs[z].sensor) : null)) : null;
   const kinds = useMemo(() => (model ? families(model) : []), [model]);
   const family = kinds.find((f) => f.id === kind) ?? kinds[0] ?? null, item = family?.items.find((i) => i.id === which[family.id]) ?? family?.items[0] ?? null;
   const plant = useMemo(() => (model ? drawingOf(model, day, family, item) : null), [model, day, family, item]);
@@ -180,7 +189,7 @@ export default function App() {
     if (f) { setKind(f.id); setWhich((w) => ({ ...w, [f.id]: f.items.find((i) => i.zone === zone)!.id })); setPart(null); } else setRoom(zone);
   };
   const real = useMemo(() => (now && plant ? realOf(plant, points) : null), [now, plant, points]);
-  const table = useMemo(() => (model && plant && screen === 'system' ? pointsOf(plant, model, day, t, real, control, link?.outdoor === 'web') : []), [model, plant, screen, day, t, real, control, link?.outdoor]);
+  const table = useMemo(() => (model && plant && screen === 'system' ? pointsOf(plant, model, day, t, real, control) : []), [model, plant, screen, day, t, real, control]);
   const physics = useMemo((): Physics[] => (model && physical ? surfacePoints(model).flatMap((s) => { const v = now ? at(real?.sim ?? null, s.name, 0) : at(day, s.name, t); return v === null || (s.name === 'roof_in_c' && !roof) ? [] : [{ key: s.name, name: s.label, at: s.at, value: degrees(v, unit) }]; }) : []), [model, physical, now, real, day, t, unit, roof]);
   const where = model?.place.latitude ?? 42, date = day?.date ?? (season === 'winter' ? '2026-01-15' : '2026-07-15');
   const clockNow = new Date(Date.now() + ((model?.place.longitude ?? -88) / 15) * 3600000), minute = clockNow.getUTCHours() * 60 + clockNow.getUTCMinutes();
@@ -194,7 +203,7 @@ export default function App() {
     if (!model || !day) return null;
     if (room !== null && now) {
       const m = pairs[room], off = miss(rows), old = m && !isNow(room);
-      return { title: plain(model.zones[room].name), big: old ? 'No reading now' : m ? '' : 'No sensor', word: '', color: '', facts: (old ? [['Last reading', degrees(m.sensor, unit, 1)], ['Read at', hour(m.at)]] : m ? [['Sensor', degrees(m.sensor, unit, 1)], ['Model', degrees(m.model, unit, 1)], ['Difference', gapText(gap(m))], ...(off ? [['Usually apart', gapText(off.size).slice(1)]] : [])] : []) as [string, string][], rows, curve: undefined, low: undefined, high: undefined, close: () => setRoom(null) };
+      return { title: plain(model.zones[room].name), big: old ? 'No reading now' : m ? '' : 'No sensor', word: '', color: '', facts: (old ? [['Last reading', degrees(m.sensor, unit, 1)], ['Read at', hour(m.at)]] : m ? [['Sensor', degrees(m.sensor, unit, 1)], ['Model', degrees(m.model, unit, 1)], ['Difference', m.held ? heldWhy(link) : gapText(gap(m))], ...(off ? [['Usually apart', gapText(off.size).slice(1)]] : [])] : []) as [string, string][], rows, curve: undefined, low: undefined, high: undefined, close: () => setRoom(null) };
     }
     if (room !== null) {
       const p = roomPoints(day, model.zones[room]), temp = at(day, p.temp, t), heat = at(day, p.heat, t) ?? 0, cool = at(day, p.cool, t) ?? 0, warms = heat > 20 && (temp ?? 0) < (at(day, p.low, t) ?? 99) + 1; // warm supply air into a room that is warm already is no call for heat
@@ -220,13 +229,14 @@ export default function App() {
         lamps: only ? [{ name: 'Wants heat', on: only.heat, tone: 'heat' }, { name: 'Wants cool', on: only.cool, tone: 'cool' }] : [{ name: 'Heat relay', on: heat, tone: 'heat' }, { name: 'Cool relay', on: cool, tone: 'cool' }],
         note: asked?.sent ? 'Takes up to a minute' : control.writes === 'practice' ? 'Practice sensor' : control.writes === 'nothing' ? 'Watch only, relays not switched' : sensorName, busy: asked && !asked.sent ? 50 : null };
     }
-    if (now) return pairs[room] ? { big: degrees(pairs[room].sensor, unit, 1), rows: [{ name: 'Model', value: degrees(pairs[room].model, unit, 1), tone: '' }, { name: 'Difference', value: gapText(gap(pairs[room])), tone: '' }], note: control?.silent ? 'The thermostat does not answer' : sensorName, busy: null } : null;
+    if (now) return pairs[room] ? { big: degrees(pairs[room].sensor, unit, 1), rows: [{ name: 'Model', value: degrees(pairs[room].model, unit, 1), tone: '' }, { name: 'Difference', value: pairs[room].held ? '–' : gapText(gap(pairs[room])), tone: '' }], note: pairs[room].held ? heldWhy(link) : control?.silent ? 'The thermostat does not answer' : sensorName, busy: null } : null;
     const z = model.zones[room], p = roomPoints(day, z), key = slug(z.id), low = turned[key]?.[0] ?? at(day, p.low, t) ?? z.hold?.[0], high = turned[key]?.[1] ?? at(day, p.high, t) ?? z.hold?.[1];
     const press = (which: 0 | 1, by: 1 | -1) => (model.can_try && low != null && high != null ? () => setTurned((all) => ({ ...all, [key]: turn(all[key] ?? [low, high], which, by, unit) })) : undefined);
     const row = (name: string, v: number | null | undefined, which: 0 | 1, tone: string) => (v == null || v < 0 || v > 45 ? [] : [{ name, value: degrees(v, unit), up: press(which, 1), down: press(which, -1), tone }]);
     return { big: degrees(at(day, p.temp, t), unit, 1), rows: [...row('Heat to', low, 0, 'heat'), ...row('Cool to', high, 1, 'cool')], note: turned[key] ? 'Held all day' : 'Simulated', busy: trying };
   };
-  const compared = now && room === null && screen === 'building' && model ? Object.entries(pairs).map(([z, p]) => ({ z: Number(z), p, d: gap(p), old: !isNow(Number(z)) })).sort((a, b) => Number(a.old) - Number(b.old) || Math.abs(b.d) - Math.abs(a.d)) : [];
+  const compared = now && room === null && screen === 'building' && model ? Object.entries(pairs).map(([z, p]) => ({ z: Number(z), p, d: p.held ? 0 : gap(p), old: !isNow(Number(z)) })).sort((a, b) => Number(a.old) - Number(b.old) || Math.abs(b.d) - Math.abs(a.d)) : [];
+  const assumed = now ? assumedOf(link) : [], basis = !model?.calibration?.pass ? 'not calibrated' : model.calibration.practice ? 'practice bills' : 'monthly electricity only';
   const newest = (lives ? compared.filter((x) => !x.old) : compared).reduce((a, x) => Math.max(a, Date.parse(x.p.at)), 0);
   return (
     <main onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true); } }} onDragLeave={(e) => { if (e.target === e.currentTarget || !e.relatedTarget) setOver(false); }} onDrop={(e) => { e.preventDefault(); void load(e.dataTransfer.files[0]); }} data-dark={dark || undefined} style={{ background: `radial-gradient(120% 90% at 50% 35%, ${sky(light.height)}, color-mix(in srgb, ${sky(light.height)} 82%, #6d6256))` }}>
@@ -244,7 +254,7 @@ export default function App() {
       <header>
         <div className="which">
           <button className="title" aria-expanded={menu} disabled={!list.length} onClick={() => setMenu(!menu)}>{list.find((b) => b.id === id)?.name ?? ''}{list.length > 0 && <svg viewBox="0 0 12 8"><path d="M1 1l5 5 5-5" /></svg>}</button>
-          {link && <p className="link" data-state={canLive && !lives ? 'silent' : link.state}><i />{link.state === 'off' ? `Not linked · simulated${!model?.calibration?.pass ? ' · not calibrated' : model.calibration.practice ? ' · practice bills' : ''}` : link.state === 'other' ? 'Office has a newer model' : link.state === 'silent' ? 'No readings' : link.state === 'warming' && !canLive ? 'Warming up' : canLive && !lives ? 'No readings' : link.practice ? 'Practice link' : 'Linked'}</p>}
+          {link && <p className="link" data-state={canLive && !lives ? 'silent' : link.state}><i />{link.state === 'off' ? `Not linked · simulated · ${basis}` : link.state === 'other' ? 'Office has a newer model' : link.state === 'silent' ? 'No readings' : canLive && !lives ? 'No readings' : `${link.state === 'warming' ? 'Warming up' : link.practice ? 'Practice link' : 'Linked'} · ${basis}`}</p>}
           {menu && <div className="menu">{list.map((b) => <button key={b.id} aria-current={b.id === id || undefined} onClick={() => { setId(b.id); setMenu(false); }}>{b.name}</button>)}{opener}</div>}
         </div>
         <nav>{(['building', 'system'] as const).map((s) => <button key={s} aria-pressed={screen === s} onClick={() => setScreen(s)}>{s === 'building' ? 'Building' : 'System'}</button>)}</nav>
@@ -264,8 +274,8 @@ export default function App() {
       {compared.length > 0 && (
         <section className="card pairs" aria-label="Sensor and model, room by room">
           <div><table><thead><tr><th>{compared.length > 1 ? `${compared.length} rooms` : 'Room'}</th><th>Sensor</th><th>Model</th><th>Diff</th></tr></thead>
-            <tbody>{compared.map(({ z, p, d, old }) => <tr key={z} data-old={old || undefined} data-far={(!old && Math.abs(d) > LIMIT_C) || undefined} onClick={() => pickRoom(z)}><td>{plain(model!.zones[z].name)}</td><td>{old ? '–' : degrees(p.sensor, unit, 1)}</td><td>{old ? '–' : degrees(p.model, unit, 1)}</td><td><span>{old ? hour(p.at) : gapText(d)}</span></td></tr>)}</tbody></table></div>
-          <p>{!lives ? 'Last' : link?.practice ? 'Practice' : 'Live'}, {hour(newest)}{lives > 0 && lives < compared.length ? `. ${compared.length - lives} without a reading` : ''}<button aria-pressed={byGap} onClick={() => setByGap(!byGap)}>Color by difference</button></p>
+            <tbody>{compared.map(({ z, p, d, old }) => <tr key={z} data-old={old || undefined} data-far={(!old && !p.held && link?.state !== 'warming' && Math.abs(d) > LIMIT_C) || undefined} onClick={() => pickRoom(z)}><td>{plain(model!.zones[z].name)}</td><td>{old ? '–' : degrees(p.sensor, unit, 1)}</td><td>{old ? '–' : degrees(p.model, unit, 1)}</td><td><span>{old ? hour(p.at) : p.held ? '–' : gapText(d)}</span></td></tr>)}</tbody></table></div>
+          <p>{!lives ? 'Last' : link?.practice ? 'Practice' : 'Live'}, {hour(newest)}{lives > 0 && lives < compared.length ? `. ${compared.length - lives} without a reading` : ''}{lives > 0 && compared.some((x) => !x.old && x.p.held) ? `. ${heldWhy(link)}` : link?.state === 'warming' ? '. Model is warming up' : ''}{assumed.length > 0 && `. Assumed: ${assumed.join(', ')}`}<button aria-pressed={byGap} onClick={() => setByGap(!byGap)}>Color by difference</button></p>
         </section>
       )}
       {!now && Object.keys(turned).length > 0 && <div className="turned">{Object.keys(turned).length === 1 ? 'Thermostat changed' : `${Object.keys(turned).length} thermostats changed`}<button onClick={() => setTurned({})}>Reset</button></div>}
@@ -276,7 +286,7 @@ export default function App() {
             {kinds.length > 1 && kinds.map((f) => <button key={f.id} aria-pressed={f === family} onClick={() => { setKind(f.id); pickRoom(null); }}>{f.label}</button>)}
             {family.items.length > 1 && <select value={item?.id} aria-label={`Which ${family.label}`} onChange={(e) => { setWhich({ ...which, [family.id]: e.target.value }); pickRoom(null); }}>{family.items.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}</select>}
           </div>}
-          <Points rows={table} live={now} from={{ practice: 'Practice', bacnet: 'BACnet', sensor: 'Sensor' }[link?.source ?? 'sensor']} unit={unit} halves={wide > 900 && wide <= 1250} />
+          <Points rows={table} live={now} held={now && Object.keys(pairs).some((z) => isNow(Number(z)) && pairs[Number(z)].held)} from={{ practice: 'Practice', bacnet: 'BACnet', sensor: 'Sensor' }[link?.source ?? 'sensor']} unit={unit} halves={wide > 900 && wide <= 1250} />
         </>
       )}
       {now && sorry && <div className="turned">{sorry}<button onClick={() => setSorry('')}>OK</button></div>}

@@ -6,7 +6,7 @@ export interface Link { from: string; to: string; section: string; points: { tem
 export interface Network { id: string; name: string; medium: string; parts: Part[]; links: Link[] }
 export interface Model {
   id: string; name: string; advanced?: string; place: { latitude: number; longitude: number }; north: number;
-  calibration?: { pass?: boolean; practice?: boolean }; can_try?: boolean;
+  calibration?: { pass?: boolean; practice?: boolean; basis?: string }; can_try?: boolean;
   zones: Zone[]; surfaces: Face[]; windows: Face[]; shading: { vertices: number[] }[]; networks: Network[]; alone: Part[];
 }
 export interface Day { date: string; step_min: number; series: Record<string, (number | null)[]> }

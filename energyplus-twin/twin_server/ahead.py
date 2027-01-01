@@ -103,7 +103,7 @@ class LookAhead:
         seen = [r for r in rows if r["point"] in outdoor and isinstance(r.get("value"), (int, float)) and (r.get("quality") or "good") == "good"]
         if not seen:
             raise ValueError("no outdoor temperature has arrived yet")
-        if (issue - telemetry.clock.parse_utc(seen[-1]["event"])).total_seconds() > s["options"]["weather_max_age_s"]:
+        if (issue - telemetry.clock.parse_utc(seen[-1]["event"])).total_seconds() > telemetry.max_age(seen[-1], s["options"]["weather_max_age_s"]):
             raise ValueError("the newest outdoor temperature is too old to look ahead from")
         begun = max(telemetry.clock.parse_utc(seen[0]["event"]), telemetry.clock.parse_utc(seen[0]["receipt"]))
         lead = min(lead, int((issue - begun) / STEP))

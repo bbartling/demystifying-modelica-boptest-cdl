@@ -241,7 +241,7 @@ class Inbox:
         if size > self.max_poll_bytes:
             raise SourceFailed(f"the source gave {size} bytes at once; at most {self.max_poll_bytes} are taken")
         now = self.clock.now()
-        out = {"new": 0, "duplicates": 0, "refused": 0, "marked": 0}
+        out, taken = {"new": 0, "duplicates": 0, "refused": 0, "marked": 0}, set()
         with self._transaction():
             self.fault("begin")
             old = self.cursor
@@ -250,6 +250,8 @@ class Inbox:
             held = self.count() + self.count("refused")  # a view of the inbox holds both
             for raw in readings:
                 kind, key, doc = self._read(raw, now, cursor)
+                if kind == "reading" and "marks" not in doc:
+                    taken.add(raw["point"])
                 if self._known(kind, key, doc):
                     out["duplicates"] += 1
                     continue
@@ -267,7 +269,7 @@ class Inbox:
             self._room()
             self.fault("commit")
         self.fault("committed")
-        return out
+        return {**out, "taken": sorted(taken)}
 
     def _room(self) -> None:
         used = self.db.execute("PRAGMA page_count").fetchone()[0] * self.db.execute("PRAGMA page_size").fetchone()[0]

@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { answer, controlOf, holdHook, linkOf, newestPairs, tookOf } from './direct';
-import { isFresh, type Live, type Pair, verdict, zoneOf } from './link';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { answer, controlOf, type EdgeStatus, fromHere, holdHook, linkOf, newestPairs, tookOf } from './direct';
+import { assumedOf, hold, isFresh, type Live, type Pair, trend, verdict, zoneOf } from './link';
 import { inkOn, turn } from './data';
 
 const doc = { id: 'shed', name: 'Shed', model_sha256: 'a', calibration: { pass: true }, model: { zones: [] }, days: { winter: { step_min: 10 } } };
@@ -15,9 +15,11 @@ describe('the packed site page', () => {
   });
   it('pairs the newest minute that has both', () => {
     const minutes = [{ target: '2026-01-01T10:00:00Z' }, { target: '2026-01-01T10:01:00Z' }], z = { point: 'a', twin: 'a.temp_c', sensor: 'ok', state: ['ok', 'ok'], age_s: [0, 0] }, same = { point: 'a', twin: 'a.temp_c' };
-    expect(newestPairs({ minutes, zones: [{ ...z, measured: [20, 21], simulated: [19, null] }, { ...z, measured: [null, null], simulated: [1, 1] }] })).toEqual([{ ...same, at: '2026-01-01T10:00:00.000Z', sensor: 20, model: 19, good: true }]);
+    expect(newestPairs({ minutes, zones: [{ ...z, measured: [20, 21], simulated: [19, null] }, { ...z, measured: [null, null], simulated: [1, 1] }] })).toEqual([{ ...same, at: '2026-01-01T10:00:00.000Z', sensor: 20, model: 19, good: true, held: false }]);
     // the server repeats the last good reading for half an hour: its own time is told, not that of the minute
-    expect(newestPairs({ minutes, zones: [{ ...z, state: ['stale', 'stale'], age_s: [540, 600], measured: [20, 20], simulated: [19, 18] }] })).toEqual([{ ...same, at: '2026-01-01T09:51:00.000Z', sensor: 20, model: 18, good: false }]);
+    expect(newestPairs({ minutes, zones: [{ ...z, state: ['stale', 'stale'], age_s: [540, 600], measured: [20, 20], simulated: [19, 18] }] })).toEqual([{ ...same, at: '2026-01-01T09:51:00.000Z', sensor: 20, model: 18, good: false, held: false }]);
+    // the outdoor temperature got too old while the rooms went on: the newest minute is no comparison
+    expect(newestPairs({ minutes: [{ ...minutes[0], status: 'issued' }, { ...minutes[1], status: 'withheld' }], zones: [{ ...z, measured: [20, 21], simulated: [19, 15] }] })).toEqual([{ ...same, at: '2026-01-01T10:01:00.000Z', sensor: 21, model: 15, good: true, held: true }]);
   });
   it('says when the office runs another model', () => {
     const s = { on: true, connected: true, state: 'running', text: '', clocks: { last_reading_age_s: 1 }, model: { sha256: 'a' } };
@@ -37,17 +39,66 @@ describe('what counts as now', () => {
     const s = { on: true, connected: true, state: 'running', text: '', clocks: { last_reading_age_s: 1 }, model: { sha256: 'a', weather_sha256: 'w' } };
     expect([linkOf({ ...s, origin: 'synthetic' }, 'a').practice, linkOf({ ...s, origin: 'recorded' }, 'a').source, linkOf(s, 'a', 'other').state]).toEqual([true, 'sensor', 'other']);
   });
+  const scored = (n: number, rmse = 0.2, count = 10) => Object.fromEntries(Array.from({ length: count }, (_, i) => [`${i}`, { compared: n, rmse_of_simulation_alone: rmse }]));
+  const known = { dry_bulb_c: { value: 1, point: 'o' }, direct_w_m2: { value: 0, point: 's' } };
+  const live = (points = scored(60), last: object = { why: [], weather: known }) => ({ raw: { points: Array.from({ length: 10 }, (_, i) => ({ point: `${i}`, kind: 'observation', twin: `${i}.temp_c` })), score: { points }, last } }) as unknown as Live;
+  const say = (rooms: Pair[], l = live()) => { const v = verdict(l, rooms, now); return [v.lamp, v.text]; }, all = (n: number, far = 0, more = {}) => Array.from({ length: n }, (_, i) => pair(1, { point: `${i}`, ...(i < far ? { sensor: 24 } : {}), ...more }));
   it('says something about a building only with enough rooms and minutes', () => {
-    const live = { raw: { points: Array.from({ length: 10 }, (_, i) => ({ point: `${i}`, kind: 'observation', twin: `${i}.temp_c` })) } } as unknown as Live;
-    const rows = (n: number, apart = 0.2, ago = 0) => Array.from({ length: n }, (_, i) => ({ target: new Date(now - (i + ago) * 60000).toISOString(), measured: 20 + apart, simulated: 20, warm: true }));
-    const say = (rooms: Pair[], r: ReturnType<typeof rows>) => { const v = verdict(live, rooms, r, now); return [v.lamp, v.text]; }, all = (n: number, far = 0) => Array.from({ length: n }, (_, i) => pair(1, i < far ? { sensor: 24 } : {}));
-    expect(say(all(10), rows(60))).toEqual(['green', 'In tune']);
-    expect(say(all(1), rows(60))).toEqual(['amber', '1 of 10 rooms report']);
-    expect(say(all(10), rows(1))).toEqual(['amber', 'Not enough readings yet']);
-    expect(say(all(10), rows(60, 0.2, 30))).toEqual(['amber', 'Not enough readings yet']);
-    expect(say([pair(20)], rows(60))).toEqual(['red', 'No readings now']);
-    expect(say(all(10, 1), rows(60, 4))).toEqual(['amber', '1 of 10 rooms off']);
-    expect(say(all(10, 4), rows(60, 4))).toEqual(['red', 'Drifting']);
+    expect(say(all(10))).toEqual(['green', 'In tune']);
+    expect(say(all(1))).toEqual(['amber', '1 of 10 rooms report']);
+    expect(say(all(10), live(scored(1)))).toEqual(['amber', 'Not enough readings yet']);
+    expect(say(all(10), live(scored(60, 0.2, 1)))).toEqual(['amber', 'Not enough readings yet']); // one room with a history speaks for no other
+    expect(say([pair(20)])).toEqual(['red', 'No readings now']);
+    expect(say(all(10, 1), live({ ...scored(60), ...scored(60, 4, 1) }))).toEqual(['amber', '1 of 10 rooms off']);
+    expect(say(all(10, 4))).toEqual(['amber', '4 of 10 rooms off']); // only now
+    expect(say(all(10, 4), live({ ...scored(60), ...scored(60, 4, 4) }))).toEqual(['red', 'Drifting']);
+  });
+  it('calls nothing in tune while the outdoor temperature is too old, and says why', () => {
+    expect(say(all(10, 0, { held: true }), live(scored(60), { why: ['weather.dry_bulb_c is older than 900 s'], weather: known }))).toEqual(['amber', 'Outdoor temperature too old']);
+    expect(say(all(10, 10, { held: true }))).toEqual(['amber', 'No comparison now']);
+  });
+  it('says which weather EnergyPlus only assumes', () => {
+    const l = live(scored(60), { weather: { dry_bulb_c: { value: 1, point: 'o' }, direct_w_m2: { value: 0 }, diffuse_w_m2: { value: 0 }, wind_speed_m_s: { value: 3 }, relative_humidity_pct: { value: 40, point: 'h' } } });
+    expect(assumedOf(l)).toEqual(['no sun', 'a light wind']);
+    expect(say(all(10), l)).toEqual(['amber', 'Close, with assumed weather']);
+  });
+});
+describe('whose readings these are', () => {
+  const now = Date.now(), edge = (twin: EdgeStatus['twin']): EdgeStatus => ({ mode: 'shadow', tick_at: now, setpoints: { heat_c: 20, cool_c: 24 }, twin }), link = { practice: false, raw: { session: 's' } }, good = { ok: true, accepted: 3, rooms: 1, session: 's' };
+  const here = (twin: EdgeStatus['twin'], l = link, e = edge(twin)) => fromHere(l, e, controlOf(e));
+  it('calls them BACnet only when the twin server took a room of the edge service in this session', () => {
+    expect(here(good)).toBe(true);
+    for (const no of [{ ok: true }, { ...good, rooms: 0 }, { ...good, session: 'before' }, { ...good, ok: false }, null]) expect(here(no)).toBe(false);
+    expect(here(good, { ...link, practice: true })).toBe(false);
+    expect(here(good, link, { ...edge(good), tick_at: now - 600000 })).toBe(false);
+  });
+});
+describe('an order that waited', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  const serve = (answers: Record<string, unknown>) => {
+    const asked: string[] = [];
+    vi.stubGlobal('document', { querySelector: () => null });
+    vi.stubGlobal('fetch', async (url: string, o?: RequestInit) => { asked.push(`${o?.method ?? 'GET'} ${url}`); return new Response(JSON.stringify(answers[url] ?? {}), { status: 200 }); });
+    return asked;
+  };
+  const control = { heat_c: 20, cool_c: 24, held: false, writes: 'nothing' };
+  it('goes only to the thermostat and the link that were on the screen', async () => {
+    const asked = serve({ 'data/a/live': { control, raw: { session: 's' } } });
+    expect([await hold('a', [20, 24], 'before'), await hold('a', null, null)]).toEqual(['refused', 'refused']);
+    expect(asked.filter((x) => x.startsWith('POST'))).toEqual([]);
+    expect(await hold('a', [20, 24], 's')).toBe('taken');
+    expect(asked.at(-1)).toBe('POST data/a/hold');
+  });
+  it('goes nowhere when practice began or the thermostat is silent', async () => {
+    for (const c of [null, { ...control, silent: true }]) {
+      const asked = serve({ 'data/a/live': { control: c, raw: { session: 's' } } });
+      expect(await hold('a', [20, 24], 's')).toBe('refused');
+      expect(asked).toEqual(['GET data/a/live']);
+    }
+  });
+  it('a curve has no model where the prediction was withheld', async () => {
+    serve({ 'data/a/trend/z': { rows: [{ target: 't', measured: 20, simulated: 19, warm: true, status: 'issued' }, { target: 'u', measured: 20, simulated: 9, warm: true, status: 'withheld' }] } });
+    expect((await trend('a', 'z')).map((r) => r.simulated)).toEqual([19, null]);
   });
 });
 describe('a turned thermostat', () => {

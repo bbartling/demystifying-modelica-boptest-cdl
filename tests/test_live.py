@@ -7,6 +7,7 @@ import math
 import os
 import sys
 import tempfile
+import threading
 import unittest
 import zlib
 from pathlib import Path
@@ -154,7 +155,7 @@ class LiveTests(LiveCase):
         self.assertIn("warming", s.text)
 
         with mock.patch.object(s.base, "now", return_value=clock.now()):
-            now = {r["point"]: r for r in s.latest()}
+            now = {r["point"]: r for r in s.latest()["points"]}
         self.assertEqual({p for p in now if now[p]["value"] is not None} >= {"zone_temp", "outdoor_temp"}, True)
         self.assertTrue(0 <= now["zone_temp"]["age_s"] <= 120, now)
         self.assertEqual(now["zone_temp"]["simulated"], s.last["predictions"]["zone_temp"]["simulated"])
@@ -231,6 +232,40 @@ class LiveTests(LiveCase):
         self.assertIsNotNone(commands["15:58"]["used"])
         self.assertIsNone(commands["16:20"]["used"])  # nobody knows what the equipment does now
         self.assertGreater(s.score()["withheld"], 10)
+
+    def test_weather_of_a_service_counts_longer_than_a_sensor_and_what_nobody_sends_is_named(self):
+        """Noon at the building. The outdoor temperature stops for half an hour while the room goes on, once as a sensor and once from a weather service."""
+        more = [{"point": p, "kind": "observation", "unit": u, "twin": f"weather.{t}", "optional": True} for p, u, t in (("sun_direct", "W/m2", "direct_w_m2"), ("outdoor_humidity", "%", "relative_humidity_pct"), ("wind_speed", "m/s", "wind_speed_m_s"))]
+        seen = {}
+        for source in (None, "web"):
+            def send(minute, rows):
+                sun = [{"point": "sun_direct", "value": 600.0, "event": rows[0]["event"]}]
+                outdoor = [{**rows[1], **({"source": source} if source else {})}]
+                return [rows[0], *([] if 18 <= minute.hour and 10 <= minute.minute else outdoor), *([] if minute.hour == 18 and minute.minute >= 30 else sun), *rows[2:]]
+            clock = Building(dt.datetime(2026, 1, 12, 17, 30, 20, tzinfo=UTC), 75, send)
+            self.folder = self.folder.parent / f"live-{source}"
+            s = self.service(clock)
+            with mock.patch.object(s, "_run"):
+                s.start(TEXT, ADAPTER.weather(), {"version_id": "test"}, {**live.HEADER, "points": [*live.HEADER["points"], *more]}, {}, "a tester")
+            self.history(clock, 30)
+            self.finish(s)
+            rows = {r["target"][11:16]: r for r in self.records(s)}
+            with mock.patch.object(s.base, "now", return_value=clock.now()):
+                outdoor = next(r for r in s.latest()["points"] if r["point"] == "outdoor_temp")
+            seen[source] = (rows["18:05"]["status"], rows["18:40"]["status"], rows["18:40"]["why"], outdoor["source"], outdoor["value"] is not None)
+            noon = rows["18:05"]
+            self.assertAlmostEqual(noon["weather_used"]["direct_w_m2"], 600, delta=1)  # EnergyPlus had the sun that was sent
+            self.assertEqual((noon["weather"]["relative_humidity_pct"]["value"], "point" in noon["weather"]["relative_humidity_pct"], "point" in noon["weather"]["direct_w_m2"]), (50.0, False, True))
+            self.assertEqual([r for r in rows.values() if r["weather"]["direct_w_m2"]["value"] not in (600.0,) and r["target"] < "2026-01-12T18:40" and r["status"] != "lead-in"], [])
+            last = rows[max(rows)]
+            self.assertEqual((last["weather"]["direct_w_m2"]["value"], "point" in last["weather"]["direct_w_m2"]), (0.0, False), last["weather"])
+        self.assertEqual(seen[None], ("issued", "withheld", ["weather.dry_bulb_c is older than 900 s"], None, False))
+        self.assertEqual(seen["web"], ("issued", "issued", [], "web", True))
+
+    def test_only_weather_beside_the_temperature_is_optional(self):
+        for twin in ("weather.dry_bulb_c", "zone_temp_c"):
+            with self.assertRaisesRegex(ValueError, "optional"):
+                live.telemetry.Header({**live.HEADER, "points": [{"point": "x", "kind": "observation", "unit": "degC", "twin": twin, "optional": True}]})
 
     def test_minutes_that_were_reached_too_late_are_missed_and_not_made_up_for(self):
         s, _ = self.run_for(dt.datetime(2026, 1, 12, 15, 0, 20, tzinfo=UTC), 40, jumps={dt.datetime(2026, 1, 12, 15, 45, tzinfo=UTC): dt.timedelta(minutes=5)})
@@ -531,6 +566,11 @@ class RouteTests(unittest.TestCase):
                 now = dt.datetime.now(UTC).isoformat()
                 got = http.post("/api/live/readings", json={"sent_at": now, "readings": [{"point": "zone_temp", "value": 20.5, "event": now}]})
                 self.assertEqual((got.status_code, got.json()["new"]), (202, 1))
+                # what was delivered is not what was taken: an unknown point and a reading that can not be used are named
+                got = http.post("/api/live/readings", json={"readings": [{"point": "zone_temp", "value": 20.5, "event": now}, {"point": "outdoor_temp", "value": 1, "event": "soon"}, {"point": "nobody", "value": 1, "event": now}]}).json()
+                self.assertEqual({k: got[k] for k in ("new", "duplicates", "refused", "marked", "unknown", "unknown_points", "taken_points")}, {"new": 0, "duplicates": 1, "refused": 1, "marked": 0, "unknown": 1, "unknown_points": ["nobody"], "taken_points": ["zone_temp"]})
+                self.assertEqual(got["session"], http.get("/api/live").json()["session"])
+                self.assertEqual(http.get("/api/live/latest").json()["session"], got["session"])
                 state = http.get("/api/live").json()
                 self.assertEqual((state["on"], state["connected"], state["by"]), (True, True, "Ann"))
                 self.assertEqual(http.get("/api/live/trend").json()["rows"], [])
@@ -552,6 +592,34 @@ class RouteTests(unittest.TestCase):
             mine = ask("start", replaces=real, **made).json()
             self.assertEqual((mine["origin"], [send(), send(session=real), send(session=mine["session"])]), ("synthetic", [409, 409, 202]))  # a real sensor does not slip into practice either
             self.assertEqual(ask("stop", session=mine["session"]).json()["session"], None)
+
+    def test_a_start_names_its_own_session_also_when_another_start_follows_at_once(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"TWIN_LIVE_DIR": tmp + "/live"}), TestClient(api.create_app(ADAPTER)) as http:
+            began, go, got, run = threading.Event(), threading.Event(), {}, live.Live._run
+
+            def slow(service):  # the first start is not done yet when the second one comes
+                run(service)
+                if service.settings["by"] == "practice link":
+                    began.set()
+                    go.wait(20)
+
+            def start(by, origin):
+                got[by] = http.post("/api/live/start", json={"by": by, "header": {**live.HEADER, "origin": origin}}).json()
+            with mock.patch.object(live.Live, "_run", slow):
+                first = threading.Thread(target=start, args=("practice link", "synthetic"))
+                first.start()
+                self.assertTrue(began.wait(60))
+                second = threading.Thread(target=start, args=("a building", "recorded"))
+                second.start()
+                second.join(1)
+                self.assertTrue(second.is_alive())  # it waits for its turn
+                go.set()
+                first.join(60)
+                second.join(60)
+            self.assertEqual([(got[x]["by"], got[x]["origin"]) for x in ("practice link", "a building")], [("practice link", "synthetic"), ("a building", "recorded")])
+            self.assertNotEqual(got["practice link"]["session"], got["a building"]["session"])
+            self.assertEqual(http.get("/api/live").json()["session"], got["a building"]["session"])
+            self.assertEqual(http.post("/api/live/readings", json={"readings": [], "session": got["practice link"]["session"]}).status_code, 409)  # the one that was replaced learns it with its next word
 
     def test_who_may(self):
         from twin_server import auth

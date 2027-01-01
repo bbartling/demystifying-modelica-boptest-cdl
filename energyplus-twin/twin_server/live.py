@@ -265,9 +265,9 @@ class Live:
             if self.settings["on"]:
                 self._run()
 
-    def start(self, text: str, epw: bytes, identity: Mapping[str, Any], header: Mapping[str, Any] | None, options: Mapping[str, Any], by: str = "", replaces: str | None = None, exclusive: bool = False) -> None:
+    def start(self, text: str, epw: bytes, identity: Mapping[str, Any], header: Mapping[str, Any] | None, options: Mapping[str, Any], by: str = "", replaces: str | None = None, exclusive: bool = False) -> dict[str, Any]:
         """ValueError when this model can not follow these points. What ran before then goes on. replaces: only this session, or only when none runs ('').
-        exclusive: only readings that name the session of this start are taken, so made and measured ones can not mix."""
+        Returns the status with the session of this start, whatever somebody else starts a moment later. exclusive: only readings that name the session of this start are taken, so made and measured ones can not mix."""
         if self.folder is None:
             raise ValueError("live predictions are kept on disk; set TWIN_DB or TWIN_LIVE_DIR")
         header = dict(header or HEADER)
@@ -299,6 +299,7 @@ class Live:
                 if before != self.setup:
                     self.last, self.segment = {}, None  # nothing of the setup before is shown as an answer of this one
             self._run()
+            return self.status()  # still inside: the next start waits
 
     def _same(self, session: str | None) -> None:
         """None: whatever runs. '': nothing may run. Else exactly this one."""
@@ -306,7 +307,7 @@ class Live:
         if session is not None and session != now:
             raise OtherSession("a live prediction runs that somebody else started" if now else "this live prediction does not run any more")
 
-    def switch_off(self, by: str = "", session: str | None = None) -> None:
+    def switch_off(self, by: str = "", session: str | None = None) -> dict[str, Any]:
         with self.turn:
             self._same(session)
             self.stop()
@@ -314,6 +315,7 @@ class Live:
                 self.settings = {**self.settings, "on": False, "by": by, "at": iso(self.base.now())}
                 _write(self.folder / "live.json", json.dumps(self.settings, indent=1).encode())
                 self.state, self.text = "off", "Switched off" + (f" by {by}" if by else "")
+            return self.status()
 
     def _input(self, kind: str, target: Mapping[str, Any]) -> bytes:
         """The bytes that a setup names, and no others. The name holds only a part of the hash, so the whole one is compared."""
@@ -381,7 +383,7 @@ class Live:
             self._same(session)
             if self.settings.get("exclusive") and session is None:
                 raise OtherSession(f"this live prediction takes only its own readings ({self.settings['header'].get('title') or 'no title'})")
-            known = {p["point"] for p in self.settings["header"]["points"]}
+            known, now_session = {p["point"] for p in self.settings["header"]["points"]}, self.settings.get("session")
             rows = [dict(r) for r in readings if r.get("point") in known]
             ahead = (telemetry.clock.parse_utc(sent_at) - now).total_seconds() if sent_at else None
             with inbox.Inbox(self.box, clock=self.base) as box:
@@ -389,7 +391,7 @@ class Live:
             unknown = sorted({str(r.get("point"))[:80] for r in readings} - known)[:10]
             self.pushed = {"at": now, "accepted": self.pushed["accepted"] + got["new"], "unknown": self.pushed["unknown"] + len(readings) - len(rows), "refused": self.pushed["refused"] + got["refused"] + got["marked"],
                            "clock_ahead_s": None if ahead is None else round(ahead, 1)}
-        return {"new": got["new"], "duplicates": got["duplicates"], "refused": got["refused"], "marked": got["marked"], "unknown_points": unknown}
+        return {"new": got["new"], "duplicates": got["duplicates"], "refused": got["refused"], "marked": got["marked"], "unknown": len(readings) - len(rows), "unknown_points": unknown, "taken_points": got["taken"], "session": now_session}
 
     # --- the loop ---------------------------------------------------------------------------------
     def _work(self, stop: threading.Event) -> None:
@@ -465,7 +467,7 @@ class Live:
             rows = self._carried(first - max((wanted + 5) * STEP, REVISE))
             outdoor = {p["point"] for p in cfg["header"]["points"] if p.get("twin") == "weather.dry_bulb_c"}
             seen = [r for r in rows if r["point"] in outdoor and isinstance(r.get("value"), (int, float)) and (r.get("quality") or "good") == "good"]
-            if not seen or (now - max(telemetry.clock.parse_utc(r["event"]) for r in seen)).total_seconds() > options["weather_max_age_s"]:
+            if not any((now - telemetry.clock.parse_utc(r["event"])).total_seconds() <= telemetry.max_age(r, options["weather_max_age_s"]) for r in seen):
                 raise Waiting("no fresh outdoor temperature has arrived")
             start = max(telemetry.clock.parse_utc(seen[0]["event"]), telemetry.clock.parse_utc(seen[0]["receipt"]))
             lead = min(wanted, int((first - start) / STEP))
@@ -600,25 +602,28 @@ class Live:
                 truth = truths.get((step[0], step[1], name))
                 records[-1]["judged"][name] = {"measured": truth[0] if truth else None, "not_scored": self._verdict(step, truth, p, now)}
         return {"built": built, "bindings": bound, "records": records, "known": known, "origin": source.header.doc["origin"], "tz": source.header.tz,
-                "more": {"setup": setup, "setup_is_current": setup == self.setup, "other_setups": list(others.values()), "overlapping": twice, "policy": self.policy(), "model": target}}
+                "more": {"session": s.get("session") if s["on"] else None, "setup": setup, "setup_is_current": setup == self.setup, "other_setups": list(others.values()), "overlapping": twice, "policy": self.policy(), "model": target}}
 
-    def latest(self, max_age_s: int = 900) -> list[dict[str, Any]]:
-        """The newest usable reading of every point of the link, as it came in, and what EnergyPlus alone said last. A point that nobody sent has no value."""
+    def latest(self, max_age_s: int = 900) -> dict[str, Any]:
+        """The newest usable reading of every point of the link, as it came in, and what EnergyPlus alone said last. A point that nobody sent has no value.
+        source is "web" when a weather service gave it: such a value is shown for as long as EnergyPlus may use it."""
         s = self.settings
         if not s:
             raise Off
         now = self.base.now().astimezone(UTC)
         with self.gate:
-            source = telemetry.MemorySource(s["header"], self._carried(now - dt.timedelta(seconds=max_age_s)))
+            source = telemetry.MemorySource(s["header"], self._carried(now - dt.timedelta(seconds=max(max_age_s, telemetry.WEB_MAX_AGE_S))))
         si = {p["point"]: next((b for a, b in telemetry.UNITS if a == p["unit"] and a not in ("%", "1") and p.get("twin")), p["unit"]) for p in s["header"]["points"]}  # without a twin it stays as it came
         known, said = telemetry.Known(source.header, si), self.last.get("predictions") or {}
         known.accept(source.poll(now + STEP))
         out = []
         for p in s["header"]["points"]:
-            row = known.newest(p["point"], now + STEP, max_age_s=max_age_s + STEP.total_seconds())
+            row = known.newest(p["point"], now + STEP)
+            if row and (now - row["event"]).total_seconds() > telemetry.max_age(row, max_age_s):
+                row = None
             out.append({"point": p["point"], "kind": p["kind"], "twin": p.get("twin"), "unit": si[p["point"]], "value": row["value"] if row else None, "event": iso(row["event"]) if row else None,
-                        "age_s": round((now - row["event"]).total_seconds(), 1) if row else None, "simulated": (said.get(p["point"]) or {}).get("simulated")})
-        return out
+                        "age_s": round((now - row["event"]).total_seconds(), 1) if row else None, "source": row["source"] if row and row["source"] == telemetry.WEB else None, "simulated": (said.get(p["point"]) or {}).get("simulated")})
+        return {"session": s.get("session") if s["on"] else None, "points": out}
 
     @staticmethod
     def policy() -> dict[str, Any]:

@@ -7,7 +7,9 @@ export const isFresh = (p: { at: string; good: boolean }, now: number) => p.good
 export const zoneOf = (zones: { id: string }[], twin: string) => (twin === 'zone_temp_c' ? (zones.length === 1 ? 0 : -1) : zones.findIndex((z) => twin === `${z.id.slice(z.id.indexOf(':') + 1)}.temp_c`));
 
 /** What the office and the site both know: how far the project is, and what the sensors say. */
-export interface Live { state: 'off' | 'warming' | 'live' | 'silent' | 'other'; practice: boolean; can_practice: boolean; text: string; age_s: number | null; source?: Source; outdoor?: 'web'; control?: Control | null; raw: { points: { point: string; kind: string; twin: string }[] } }
+export interface Live { state: 'off' | 'warming' | 'live' | 'silent' | 'other'; practice: boolean; can_practice: boolean; text: string; age_s: number | null; source?: Source; control?: Control | null; raw: Raw }
+/** What the twin server says about the link. last.weather names a point where a reading was used, and none where EnergyPlus got a constant. */
+export interface Raw { session?: string | null; points: { point: string; kind: string; twin: string }[]; last?: { why?: string[]; weather?: Record<string, { value: number; point?: string }> }; score?: { points?: Record<string, { compared: number; rmse_of_simulation_alone: number | null }> } }
 /** Where the readings come from. sensor: somebody sends them as measured, and this page can not check that. bacnet: the hook on this platform read them and sent them. */
 export type Source = 'practice' | 'bacnet' | 'sensor';
 /** What became of a turned thermostat. unsure: it may have been taken. replaced: somebody else turned it meanwhile. */
@@ -30,20 +32,24 @@ export async function send(path: string, body: unknown) {
   const r = await fetch(`data/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!r.ok) throw Object.assign(new Error((await r.json()).error || r.statusText), { status: r.status });
 }
-/** Turns the real thermostat, or gives it back to its schedule. It decides by itself what the relays do. */
-export async function hold(id: string, setpoints: [number, number] | null): Promise<Took> {
+/** Turns the thermostat that was shown, or gives it back to its schedule. It decides by itself what the relays do. The link is looked at once more:
+ *  an order that waited while a practice link or another building came goes nowhere. */
+export async function hold(id: string, setpoints: [number, number] | null, session: string | null): Promise<Took> {
+  const now = await get<Live>(`${id}/live`);
+  if (!session || now.raw.session !== session || !now.control || now.control.silent) return 'refused';
   if (await direct()) return holdHook(setpoints);
   return send(`${id}/hold`, setpoints).then(() => 'taken', (e) => (e.status === 422 || e.status === 404 ? 'refused' : 'unsure'));
 }
 /** The last hours of one sensor beside EnergyPlus alone. The corrected prediction would follow a drifting sensor and hide the drift. */
 export async function trend(id: string, point: string): Promise<Minute[]> {
   const doc = await get<Record<string, unknown>>(`${id}/trend/${encodeURIComponent(point)}`);
-  return (Object.values(doc).find((v) => Array.isArray(v)) ?? []) as Minute[];
+  const rows = (Object.values(doc).find((v) => Array.isArray(v)) ?? []) as (Minute & { status?: string })[];
+  return rows.map((r) => (r.status === 'withheld' ? { ...r, simulated: null } : r)); // EnergyPlus went on with weather that was too old: no comparison
 }
-/** The newest minute of a room that has both: what the sensor says and what EnergyPlus says. */
-export interface Pair { point: string; twin: string; at: string; sensor: number; model: number; good: boolean }
+/** The newest minute of a room that has both: what the sensor says and what EnergyPlus says. held: the twin server withheld its prediction, so the difference says nothing. */
+export interface Pair { point: string; twin: string; at: string; sensor: number; model: number; good: boolean; held?: boolean }
 /** The newest value of any point of the link: a sensor, a command, or what a relay or a valve reports. */
-export interface Reading { point: string; kind: string; twin: string | null; unit: string | null; value: number | null; age_s: number | null; simulated: number | null }
+export interface Reading { point: string; kind: string; twin: string | null; unit: string | null; value: number | null; age_s: number | null; simulated: number | null; event?: string | null; source?: 'web' | null }
 export const roomSensors = (live: Live) => live.raw.points.filter((p) => p.kind === 'observation' && /(^zone_temp_c|\.temp_c)$/.test(p.twin));
 
 /** How far the model is from the sensor: the mean size of the difference and its direction, in °C. */
@@ -53,13 +59,24 @@ export function miss(rows: Minute[]) {
 }
 export const LIMIT_C = 1.1; // about 2 °F: more than this between sensor and model is worth a look
 
-/** What can be said about the whole building. One good room is no building, and one reading is no trend. */
-export function verdict(live: Live, rooms: Pair[], rows: Minute[], now: number): { lamp: 'green' | 'amber' | 'red'; text: string; fresh: number; sensors: number; far: number } {
-  const fresh = rooms.filter((p) => isFresh(p, now)), sensors = roomSensors(live).length, far = fresh.filter((p) => Math.abs(p.sensor - p.model) > LIMIT_C).length, off = miss(rows), n = { fresh: fresh.length, sensors, far };
-  const recent = rows.some((r) => r.measured !== null && now - Date.parse(r.target) < 2 * FRESH_MS);
+/** Why there is no comparison now, in words for the page. */
+export const heldWhy = (live: Live | null) => { const why = (live?.raw.last?.why ?? []).join(' '); return why.includes('dry_bulb') ? 'Outdoor temperature too old' : why.includes('missed') ? 'Model was late' : 'No comparison now'; };
+/** The weather that nobody sent: EnergyPlus got a constant for it. */
+export function assumedOf(live: Live | null): string[] {
+  const w = live?.raw.last?.weather ?? {}, none = (...names: string[]) => names.some((n) => w[n] && !w[n].point);
+  return [...(none('direct_w_m2', 'diffuse_w_m2') ? ['no sun'] : []), ...(none('relative_humidity_pct') ? ['50% humidity'] : []), ...(none('wind_speed_m_s', 'wind_direction_deg') ? ['a light wind'] : [])];
+}
+export const ENOUGH = 30; // minutes of a room that the twin server scored
+
+/** What can be said about the whole building, from the newest minute and the last three hours of every room. One good room is no building, and one reading is no trend. */
+export function verdict(live: Live, rooms: Pair[], now: number): { lamp: 'green' | 'amber' | 'red'; text: string; fresh: number; sensors: number; far: number; known: number } {
+  const score = live.raw.score?.points ?? {}, sensors = roomSensors(live).length, fresh = rooms.filter((p) => isFresh(p, now)), fair = fresh.filter((p) => !p.held), known = fair.filter((p) => (score[p.point]?.compared ?? 0) >= ENOUGH);
+  const nowFar = (p: Pair) => Math.abs(p.sensor - p.model) > LIMIT_C, longFar = (p: Pair) => (score[p.point]?.rmse_of_simulation_alone ?? 0) > LIMIT_C, far = known.filter((p) => nowFar(p) || longFar(p)).length, n = { fresh: fresh.length, sensors, far, known: known.length };
   if (rooms.length && !fresh.length) return { lamp: 'red', text: 'No readings now', ...n };
-  if (!off || off.count < 30 || !recent) return { lamp: 'amber', text: 'Not enough readings yet', ...n };
-  if (fresh.length < 0.8 * sensors) return { lamp: 'amber', text: `${fresh.length} of ${sensors} rooms report`, ...n };
-  if (far > 0.1 * fresh.length && off.size > LIMIT_C) return { lamp: 'red', text: 'Drifting', ...n };
-  return far || off.size > LIMIT_C ? { lamp: 'amber', text: sensors > 1 ? `${far || 1} of ${sensors} rooms off` : 'Off right now', ...n } : { lamp: 'green', text: 'In tune', ...n };
+  if (fresh.length && !fair.length) return { lamp: 'amber', text: heldWhy(live), ...n };
+  if (fresh.length < 0.8 * sensors) return { lamp: 'amber', text: fresh.length ? `${fresh.length} of ${sensors} rooms report` : 'Not enough readings yet', ...n };
+  if (!known.length || known.length < 0.8 * sensors) return { lamp: 'amber', text: 'Not enough readings yet', ...n };
+  if (known.filter((p) => nowFar(p) && longFar(p)).length > 0.1 * known.length) return { lamp: 'red', text: 'Drifting', ...n };
+  if (far) return { lamp: 'amber', text: sensors > 1 ? `${far} of ${sensors} rooms off` : 'Off right now', ...n };
+  return assumedOf(live).length ? { lamp: 'amber', text: 'Close, with assumed weather', ...n } : { lamp: 'green', text: 'In tune', ...n };
 }

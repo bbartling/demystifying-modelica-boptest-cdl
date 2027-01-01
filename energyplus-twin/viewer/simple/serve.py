@@ -383,19 +383,20 @@ def calibration(building: str, who: tuple[str, str]) -> dict:
 
 
 def live(building: str) -> dict:
-    s = ask(building, "/api/live")
+    s = ask(building, "/api/live?score_minutes=180")
     practice = s["on"] and s.get("origin") == "synthetic"  # the server knows what was started, whoever asks
     state = "off" if not s["on"] else "silent" if not s["connected"] else "warming" if s["state"] in ("starting", "waiting", "warming") else "live"
     return {"state": state, "practice": practice, "can_practice": bool(BUILDINGS[building].get("practice")), "text": s["text"], "age_s": s["clocks"]["last_reading_age_s"], "source": "practice" if practice else "sensor", "control": control(building) if practice else None, "raw": s}
 
 
 def rooms_now(building: str) -> dict:
-    """Of every room with a sensor: the newest minute that has both a reading and EnergyPlus alone, side by side."""
+    """Of every room with a sensor: the newest minute that has both a reading and EnergyPlus alone, side by side.
+    held: the twin server withheld its prediction for that minute, for example because the outdoor temperature is too old. Then the two are no comparison."""
     try:
         doc = ask(building, "/api/live/zones?minutes=15")
     except urllib.error.HTTPError as exc:
         if exc.code == 409:  # not linked
-            return {"rooms": [], "points": []}
+            return {"session": None, "rooms": [], "points": []}
         raise
     out = []
     for z in doc["zones"]:
@@ -404,8 +405,11 @@ def rooms_now(building: str) -> dict:
         if both:  # an old reading is repeated each minute by the server; its own time is what counts
             i = (fine or both)[-1]
             at = datetime.fromisoformat(doc["minutes"][i]["target"]) - timedelta(seconds=0 if fine else z["age_s"][i] or 0)
-            out.append({"point": z["point"], "twin": z["twin"], "at": at.isoformat(), "sensor": z["measured"][i], "model": z["simulated"][i], "good": bool(fine)})
-    return {"rooms": out, "points": [p for p in ask(building, "/api/live/latest")["points"] if p["value"] is not None or p["simulated"] is not None]}
+            out.append({"point": z["point"], "twin": z["twin"], "at": at.isoformat(), "sensor": z["measured"][i], "model": z["simulated"][i], "good": bool(fine), "held": doc["minutes"][i]["status"] == "withheld"})
+    newest = ask(building, "/api/live/latest")
+    if newest["session"] != doc["session"]:  # somebody started another link between the two answers
+        return {"session": None, "rooms": [], "points": []}
+    return {"session": doc["session"], "rooms": out, "points": [p for p in newest["points"] if p["value"] is not None or p["simulated"] is not None]}
 
 
 @lru_cache(8)
@@ -462,18 +466,31 @@ HOUSE_MORE = [{"point": "supply_air_temp", "kind": "observation", "unit": "degC"
               *physics("compressor_heating_w", "backup_heating_w", "cooling_power_w", "fan_power_w", "supply_air_flow_kg_s", *(f"{x}_in_c" for x in ("south_wall", "north_wall", "east_wall", "west_wall", "roof", "floor")))]
 
 
+# What EnergyPlus needs of the weather beside the temperature. Optional: when nobody sends one, EnergyPlus gets a constant, and the pages say that it is assumed.
+WEATHER_MORE = [{"point": p, "kind": "observation", "unit": u, "twin": f"weather.{t}", "optional": True} for p, u, t in (
+    ("outdoor_humidity", "%", "relative_humidity_pct"), ("sun_direct", "W/m2", "direct_w_m2"), ("sun_diffuse", "W/m2", "diffuse_w_m2"), ("wind_speed", "m/s", "wind_speed_m_s"), ("wind_direction", "deg", "wind_direction_deg"))]
+
+
+def practice_weather(when: datetime, hours: float) -> list[dict]:
+    """Made weather beside the temperature: a clear winter day with a light wind."""
+    here = when.astimezone(timezone(timedelta(hours=hours)))
+    sun = max(0.0, math.sin(math.pi * (here.hour + here.minute / 60 - 8) / 8)) if 8 <= here.hour < 16 else 0.0
+    made = {"outdoor_humidity": 60, "sun_direct": 500 * sun, "sun_diffuse": 80 * sun, "wind_speed": 3, "wind_direction": 270}
+    return [{"point": p, "value": round(float(v), 1), "event": when.isoformat()} for p, v in made.items()]
+
+
 def practice_header(building: str, series: dict) -> tuple[dict, dict[str, str]]:
     """The points of a link, and which of them are the outdoor air and the air of a room."""
     if "zone_temp_c" in series:
         commands = [{"point": n, "kind": "command", "unit": u, "twin": n, "expires_s": 300} for n, u in (("heating_setpoint_c", "degC"), ("cooling_setpoint_c", "degC"), ("unit_enable", None))]
         air = [{"point": p, "kind": "observation", "unit": "degC", "twin": t} for p, t in (("zone_temp", "zone_temp_c"), ("outdoor_temp", "weather.dry_bulb_c"))]
-        return {"format": "twin-telemetry/v1", "origin": "synthetic", "title": "Practice readings", "tz": "UTC", "points": [*air, *commands, *HOUSE_MORE]}, {"zone_temp": "zone_temp_c", "outdoor_temp": "outdoor_temp_c"}
+        return {"format": "twin-telemetry/v1", "origin": "synthetic", "title": "Practice readings", "tz": "UTC", "points": [*air, *WEATHER_MORE, *commands, *HOUSE_MORE]}, {"zone_temp": "zone_temp_c", "outdoor_temp": "outdoor_temp_c"}
     graph = ask(building, "/api/model/graph")
     rooms = [n["id"].split(":", 1)[1] for n in graph["zones"]]
     points = {r: f"{r}.temp_c" for r in rooms if f"{r}.temp_c" in series}
     rows = [("outdoor_temp", "weather.dry_bulb_c"), *points.items()]
     return {"format": "twin-telemetry/v1", "origin": "synthetic", "title": "Practice readings", "tz": "UTC",
-            "points": [{"point": p, "kind": "observation", "unit": "degC", "twin": t} for p, t in rows] + equipment_points(graph)}, {"outdoor_temp": "site.outdoor_temp_c", **points}
+            "points": [{"point": p, "kind": "observation", "unit": "degC", "twin": t} for p, t in rows] + WEATHER_MORE + equipment_points(graph)}, {"outdoor_temp": "site.outdoor_temp_c", **points}
 
 
 def practice_readings(series: dict, when: datetime, points: dict[str, str], hours: float = -6, model_now: dict[str, float] | None = None) -> list[dict]:
@@ -555,7 +572,10 @@ def practise(building: str) -> None:
     flag, data, hold, mine = f"{building}-practice.json", None, {}, None
 
     def begin(replaces: str) -> str:
-        session = ask(building, "/api/live/start", {"by": "practice link", "header": header, "exclusive": True, "replaces": replaces})["session"]
+        got = ask(building, "/api/live/start", {"by": "practice link", "header": header, "exclusive": True, "replaces": replaces})
+        if not got["session"] or got["origin"] != "synthetic":
+            raise ValueError("the twin server named a session that is not the practice link")
+        session = got["session"]
         with lock:
             if stored(flag):
                 keep(flag, {**stored(flag), "session": session})
@@ -572,12 +592,12 @@ def practise(building: str) -> None:
                 header, points = practice_header(building, data)
                 hours = ask(building, "/api/config")["config"]["building"].get("time_zone_hours") or 0
                 there, known = ask(building, "/api/live"), (stored(flag) or {}).get("session")
-                if known and there["session"] == known:
+                if known and there["session"] == known and there["origin"] == "synthetic":
                     mine = known
                     if {p["point"] for p in there["points"]} == {p["point"] for p in header["points"]}:
                         continue  # this page was restarted, the link was not
                 now = datetime.now(timezone.utc)
-                past = [{**r, "receipt": r["event"]} for m in range(800, 0, -1) for r in practice_readings(data, now - timedelta(minutes=m), points, hours)]
+                past = [{**r, "receipt": r["event"]} for m in range(800, 0, -1) for r in (*practice_readings(data, now - timedelta(minutes=m), points, hours), *practice_weather(now - timedelta(minutes=m), hours))]
                 mine = begin(mine or "")
                 for i in range(0, len(past), 800):
                     ask(building, "/api/live/readings", {"readings": past[i:i + 800], "session": mine})
@@ -585,7 +605,7 @@ def practise(building: str) -> None:
             hold["setpoints"] = (stored(f"{building}-hold.json") or {}).get("setpoints")
             now, latest = datetime.now(timezone.utc), {p["point"]: p for p in ask(building, "/api/live/latest")["points"]}
             model = {n: p["simulated"] for n, p in latest.items() if p["simulated"] is not None}
-            ask(building, "/api/live/readings", {"readings": practice_readings(data, now, points, hours, model) + practice_equipment(data, now, hours, latest, hold), "session": mine})
+            ask(building, "/api/live/readings", {"readings": practice_readings(data, now, points, hours, model) + practice_weather(now, hours) + practice_equipment(data, now, hours, latest, hold), "session": mine})
         except Exception as exc:
             if isinstance(exc, urllib.error.HTTPError) and exc.code == 409:  # it was stopped, or somebody linked a building
                 (CACHE / flag).unlink(missing_ok=True)
@@ -615,15 +635,13 @@ def winter(building: str) -> dict:
 def point_list(building: str) -> dict:
     """The sensors that a link can bring, only to be read, to be filled in with the points of the building: "real_point" is a name, an object such as ai.3, or a UUID."""
     header, points = practice_header(building, winter(building))
-    names = [p["point"] for p in header["points"] if p["kind"] != "command" and not p["point"].startswith("physics:") and p["point"] not in ("heat_relay", "cool_relay")]  # outputs need a review of their own
+    names = [p["point"] for p in header["points"] if p["kind"] != "command" and not p["point"].startswith("physics:") and p["point"] not in ("heat_relay", "cool_relay") and not p.get("optional")]  # outputs need a review of their own
     return {"building": building, "bindings": [{"id": n if ":" in n or "." not in n and n not in points or n in ("zone_temp", "outdoor_temp") else f"room:{n}" if n in points else f"damper:{n}" if n.endswith(".damper_fraction") else f"temp:{n}", "real_point": "", "real_unit": ""} for n in names]}
 
 
-WEATHER_OLD_S = 3600  # the outdoor temperature may come from a weather service with a value every 15 minutes
-
-
 def link(building: str, on: bool) -> None:
-    """Follow a real building: outdoor air and every room. What is not sent is simply not compared."""
+    """Follow a real building: outdoor air and every room. What is not sent is simply not compared. An outdoor sensor counts for 15 minutes, and a reading
+    of a weather service, which says so itself, for an hour."""
     if stored(f"{building}-practice.json"):
         raise ValueError("The practice link is on. Unlink it first")
     if not on:
@@ -632,7 +650,7 @@ def link(building: str, on: bool) -> None:
         return
     header, _ = practice_header(building, winter(building))
     try:
-        ask(building, "/api/live/start", {"by": "office", "replaces": "", "weather_max_age_s": WEATHER_OLD_S, "header": {**header, "origin": "recorded", "title": "Live readings"}})
+        ask(building, "/api/live/start", {"by": "office", "replaces": "", "header": {**header, "origin": "recorded", "title": "Live readings"}})
     except urllib.error.HTTPError as exc:
         raise ValueError("A building is linked already") if exc.code == 409 else exc
 

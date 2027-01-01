@@ -209,7 +209,10 @@ class Forecaster:
                 row, rule = self.known.forecast_for(points["forecast"][name], t + STEP, 1800), "forecast that had arrived"
             if row is None and name in points["observation"]:
                 row, rule = self.known.newest(points["observation"][name], t), "persistence"
-                if row is None or row["age_s"] > self.cfg["weather_max_age_s"]:
+                if row is None or row["age_s"] > telemetry.max_age(row, self.cfg["weather_max_age_s"]):
+                    if self.known.header.points[points["observation"][name]].get("optional"):
+                        out[name] = {"value": neutral, "rule": "assumed constant, because nothing has arrived" if row is None else "assumed constant, because the last reading is too old"}
+                        continue
                     stale.append(f"weather.{name}")
                     rule = "too old, still used"
             if row is None:
@@ -221,7 +224,7 @@ class Forecaster:
 
     @staticmethod
     def _origin(row: Mapping[str, Any]) -> dict[str, Any]:
-        return {"point": row["point"], "event": iso(row["event"]), "receipt": iso(row["receipt"]), **({"receipt_assumed": True} if row.get("receipt_assumed") else {}), "revision": row["revision"], **({"age_s": row["age_s"], "passed": row["passed"]} if "age_s" in row else {"gap_s": row["gap_s"]})}
+        return {"point": row["point"], "event": iso(row["event"]), "receipt": iso(row["receipt"]), **({"receipt_assumed": True} if row.get("receipt_assumed") else {}), "revision": row["revision"], **({"source": telemetry.WEB} if row.get("source") == telemetry.WEB else {}), **({"age_s": row["age_s"], "passed": row["passed"]} if "age_s" in row else {"gap_s": row["gap_s"]})}
 
     def _offers(self, twin: str, point: str, t: dt.datetime, expires: float | None) -> list[tuple[dt.datetime, dict[str, Any] | None]]:
         """What may take the place of the command in force, newest first: (event, command), or None for a release, which ends the list.
@@ -487,7 +490,7 @@ class Forecaster:
                                  **({"no_correction": f"every reading it was made from was withdrawn, the last one because: {self.known.at(name, self.learned[name][-1][0])['why']}"} if shift is None and self.learned.get(name) else {}),
                                  **({"no_correction": f"every reading it was made from was withdrawn, the last one because: {self._why[name]}"} if name in self._why and b and shift is None else {}),
                                  **({"learned": learned} if learned else {})}
-        why = [f"{x} is older than {self.cfg['weather_max_age_s']:g} s" for x in stale]
+        why = [f"{x} is older than {telemetry.max_age(weather[x[8:]], self.cfg['weather_max_age_s']):g} s" for x in stale]
         gone = [n for n in self.plan["targets"] if self.bound[n]["twin"] in missing]
         return {"format": FORMAT, "k": k, "issue_at": iso(t), "cutoff": iso(t), "target": iso(t + STEP), "status": "lead-in" if k < self.lead_in else "withheld" if why else "issued", "why": why + [f"EnergyPlus has no {self.bound[n]['twin']}" for n in gone],
                 "stale": list(stale), "weather": dict(weather), "weather_used": {n: sample.get(f"weather_used.{n}") for n in (*DRIVERS, "sky_temp_c")}, "commands": dict(asked),

@@ -105,9 +105,9 @@ def add_routes(app: FastAPI, adapter: Any, run_db: Path | None, fail: Any, may_r
     comparison.stale()  # a setting that can not be used is told at the start
 
     @app.get("/api/live", tags=["live"])
-    def live_state():
+    def live_state(score_minutes: int = Query(live.SEGMENT_MINUTES, ge=1, le=live.SEGMENT_MINUTES, description="The score is over so many minutes")):
         """What the live prediction does now, with every clock apart: arrival, decision, target and comparison."""
-        return {**service.status(), "score": service.score()}
+        return {**service.status(), "score": service.score(score_minutes)}
 
     @app.get("/api/live/trend", tags=["live"])
     def live_trend(point: str = Query("zone_temp", max_length=200), minutes: int = Query(180, ge=1, le=4320), setup: Optional[str] = Query(None, max_length=40, description=SETUP)):
@@ -121,7 +121,7 @@ def add_routes(app: FastAPI, adapter: Any, run_db: Path | None, fail: Any, may_r
     def live_latest():
         """The newest reading of every point of the link: sensors, what a controller asked for, and what a relay or valve reports. simulated is EnergyPlus alone. Nothing is filled in."""
         try:
-            return {"points": service.latest()}
+            return service.latest()
         except live.Off as exc:
             raise fail(409, "conflict", "there is no live prediction; POST /api/live/start first") from exc
 
@@ -149,12 +149,11 @@ def add_routes(app: FastAPI, adapter: Any, run_db: Path | None, fail: Any, may_r
             raise fail(501, "not supported", "this engine can not follow a building")
         snap = pick(body.version)
         try:
-            service.start(snap.text, snap.weather_bytes(adapter), snap.identity(), body.header, {k: getattr(body, k) for k in ("lead_in_minutes", "weather_max_age_s", "correction_minutes", "correction")}, body.by, body.replaces, body.exclusive)
+            return service.start(snap.text, snap.weather_bytes(adapter), snap.identity(), body.header, {k: getattr(body, k) for k in ("lead_in_minutes", "weather_max_age_s", "correction_minutes", "correction")}, body.by, body.replaces, body.exclusive)
         except live.OtherSession as exc:
             raise fail(409, "conflict", str(exc)) from exc
         except (ValueError, TypeError, AttributeError) as exc:
             raise fail(422, "invalid", str(exc)) from exc
-        return service.status()
 
     @app.get("/api/live/ahead", tags=["live"])
     def live_ahead():
@@ -180,10 +179,9 @@ def add_routes(app: FastAPI, adapter: Any, run_db: Path | None, fail: Any, may_r
     @app.post("/api/live/stop", tags=["live"], dependencies=[may_run])
     def live_stop(body: StopBody):
         try:
-            service.switch_off(body.by, body.session)
+            return service.switch_off(body.by, body.session)
         except live.OtherSession as exc:
             raise fail(409, "conflict", str(exc)) from exc
-        return service.status()
 
     @app.post("/api/live/segment/close", tags=["live"], dependencies=[may_run])
     def live_close():

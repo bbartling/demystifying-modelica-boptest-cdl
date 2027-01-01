@@ -62,8 +62,8 @@ describe('one drawing for each kind of system', () => {
     const rows = Object.fromEntries(pointsOf(plant, model, day, 0, real, null).map((r) => [r.label, [r.way, r.real, r.model]]));
     expect(rows).toEqual({ 'Room temperature': ['read', 23, 21], 'Air from the air handler': ['read', 13.5, 13], Damper: ['output', 70, 40], 'Air flow': ['read', null, 0.2], 'Air to the room': ['read', null, null] });
     expect(real.parts['box:damper']).toMatchObject({ on: true, says: '70%' });
-    const outside = pointsOf(plant, model, day, 0, realOf(plant, [seen('outdoor_temp', 3, null)].map((r) => ({ ...r, twin: 'weather.dry_bulb_c' }))), null, true).filter((r) => r.label === 'Outdoor air');
-    expect(outside).toEqual([{ label: 'Outdoor air', way: 'web', kind: 'temp', real: 3, model: null }]); // it is no measurement of this building, and the table says so
+    const outside = pointsOf(plant, model, day, 0, realOf(plant, [seen('outdoor_temp', 3, null)].map((r) => ({ ...r, twin: 'weather.dry_bulb_c', source: 'web' as const, event: '2026-01-01T10:45:00Z' }))), null).filter((r) => r.label === 'Outdoor air');
+    expect(outside).toEqual([{ label: 'Outdoor air', way: 'web', kind: 'temp', real: 3, model: null, at: '2026-01-01T10:45:00Z' }]); // it is no measurement of this building, and the table says so
     expect(pointsOf(plant, model, day, 0, null, null).every((r) => r.real === null)).toBe(true); // a simulated day has no sensors
   });
   it('compares the heating relay with every heat of the unit', () => {

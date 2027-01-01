@@ -4,7 +4,7 @@ import { loadBuildings, loadModel, type Model, plain } from './data';
 import Details from './Details';
 import Duo from './Duo';
 import Xray from './Xray';
-import { type Calibration, get, LIMIT_C, type Minute, miss, type Pair, type Project, send, trend, verdict, zoneOf } from './link';
+import { assumedOf, type Calibration, get, LIMIT_C, type Minute, miss, type Pair, type Project, send, trend, verdict, zoneOf } from './link';
 import './office.css';
 
 type Lamp = 'green' | 'amber' | 'red' | 'grey';
@@ -89,7 +89,7 @@ function Office() {
   useEffect(() => {
     if (!id || !state || state === 'off') { setRooms([]); return; }
     let alive = true;
-    const load = () => get<{ rooms: Pair[] }>(`${id}/now`).then((r) => {
+    const load = () => get<{ session: string | null; rooms: Pair[] }>(`${id}/now`).then((r) => {
       if (!alive) return;
       setRooms(r.rooms);
       const worst = [...r.rooms].sort((a, b) => Math.abs(b.sensor - b.model) - Math.abs(a.sensor - a.model))[0]; // the curve is that of the room that is furthest off, and stays with it
@@ -100,15 +100,17 @@ function Office() {
     return () => { alive = false; clearInterval(timer); };
   }, [id, state]);
   useEffect(() => {
-    if (!sensor || state === 'off') { setRows([]); return; }
+    setRows([]); // the curve of another room, or of a link before, is not that of this one
+    if (!sensor || state === 'off') return;
     let alive = true;
     const load = () => trend(id, sensor).then((r) => alive && setRows(r), () => undefined);
     load();
     const timer = setInterval(load, 15000);
     return () => { alive = false; clearInterval(timer); };
-  }, [id, sensor, state]);
+  }, [id, sensor, state === 'off', now?.live.raw.session]);
 
-  const c = now?.calibration, live = now?.live, off = miss(rows), all = live && live.state !== 'off' ? verdict(live, rooms, rows, Date.now()) : null;
+  const c = now?.calibration, live = now?.live, off = miss(rows), all = live && live.state !== 'off' ? verdict(live, rooms, Date.now()) : null;
+  const assumed = assumedOf(live ?? null);
   const shown = rooms.find((r) => r.point === sensor), zone = shown && model ? model.zones[zoneOf(model.zones, shown.twin)] : undefined, name = zone ? plain(zone.name) : shown?.point ?? '';
   const odd = now?.comfort[0];
   const lamps: [Lamp, string][] = !now ? STEPS.map(() => ['grey', '']) : [
@@ -169,7 +171,7 @@ function Office() {
           {open === 3 && (live.state === 'off' ? <div className="empty"><h2>Not linked</h2><button className="main" onClick={() => setStep(2)}>Go to Link</button></div> : (
             <>
               <div className="wide">{off ? <><p className="key"><b>{name}</b><i className="sensor" />Sensor <b>{last('measured')}</b><i className="model" />Model <b>{last('simulated')}</b></p><Duo rows={rows} height={240} /></> : <div className="wait"><i />The model is warming up. This takes a few minutes.</div>}</div>
-              <div className="side">{off && <><h2 data-tone={all!.lamp}>{all!.text}</h2><p className="huge">{f(off.size * 1.8)}<small>°F apart</small></p><p className="note">{name}, {off.count} minutes. Limit {f(LIMIT_C * 1.8, 0)} °F{live.practice ? '. Practice readings' : ''}</p><p className="note">{all!.fresh} of {all!.sensors} {all!.sensors === 1 ? 'room sensor reports' : 'room sensors report'}{all!.far > 0 ? `, ${all!.far} off` : ''}</p>{all!.lamp !== 'green' && now.site && <a className="main" href={now.site} target="_blank" rel="noreferrer">Investigate difference</a>}{all!.lamp !== 'green' && <p className="note">Look at sensor, schedule and equipment before the model.</p>}</>}</div>
+              <div className="side">{off && <><h2 data-tone={all!.lamp}>{all!.text}</h2><p className="huge">{f(off.size * 1.8)}<small>°F apart</small></p><p className="note">This room: {name}, {off.count} minutes. Limit {f(LIMIT_C * 1.8, 0)} °F{live.practice ? '. Practice readings' : ''}</p><p className="note">{all!.fresh} of {all!.sensors} {all!.sensors === 1 ? 'room sensor reports' : 'room sensors report'}{all!.far > 0 ? `, ${all!.far} off` : ''}. {all!.known} with half an hour or more compared</p>{assumed.length > 0 && <p className="note">Nobody sends all of the weather. EnergyPlus assumes {assumed.join(', ')}.</p>}{all!.lamp !== 'green' && now.site && <a className="main" href={now.site} target="_blank" rel="noreferrer">Investigate difference</a>}{all!.lamp !== 'green' && <p className="note">Look at sensor, schedule and equipment before the model.</p>}</>}</div>
             </>
           ))}
         </section>
