@@ -33,7 +33,7 @@ from .model_store import MANIFEST, StaleRevision, StoreError
 from .store import Conflict, Repository, SqliteRepository, utc_now
 
 VIEWER = Path(os.environ.get("TWIN_VIEWER_DIR", model.LAB / "viewer" / "dist"))
-VERSION = "0.4.2"
+VERSION = "0.4.3"
 
 
 class ModelCreate(RequestBody):
@@ -440,7 +440,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
     api_models.add_routes(app, adapter, revisions, fail, may_run, may_propose)
     api_geometry.add_routes(app, adapter, revisions, fail)
     api_points.add_routes(app, adapter, revisions, repo, fail, may_propose, table_of)
-    lab = api_physics.add_routes(app, adapter, revisions, fail, may_propose)
+    lab = api_physics.add_routes(app, adapter, revisions, fail, may_propose, run_db and Path(run_db).parent / "years")
     api_forecast.add_routes(app, adapter, repo, lab, fail, may_run, may_propose)
     api_calibration.add_routes(app, adapter, revisions, repo, lab, fail, may_propose)
     repeat_year.add_routes(app, adapter, revisions, repo, lab, fail, may_propose)

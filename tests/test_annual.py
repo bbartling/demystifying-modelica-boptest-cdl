@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -15,7 +16,7 @@ from repo_paths import APP  # noqa: E402
 sys.path.insert(0, str(APP))
 
 from fastapi.testclient import TestClient  # noqa: E402
-from twin_server import annual, idf, model, study  # noqa: E402
+from twin_server import annual, experiments, idf, model, study  # noqa: E402
 from twin_server.api import create_app  # noqa: E402
 from twin_server.eplus_adapter import EnergyPlusAdapter  # noqa: E402
 
@@ -108,6 +109,22 @@ class YearTests(unittest.TestCase):
         (one,) = doc["result"]["runs"]
         self.assertIsNone(one["reference"])
         self.assertLess(one["annual_kwh"]["heating_load"], 3600)
+
+    def test_an_hourly_year_is_near_the_fine_one_and_outlives_a_restart(self):
+        doc = self.year(steps_per_hour=1)
+        (one,) = doc["result"]["runs"]
+        self.assertEqual((one["steps_per_hour"], doc["done"], doc["total"]), (1, 365, 365))
+        stored = sum(m["model_kwh"] for m in model.calibration()["months"])
+        self.assertLess(abs(one["annual_kwh"]["electricity"] / stored - 1), 0.01)
+        self.assertIsNone(one["reference"]["repeats_stored_score"])  # with other steps it is another calculation
+        with tempfile.TemporaryDirectory() as tmp:
+            first = experiments.Lab(None, Path(tmp) / "years")
+            for n in range(experiments.KEEP_YEARS + 2):
+                first._keep({**doc, "id": f"made-{n}"})
+            (Path(tmp) / "years" / "year-broken.json").write_text("{", encoding="utf-8")
+            again = experiments.Lab(None, Path(tmp) / "years")
+            self.assertEqual(again.get(f"made-{experiments.KEEP_YEARS + 1}")["result"]["runs"][0]["annual_kwh"], one["annual_kwh"])
+            self.assertEqual(len(again.list()), experiments.KEEP_YEARS)
 
     def test_bad_requests_start_nothing(self):
         for body in ({"controllers": ["pid"]}, {"controllers": []}, {"steps_per_hour": 7}, {"controllers": ["cdl_thermostat"], "steps_per_hour": 4}):

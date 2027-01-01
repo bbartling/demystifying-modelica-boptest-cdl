@@ -1,6 +1,6 @@
 # Live predictions
 
-The twin server follows a building and says every minute what its sensors will show one minute later. Code: [`live.py`](twin_server/live.py). The method is that of a [replayed forecast](FORECAST.md); here the readings arrive while it runs. Nothing is sent to the building.
+The twin server follows a building and says every step what its sensors will show one step later. A step is one minute here unless it says otherwise, and [ten minutes](#how-the-model-warms-up-and-its-time-step) from a building file. Code: [`live.py`](twin_server/live.py). The method is that of a [replayed forecast](FORECAST.md); here the readings arrive while it runs. Nothing is sent to the building.
 
 ~~~bash
 curl -X POST http://127.0.0.1:5010/api/live/start -H 'Content-Type: application/json' -d '{"by": "your name"}'
@@ -19,18 +19,40 @@ Without a `header`, the points are `zone_temp`, `outdoor_temp` and the commands 
 
 **One session at a time.** Each start answers with its own `session`, also when somebody else starts right after it, and `GET /api/live` names it with its `origin`. `"replaces": ""` starts only when nothing runs, and `"replaces": "<session>"` only in place of that one. A stop or readings that name a `session` count for that one alone. With `"exclusive": true` readings without the right session are refused. Otherwise the answer is `409` and nothing changes. Made readings use all of this and `"origin": "synthetic"`, so they never mix with those of a building. Without these fields everything works as before.
 
+## How the model warms up, and its time step
+
+A building has history: heat in walls and floors, and equipment that ran before. The model learns it from the readings, not from a yearly run.
+
+1. **Before the first prediction** EnergyPlus starts up to 48 hours back in time and repeats the stored readings as fast as it can: the real outdoor temperature, and what the thermostat asked for. This takes seconds for a small house and a minute or two for a larger building.
+2. **Until 12 hours are simulated** the state is `warming`. Values are shown and are in no score.
+3. **From then on** it takes one step at a time beside the building. Once a day it starts again and repeats the last 48 hours, so nothing drifts and no year is ever simulated here.
+4. **All the time** the correction learns from the newest readings how far the model is off, and how much of a simulated change to believe. It changes no physics and no calibration.
+
+| | Time step | Why |
+| --- | --- | --- |
+| Thermostat and relays on the edge | 1 minute, and at once after an order | They never wait for EnergyPlus |
+| Readings that are sent | 1 minute | |
+| EnergyPlus beside a building | **10 minutes** from a building file, 1 to 30 | One step has to be computed before it is over |
+| A year on the server | **hourly** on the page, 15 minutes for a calibration | A year has 35,040 steps of 15 minutes; see [CALIBRATION.md](CALIBRATION.md) |
+
+`step_minutes` comes from the start, or else from the header of the link, which the building file writes (`GET /api/pages/building-file?step_minutes=10`), or else it is 1. Predictions with another step have a `setup` and a score of their own, and the stored readings stay. A model with walls in finite differences or with moisture gets 3 minutes at most, because EnergyPlus needs that.
+
+Within ten minutes a relay goes on and off. The edge service therefore sends the **setpoints** with a longer step, and EnergyPlus works out the mean by its own thermostat. With one minute it sends the calls. In both cases `unit_enable` is 0 when the equipment does not follow a call.
+
+A prediction with a longer step is stored at least one minute before its time. It is compared with the minute that ends then, by the same rule as below.
+
 ## Which time is which
 
 | In `GET /api/live` | Meaning |
 | --- | --- |
 | `last_measurement` | when the sensor had this value, by its own clock |
 | `last_reading_arrived` | when it reached the server. Only what had arrived may be used |
-| `decision` | the full minute *t* at which the inputs were fixed |
+| `decision` | the full step *t* at which the inputs were fixed |
 | `stored_at` | when the prediction was on disk |
-| `predicted_for` | *t* + 60 s. EnergyPlus simulated exactly this minute |
+| `predicted_for` | *t* + one step. EnergyPlus simulated exactly this time |
 | `compared_at` | when the newest usable reading of that minute was laid beside it |
 
-`GET /api/live/latest` gives the newest reading of every point: sensors, commands, and what a relay or a valve reports (kind `feedback`, which may have no point in the model). Nothing is filled in. `source` is `web` for weather that was not measured at the building. `comparable` is true when the reading and EnergyPlus are of the same time, give or take three minutes, and the newest prediction was not withheld: only then their difference says something.
+`GET /api/live/latest` gives the newest reading of every point: sensors, commands, and what a relay or a valve reports (kind `feedback`, which may have no point in the model). Nothing is filled in. `source` is `web` for weather that was not measured at the building. `comparable` is true when the reading and EnergyPlus are of the same time, give or take three minutes or one step, and the newest prediction was not withheld: only then their difference says something.
 
 A sender may name itself with `sender`. `GET /api/live` then lists by point, as `sent_by`, who sent a usable reading of it in the last 15 minutes (`""` for somebody without a name). The name is not checked; it tells sources apart, and who may send at all is a matter of the tokens. The answer to readings has `usable`: how many of them count. A refused or marked reading that comes again is refused or marked again, and never a duplicate.
 

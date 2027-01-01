@@ -175,6 +175,26 @@ class RouteTests(unittest.TestCase):
         self.assertEqual([n for n, p in points.items() if p["kind"] == "feedback"], ["heat_relay", "cool_relay"])
         self.assertEqual([n for n, p in points.items() if p.get("optional")], ["outdoor_humidity", "sun_direct", "sun_diffuse", "wind_speed", "wind_direction"])
 
+    def test_the_step_of_the_edge_is_ten_minutes_or_what_was_asked_for(self):
+        self.assertEqual(self.file()["link"]["step_minutes"], 10)
+        self.assertEqual(self.c.get("/api/pages/building-file?step_minutes=5").json()["link"]["step_minutes"], 5)
+        self.assertEqual(self.c.get("/api/pages/building-file?step_minutes=7").status_code, 422)
+
+    def test_one_room_with_its_walls_its_neighbours_and_its_objects(self):
+        answer = self.c.get("/api/pages/zone/zone:zone_one")
+        self.assertEqual(answer.status_code, 200, answer.text)
+        doc = answer.json()
+        self.assertEqual([a["what"] for a in doc["around"]], ["North wall", "East wall", "South wall", "West wall", "Floor", "Roof"])
+        self.assertEqual({a["to"] for a in doc["around"] if "wall" in a["what"]}, {"outdoors"})
+        self.assertAlmostEqual(doc["floor_area_m2"], 80.0)
+        self.assertTrue(doc["walls"] and doc["energy"] and doc["equipment"])
+        self.assertIn("BuildingSurface:Detailed", doc["idf"])
+        self.assertNotRegex(doc["idf"], r"(?im)^\s*(Construction|Material|RunPeriod)\s*,")
+        self.publish(TWO_ZONE)
+        room = self.c.get("/api/pages/zone/zone:zone_a").json()
+        self.assertNotIn("Zone B Lights", room["idf"])
+        self.assertEqual(self.c.get("/api/pages/zone/zone:nowhere").status_code, 404)
+
     def test_the_file_of_a_vav_building(self):
         self.publish(TWO_ZONE)
         doc = self.file()

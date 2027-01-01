@@ -125,11 +125,11 @@ Writable points: `heating_setpoint_c`, `cooling_setpoint_c`, `unit_enable` and `
 
 ### One controller, shared by every client
 
-The CDL thermostat is written once, in [`controller/thermostat_core.js`](controller/thermostat_core.js): the hysteresis, the setpoint margins, the setpoint limits and the check that the unit follows the call. Nothing in it knows about Normal Framework, BACnet or HTTP.
+The thermostat is written once, in CDL, and [translated to JavaScript](controller/CDL.md) with the translator of Normal Framework. [`controller/thermostat_core.js`](controller/thermostat_core.js) holds what stands around it: the setpoint margins, the setpoint limits and the check that the unit follows the call. Nothing in it knows about Normal Framework, BACnet or HTTP.
 
 | Client | How it gets the same controller |
 | --- | --- |
-| Normal Framework hook [`edge_twin.js`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/nf_app/hooks/edge_twin.js) | The source loads `thermostat_core.js`. [`deploy_nf.py`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/deploy_nf.py) bundles that file into the packaged hook, so Normal Framework still gets one self-contained file |
+| Normal Framework hook [`edge_twin.js`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/nf_app/hooks/edge_twin.js) | The source loads `thermostat_core.js`. [`deploy_nf.py`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/deploy_nf.py) bundles it and the translated file into the packaged hook, so Normal Framework still gets one self-contained file |
 | [`examples/cdl_controller.py`](examples/cdl_controller.py) | Runs [`controller/controller_service.py`](controller/controller_service.py), the same loop in standard-library Python |
 | A compiled Modelica/CDL FMU | The same service with `--backend fmu`, in its own small container. The FMU decides the call; the margins and the unit check stay the shared ones |
 

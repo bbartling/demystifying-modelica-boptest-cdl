@@ -5,8 +5,8 @@ import { type Model, type Network, type Part, plain, slug } from './data';
 export type Kind = 'fan' | 'cool' | 'heat' | 'backup' | 'mix' | 'damper' | 'pump' | 'chiller' | 'boiler' | 'tower' | 'other';
 type Names = string[]; // the first that has a value is shown
 export type Spot = [number, number];
-/** power: W, on above 1. flow: kg/s. share: 0 to 1. temp: °C. state: names of what the building reports, on above 0. valve: % open. */
-export interface Piece { id: string; kind: Kind; label: string; name: string; x: number; y: number; scale: number; power?: Names; flow?: Names; share?: Names; temp?: Names; state?: Names; valve?: Names; to?: string; side?: boolean }
+/** power: electricity in W, on above 1. fuel: what it burns, W. gives: heat or cooling that it delivers, W. open: how far a valve is open in EnergyPlus, 0 to 1. flow: kg/s. share: 0 to 1. temp: °C. state: names of what the building reports, on above 0. valve: % open. */
+export interface Piece { id: string; kind: Kind; label: string; name: string; x: number; y: number; scale: number; power?: Names; fuel?: Names; gives?: Names; open?: Names; flow?: Names; share?: Names; temp?: Names; state?: Names; valve?: Names; to?: string; side?: boolean }
 export interface Run { id: string; medium: 'air' | 'water'; points: Spot[]; wide: number; temp: Names; flow: Names }
 export interface Plate { label: string; names: Names; x: number; y: number; at: Spot | null }
 export interface RoomBox { zone: number; x: number; y: number; w: number; h: number; house: boolean }
@@ -33,7 +33,7 @@ const isHouse = (model: Model) => !model.networks.length && model.zones.length =
 function piece(p: Part, x: number, y: number, more: Partial<Piece> = {}): Piece {
   const kind = kindOf(p), s = slug(p.id);
   const label = kind === 'backup' && BACKUP.test(p.name) ? 'Backup heat' : kind === 'fan' && /extract|return|exhaust|relief/i.test(p.name) ? 'Return fan' : LABEL[kind] || p.category.replace(/^./, (c) => c.toUpperCase());
-  return { id: p.id, kind, label, name: plain(p.name), x, y, scale: 1, power: [`${s}.power_w`, `${s}.total_cooling_w`, `${s}.sensible_cooling_w`, `${s}.cooling_w`, `${s}.heating_w`], state: [`status:${s}`], valve: [`valve:${s}`], ...more };
+  return { id: p.id, kind, label, name: plain(p.name), x, y, scale: 1, power: [`${s}.power_w`], fuel: [`${s}.fuel_w`], gives: [`${s}.total_cooling_w`, `${s}.sensible_cooling_w`, `${s}.cooling_w`, `${s}.heating_w`], open: [`${s}.valve_fraction`], state: [`status:${s}`], valve: [`valve:${s}`], ...more };
 }
 /** The one unit of the small house. */
 const OWN: Partial<Record<Kind, Partial<Piece>>> = { fan: { power: ['fan_power_w'], state: ['fan_relay'] }, cool: { power: ['cooling_power_w'], state: ['cool_relay'] }, heat: { power: ['compressor_heating_w'], state: ['heat_relay'] }, backup: { power: ['backup_heating_w'], state: [] } };
@@ -55,7 +55,7 @@ function follow(net: Network, from: string, stop: (p: Part) => boolean): Part[] 
 }
 
 const NAMED = 120; // up to this many rooms of one air handler are written out, more of them are coloured squares
-const LEFT = 60, TOP = 96, DUCT = 50, CABINET = 236, COL = 132, ROW = 282;
+const LEFT = 60, TOP = 96, DUCT = 50, CABINET = 252, COL = 132, ROW = 282;
 
 interface Loop { title: string; units: Part[]; back: Part[]; zones: number[]; boxes: Map<number, Part>; fresh: boolean; house: boolean; loop: string | null }
 /** The unit on top, supply air down on the right, rooms at the bottom, return air up on the left. */
@@ -200,15 +200,36 @@ export function drawingOf(model: Model, family: Family, item: Item): Drawing {
   return ductLoop(model, { title: item.name, units: own, back: start ? back : [], zones, boxes, fresh: !!start, house: false, loop: slug(net.id) });
 }
 
+/** Where the energy goes: the same few groups for every building. Each group adds up what its parts use. */
+export interface Total { label: string; names: Names; fuel: boolean }
+export function totalsOf(model: Model): Total[] {
+  const groups = new Map<string, Set<string>>(), fuels = new Map<string, Set<string>>(), house = isHouse(model), seen = new Set<string>();
+  const add = (to: Map<string, Set<string>>, label: string, name: string) => to.set(label, (to.get(label) ?? new Set()).add(name));
+  const take = (p: Part, where: string) => {
+    const kind = kindOf(p), s = slug(p.id), label = { pump: 'Pumps', chiller: 'Chiller', boiler: 'Boiler', tower: 'Cooling tower' }[kind as string] ?? where;
+    if (seen.has(p.id) || p.bypass || p.category === 'zone' || kind === 'mix' || kind === 'damper') return;
+    seen.add(p.id);
+    (house ? OWN[kind]?.power ?? [] : [`${s}.power_w`]).forEach((n) => add(groups, label, n));
+    if (!house) add(fuels, label, `${s}.fuel_w`);
+  };
+  for (const n of model.networks) for (const p of n.parts) if (n.medium === 'air' || ['pump', 'chiller', 'boiler', 'tower'].includes(kindOf(p))) take(p, p.zones?.length === 1 && model.zones.length > 1 ? 'Room units' : 'Air handlers');
+  model.alone.forEach((p) => take(p, house ? 'Heat pump' : 'Room units'));
+  const list = (from: Map<string, Set<string>>, fuel: boolean) => [...from].map(([label, names]) => ({ label, names: [...names], fuel }));
+  return [...list(groups, false), ...list(fuels, true)];
+}
+export const WHOLE: Names = ['building.power_w', 'building_power_w'];
+
 /** Everything that the drawing names, for the list under it. */
-export interface Row { label: string; kind: 'temp' | 'state' | 'percent' | 'power' | 'air' | 'water'; names: Names; state?: Names }
+export interface Row { label: string; kind: 'temp' | 'state' | 'percent' | 'power' | 'air' | 'water'; names: Names; state?: Names; valve?: Names }
 export function rowsOf(model: Model, d: Drawing): Row[] {
   const rows: Row[] = d.plates.map((p) => ({ label: p.label, kind: 'temp', names: p.names })), water = d.runs[0]?.medium === 'water', twice = (p: Piece) => d.pieces.filter((x) => x.label === p.label).length > 1;
   for (const p of d.pieces) {
     const label = p.label ? (twice(p) ? `${p.label}, ${p.name}` : p.label) : `${p.name} damper`;
     if (p.share) rows.push({ label: p.label ? 'Damper' : label, kind: 'percent', names: p.share });
-    else if (p.kind !== 'mix' && p.id !== 'rest') rows.push({ label, kind: 'state', names: p.power ?? [], state: [...(p.state ?? []), ...(p.valve ?? [])] });
-    if (p.power?.length && p.kind !== 'mix' && !p.share && p.id !== 'rest') rows.push({ label: `${label} power`, kind: 'power', names: p.power });
+    else if (p.kind !== 'mix' && p.id !== 'rest') rows.push({ label, kind: 'state', names: [...(p.power ?? []), ...(p.gives ?? []), ...(p.fuel ?? [])], state: [...(p.state ?? []), ...(p.valve ?? [])] });
+    if (p.kind === 'mix' || p.share || p.id === 'rest') continue;
+    if (p.open?.length) rows.push({ label: `${label} valve`, kind: 'percent', names: p.open, valve: p.valve });
+    for (const [names, what] of [[p.power, 'electricity'], [p.fuel, 'fuel'], [p.gives, 'output']] as const) if (names?.length) rows.push({ label: `${label} ${what}`, kind: 'power', names });
   }
   const main = d.runs.find((r) => r.id === 'supply' || r.id === 'out');
   if (main) rows.push({ label: water ? 'Water flow' : 'Air flow', kind: water ? 'water' : 'air', names: main.flow });

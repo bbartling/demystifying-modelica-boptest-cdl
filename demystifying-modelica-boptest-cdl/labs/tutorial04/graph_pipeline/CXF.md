@@ -21,6 +21,8 @@ HeatingThermostat.mo  (Modelica source using CDL blocks)
                Lesson 4 can compare JavaScript calls with FMU calls.
 ~~~
 
+The thermostat that runs on the edge takes the same export and the translator of Normal Framework: see [From CDL to the JavaScript on the edge](../../../../energyplus-twin/controller/CDL.md).
+
 ## Why so many names?
 
 | Name | Question it answers | What to look for |

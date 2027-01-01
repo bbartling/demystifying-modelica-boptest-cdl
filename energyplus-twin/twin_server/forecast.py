@@ -27,6 +27,7 @@ from .telemetry import Known, MemorySource
 FORMAT = "twin-forecast/v2"
 UTC, STEP = dt.timezone.utc, dt.timedelta(seconds=60)
 MAX_INTERVALS, MAX_LEAD_IN = 2880, 2880
+STEPS = (1, 2, 3, 5, 10, 15, 20, 30)  # minutes of one step
 # A repeated minute may differ from the stored one by this share of the value, or by this much in its own unit if that is more.
 REPEAT_TOLERANCE = 1e-3
 MAX_STORED_MB = 2000
@@ -125,7 +126,22 @@ def settings(body: Mapping[str, Any]) -> dict[str, Any]:
         del out["correction"]
     if not 1 <= out["intervals"] <= MAX_INTERVALS or not 0 <= out["lead_in_minutes"] <= MAX_LEAD_IN:
         raise ValueError(f"intervals must be 1 to {MAX_INTERVALS} and lead_in_minutes 0 to {MAX_LEAD_IN}")
+    step = out.pop("step_minutes", 1)
+    if step not in STEPS:
+        raise ValueError(f"step_minutes must be one of {', '.join(map(str, STEPS))}")
+    if step > 1:  # said only then, so that what was stored with one minute stays what it was
+        if out["intervals"] % step or out["lead_in_minutes"] % step or "correction" not in out:
+            raise ValueError("steps of more than a minute need intervals and lead_in_minutes that are full steps, and the learned correction")
+        out["step_minutes"] = step
     return out
+
+
+def longest_step(text: str, wanted: int) -> int:
+    """The step that this model can take. Walls that are computed by finite differences or with moisture need 3 minutes or less."""
+    m = idf.Model(text)
+    ways = [i.get(0) for i in m.all("HeatBalanceAlgorithm")] + [f for i in m.items if i.kind.casefold().startswith("surfaceproperty:heattransferalgorithm") for f in i.fields[1:]]
+    fine = any("finitedifference" in w.casefold() or "combinedheatandmoisture" in w.casefold() for w in ways)
+    return min(wanted, 3) if fine else wanted
 
 
 def plan(adapter: Any, text: str, epw: bytes, source: MemorySource, body: Mapping[str, Any]) -> dict[str, Any]:
@@ -137,11 +153,14 @@ def plan(adapter: Any, text: str, epw: bytes, source: MemorySource, body: Mappin
     first = telemetry.clock.parse_utc(cfg["first_issue_at"])
     if first.second or first.microsecond:
         raise ValueError("first_issue_at must be a whole minute")
+    step = cfg.get("step_minutes", 1) * STEP
     begin = (first - cfg["lead_in_minutes"] * STEP).astimezone(local)
+    if begin.minute % (step // STEP):
+        raise ValueError(f"first_issue_at must be a full step of {step // STEP} minutes")
     if (begin.hour, begin.minute) == (0, 0):
         if not cfg["lead_in_minutes"]:
             raise ValueError("a forecast can not begin at midnight of local standard time without lead_in_minutes: EnergyPlus gives no value before the end of its first minute")
-        begin += STEP
+        begin += step
     end = (first + (cfg["intervals"]) * STEP).astimezone(local)
     if begin.year != end.year:
         raise ValueError("a forecast must stay in one year of local standard time")
@@ -183,6 +202,8 @@ class Forecaster:
         self.commands = {b["twin"]: b["point"] for b in self.bound.values() if b["kind"] == "command"}
         self.known = Known(source.header, {n: b["twin_unit"] for n, b in self.bound.items()})
         self.begin, self.first = (dt.datetime.fromisoformat(p[k]) for k in ("begin", "first"))
+        self.step_minutes = self.cfg.get("step_minutes", 1)
+        self.step = self.step_minutes * STEP
         self.lead_in = round((self.first - self.begin).total_seconds() / 60)
         self.accepted: dict[str, dict[str, Any]] = {}
         self.offsets: dict[str, tuple[float, dt.datetime]] = {}
@@ -204,9 +225,9 @@ class Forecaster:
         for name, (_, _, (low, high), _, neutral) in DRIVERS.items():
             row = rule = None
             if mode == "retrospective" and name in points["observation"]:
-                row, rule = self.oracle.newest(points["observation"][name], t + STEP, t), "measured during the predicted minute"
+                row, rule = self.oracle.newest(points["observation"][name], t + self.step, t), "measured during the predicted minute"
             if mode == "forecast" and name in points.get("forecast", {}):
-                row, rule = self.known.forecast_for(points["forecast"][name], t + STEP, 1800), "forecast that had arrived"
+                row, rule = self.known.forecast_for(points["forecast"][name], t + self.step, 1800), "forecast that had arrived"
             if row is None and name in points["observation"]:
                 row, rule = self.known.newest(points["observation"][name], t), "persistence"
                 if row is None or row["age_s"] > telemetry.max_age(row, self.cfg["weather_max_age_s"]):
@@ -394,12 +415,17 @@ class Forecaster:
             weather = made_weather(self.epw, self.start_values)
         local = self.begin.astimezone(dt.timezone(dt.timedelta(hours=self.plan["utc_offset_h"])))
         doc = self.plan["table"]
-        self.artifacts = {"model.idf": self.text.encode(), "effective.idf": model.live_idf(self.text, local.date()).encode(), "weather.epw": weather, "points.json": (json.dumps(doc, indent=1) + "\n").encode()}
-        return self.adapter.start(RunConfig(str(uuid.uuid4()), "forecast", self.adapter.engine, self.adapter.engine_version, 60, config={"start_at": local.strftime("%m-%dT%H:%M")}, artifacts=self.artifacts), **({"stop": stop} if getattr(self.adapter, "start_can_stop", False) else {}))
+        self.artifacts = {"model.idf": self.text.encode(), "effective.idf": model.live_idf(self.text, local.date(), **({"minutes": self.step_minutes} if self.step_minutes > 1 else {})).encode(), "weather.epw": weather, "points.json": (json.dumps(doc, indent=1) + "\n").encode()}
+        return self.adapter.start(RunConfig(str(uuid.uuid4()), "forecast", self.adapter.engine, self.adapter.engine_version, 60 * self.step_minutes, config={"start_at": local.strftime("%m-%dT%H:%M"), **({"engine_minutes": self.step_minutes} if self.step_minutes > 1 else {})}, artifacts=self.artifacts), **({"stop": stop} if getattr(self.adapter, "start_can_stop", False) else {}))
 
     def note(self, values: Mapping[str, Any]) -> None:
+        """One value a minute, so that every reading finds the one of its time. Within a longer step they lie on a line."""
         for name in self.plan["targets"]:
-            self.simulated[name].append(values.get(self.bound[name]["twin"]))
+            row, now = self.simulated[name], values.get(self.bound[name]["twin"])
+            last = row[-1] if row else None
+            between = range(1, self.step_minutes) if row else ()
+            row += [None if last is None or now is None else last + (now - last) * n / self.step_minutes for n in between]
+            row.append(now)
 
     def run(self, keep: Callable[[int, dict[str, Any], str, float], None], stop: Any = None, stored: Iterable[Mapping[str, Any]] = (), progress: Callable[[int, int], None] = lambda *_: None) -> dict[str, Any]:
         stored = {s["k"]: s for s in stored}
@@ -412,7 +438,7 @@ class Forecaster:
             if stop is not None and stop.is_set():
                 raise Interrupted from None
             raise
-        total, began = self.lead_in + self.cfg["intervals"], time.perf_counter()
+        total, began = (self.lead_in + self.cfg["intervals"]) // self.step_minutes, time.perf_counter()
         repeated, largest = 0, 0.0
         try:
             sample = dict(self.adapter.read_points(state))
@@ -421,7 +447,7 @@ class Forecaster:
             for k in range(total):
                 if stop is not None and stop.is_set():
                     raise Interrupted
-                t = self.begin + k * STEP
+                t = self.begin + k * self.step
                 self.accept(t)
                 self.learn(t)
                 old = stored.get(k)
@@ -433,7 +459,7 @@ class Forecaster:
                     asked = self.requests(t, sample)
                 inputs = {f"weather.{n}": w["value"] for n, w in weather.items()} | {n: c["used"] for n, c in asked.items()}
                 clocked = time.perf_counter()
-                sample = dict(self.adapter.advance(state, 60, inputs).points)
+                sample = dict(self.adapter.advance(state, 60 * self.step_minutes, inputs).points)
                 spent = (time.perf_counter() - clocked) * 1000
                 self.latency.append(spent)
                 self.note(sample)
@@ -492,7 +518,7 @@ class Forecaster:
                                  **({"learned": learned} if learned else {})}
         why = [f"{x} is older than {telemetry.max_age(weather[x[8:]], self.cfg['weather_max_age_s']):g} s" for x in stale]
         gone = [n for n in self.plan["targets"] if self.bound[n]["twin"] in missing]
-        return {"format": FORMAT, "k": k, "issue_at": iso(t), "cutoff": iso(t), "target": iso(t + STEP), "status": "lead-in" if k < self.lead_in else "withheld" if why else "issued", "why": why + [f"EnergyPlus has no {self.bound[n]['twin']}" for n in gone],
+        return {"format": FORMAT, "k": k, "issue_at": iso(t), "cutoff": iso(t), "target": iso(t + self.step), "status": "lead-in" if k * self.step_minutes < self.lead_in else "withheld" if why else "issued", "why": why + [f"EnergyPlus has no {self.bound[n]['twin']}" for n in gone],
                 "stale": list(stale), "weather": dict(weather), "weather_used": {n: sample.get(f"weather_used.{n}") for n in (*DRIVERS, "sky_temp_c")}, "commands": dict(asked),
                 "applied": {n: applied.get(n) for n in asked}, "predictions": predictions}
 

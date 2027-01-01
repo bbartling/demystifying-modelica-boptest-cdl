@@ -58,6 +58,18 @@ def sizes(eio: str) -> dict[tuple[str, str], dict[str, str]]:
     return out
 
 
+def most_water(eio: str, coils: Mapping[str, Mapping[str, Any]]) -> dict[str, float]:
+    """The largest water flow of each coil in kg/s: the number in the model, else the one that EnergyPlus chose."""
+    found, out = sizes(eio), {}
+    for name, p in coils.items():
+        kind, called = (x.casefold() for x in p["coil"])
+        mine = found.get((kind, called), {})
+        most = p.get("most_m3_s") or idf.number(mine.get("design_water_flow_rate") or mine.get("maximum_water_flow_rate") or "")
+        if most:
+            out[name] = float(most) * (983.0 if "heating" in kind else 1000.0)
+    return out
+
+
 def open_sizes(m: idf.Model) -> list[tuple[idf.Item, int, str]]:
     """Every field of equipment that EnergyPlus is to choose, also a blank one whose default says so. Sizing objects only steer the sizing runs."""
     found = []

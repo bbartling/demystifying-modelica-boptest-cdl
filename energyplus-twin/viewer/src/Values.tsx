@@ -5,6 +5,7 @@ import { type Drawing, type Row, rowsOf } from './layout';
 
 const FAR_C = 1.1; // about 2 °F: more than this between sensor and EnergyPlus is worth a look
 function valueOf(r: Row, v: Values, who: 'real' | 'sim'): number | null {
+  if (who === 'real' && r.valve) { const open = pick(v.real, r.valve); return open === null ? null : open / 100; }
   if (r.kind !== 'state') return pick(v[who], r.names);
   if (who === 'real') return pick(v.real, r.state);
   const on = runs({ power: r.names }, { ...v, real: null });

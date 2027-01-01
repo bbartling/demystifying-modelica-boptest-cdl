@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import file from '../../examples/house.building.json';
 import { brief, dayName, type Link, type Model, type Part } from './data';
-import { drawingOf, families, placeOf, rowsOf } from './layout';
+import { drawingOf, families, placeOf, rowsOf, totalsOf } from './layout';
+import { says } from './Schematic';
 import { inside } from './shape';
 
 const house = file.model as unknown as Model;
@@ -64,5 +65,28 @@ describe('the schematic', () => {
     const m = office(3), d = drawingOf(m, families(m)[0], families(m)[0].items[0]);
     expect(placeOf(families(m), d.pieces.find((p) => p.kind === 'cool')!.to!)?.family.label).toBe('Chilled water');
     expect(placeOf(families(m), 'nothing')).toBeNull();
+  });
+});
+
+describe('electricity, output and valves', () => {
+  const at = (now: Record<string, number>) => ({ sim: (n: string) => now[n] ?? null, real: null, target: () => null });
+  const pieceOf = (m: Model, family: number, id: string) => { const f = families(m)[family]; return drawingOf(m, f, f.items[0]).pieces.find((p) => p.id === id)!; };
+  it('tells what a part uses from what it delivers', () => {
+    const m = office(4), now = at({ 'cc.valve_fraction': 0.431, 'cc.total_cooling_w': 72000, 'c.power_w': 41000, 'c.cooling_w': 205000, 'sf.power_w': 4200, 'p.power_w': 0 });
+    const water = families(m).findIndex((f) => f.label === 'Chilled water');
+    expect(says(pieceOf(m, 0, 'cooling_coil:cc'), now, 'F')).toEqual(['Valve 43%', '72 kW cooling']);
+    expect(says(pieceOf(m, 0, 'fan:sf'), now, 'F')).toEqual(['4.2 kW electric', null]);
+    expect(says(pieceOf(m, water, 'chiller:c'), now, 'F')).toEqual(['41 kW electric', '205 kW cooling']);
+    expect(says(pieceOf(m, water, 'pump:p'), now, 'F')).toEqual(['Off', null]);
+    expect(says(pieceOf(m, water, 'chiller:c'), at({}), 'F')).toEqual([null, null]);
+  });
+  it('adds up each group once, also when a coil is in two systems', () => {
+    const t = totalsOf(office(4)), of = (label: string) => t.find((x) => x.label === label && !x.fuel)!.names;
+    expect(of('Air handlers')).toEqual(['cc.power_w', 'hc.power_w', 'sf.power_w']);
+    expect(of('Pumps')).toEqual(['p.power_w']);
+    expect(of('Chiller')).toEqual(['c.power_w']);
+    const names = t.filter((x) => !x.fuel).flatMap((x) => x.names);
+    expect(new Set(names).size).toBe(names.length);
+    expect(totalsOf(house).map((x) => x.label)).toEqual(['Heat pump']);
   });
 });

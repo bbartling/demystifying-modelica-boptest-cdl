@@ -14,7 +14,7 @@ This service is the thermostat. It runs once a minute on the edge device itself,
 
 ## One setpoint
 
-A person sets one number, 72 °F at first. The service heats and cools 1 °F to each side of it (`DEADBAND_C` in `thermostat_core.js`), and the CDL hysteresis works around those two. An order from the page (`hold` with `setpoint_c`) stays until the next one, and is done at once: after its minute the run stays and looks for a new order every second until second 53. An order in the last seconds of a minute is done by the next one.
+A person sets one number, 72 °F at first. The service heats and cools 1 °F to each side of it (`DEADBAND_C` in `thermostat_core.js`), and the [translated CDL](../controller/CDL.md) works around those two. An order from the page (`hold` with `setpoint_c`) stays until the next one, and is done at once: after its minute the run stays and looks for a new order every second until second 53. An order in the last seconds of a minute is done by the next one.
 
 ## Fan, heating, cooling
 

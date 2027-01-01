@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { Model, Range, Unit } from './data';
-import Schematic, { type Values } from './Schematic';
+import Schematic, { Totals, type Values } from './Schematic';
 import { drawingOf, families, placeOf } from './layout';
 import ValueList from './Values';
 
@@ -17,6 +17,7 @@ export default function SystemTab({ model, values, range, unit, onRoom, source, 
         {list.length > 1 && list.map((f) => <button key={f.id} aria-pressed={f === here.family} onClick={() => go(last[f.id] ?? f.items[0].id)}>{f.label}</button>)}
         {here.family.items.length > 1 && <select aria-label={`Which ${here.family.label}`} value={here.item.id} onChange={(e) => go(e.target.value)}>{here.family.items.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}</select>}
       </div>}
+      <Totals model={model} values={values} />
       <Schematic key={here.item.id} model={model} drawing={drawing} values={values} range={range} unit={unit} onRoom={onRoom} onGo={(id) => go(id)} />
       <ValueList model={model} drawing={drawing} values={values} unit={unit} source={source} />
     </div>

@@ -22,6 +22,7 @@ SEASONS = {"winter": (1, 15), "summer": (7, 15)}  # the day that is shown; the r
 YEAR = 2026  # of every run, see model.MODEL_YEAR
 NAMELESS = {"", "none", "building", "new building", "untitled", "not specified"}
 STEP_MIN = 10
+DAY_FORM = 2  # a kept day of an older form is simulated again
 KEEP_DAYS = 24
 SETPOINTS = ("heating_setpoint_c", "cooling_setpoint_c")
 
@@ -76,6 +77,7 @@ def building(m: idf.Model, name: str, place: Mapping[str, Any], sha256: str) -> 
 # --- the points of a real building -------------------------------------------------------------
 DRAWN = {"cooling coil": "valve", "heating coil": "valve", "fan": "status", "pump": "status", "chiller": "status", "boiler": "status", "cooling tower": "status"}
 WEATHER = (("outdoor_humidity", "%", "relative_humidity_pct"), ("sun_direct", "W/m2", "direct_w_m2"), ("sun_diffuse", "W/m2", "diffuse_w_m2"), ("wind_speed", "m/s", "wind_speed_m_s"), ("wind_direction", "deg", "wind_direction_deg"))
+EDGE_STEP_MIN = 10  # of EnergyPlus beside a real building, when nothing else is asked for
 UNITS = (("_kg_s", "kg/s"), ("_c", "degC"), ("_w", "W"))
 
 
@@ -88,14 +90,14 @@ def _asked(names: Iterable[str]) -> list[dict[str, Any]]:
     return [_point(f"physics:{n}", next(u for end, u in UNITS if n.endswith(end)), n) for n in names]
 
 
-def link_header(m: idf.Model) -> dict[str, Any]:
-    """What the edge device sends and what EnergyPlus answers, as the header of POST /api/live/start."""
+def link_header(m: idf.Model, step_minutes: int = EDGE_STEP_MIN) -> dict[str, Any]:
+    """What the edge device sends and what EnergyPlus answers, as the header of POST /api/live/start. step_minutes: of EnergyPlus beside the building."""
     weather = [_point("outdoor_temp", "degC", "weather.dry_bulb_c"), *(_point(p, u, f"weather.{t}", optional=True) for p, u, t in WEATHER)]
     if not profiles.house_missing(m):
         air = [_point("zone_temp", "degC", "zone_temp_c"), _point("supply_air_temp", "degC", "supply_air_temp_c")]
         orders = [_point(n, u, n, "command", expires_s=300) for n, u in (*((s, "degC") for s in SETPOINTS), ("unit_enable", None))]
         says = [_point(n, None, None, "feedback") for n in ("heat_relay", "cool_relay")]
-        own = _asked(("compressor_heating_w", "backup_heating_w", "cooling_power_w", "fan_power_w", "supply_air_flow_kg_s", *(f"{x}_in_c" for x in ("south_wall", "north_wall", "east_wall", "west_wall", "roof", "floor"))))
+        own = _asked(("compressor_heating_w", "backup_heating_w", "cooling_power_w", "fan_power_w", "building_power_w", "supply_air_flow_kg_s", *(f"{x}_in_c" for x in ("south_wall", "north_wall", "east_wall", "west_wall", "roof", "floor"))))
         points = [*air, *weather, *orders, *says, *own]
     else:
         g = graph.build(m)
@@ -108,8 +110,8 @@ def link_header(m: idf.Model) -> dict[str, Any]:
                   *(_point(n, "degC", n) for n in have((".outlet_temp_c", ".supply_temp_c"), ("cooling coil", "heating coil", "air loop", "plant loop", "air terminal"))),
                   *(_point(n, "1", n) for n in have((".damper_fraction",), ("air terminal",))),
                   *(_point(f"{DRAWN[c]}:{s}", "%" if DRAWN[c] == "valve" else None, None, "feedback") for c, s in drawn),
-                  *_asked((*have((".outlet_flow_kg_s",), ("air terminal",)), *have((".total_cooling_w", ".heating_w", ".power_w"), DRAWN), *have((".supply_flow_kg_s",), ("air loop", "plant loop"))))]
-    return {"format": "twin-telemetry/v1", "origin": "recorded", "title": "Edge device", "tz": "UTC", "points": points}
+                  *_asked((*have((".outlet_flow_kg_s",), ("air terminal",)), *have((".total_cooling_w", ".cooling_w", ".heating_w", ".power_w", ".fuel_w"), DRAWN), "building.power_w", *have((".supply_flow_kg_s",), ("air loop", "plant loop"))))]
+    return {"format": "twin-telemetry/v1", "origin": "recorded", "title": "Edge device", "tz": "UTC", "step_minutes": step_minutes, "points": points}
 
 
 def sensors(header: Mapping[str, Any]) -> list[str]:
@@ -139,26 +141,28 @@ def _span(values: list[float], unit: str) -> str:
     return f"{low} {unit}" if low == high else f"{low} to {high} {unit}"
 
 
-def energy(m: idf.Model) -> list[dict[str, str]]:
-    """The inputs that decide how much energy the model uses, each in one line."""
+def energy(m: idf.Model, only: set[str] | None = None) -> list[dict[str, str]]:
+    """The inputs that decide how much energy the model uses, each in one line. only: the names that one zone goes by."""
     rows = []
     for kind, label, at, ways in LOADS:
         found: dict[str, list[float]] = {}
         for i in m.all(kind):
+            if only is not None and not _names(m, i) & only:
+                continue
             way = ways.get(i.get(at).replace(" ", "").casefold())
             value = idf.number(i.get(way[0])) if way else None
             if value is not None:
                 found.setdefault(way[1], []).append(value * way[2])
         rows += [{"name": label, "value": _span(v, unit)} for unit, v in found.items()]
-    pairs = [p for p in held(m).values() if None not in p]
+    pairs = [p for z, p in held(m).items() if None not in p and (only is None or z in only)]
     fahrenheit = lambda c: round(c * 1.8 + 32)
     if pairs:
         rows += [{"name": name, "value": _span([float(fahrenheit(p[k])) for p in pairs], "°F")} for k, name in enumerate(("Heat to", "Cool to"))]
     return rows
 
 
-def walls(m: idf.Model) -> list[dict[str, Any]]:
-    """Every construction that is used, from outside to inside, with its R-value where all layers have one."""
+def walls(m: idf.Model, zone: str | None = None) -> list[dict[str, Any]]:
+    """Every construction that is used, from outside to inside, with its R-value where all layers have one. zone: only what is around that one."""
     layers: dict[str, dict[str, Any]] = {}
     for kind, thick, r in (("Material", 2, lambda i: idf.number(i.get(2)) / idf.number(i.get(3))), ("Material:NoMass", None, lambda i: idf.number(i.get(2))), ("Material:AirGap", None, lambda i: idf.number(i.get(1)))):
         for i in m.all(kind):
@@ -170,6 +174,8 @@ def walls(m: idf.Model) -> list[dict[str, Any]]:
     used: dict[str, dict[str, Any]] = {}
     shape = geometry.build(m)
     for s in (*shape["surfaces"], *shape["fenestration"]):
+        if zone is not None and (s["zone"] or "").casefold() != zone.casefold():
+            continue
         row = used.setdefault((s.get("construction") or "").casefold(), {"kinds": set(), "area": 0.0})
         row["kinds"].add(s["type"].lower())
         row["area"] += (s.get("net_area_m2") or s.get("area_m2") or 0) * (s.get("multiplier") or 1)
@@ -181,6 +187,53 @@ def walls(m: idf.Model) -> list[dict[str, Any]]:
             whole = all(x["r"] is not None for _, x in own)
             out.append({"name": c.get(0), "kinds": sorted(mine["kinds"]), "area_m2": round(mine["area"], 1), "r_ip": round(5.678263 * sum(x["r"] for _, x in own), 1) if own and whole else None, "layers": [{"name": n, "mm": x["mm"]} for n, x in own]})
     return sorted(out, key=lambda x: -x["area_m2"])
+
+
+# --- one zone ----------------------------------------------------------------------------------
+BEYOND = {"outdoors": "outdoors", "ground": "the ground", "adiabatic": "the same conditions"}
+SIDES = ("North", "East", "South", "West")
+
+
+def _names(m: idf.Model, item: idf.Item) -> set[str]:
+    """The zone, space or list that an object is for."""
+    return {v.casefold() for k, v in m.row(item).items() if isinstance(v, str) and v and k in ("zone_name", "zone_or_zonelist_name", "zone_or_zonelist_or_space_or_spacelist_name", "zone_or_zonelist_or_space_or_spacelist_or_surface_name", "space_or_spacelist_name")}
+
+
+def _called(m: idf.Model, name: str) -> set[str]:
+    """Every name that means this zone: its own, its spaces, and the lists with one of them."""
+    out = {name.casefold()} | {i.get(0).casefold() for i in m.all("Space") if i.get(1).casefold() == name.casefold()}
+    return out | {i.get(0).casefold() for i in m.all("ZoneList", "SpaceList") if out & {f.casefold() for f in i.fields[1:] if f}}
+
+
+def zone(m: idf.Model, ident: str) -> dict[str, Any]:
+    """How one zone is set up, for the small window of the 3D view: size, loads, what is around it, its air and heat, and its objects as they stand in the IDF."""
+    g, shape = graph.build(m), geometry.build(m)
+    mine = next((z for z in g["zones"] if z["id"] == ident), None)
+    if mine is None:
+        raise ValueError("there is no such zone")
+    low, names = mine["name"].casefold(), _called(m, mine["name"])
+    own = next(z for z in shape["zones"] if z["name"].casefold() == low)
+    surfaces, glass = [s for s in shape["surfaces"] if s["zone"].casefold() == low], [s for s in shape["fenestration"] if (s["zone"] or "").casefold() == low]
+    pane = sum(s["area_m2"] * (s.get("multiplier") or 1) for s in glass if "door" not in s["type"].casefold() or "glass" in s["type"].casefold())
+    outside = sum(s["area_m2"] for s in surfaces if s["type"].casefold() == "wall" and s["boundary"].casefold() == "outdoors")
+    around: dict[tuple, dict[str, Any]] = {}
+    of = {s["name"].casefold(): s["zone"] for s in shape["surfaces"]}
+    north = shape.get("north_axis") or 0
+    for s in surfaces:
+        kind, edge = s["type"], s["boundary"].casefold()
+        side = SIDES[round((s["azimuth"] + north) % 360 / 90) % 4] + " wall" if kind.casefold() == "wall" and s["azimuth"] is not None else kind.capitalize()
+        other = of.get((s.get("boundary_object") or "").casefold()) if edge == "surface" else s.get("boundary_object") if edge == "zone" else None
+        beyond = ("the same conditions" if other and other.casefold() == low else other) or BEYOND.get(edge, "other conditions")
+        row = around.setdefault((side, beyond, s.get("construction") or ""), {"what": side, "to": beyond, "zone": bool(other) and beyond == other, "construction": s.get("construction"), "area_m2": 0.0, "glass_m2": 0.0})
+        row["area_m2"] += s["area_m2"]
+        row["glass_m2"] += sum(w["area_m2"] * (w.get("multiplier") or 1) for w in glass if (w.get("parent") or "").casefold() == s["name"].casefold())
+    parts = {e["id"]: e for e in g["equipment"]}
+    unit = [e for e in parts.values() if e["category"] not in ("air loop", "plant loop", "air distribution unit", "splitter", "mixer", "plenum") and e.get("serves") == [ident]]
+    words = {*names, *(s["name"].casefold() for s in (*surfaces, *glass)), *(e["name"].casefold() for e in unit)}
+    text = [m.text[i.start:i.end].strip() for i in m.items if i.get(0).casefold() in words and not i.kind.casefold().startswith(("zonelist", "spacelist", "construction", "material", "schedule")) or _names(m, i) & names]
+    return {"id": ident, "name": mine["name"], "floor_area_m2": own.get("floor_area_m2"), "volume_m3": own.get("volume_m3"), "multiplier": own.get("multiplier") or 1, "window_share": round(pane / outside, 3) if outside else None,
+            "energy": energy(m, names), "around": [{**r, "area_m2": round(r["area_m2"], 2), "glass_m2": round(r["glass_m2"], 2)} for r in sorted(around.values(), key=lambda r: (next((i for i, side in enumerate(SIDES) if r["what"].startswith(side)), 4), r["what"]))], "walls": walls(m, mine["name"]),
+            "equipment": [{"name": e["name"], "category": e["category"], "object": e["type"]} for e in unit], "idf": "\n\n".join(text)}
 
 
 def weather(data: bytes) -> dict[str, Any]:
@@ -233,7 +286,7 @@ class Days:
 
     @staticmethod
     def key(day: str, sha256: str, weather_sha256: str | None, commands: Mapping[str, float]) -> str:
-        return hashlib.sha256(json.dumps([STEP_MIN, day, sha256, weather_sha256, commands], sort_keys=True).encode()).hexdigest()[:24]
+        return hashlib.sha256(json.dumps([DAY_FORM, STEP_MIN, day, sha256, weather_sha256, commands], sort_keys=True).encode()).hexdigest()[:24]
 
     def get(self, key: str) -> bytes | None:
         if key not in self.memory and self.folder and (path := self.folder / f"{key}.json.gz").is_file():
@@ -300,6 +353,9 @@ def day_of(samples: list[dict], run: Mapping[str, Any], season: str) -> dict[str
     names = sorted({n for r in rows for n in r["values"]})
     tidy = lambda v: round(v, 2 if abs(v) >= 1 else 4) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
     series = {n: [tidy(r["values"].get(n)) for r in rows] for n in names}
+    for n, most in (run.get("largest_water_flow_kg_s") or {}).items():  # EnergyPlus has no valve: this is the share of the largest flow
+        if n in series:
+            series[n.removesuffix("water_flow_kg_s") + "valve_fraction"] = [None if x is None else round(min(1.0, max(0.0, x / most)), 3) for x in series[n]]
     return {"season": season, "date": rows[0]["ts"][:10], "step_min": STEP_MIN, "model_sha256": run["model_sha256"], "series": {n: s for n, s in series.items() if any(x is not None for x in s)}}
 
 
@@ -317,8 +373,8 @@ def commands(m: idf.Model, wanted: Mapping[str, Any]) -> dict[str, float]:
     return out
 
 
-def package(m: idf.Model, page: Mapping[str, Any], weather_sha256: str | None, result: Mapping[str, Any]) -> dict[str, Any]:
+def package(m: idf.Model, page: Mapping[str, Any], weather_sha256: str | None, result: Mapping[str, Any], step_minutes: int = EDGE_STEP_MIN) -> dict[str, Any]:
     """The building file: all that an edge device needs to draw this building and to talk about it, with or without this server."""
-    header = link_header(m)
+    header = link_header(m, step_minutes)
     return {"format": FORMAT, "id": graph.slug(str(page["name"])) or "building", "name": page["name"], "made": datetime.now(timezone.utc).isoformat(timespec="seconds"), "model_sha256": page["sha256"], "weather_sha256": weather_sha256,
             "calibration": {k: result.get(k) for k in ("state", "made_up", "fuel", "nmbe", "cvrmse")}, "points": sensors(header), "link": header, "model": dict(page)}

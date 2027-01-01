@@ -5,6 +5,7 @@ import hashlib
 import json
 import uuid
 from functools import lru_cache
+from pathlib import Path
 from typing import Annotated, Any, Literal, Optional, Union
 
 from fastapi import FastAPI, Query
@@ -84,13 +85,13 @@ class Parameter(RequestBody):
 class AnnualBody(RequestBody):
     version: str = Field("active", max_length=80)
     controllers: list[Literal["native", "cdl_thermostat"]] = Field(["native"], min_length=1, max_length=2, description="native: the schedules and thermostats of the model. cdl_thermostat: the shared CDL thermostat once a minute, with the same setpoint schedules")
-    steps_per_hour: Optional[int] = Field(None, description="Zone steps of the native run. Empty: those of the model")
+    steps_per_hour: Optional[int] = Field(None, description="Steps of the native run in an hour, 1 to 60. 1 is an hourly simulation, the fastest. Empty: those of the model, as a calibration uses them")
 
     @field_validator("steps_per_hour")
     @classmethod
     def divides_an_hour(cls, v: Optional[int]) -> Optional[int]:
-        if v is not None and (v < 4 or v > 60 or 60 % v):
-            raise ValueError("must be 4, 5, 6, 10, 12, 15, 20, 30 or 60")
+        if v is not None and (v < 1 or v > 60 or 60 % v):
+            raise ValueError("must be 1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30 or 60")
         return v
 
 
@@ -156,8 +157,8 @@ def described(text: str, engine_version: str, decision: str) -> str:
     return json.dumps(physics.describe(text, engine_version, decision=json.loads(decision)))
 
 
-def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_propose: Any) -> experiments.Lab:
-    lab = experiments.Lab(adapter)
+def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_propose: Any, years: Path | None = None) -> experiments.Lab:
+    lab = experiments.Lab(adapter, years)
     able = hasattr(adapter, "prepare")
 
     pick = resolver(fail)
@@ -278,7 +279,7 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_propos
 
     @app.post("/api/annual", tags=["physics"], status_code=202, dependencies=[may_propose])
     def start_annual(body: AnnualBody):
-        """Simulate one year now, in the background. This is no score and no fit. Read it at GET /api/experiments/{id}. The active model and live runs are not touched."""
+        """Simulate one year now, in the background. done counts its days. This is no score and no fit. The newest results outlive a restart. Read it at GET /api/experiments/{id}. The active model and live runs are not touched."""
         snap = pick(body.version)
 
         def work():
@@ -286,7 +287,7 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, fail: Any, may_propos
             cases = annual.plan(snap.text, body.controllers, body.steps_per_hour, idf.schema(adapter.root))
             decision = model_workspace.score_of(snap, adapter)
             labels = {"weather": annual.weather(data), "physics": annual.methods(idf.Model(snap.text))}
-            doc = {"kind": "annual", "title": "A fresh year", "model_sha256": snap.sha256, "weather_sha256": labels["weather"]["sha256"], "source": snap.identity(), "total": len(cases)}
+            doc = {"kind": "annual", "title": "A fresh year", "model_sha256": snap.sha256, "weather_sha256": labels["weather"]["sha256"], "source": snap.identity(), "total": 365 * len(cases), "steps_per_hour": cases[0]["steps_per_hour"]}
             return lab.submit(doc, lambda _doc, stop, progress: annual.run(cases, snap, data, adapter, decision, labels, stop, progress))
         return submit(work)
 

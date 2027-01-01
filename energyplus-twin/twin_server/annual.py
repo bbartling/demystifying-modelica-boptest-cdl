@@ -22,6 +22,7 @@ CONTROLLERS = {
     NATIVE: {"id": NATIVE, "label": "Schedules and thermostats of the model file", "runs_in": "EnergyPlus", "fmu": False},
     CDL: {"id": CDL, "label": "CDL thermostat, once a minute", "runs_in": "Python beside EnergyPlus, through its setpoint actuators", "fmu": False},
 }
+LONGEST_S = 12 * 3600  # a year of a very large building takes hours
 NOTE = "A simulated year is not a measurement. Two controllers that use the same energy are not both right; they only do the same in this model."
 
 
@@ -101,7 +102,7 @@ def run(cases: Sequence[Mapping[str, Any]], snap: Any, weather: bytes, adapter: 
     m = idf.Model(snap.text, idf.schema(adapter.root))
     own, rows = physics.Reading(m).steps(), []
     for n, c in enumerate(cases):
-        r = study.simulate(c["text"], weather, adapter.root, stop=stop, control=c["control"])
+        r = study.simulate(c["text"], weather, adapter.root, LONGEST_S, stop, c["control"], days=lambda d, n=n: progress(min(365 * n + d, 365 * (n + 1) - 1), 365 * len(cases)))
         if r["steps"] != 365 * 24 * r["steps_per_hour"]:
             raise RuntimeError(f"EnergyPlus reported {r['steps']} steps and a year has {365 * 24 * r['steps_per_hour']}")
         year = {k: round(sum(v), 2) for k, v in r["monthly_kwh"].items()}
@@ -109,7 +110,7 @@ def run(cases: Sequence[Mapping[str, Any]], snap: Any, weather: bytes, adapter: 
                      "peak_w": {k: p["w"] for k, p in r["peak_w"].items()}, "hvac_starts": r["hvac_starts"], "decisions": r["decisions"], "runtime_s": r["runtime_s"],
                      "log": {k: v for k, v in (r["log"] or {}).items() if k != "messages"}, "messages": (r["log"] or {}).get("messages", [])[:10],
                      "reference": _against_reference(r["monthly_kwh"].get("electricity", []), decision["applies"] is True, c["controller"], r["steps_per_hour"], own), "result": r})
-        progress(n + 1, len(cases))
+        progress(365 * (n + 1), 365 * len(cases))
     gap = None
     if len(rows) == 2:
         d = study.differences(rows[0]["result"], rows[1]["result"])
