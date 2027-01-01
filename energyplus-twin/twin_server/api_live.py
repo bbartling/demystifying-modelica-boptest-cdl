@@ -112,9 +112,11 @@ def add_routes(app: FastAPI, adapter: Any, run_db: Path | None, fail: Any, may_r
 
     @app.get("/api/live/trend", tags=["live"])
     def live_trend(point: str = Query("zone_temp", max_length=200), minutes: int = Query(180, ge=1, le=4320), setup: Optional[str] = Query(None, max_length=40, description=SETUP)):
-        """Each prediction as it was stored, and the reading that counts for it now. error is measured minus predicted; not_scored says why a minute is not in the score."""
+        """Each prediction as it was stored, and the reading that counts for it now. error is measured minus predicted; not_scored says why a minute is not in the score.
+        session is the one that runs now, or null. Without setup the rows are of its configuration; with setup they are history and belong to no session."""
         try:
-            return {"point": point, "sign": "measured minus predicted", "setup": setup or service.setup, "policy": service.policy(), "rows": service.trend(point, minutes, setup)}
+            now = service.shown()  # read once: the rows belong to this session, also when another one begins meanwhile
+            return {"point": point, "sign": "measured minus predicted", "session": now["session"], "setup": setup or now["setup"], "policy": service.policy(), "rows": service.trend(point, minutes, setup or now["setup"])}
         except KeyError as exc:
             raise fail(404, "not found", str(exc).strip("'\"")) from exc
 

@@ -4,7 +4,7 @@ import { loadBuildings, loadModel, type Model, plain } from './data';
 import Details from './Details';
 import Duo from './Duo';
 import Xray from './Xray';
-import { assumedOf, type Calibration, get, LIMIT_C, type Minute, miss, type Pair, type Project, send, trend, verdict, zoneOf } from './link';
+import { assumedOf, type Calibration, follow, get, LIMIT_C, type Minute, miss, type Pair, type Project, send, verdict, zoneOf } from './link';
 import './office.css';
 
 type Lamp = 'green' | 'amber' | 'red' | 'grey';
@@ -110,12 +110,7 @@ function Office() {
   }, [id, linked, session]);
   useEffect(() => {
     setRows([]); // the curve of another room, or of a link before, is not that of this one
-    if (!sensor || !linked) return;
-    let alive = true;
-    const load = () => trend(id, sensor).then((r) => alive && setRows(r), () => undefined);
-    load();
-    const timer = setInterval(load, 15000);
-    return () => { alive = false; clearInterval(timer); };
+    if (sensor && linked) return follow(id, sensor, session, setRows, 15000);
   }, [id, sensor, linked, session]);
 
   const c = now?.calibration, live = now?.live, off = miss(rows), all = live && live.state !== 'off' ? verdict(live, rooms, Date.now()) : null;

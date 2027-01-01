@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Building, { Diamond, type Dial, type Physics } from './Building';
 import { at, clock, type Day, degrees, first, isDark, slug, loadBuildings, loadDay, loadModel, type Model, plain, power, rangeOf, roomPoints, type Season, sky, sun, tint, turn, type Turned, type Unit } from './data';
 import Duo from './Duo';
-import { assumedOf, get, heldWhy, hold, isFresh, LIMIT_C, type Reading, type Took, zoneOf, type Live, type Minute, miss, type Pair, send, trend } from './link';
+import { assumedOf, follow, get, heldWhy, hold, isFresh, LIMIT_C, type Reading, type Took, zoneOf, type Live, type Minute, miss, type Pair, send } from './link';
 import { drawingOf, families, pointsOf, realOf } from './plant';
 import Points from './Points';
 import { surfacePoints } from './shape';
@@ -147,16 +147,11 @@ export default function App() {
     if (asked?.sent && control && (asked.to ? Math.abs(control.heat_c - asked.to[0]) + Math.abs(control.cool_c - asked.to[1]) < 0.02 : !control.held)) setAsked(null);
     else if (asked?.sent && clockMs - asked.sent > 150000) { setAsked(null); setSorry('Change not confirmed: the thermostat works with other setpoints'); }
   }, [asked, control, clockMs]);
-  const canLive = Object.keys(pairs).length > 0, sensor = room !== null && now ? pairs[room]?.point : undefined;
+  const canLive = Object.keys(pairs).length > 0, sensor = room !== null && now ? pairs[room]?.point : undefined, shownSession = link?.raw.session ?? null;
   useEffect(() => {
     setRows([]);
-    if (!id || !sensor) return;
-    let alive = true;
-    const read = () => trend(id, sensor).then((r) => alive && setRows(r), () => undefined);
-    read();
-    const timer = setInterval(read, 20000);
-    return () => { alive = false; clearInterval(timer); };
-  }, [id, sensor, link?.raw.session]);
+    if (id && sensor) return follow(id, sensor, shownSession, setRows, 20000);
+  }, [id, sensor, shownSession]);
   const gap = (p: Pair) => p.sensor - p.model, gapText = (c: number) => { const v = (c * (unit === 'F' ? 1.8 : 1)).toFixed(1).replace(/^-0\.0$/, '0.0'); return `${v.startsWith('-') ? v.replace('-', '\u2212') : `+${v}`}°`; };
 
   const last = useRef(0);

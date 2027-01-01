@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { answer, controlOf, type EdgeStatus, fromHere, holdHook, linkOf, newestPairs, tookOf } from './direct';
-import { assumedOf, hold, isFresh, type Live, type Pair, trend, verdict, zoneOf } from './link';
+import { assumedOf, follow, hold, isFresh, type Live, type Pair, trend, verdict, zoneOf } from './link';
 import { inkOn, turn } from './data';
 
 const doc = { id: 'shed', name: 'Shed', model_sha256: 'a', calibration: { pass: true }, model: { zones: [] }, days: { winter: { step_min: 10 } } };
@@ -114,8 +114,41 @@ describe('an order that waited', () => {
     }
   });
   it('a curve has no model where the prediction was withheld', async () => {
-    serve({ 'data/a/trend/z': { rows: [{ target: 't', measured: 20, simulated: 19, warm: true, status: 'issued' }, { target: 'u', measured: 20, simulated: 9, warm: true, status: 'withheld' }] } });
-    expect((await trend('a', 'z')).map((r) => r.simulated)).toEqual([19, null]);
+    serve({ 'data/a/trend/z': { session: 's', rows: [{ target: 't', measured: 20, simulated: 19, warm: true, status: 'issued' }, { target: 'u', measured: 20, simulated: 9, warm: true, status: 'withheld' }] } });
+    expect((await trend('a', 'z', 's'))!.map((r) => r.simulated)).toEqual([19, null]);
+  });
+  const curve = (session: string | null, measured: number) => ({ session, rows: [{ target: 't', measured, simulated: 19, warm: true, status: 'issued' }] });
+  /** Every question waits until the test answers it, in any order. */
+  const slow = () => {
+    const open: ((doc: unknown) => Promise<void>)[] = [];
+    vi.useFakeTimers();
+    vi.stubGlobal('document', { querySelector: () => null });
+    vi.stubGlobal('fetch', () => new Promise((done) => open.push(async (doc) => { done(new Response(JSON.stringify(doc), { status: 200 })); await vi.advanceTimersByTimeAsync(0); })));
+    return open;
+  };
+  it('a curve of another link is never shown under this one, in either direction', async () => {
+    for (const [mine, other] of [['measured', 'practice'], ['practice', 'measured'], ['measured', null]] as [string, string | null][]) {
+      const open = slow(), seen: number[] = [], end = follow('a', 'z', mine, (r) => seen.push(r[0].measured!), 1000);
+      await vi.advanceTimersByTimeAsync(0);
+      await open[0](curve(mine, 20));
+      await vi.advanceTimersByTimeAsync(1000); // the server has another link by now, and the page does not know it yet
+      await open[1](curve(other, 99));
+      expect(seen).toEqual([20]);
+      end();
+      vi.useRealTimers();
+    }
+  });
+  it('an older curve never replaces a newer one, and none comes after the end', async () => {
+    const open = slow(), seen: number[] = [], end = follow('a', 'z', 's', (r) => seen.push(r[0].measured!), 1000);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(open.length).toBe(3);
+    await open[1](curve('s', 21));
+    await open[0](curve('s', 20));
+    expect(seen).toEqual([21]);
+    end();
+    await open[2](curve('s', 22));
+    expect(seen).toEqual([21]);
+    vi.useRealTimers();
   });
 });
 describe('a turned thermostat', () => {

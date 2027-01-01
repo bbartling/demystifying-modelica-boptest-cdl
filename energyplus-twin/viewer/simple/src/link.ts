@@ -40,11 +40,20 @@ export async function hold(id: string, setpoints: [number, number] | null, sessi
   if (await direct()) return holdHook(setpoints);
   return send(`${id}/hold`, setpoints).then(() => 'taken', (e) => (e.status === 422 || e.status === 404 ? 'refused' : 'unsure'));
 }
-/** The last hours of one sensor beside EnergyPlus alone. The corrected prediction would follow a drifting sensor and hide the drift. */
-export async function trend(id: string, point: string): Promise<Minute[]> {
-  const doc = await get<Record<string, unknown>>(`${id}/trend/${encodeURIComponent(point)}`);
-  const rows = (Object.values(doc).find((v) => Array.isArray(v)) ?? []) as (Minute & { status?: string })[];
-  return rows.map((r) => (r.status === 'withheld' ? { ...r, simulated: null } : r)); // EnergyPlus went on with weather that was too old: no comparison
+/** The last hours of one sensor beside EnergyPlus alone. The corrected prediction would follow a drifting sensor and hide the drift.
+ *  null: another link runs by now than the one on the screen, so the curve belongs to that one. */
+export async function trend(id: string, point: string, session: string | null): Promise<Minute[] | null> {
+  const doc = await get<{ session?: string | null; rows: (Minute & { status?: string })[] }>(`${id}/trend/${encodeURIComponent(point)}`);
+  if ((doc.session ?? null) !== session) return null;
+  return doc.rows.map((r) => (r.status === 'withheld' ? { ...r, simulated: null } : r)); // EnergyPlus went on with weather that was too old: no comparison
+}
+/** Shows the curve and keeps it up. A late answer, or one of another link, changes nothing. Returns what ends it. */
+export function follow(id: string, point: string, session: string | null, show: (rows: Minute[]) => void, every: number) {
+  let alive = true, asked = 0, drawn = 0;
+  const read = () => { const mine = ++asked; return trend(id, point, session).then((rows) => { if (alive && rows && mine > drawn) { drawn = mine; show(rows); } }, () => undefined); };
+  void read();
+  const timer = setInterval(read, every);
+  return () => { alive = false; clearInterval(timer); };
 }
 /** The newest minute of a room that has both: what the sensor says and what EnergyPlus says. held: the twin server withheld its prediction, so the difference says nothing. */
 export interface Pair { point: string; twin: string; at: string; sensor: number; model: number; good: boolean; held?: boolean }
@@ -65,7 +74,7 @@ export const heldWhy = (live: Live | null) => { const why = (live?.raw.last?.why
 export function assumedOf(live: Live | null): string[] {
   const w = live?.raw.last?.weather ?? {}, none = (n: string) => !!w[n] && !w[n].point;
   const direct = none('direct_w_m2'), diffuse = none('diffuse_w_m2');
-  return [...(direct && diffuse ? ['no sun'] : direct ? ['no direct sun'] : diffuse ? ['no diffuse sun'] : []), ...(none('relative_humidity_pct') ? ['50% humidity'] : []), ...(none('wind_speed_m_s') ? ['a light wind'] : none('wind_direction_deg') ? ['wind from the north'] : [])];
+  return [...(direct && diffuse ? ['no sun'] : direct ? ['no direct sun'] : diffuse ? ['no diffuse sun'] : []), ...(none('relative_humidity_pct') ? ['50% humidity'] : []), ...(none('wind_speed_m_s') ? [none('wind_direction_deg') ? 'a light wind from the north' : 'a light wind'] : none('wind_direction_deg') ? ['wind from the north'] : [])];
 }
 export const ENOUGH = 30; // minutes of a room that the twin server scored
 

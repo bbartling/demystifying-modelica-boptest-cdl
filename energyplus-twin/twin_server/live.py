@@ -249,10 +249,14 @@ class Live:
         self.too_late = 0  # corrections of readings that are older than REVISE
 
     # --- settings ---------------------------------------------------------------------------------
+    def shown(self) -> dict[str, str | None]:
+        """The session and the setup of one and the same moment. None as the session when nothing runs."""
+        s = self.settings
+        return {"session": s.get("session") if s and s["on"] else None, "setup": setup_of(s["model"], s["header"], s["options"], self._engine()) if s else None}
+
     @property
     def setup(self) -> str | None:
-        s = self.settings
-        return setup_of(s["model"], s["header"], s["options"], self._engine()) if s else None
+        return self.shown()["setup"]
 
     def _engine(self) -> Any:
         return self.adapter.build() if hasattr(self.adapter, "build") else None
@@ -265,7 +269,8 @@ class Live:
             self.book = Book(self.folder / "live.db")
             if self.box:
                 with inbox.Inbox(self.box, readonly=True) as box:
-                    self._sent((doc["row"]["point"], dt.datetime.fromisoformat(doc["event"]), doc.get("sender", "")) for _, _, doc in box.entries("reading") if "marks" not in doc)
+                    units = self._units()
+                    self._sent((doc["row"]["point"], dt.datetime.fromisoformat(doc["event"]), doc.get("sender", "")) for _, _, doc in box.entries("reading") if box.counts(doc, units))
             self.text = "Switched off" + (f" by {self.settings['by']}" if self.settings.get("by") else "")
             if self.settings["on"]:
                 self._run()
@@ -283,7 +288,8 @@ class Live:
             first, lead, count = self._span(self.base.now().replace(second=0, microsecond=0), 2, model.location(epw)[2])
         except Waiting:  # it can still be switched on today
             first, lead, count = dt.datetime(2026, 1, 5, 12, tzinfo=UTC), 2, 2
-        forecast.plan(self.adapter, text, epw, source, {**options, "first_issue_at": iso(first), "lead_in_minutes": lead, "intervals": count})
+        bound = forecast.plan(self.adapter, text, epw, source, {**options, "first_issue_at": iso(first), "lead_in_minutes": lead, "intervals": count})["bindings"]
+        units = {b["point"]: b["twin_unit"] for b in bound if b["status"] == "ok"}
         with self.turn:
             self._same(replaces)
             self.stop()
@@ -294,7 +300,7 @@ class Live:
                 sha, weather_sha = model.sha256(text), hashlib.sha256(epw).hexdigest()
                 _keep(self.folder / f"model-{sha[:16]}.idf", text.encode(), self.base.now())
                 _keep(self.folder / f"weather-{weather_sha[:16]}.epw", epw, self.base.now())
-                self.settings = {"on": True, "session": uuid.uuid4().hex, "exclusive": exclusive, "by": by, "at": iso(self.base.now()), "header": header, "options": options, "model": {**identity, "sha256": sha, "weather_sha256": weather_sha}}
+                self.settings = {"on": True, "session": uuid.uuid4().hex, "exclusive": exclusive, "by": by, "at": iso(self.base.now()), "header": header, "units": units, "options": options, "model": {**identity, "sha256": sha, "weather_sha256": weather_sha}}
                 if old is not None and old != telemetry.Header(header).doc:
                     self.box, self.senders = None, {}  # other points: nothing is carried over
                 _write(self.folder / "live.json", json.dumps(self.settings, indent=1).encode())
@@ -378,6 +384,10 @@ class Live:
         with inbox.Inbox(path, readonly=True) as box:
             return [{**doc["row"], "receipt": doc["receipt"]} for _, _, doc in box.entries("reading") if dt.datetime.fromisoformat(doc["event"]) >= since]
 
+    def _units(self) -> dict[str, str | None]:
+        """Point -> unit of the model. A link that an older server began did not write them down."""
+        return self.settings["units"] if "units" in self.settings else telemetry.units_of(self.settings["header"])
+
     def _sent(self, rows: Any) -> None:
         """Remember who sent the readings of the last minutes: point, event and sender of each."""
         since = self.base.now() - SENDERS
@@ -389,7 +399,7 @@ class Live:
 
     def push(self, readings: list[Mapping[str, Any]], sent_at: str | None = None, session: str | None = None, sender: str | None = None) -> dict[str, Any]:
         """Take readings in. They are on disk when this returns. The same reading twice counts once. usable says how many of them count, also those
-        that were here before: a refused or marked reading never does, however often it comes. sender: a name that the sender gives itself."""
+        that were here before: a reading that the model can not use never does, however often it comes. sender: a name that the sender gives itself."""
         if not self.settings or not self.settings["on"]:
             raise Off
         self.room.take_readings(len(readings))
@@ -402,7 +412,7 @@ class Live:
             rows = [dict(r) for r in readings if r.get("point") in known]
             ahead = (telemetry.clock.parse_utc(sent_at) - now).total_seconds() if sent_at else None
             with inbox.Inbox(self.box, clock=self.base) as box:
-                got = box.ingest({"readings": rows, "cursor": None, "sender": sender})
+                got = box.ingest({"readings": rows, "cursor": None, "sender": sender}, self._units())
             self._sent((point, event, str(sender or "")[:80]) for point, event in got["usable"])
             unknown = sorted({str(r.get("point"))[:80] for r in readings} - known)[:10]
             self.pushed = {"at": now, "accepted": self.pushed["accepted"] + got["new"], "unknown": self.pushed["unknown"] + len(readings) - len(rows), "refused": self.pushed["refused"] + got["refused"] + got["marked"],
@@ -633,7 +643,7 @@ class Live:
         target = dt.datetime.fromisoformat(self.last["target"]) if self.last.get("target") and self.last.get("status") == "issued" else None
         with self.gate:
             source = telemetry.MemorySource(s["header"], self._carried(now - dt.timedelta(seconds=max(max_age_s, telemetry.WEB_MAX_AGE_S))))
-        si = {p["point"]: next((b for a, b in telemetry.UNITS if a == p["unit"] and a not in ("%", "1") and p.get("twin")), p["unit"]) for p in s["header"]["points"]}  # without a twin it stays as it came
+        si = telemetry.units_of(s["header"])
         known, said = telemetry.Known(source.header, si), self.last.get("predictions") or {}
         known.accept(source.poll(now + STEP))
         out = []

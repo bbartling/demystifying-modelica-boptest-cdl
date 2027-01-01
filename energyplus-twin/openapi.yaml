@@ -1559,7 +1559,7 @@ paths:
         - {name: minutes, in: query, schema: {type: integer, minimum: 1, maximum: 4320, default: 180}}
         - {name: setup, in: query, description: 'Predictions of an earlier configuration, from other_setups', schema: {type: string}}
       responses:
-        '200': {description: 'Each stored prediction and what was measured afterwards', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '200': {description: 'Each stored prediction and what was measured afterwards. session is the one that runs now, or null: a page that shows another one leaves the answer out', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
   /api/live/start:
     post:
       tags: [live]
@@ -1727,7 +1727,7 @@ paths:
           application/json:
             schema: {type: object, required: [readings], properties: {readings: {type: array, maxItems: 1000, items: {type: object}}, sent_at: {type: string}, session: {type: string, description: 'Only for this session'}, sender: {type: string, maxLength: 80, description: 'A name that the sender gives itself; GET /api/live lists it by point as sent_by'}}}
       responses:
-        '202': {description: 'new, duplicates, refused, marked, unknown, and usable: how many of them count, also those that were here before', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '202': {description: 'new, duplicates, refused, marked, unknown, and usable: how many of them the model takes by value, unit, range and quality, also those that were here before', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/Invalid'}
   /api/traces:

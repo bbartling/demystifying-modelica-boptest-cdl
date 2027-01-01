@@ -61,6 +61,29 @@ def _finite(v: Any) -> bool:
         return False
 
 
+def judge(point: Mapping[str, Any], row: Mapping[str, Any], wanted: str | None) -> tuple[Any, str | None]:
+    """The value of a reading in the unit `wanted`, and why it does not count; None when it does. The model and the answer to a sender use this one rule.
+    A command that is given back has no value and counts."""
+    value, unit, quality = row.get("value"), row.get("unit") or point["unit"], row.get("quality") or "good"
+    if quality != "good":
+        return value, f"quality {quality}"
+    if value is None and point["kind"] == "command":
+        return None, None
+    if not _finite(value):
+        return value, "no finite number"
+    try:
+        value = convert(float(value), unit, wanted)
+        low, high = (convert(float(v), point["unit"], wanted) for v in point["range"]) if point.get("range") else (-math.inf, math.inf)
+    except ValueError as exc:
+        return value, str(exc)
+    return value, None if low <= value <= high else OUTSIDE
+
+
+def units_of(header: Mapping[str, Any]) -> dict[str, str | None]:
+    """The unit of EnergyPlus for every point, as far as the points themselves tell it. What belongs to no place in the model keeps its own."""
+    return {p["point"]: next((b for a, b in UNITS if a == p["unit"] and a not in ("%", "1") and p.get("twin")), p["unit"]) for p in header["points"]}
+
+
 def _occupied(doc: Any, tz: str | None) -> dict[str, Any]:
     """The hours of use, checked before anything is computed with them."""
     if not isinstance(doc, Mapping):
@@ -239,31 +262,14 @@ class Known:
         self.excluded: dict[str, int] = {}
         self.changed: dict[str, dt.datetime] = {}  # the first event of a point that got another version; whoever built on it takes it out
 
-    def _limit(self, name: str, value: float) -> float:
-        unit = self.header.points[name]["unit"]
-        return convert(float(value), unit, self.units.get(name, unit))
-
     def exclude(self, why: str) -> None:
         self.excluded[why] = self.excluded.get(why, 0) + 1
 
     def accept(self, readings: Iterable[Mapping[str, Any]]) -> None:
         for r in readings:
             name, row = r["point"], dict(r)
-            released = self.header.points[name]["kind"] == "command" and row["value"] is None and row["quality"] == "good"
-            row["good"], row["why"] = True, None
-            if row["quality"] != "good":
-                row["good"], row["why"] = False, f"quality {row['quality']}"
-            elif not released and not _finite(row["value"]):
-                row["good"], row["why"] = False, "no finite number"
-            elif not released:
-                try:
-                    row["value"] = convert(float(row["value"]), row["unit"], self.units.get(name, row["unit"]))
-                except ValueError as exc:
-                    row["good"], row["why"] = False, str(exc)
-                else:
-                    span = self.header.points[name].get("range")
-                    if span and not self._limit(name, span[0]) <= row["value"] <= self._limit(name, span[1]):
-                        row["good"], row["why"] = False, OUTSIDE
+            row["value"], row["why"] = judge(self.header.points[name], row, self.units.get(name, row["unit"]))
+            row["good"] = row["why"] is None
             if not row["good"]:
                 self.exclude(row["why"])
             same = self.rows.setdefault(name, {}).setdefault(row["event"], [])

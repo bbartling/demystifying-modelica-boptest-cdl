@@ -583,8 +583,34 @@ class RouteTests(unittest.TestCase):
                 self.assertEqual(http.get("/api/live/latest").json()["session"], got["session"])
                 state = http.get("/api/live").json()
                 self.assertEqual((state["on"], state["connected"], state["by"]), (True, True, "Ann"))
-                self.assertEqual(http.get("/api/live/trend").json()["rows"], [])
+                trend = http.get("/api/live/trend").json()
+                self.assertEqual((trend["rows"], trend["session"], trend["setup"]), ([], got["session"], state["score"]["setup"]))
                 self.assertEqual(http.post("/api/live/stop", json={}).json()["state"], "off")
+                self.assertIsNone(http.get("/api/live/trend").json()["session"])
+
+    def test_a_reading_that_the_model_can_not_use_is_no_proof(self):
+        clock = Building(dt.datetime(2026, 1, 12, 15, 0, 20, tzinfo=UTC), 60)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(live.Live, "_run", lambda self: None):
+            s = live.Live(ADAPTER, Path(tmp), clock=clock)
+            header = {**live.HEADER, "points": [{**p, "range": [0, 50]} if p["point"] == "zone_temp" else p for p in live.HEADER["points"]]}
+            s.start(TEXT, ADAPTER.weather(), {"version_id": "test"}, header, {})
+            by = lambda of: {p["point"]: p["sent_by"] for p in of.status()["points"]}["zone_temp"]
+            room = lambda n, **more: [{"point": "zone_temp", "event": (clock.t - dt.timedelta(seconds=n)).isoformat(), **more}]
+            bad = [{"value": "broken"}, {"value": True}, {"value": None}, {"value": 20, "unit": "kW"}, {"value": 200}, {"value": 20, "quality": "fault"}]
+            for n, more in enumerate(bad):
+                for _ in range(2):  # also when it comes once more
+                    with self.subTest(**more):
+                        got = s.push(room(n, **more), sender="edge")
+                        self.assertEqual((got["usable"], got["taken_points"], by(s)), (0, [], []))
+            self.assertEqual({p["point"]: p["value"] for p in s.latest()["points"]}["zone_temp"], None)
+            again = live.Live(ADAPTER, Path(tmp), clock=clock)
+            again.open()
+            self.assertEqual(by(again), [])  # and none of them counts after a restart
+            again.close()
+            for _ in range(2):
+                self.assertEqual(s.push(room(10, value=68, unit="degF"), sender="edge")["usable"], 1)  # 20 °C: inside, in another unit
+            self.assertEqual(by(s), ["edge"])
+            s.close()
 
     def test_who_sent_the_readings_of_a_point(self):
         clock, room = Building(dt.datetime(2026, 1, 12, 15, 0, 20, tzinfo=UTC), 60), lambda at, v=20.0: [{"point": "zone_temp", "value": v, "event": at.isoformat()}]

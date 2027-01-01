@@ -34,7 +34,7 @@ Without a `header`, the points are `zone_temp`, `outdoor_temp` and the commands 
 
 A sender may name itself with `sender`. `GET /api/live` then lists by point, as `sent_by`, who sent a usable reading of it in the last 15 minutes (`""` for somebody without a name). The name is not checked; it tells sources apart, and who may send at all is a matter of the tokens. The answer to readings has `usable`: how many of them count. A refused or marked reading that comes again is refused or marked again, and never a duplicate.
 
-Differences are **measured minus predicted**. `GET /api/live/trend` lists every prediction with the reading that counts for it.
+Differences are **measured minus predicted**. `GET /api/live/trend` lists every prediction with the reading that counts for it, and names the `session` that runs: a page that shows another link leaves the answer out.
 
 ## Which reading counts
 
