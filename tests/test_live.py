@@ -159,6 +159,12 @@ class LiveTests(LiveCase):
         self.assertEqual({p for p in now if now[p]["value"] is not None} >= {"zone_temp", "outdoor_temp"}, True)
         self.assertTrue(0 <= now["zone_temp"]["age_s"] <= 120, now)
         self.assertEqual(now["zone_temp"]["simulated"], s.last["predictions"]["zone_temp"]["simulated"])
+        later = clock.now() + 30 * MINUTE  # the server still answers, and its simulation stood still: the answer says how old it is
+        for at in (clock.now(), later):
+            with mock.patch.object(s.base, "now", return_value=at):
+                said = s.latest()
+            self.assertEqual(said["simulated_for"], live.iso(dt.datetime.fromisoformat(s.last["target"])))
+            self.assertAlmostEqual(said["simulated_age_s"], (at - dt.datetime.fromisoformat(s.last["target"])).total_seconds(), delta=0.1)
 
         got = s.comparison(60)  # the same minutes zone by zone, from the readings on disk
         doc = comparison.build("live", got["built"], got["bindings"], got["records"], got["known"], origin=got["origin"], tz=got["tz"])
@@ -644,6 +650,40 @@ class RouteTests(unittest.TestCase):
                 self.assertEqual(s.push(room(10, value=68, unit="degF"), sender="edge")["usable"], 1)  # 20 °C: inside, in another unit
             self.assertEqual(by(s), ["edge"])
             s.close()
+
+    def test_readings_of_another_building_are_refused(self):
+        clock = Building(dt.datetime(2026, 1, 12, 15, 0, 20, tzinfo=UTC), 60)
+        rows = [{"point": "zone_temp", "value": 20.0, "event": clock.t.isoformat()}]  # every house has this name
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(live.Live, "_run", lambda self: None):
+            s = live.Live(ADAPTER, Path(tmp), clock=clock)
+            s.start(TEXT, ADAPTER.weather(), {"version_id": "test"}, {**live.HEADER, "building": "house_a-1"}, {})
+            with self.assertRaisesRegex(live.OtherSession, "house_a-1.*house_b-2"):
+                s.push(rows, building="house_b-2")
+            self.assertEqual((s.pushed["accepted"], s.latest()["building"], s.latest()["simulated_age_s"]), (0, "house_a-1", None))
+            self.assertEqual([s.push(rows, building="house_a-1")["new"], s.push(rows)["duplicates"]], [1, 1])  # a sender that names none is taken as before
+            again = live.Live(ADAPTER, Path(tmp), clock=clock)
+            again.open()
+            with self.assertRaises(live.OtherSession):
+                again.push(rows, building="house_b-2")
+            again.close()
+            s.start(TEXT, ADAPTER.weather(), {"version_id": "test"}, None, {})  # a link without a name takes everybody, and keeps its readings
+            self.assertEqual(s.push(rows, building="house_b-2")["duplicates"], 1)
+            s.close()
+
+    def test_the_newest_readings_are_found_from_the_end(self):
+        clock = Building(dt.datetime(2026, 1, 12, 15, 0, 20, tzinfo=UTC), 60)
+        with tempfile.TemporaryDirectory() as tmp:
+            with live.inbox.Inbox(Path(tmp) / "box.db", live.HEADER, clock=clock) as box:
+                for n in range(300):
+                    clock.t += MINUTE
+                    late = 90 if n % 50 == 49 else 0  # some were sent an hour and a half later
+                    box.ingest({"readings": [{"point": "zone_temp", "value": 20 + n % 3, "event": (clock.t - late * MINUTE).isoformat()}]})
+                for back in (0, 1, 60, 100, 400):
+                    since = clock.t - back * MINUTE
+                    self.assertEqual(box.readings_since(since), [d for _, _, d in box.entries("reading") if dt.datetime.fromisoformat(d["event"]) >= since])
+                with mock.patch.object(live.inbox.json, "loads", side_effect=json.loads) as reads:
+                    box.readings_since(clock.t - 10 * MINUTE)
+                self.assertLess(reads.call_count, 20)
 
     def test_who_sent_the_readings_of_a_point(self):
         clock, room = Building(dt.datetime(2026, 1, 12, 15, 0, 20, tzinfo=UTC), 60), lambda at, v=20.0: [{"point": "zone_temp", "value": v, "event": at.isoformat()}]

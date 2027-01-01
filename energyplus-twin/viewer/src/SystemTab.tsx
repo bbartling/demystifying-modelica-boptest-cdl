@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
 import type { Model, Range, Unit } from './data';
 import Schematic, { Totals, type Values } from './Schematic';
-import { drawingOf, families, placeOf } from './layout';
+import { drawingOf, families, placeOf, undrawn } from './layout';
 import ValueList from './Values';
 
 /** The HVAC screen of both pages: one button for each kind of system, a list when there are several of a kind, the schematic, and its values below. */
 export default function SystemTab({ model, values, range, unit, onRoom, source, chosen, onChoose }: { model: Model; values: Values; range: Range; unit: Unit; onRoom: (zone: number) => void; source: string; chosen: string | null; onChoose: (id: string) => void }) {
   const list = useMemo(() => families(model), [model]), here = (chosen && placeOf(list, chosen)) || (list[0] && { family: list[0], item: list[0].items[0] });
+  const lost = useMemo(() => undrawn(model), [model]);
   const [last, setLast] = useState<Record<string, string>>({}); // the one that was looked at of each kind
   const drawing = useMemo(() => here && drawingOf(model, here.family, here.item), [model, here?.family, here?.item]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!here || !drawing) return <div className="center"><p>This model has no air or water system.</p></div>;
@@ -19,6 +20,7 @@ export default function SystemTab({ model, values, range, unit, onRoom, source, 
       </div>}
       <Totals model={model} values={values} />
       <Schematic key={here.item.id} model={model} drawing={drawing} values={values} range={range} unit={unit} onRoom={onRoom} onGo={(id) => go(id)} />
+      {lost.length > 0 && <p className="lost">Not drawn: {lost.slice(0, 4).join(', ')}{lost.length > 4 && ` and ${lost.length - 4} more`}</p>}
       <ValueList model={model} drawing={drawing} values={values} unit={unit} source={source} />
     </div>
   );

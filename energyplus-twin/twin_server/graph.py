@@ -21,7 +21,7 @@ CATEGORIES = (("coilsystem:cooling", "cooling coil system"), ("coilsystem:heatin
               ("airterminal:", "air terminal"), ("outdoorair:mixer", "outdoor air mixer"), ("airloophvac:outdoorairsystem", "outdoor air system"),
               ("airloophvac:zonesplitter", "splitter"), ("airloophvac:zonemixer", "mixer"), ("airloophvac:supplyplenum", "plenum"), ("airloophvac:returnplenum", "plenum"),
               ("zonehvac:airdistributionunit", "air distribution unit"), ("airloophvac:unitary", "unitary system"), ("humidifier:", "humidifier"),
-              ("heatexchanger:airtoair", "heat recovery"), ("zonehvac:", "zone unit"), ("boiler:", "boiler"), ("chiller:", "chiller"), ("pump:", "pump"), ("headeredpumps:", "pump"), ("coolingtower:", "cooling tower"))
+              ("heatexchanger:airtoair", "heat recovery"), ("heatexchanger:desiccant", "heat recovery"), ("dehumidifier:", "dehumidifier"), ("evaporativecooler:", "evaporative cooler"), ("zonehvac:", "zone unit"), ("boiler:", "boiler"), ("chiller:", "chiller"), ("pump:", "pump"), ("headeredpumps:", "pump"), ("coolingtower:", "cooling tower"))
 # Schedules that only these kinds of objects use can be driven without a side effect on the rest of the building.
 HVAC_USERS = ("availabilitymanager", "fan:", "coil", "zonehvac:", "airterminal:", "airloophvac", "setpointmanager", "controller:", "humidifier:", "zonecontrol:")
 
@@ -37,7 +37,7 @@ def slug(text: str) -> str:
 
 def category(kind: str) -> str | None:
     kind = kind.casefold()
-    if kind in NOT_EQUIPMENT or not kind.startswith(tuple(p for p, _ in CATEGORIES)) or "supplypath" in kind:
+    if kind in NOT_EQUIPMENT or not kind.startswith(tuple(p for p, _ in CATEGORIES)) or "supplypath" in kind or kind.endswith(":design"):
         return None
     return next(name for prefix, name in CATEGORIES if kind.startswith(prefix))
 

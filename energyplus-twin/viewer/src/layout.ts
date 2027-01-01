@@ -22,7 +22,7 @@ const HIDDEN = /pipe|splitter|(^|[^r]) ?mixer$|connector|duct|node/;
 const BACKUP = /supp(?!ly)|backup/i, OUTDOOR = ['site.outdoor_temp_c', 'outdoor_temp_c'];
 const kindOf = (p: Part): Kind => {
   const c = p.category.toLowerCase();
-  return c.includes('outdoor air') ? 'mix' : c.includes('terminal') ? 'damper' : c.includes('fan') ? 'fan' : c.includes('cooling coil') ? 'cool' : c.includes('heating coil') ? (BACKUP.test(p.name) || /electric|resistance/i.test(p.object ?? '') ? 'backup' : 'heat')
+  return c.includes('outdoor air') ? 'mix' : c.includes('terminal') ? 'damper' : c.includes('fan') ? 'fan' : c.includes('cooling coil') || c === 'evaporative cooler' ? 'cool' : c.includes('heating coil') ? (BACKUP.test(p.name) || /electric|resistance/i.test(p.object ?? '') ? 'backup' : 'heat')
     : c.includes('chiller') ? 'chiller' : c.includes('boiler') || c.includes('water heater') || c.includes('district heating') ? 'boiler' : c.includes('tower') || c.includes('cooler') || c.includes('district cooling') ? 'tower' : c.includes('pump') && !c.includes('heat pump') ? 'pump' : 'other';
 };
 const LABEL: Record<Kind, string> = { fan: 'Fan', cool: 'Cooling', heat: 'Heating', backup: 'Electric heat', mix: 'Mixing', damper: 'Damper', pump: 'Pump', chiller: 'Chiller', boiler: 'Boiler', tower: 'Cooling tower', other: '' };
@@ -32,7 +32,7 @@ const isHouse = (model: Model) => !model.networks.length && model.zones.length =
 
 function piece(p: Part, x: number, y: number, more: Partial<Piece> = {}): Piece {
   const kind = kindOf(p), s = slug(p.id);
-  const label = kind === 'backup' && BACKUP.test(p.name) ? 'Backup heat' : kind === 'fan' && /extract|return|exhaust|relief/i.test(p.name) ? 'Return fan' : LABEL[kind] || p.category.replace(/^./, (c) => c.toUpperCase());
+  const label = kind === 'backup' && BACKUP.test(p.name) ? 'Backup heat' : kind === 'fan' && /extract|return|exhaust|relief/i.test(p.name) ? 'Return fan' : LABEL[kind] || (p.category === 'zone unit' ? 'Room unit' : p.category.replace(/^./, (c) => c.toUpperCase()));
   return { id: p.id, kind, label, name: plain(p.name), x, y, scale: 1, power: [`${s}.power_w`], fuel: [`${s}.fuel_w`], gives: [`${s}.total_cooling_w`, `${s}.sensible_cooling_w`, `${s}.cooling_w`, `${s}.heating_w`], open: [`${s}.valve_fraction`], state: [`status:${s}`], valve: [`valve:${s}`], ...more };
 }
 /** The one unit of the small house. */
@@ -50,6 +50,22 @@ function follow(net: Network, from: string, stop: (p: Part) => boolean): Part[] 
     if (stop(p)) continue;
     if (shown(p)) out.push(p);
     todo.push(...(next.get(p.id) ?? []));
+  }
+  return out;
+}
+
+/** The parts of a network with the air: each one after those that give it air, as far as there is no circle. */
+function inOrder(net: Network): Part[] {
+  const part = new Map(net.parts.map((p) => [p.id, p])), before = new Map<string, string[]>(), out: Part[] = [], seen = new Set<string>();
+  net.links.filter((l) => l.section === 'unit').forEach((l) => before.set(l.to, [...(before.get(l.to) ?? []), l.from]));
+  for (const p of net.parts) {
+    const todo = [p.id];
+    while (todo.length) {
+      const id = todo.at(-1)!, first = (before.get(id) ?? []).find((b) => !seen.has(b) && !todo.includes(b));
+      if (first) { todo.push(first); continue; }
+      todo.pop();
+      if (!seen.has(id)) { seen.add(id); if (part.has(id)) out.push(part.get(id)!); }
+    }
   }
   return out;
 }
@@ -185,7 +201,7 @@ export function placeOf(list: Family[], id: string): { family: Family; item: Ite
 export function drawingOf(model: Model, family: Family, item: Item): Drawing {
   if (family.id === 'unit') {
     const rank: Kind[] = ['mix', 'fan', 'cool', 'heat', 'backup', 'other'], house = isHouse(model), by = (p: Part) => rank.indexOf(kindOf(p));
-    const units = inRoom(model, item.zone!).filter((p) => by(p) >= 0 && kindOf(p) !== 'mix' && !/thermostat|air loop|heat pump$|unit|recovery/.test(p.category.toLowerCase())).sort((a, b) => by(a) - by(b));
+    const units = inRoom(model, item.zone!).filter((p) => by(p) >= 0 && kindOf(p) !== 'mix' && (p.whole || !/thermostat|air loop|heat pump$|unit/.test(p.category.toLowerCase()))).sort((a, b) => by(a) - by(b));
     return ductLoop(model, { title: house ? 'Heat pump' : item.name, units, back: [], zones: [item.zone!], boxes: new Map(), fresh: false, house, loop: null });
   }
   const net = model.networks.find((n) => n.id === item.id || n.parts.some((p) => p.id === item.id && isTerminal(p)))!;
@@ -196,8 +212,18 @@ export function drawingOf(model: Model, family: Family, item: Item): Drawing {
   const room = (p: Part) => index.has(p.id) || isTerminal(p), start = net.parts.find((p) => kindOf(p) === 'mix');
   const back = zones.length ? follow(net, model.zones[zones[0]].id, (p) => room(p) || kindOf(p) === 'mix') : [];
   const units = start ? [start, ...follow(net, start.id, room).filter((p) => p.id !== start.id)] : back;
-  const own = units.filter((p) => !(zones.length > 1 && p.zones?.length === 1));
+  const placed = new Set([...units, ...(start ? back : [])]), beside = inOrder(net).filter((p) => shown(p) && !room(p) && !placed.has(p)); // before the mixing box, or without one
+  const own = [...beside, ...units].filter((p) => !(zones.length > 1 && p.zones?.length === 1));
   return ductLoop(model, { title: item.name, units: own, back: start ? back : [], zones, boxes, fresh: !!start, house: false, loop: slug(net.id) });
+}
+
+/** Equipment of the model that no drawing shows. The page names it, so that nobody takes the drawing for all that there is. */
+export function undrawn(model: Model): string[] {
+  const list = families(model).filter((f) => !f.id.startsWith('box:')), got = new Set(list.flatMap((f) => f.items.flatMap((i) => drawingOf(model, f, i).pieces.map((p) => p.id))));
+  const boxed = new Set(model.networks.flatMap((n) => n.parts.filter(isTerminal).map((p) => roomOf(model, p)))); // what stands in the duct of a room is in the drawing of its box
+  const parts = [...model.networks.flatMap((n) => n.parts.map((p) => ({ p, water: n.medium !== 'air' }))), ...model.alone.filter((p) => p.whole !== false && kindOf(p) !== 'mix').map((p) => ({ p, water: false }))];
+  const lost = parts.filter(({ p, water }) => shown(p) && p.category !== 'zone' && !/plenum/.test(p.category) && !got.has(p.id) && !isTerminal(p) && !(water && kindOf(p) !== 'pump') && !(p.zones?.length === 1 && boxed.has(roomOf(model, p)) && kindOf(p) !== 'other'));
+  return [...new Set([...lost.map(({ p }) => plain(p.name)), ...(model.not_drawn ?? []).map((p) => plain(p.name))])];
 }
 
 /** Where the energy goes: the same few groups for every building. Each group adds up what its parts use. */

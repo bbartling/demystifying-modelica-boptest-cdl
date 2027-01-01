@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import file from '../../examples/house.building.json';
 import { brief, dayName, type Link, type Model, type Part } from './data';
-import { drawingOf, families, placeOf, rowsOf, totalsOf } from './layout';
+import { drawingOf, families, placeOf, rowsOf, totalsOf, undrawn } from './layout';
 import { says } from './Schematic';
 import { inside } from './shape';
 
@@ -88,5 +88,25 @@ describe('electricity, output and valves', () => {
     const names = t.filter((x) => !x.fuel).flatMap((x) => x.names);
     expect(new Set(names).size).toBe(names.length);
     expect(totalsOf(house).map((x) => x.label)).toEqual(['Heat pump']);
+  });
+});
+
+describe('nothing is left out in silence', () => {
+  it('draws all of a usual building', () => { expect([undrawn(house), undrawn(office(4)), undrawn(office(40))]).toEqual([[], [], []]); });
+  it('draws what stands before the mixing box, and an air handler without one', () => {
+    const m = office(3), air = m.networks[0], wheel: Part = { id: 'heat_recovery:wheel', name: 'Wheel', category: 'heat recovery', object: 'HeatExchanger:AirToAir:SensibleAndLatent', zones: [] };
+    air.parts.push(wheel);
+    air.links.push({ from: wheel.id, to: 'mixer:oa', section: 'unit', points: {} });
+    const ids = (x: Model) => { const f = families(x)[0]; return drawingOf(x, f, f.items[0]).pieces.map((p) => p.id); };
+    expect(ids(m).slice(0, 2)).toEqual([wheel.id, 'mixer:oa']);
+    const without = { ...m, networks: [{ ...air, parts: air.parts.filter((p) => p.id !== 'mixer:oa'), links: air.links.filter((l) => l.from !== 'mixer:oa' && l.to !== 'mixer:oa') }] };
+    expect(ids(without)).toEqual(expect.arrayContaining([wheel.id, 'cooling_coil:cc', 'heating_coil:hc', 'fan:sf']));
+  });
+  it('draws a room unit that has no parts of its own, and names what it can not draw', () => {
+    const m = office(2);
+    m.alone = [{ id: 'zone_unit:stove', name: 'STOVE', category: 'zone unit', object: 'ZoneHVAC:Baseboard:Convective:Electric', zones: ['zone:room_1'], whole: true }];
+    const f = families(m).find((x) => x.label === 'Room unit')!;
+    expect(drawingOf(m, f, f.items[0]).pieces.map((p) => p.label)).toEqual(['Room unit']);
+    expect(undrawn({ ...m, not_drawn: [{ name: 'TANK', object: 'WaterHeater:Mixed' }] })).toEqual(['Tank']);
   });
 });

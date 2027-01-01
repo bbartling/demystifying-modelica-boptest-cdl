@@ -98,6 +98,7 @@ input[type='range']::-moz-range-thumb { width: 14px; height: 14px; border-radius
 .sheet { padding-bottom: 40px; }
 .system:has(~ .legend) { bottom: 84px; }
 .kinds { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 0 auto 14px; max-width: 1400px; }
+.lost { margin: 10px auto 0; text-align: center; font-size: 13px; color: var(--soft); }
 .kinds button, .kinds select { font-size: 15px; font-weight: 600; padding: 10px 17px; border: 0; border-radius: 999px; background: var(--glass); cursor: pointer; } .kinds button { color: var(--soft); } .kinds select { max-width: 280px; }
 .totals { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 30px; margin: 0 auto 12px; } .totals dt { font-size: 14px; color: var(--soft); } .totals dd { margin: 0; font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; } .totals [data-all] { padding-left: 30px; border-left: 1.5px solid #cfc7b7; }
 .hvac { overflow-x: auto; margin: 0 auto; max-width: 1500px; scrollbar-width: thin; }

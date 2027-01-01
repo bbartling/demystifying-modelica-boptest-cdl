@@ -7,6 +7,7 @@ on the order of the objects in the text. Parts that repeat side by side are name
 from __future__ import annotations
 
 import hashlib
+import re
 from collections import defaultdict
 from typing import Any, Mapping
 
@@ -27,7 +28,8 @@ def _ports(m: Model, item: Item, expand: Any) -> list[tuple[str, str, str]]:
             return
         side = "in" if "inlet" in key or key in ("outdoor_air_stream_node_name", "return_air_stream_node_name") else "out" if "outlet" in key or key in ("mixed_air_node_name", "relief_air_stream_node_name") else None
         if side:
-            medium = "water" if any(w in key for w in WATER_WORDS) and "_air_" not in f"_{key}_" else "air"
+            coil = item.kind.casefold().startswith("coil:") and key.startswith("evaporator_")  # the air side of a DX coil
+            medium = "water" if not coil and any(w in key for w in WATER_WORDS) and "_air_" not in f"_{key}_" else "air"
             out.extend((side, n, medium) for n in expand(value))
     for key, value in m.row(item).items():
         if isinstance(value, list):
@@ -37,6 +39,11 @@ def _ports(m: Model, item: Item, expand: Any) -> list[tuple[str, str, str]]:
         else:
             add(key, value)
     return out
+
+
+def _words(kind: str) -> str:
+    """GroundHeatExchanger: ground heat exchanger."""
+    return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", kind).casefold().replace("coolingtower", "cooling tower")
 
 
 class _Flow:
@@ -171,7 +178,7 @@ class _Flow:
                     if thing is None:
                         gaps.append({"part": i, "node": called, "side": "in", "why": f"the branch {name} names it and the model does not have it"})
                     e = self.equipment.get(i, {})
-                    parts.setdefault(i, {**self.part(i, thing, e.get("category") or kind.split(":")[0].casefold().replace("coolingtower", "cooling tower")), "name": called, "zones": sorted(e.get("serves", ())) if len(e.get("serves", ())) == 1 else []})
+                    parts.setdefault(i, {**self.part(i, thing, e.get("category") or _words((thing.kind if thing else kind).split(":")[0])), "name": called, "zones": sorted(e.get("serves", ())) if len(e.get("serves", ())) == 1 else []})
                     rows.append((i, line.get("component_inlet_node_name", ""), line.get("component_outlet_node_name", "")))
                     own = {n.casefold() for _, n, _ in _ports(self.m, thing, self.expand)} if thing else set()
                     gaps += [{"part": i, "node": n, "side": side, "why": f"the branch {name} says so, and the part itself does not have this node"} for side, n in (("in", rows[-1][1]), ("out", rows[-1][2])) if own and n.casefold() not in own]
@@ -257,6 +264,17 @@ def _groups(parts: list[dict[str, Any]], links: list[dict[str, Any]]) -> list[di
             for key, chains in sorted(found.items(), key=lambda kv: repr(kv[0])) if len(chains) > 1]
 
 
+# Objects that are a piece of equipment, also of kinds that nobody here has looked at. The second list only groups others that are drawn.
+EQUIPMENT = re.compile(r"(coil|fan|pump|headeredpumps|chiller|boiler|airterminal|zonehvac|heatexchanger|humidifier|dehumidifier|coolingtower|fluidcooler|evaporativecooler|evaporativefluidcooler|waterheater|heatpump|"
+                       r"district(cooling|heating)|groundheatexchanger|thermalstorage|centralheatpumpsystem|airconditioner|solarcollector|airloophvac:(unitary|dedicatedoutdoorairsystem)|refrigeration:(case|compressor|walkin))", re.IGNORECASE)
+GROUPS = re.compile(r"(zonehvac:(equipment|airdistributionunit)|coilsystem:|airloophvac:outdoorairsystem|.*(:list|performance|:sizing|parameters|:speeddata|equipmentlist|:design|:speed|:operatingmode|:properties|responsefactors|:array)$|refrigeration:.*list)", re.IGNORECASE)
+
+
+def not_drawn(m: Model, drawn: set[str]) -> list[dict[str, Any]]:
+    """Equipment of the model that no drawing has. An empty list is a promise to whoever trusts the drawing."""
+    return [{"name": i.get(0), "object": i.kind, "line": i.line} for i in m.items if EQUIPMENT.match(i.kind) and not GROUPS.match(i.kind) and i.get(0) and i.get(0).casefold() not in drawn]
+
+
 def build(m: Model) -> dict[str, Any]:
     f = _Flow(m)
     nets = [f.air_loop(i) for i in m.all("AirLoopHVAC")] + [f.water_loop(i) for i in m.all("PlantLoop", "CondenserLoop")]
@@ -270,4 +288,9 @@ def build(m: Model) -> dict[str, Any]:
             p["also_in"] = [x for x in where[p["id"]] if x != n["id"]]
     alone = [{"id": e["id"], "name": e["name"], "category": e["category"], "zones": sorted(e.get("serves", ())), "why": "it works in its room without an air system" if e["category"] == "zone unit" and e.get("serves") else "its nodes meet no air or water system"}
              for e in f.doc["equipment"] if (e["id"] in f.air or e["category"] == "zone unit") and e["id"] not in where and e["category"] != "air loop"]
-    return {"format": FORMAT, "networks": nets, "alone": sorted(alone, key=lambda e: e["id"]), "note": "A link is drawn only where the model has it. An open end is listed under missing."}
+    there = set(where) | {e["id"] for e in alone}
+    for e in alone:
+        e["whole"] = not any(i in there for i in f.below(e["id"]))  # nothing of it has a place of its own, so that the unit itself has to be drawn
+    drawn = {p["name"].casefold() for n in nets for p in n["parts"]} | {e["name"].casefold() for e in alone}
+    drawn |= {e["name"].casefold() for e in f.doc["equipment"] if any(f.equipment[i]["name"].casefold() in drawn for i in f.below(e["id"]))}  # a unit is drawn by what is in it
+    return {"format": FORMAT, "networks": nets, "alone": sorted(alone, key=lambda e: e["id"]), "not_drawn": not_drawn(m, drawn), "note": "A link is drawn only where the model has it. An open end is listed under missing."}

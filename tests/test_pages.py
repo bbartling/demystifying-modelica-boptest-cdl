@@ -180,6 +180,13 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.c.get("/api/pages/building-file?step_minutes=5").json()["link"]["step_minutes"], 5)
         self.assertEqual(self.c.get("/api/pages/building-file?step_minutes=7").status_code, 422)
 
+    def test_the_building_of_a_link_keeps_its_name_when_it_is_calibrated(self):
+        house = self.file()["link"]["building"]
+        self.publish(HOUSE.replace("0.3;", "0.31;", 1) if "0.3;" in HOUSE else HOUSE + "\n! calibrated\n")
+        self.assertEqual(self.file()["link"]["building"], house)
+        self.publish(TWO_ZONE)
+        self.assertNotEqual(self.file()["link"]["building"], house)
+
     def test_one_room_with_its_walls_its_neighbours_and_its_objects(self):
         answer = self.c.get("/api/pages/zone/zone:zone_one")
         self.assertEqual(answer.status_code, 200, answer.text)
