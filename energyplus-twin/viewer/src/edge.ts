@@ -26,12 +26,13 @@ export async function look(): Promise<Seen> {
 export const setTo = ({ status, hold: h }: Seen, now: number) => { const p = h && (!h.until || now < h.until) ? h : status?.setpoints; return p ? middle([p.heat_c, p.cool_c]) : null; };
 export const hold = (setpoint_c: number) => askHook('thermostat', { action: 'hold', setpoint_c, by: 'thermostat on the page' });
 
+const FAN: LinkPoint = { point: 'fan_relay', kind: 'feedback', twin: null }; // of the device alone: EnergyPlus runs its own fan
 const SAME: Record<string, string[]> = { 'weather.dry_bulb_c': ['outdoor_temp_c', 'site.outdoor_temp_c'] };
 /** The names that the drawing uses for a point of the link. */
 const namesOf = (p: LinkPoint) => [...(p.kind === 'feedback' ? [p.point] : []), ...(p.twin ? [p.twin, ...(SAME[p.twin] ?? [])] : [])];
 export function valuesOf(points: LinkPoint[], seen: EdgeValues | null, now: number) {
   const real = new Map<string, number>(), sim = new Map<string, number>(), old = !seen?.twin || now - seen.twin.at > STALE_MS;
-  for (const p of points) {
+  for (const p of [...points, FAN]) {
     const mine = p.kind === 'command' || p.point.startsWith('physics:') ? undefined : seen?.values[p.point], said = old ? undefined : seen!.twin!.values[p.point];
     for (const n of namesOf(p)) {
       if (mine && now - mine.at <= (mine.source === 'web' ? 3600000 : STALE_MS)) real.set(n, mine.value);

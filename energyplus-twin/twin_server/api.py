@@ -33,7 +33,7 @@ from .model_store import MANIFEST, StaleRevision, StoreError
 from .store import Conflict, Repository, SqliteRepository, utc_now
 
 VIEWER = Path(os.environ.get("TWIN_VIEWER_DIR", model.LAB / "viewer" / "dist"))
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 
 
 class ModelCreate(RequestBody):

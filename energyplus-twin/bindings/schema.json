@@ -16,6 +16,17 @@
     "name": {
       "type": "string"
     },
+    "outputs": {
+      "type": "object",
+      "description": "Only for a package that commands relays: who reviewed fan_call, heat_call and cool_call, until when, and other minimum times.",
+      "additionalProperties": false,
+      "required": ["by", "valid_until"],
+      "properties": {
+        "by": {"type": "string", "minLength": 1},
+        "valid_until": {"type": "string", "format": "date-time"},
+        "limits": {"type": "object", "additionalProperties": {"type": "number", "minimum": 0}}
+      }
+    },
     "devices": {
       "type": "object",
       "description": "The name of each device for the menu of the edge page, by its number."

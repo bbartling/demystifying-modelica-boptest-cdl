@@ -22,7 +22,7 @@ When the bills fit, `GET /api/pages/building-file` gives the building file: room
 
 ## The pages
 
-The person looks, you change. The four tabs read `GET /api/pages/building`, `/inputs`, `/guideline14` and `/day/{winter|summer}`; they have no button that edits the model. Keep it so, and add a control to the API instead. The drawing follows from the IDF, so a new system needs no page code ([viewer](viewer/README.md)).
+The person looks, you change. The four tabs read `GET /api/pages/building`, `/inputs`, `/guideline14` and `/day/{winter|summer}`; they have no button that edits the model. The title of a browser tab names the app first and then the building: `EnergyPlus · <building>` and `IoT Edge · <building>`, each with its own icon. Keep that when you change a page. Keep it so, and add a control to the API instead. The drawing follows from the IDF, so a new system needs no page code ([viewer](viewer/README.md)).
 
 ## Bootstrap (Docker + UI)
 
