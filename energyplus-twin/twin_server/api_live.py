@@ -69,6 +69,7 @@ class ReadingsBody(RequestBody):
     sent_at: Optional[str] = Field(None, max_length=40, description="The clock of the sender, to see whether it runs ahead")
     session: Optional[str] = Field(None, max_length=80, description=SESSION)
     sender: Optional[str] = Field(None, max_length=80, description="A name that the sender gives itself, always the same one. GET /api/live says by point who sent its readings of the last 15 minutes")
+    building: Optional[str] = Field(None, max_length=120, description="Of which building they are, as in the link of its building file. The link of another building refuses them")
 
 
 class LivePolicyBody(RequestBody):
@@ -199,7 +200,7 @@ def add_routes(app: FastAPI, adapter: Any, run_db: Path | None, fail: Any, may_r
     def live_readings(body: ReadingsBody):
         """Take readings in. They are on disk when the answer comes, and the same reading twice counts once."""
         try:
-            got = service.push(body.readings, body.sent_at, body.session, body.sender)
+            got = service.push(body.readings, body.sent_at, body.session, body.sender, body.building)
         except live.OtherSession as exc:
             raise fail(409, "conflict", str(exc)) from exc
         except live.Off as exc:

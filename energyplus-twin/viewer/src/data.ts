@@ -1,11 +1,11 @@
 export interface Face { name: string; type: string; zone: string; vertices: number[]; boundary?: string; boundary_object?: string; parent?: string }
 export interface Zone { id: string; name: string; floor: number; floor_area_m2: number; hold?: [number | null, number | null] | null }
-export interface Part { id: string; name: string; category: string; object?: string | null; bypass?: boolean; zones?: string[]; also_in?: string[] | null }
+export interface Part { id: string; name: string; category: string; object?: string | null; bypass?: boolean; whole?: boolean; zones?: string[]; also_in?: string[] | null }
 export interface Link { from: string; to: string; section: string; by?: string; points: { temp_c?: string; flow_kg_s?: string } }
 export interface Network { id: string; name: string; medium: string; parts: Part[]; links: Link[] }
 export interface Model {
   name: string; sha256: string; place: { latitude: number | null; longitude: number | null }; north: number;
-  zones: Zone[]; surfaces: Face[]; windows: Face[]; shading: { vertices: number[] }[]; networks: Network[]; alone: Part[]; days?: { winter: string; summer: string };
+  zones: Zone[]; surfaces: Face[]; windows: Face[]; shading: { vertices: number[] }[]; networks: Network[]; alone: Part[]; not_drawn?: { name: string; object: string }[]; days?: { winter: string; summer: string };
 }
 export interface Day { date: string; step_min: number; series: Record<string, (number | null)[]> }
 export type Unit = 'F' | 'C';

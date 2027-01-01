@@ -21,11 +21,11 @@ A person sets one number, 72 °F at first. The service heats and cools 1 °F to 
 
 ## Fan, heating, cooling
 
-A linked fan relay goes on before heating or cooling and off after it, and nothing heats without it. Where no cooling relay is linked, `pretend_cooling` lets the thermostat cool on paper: the fan runs, EnergyPlus cools, nothing is written for cooling, and its reading says `pretend`.
+A linked fan relay goes on before heating or cooling and off after it, and nothing heats without it. Without a cooling relay the equipment only heats: a call for cooling moves nothing, not even the fan. For a test bench, `pretend_cooling` lets the thermostat cool on paper instead: the fan runs, EnergyPlus cools, nothing is written for cooling, and its reading says `pretend`.
 
 ## What the page reads
 
-The page asks nobody but the store of the platform: `status` (what the thermostat does), `values` (the last reading of every point, and the last answer of EnergyPlus with its own time) and `hold` (the newest order). If the twin server is gone, the real values stay and the predictions disappear.
+The page asks nobody but the store of the platform: `status` (what the thermostat does), `values` (the last reading of every point, and the last answer of EnergyPlus with the time that it is for) and `hold` (the newest order). If the twin server is gone, the real values stay and the predictions disappear.
 
 ## Modes
 

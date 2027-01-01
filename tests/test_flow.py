@@ -115,6 +115,21 @@ class FlowTests(unittest.TestCase):
         doc = flow.build(idf.Model(make.workshop(1), idf.schema(ROOT)))
         self.assertEqual((doc["networks"], {a["why"] for a in doc["alone"]}), ([], {"it works in its room without an air system"}))
 
+    def test_equipment_without_a_place_in_the_drawing_is_named(self):
+        self.assertEqual(self.doc["not_drawn"], [])
+        more = "WaterHeater:Mixed,\n Tank,\n 0.2;\nAirConditioner:VariableRefrigerantFlow,\n Outdoor Unit;\nCurve:Linear,\n Not equipment,\n 1,\n 0,\n 0,\n 1;\n"
+        self.assertEqual([(p["name"], p["object"]) for p in flow.build(idf.Model(self.text + "\n" + more, idf.schema(ROOT)))["not_drawn"]], [("Tank", "WaterHeater:Mixed"), ("Outdoor Unit", "AirConditioner:VariableRefrigerantFlow")])
+
+    def test_evaporative_coolers_desiccant_wheels_and_newer_coils_are_drawn(self):
+        for name, kinds in (("1ZoneEvapCooler", {"EvaporativeCooler:Direct:CelDekPad"}), ("5Zone_Unitary_VSDesuperheater", {"Coil:Cooling:DX"}), ("DesiccantCVRh", {"Dehumidifier:Desiccant:NoFans"})):
+            file = ROOT / "ExampleFiles" / f"{name}.idf"
+            with self.subTest(name):
+                if not file.exists():
+                    self.skipTest("this EnergyPlus has no example files")
+                doc = flow.build(idf.Model(file.read_text(encoding="utf-8", errors="replace"), idf.schema(ROOT)))
+                self.assertLessEqual(kinds, {p["object"] for n in doc["networks"] for p in n["parts"]})
+                self.assertFalse(kinds & {p["object"] for p in doc["not_drawn"]})
+
 @unittest.skipUnless(HAS_EP, "EnergyPlus is not installed")
 class RouteTests(unittest.TestCase):
     """The same through HTTP, with the house and with a run."""

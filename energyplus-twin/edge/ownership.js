@@ -14,8 +14,12 @@ function createOwnership(ports, instance) {
     const next = core.confirm(state, role, on, now);
     return next === state ? state : { ...next, changed_at: { ...state.changed_at, [role]: clock.now() } };
   };
-  const rolesOf = (config) => (config.fan ? [...core.ROLES, core.FAN] : core.ROLES);
   const pretends = (config) => !!config.pretend_cooling && !config.cool;
+  /** Equipment that only heats has no cooling output. It is not looked at, and a call for cooling moves nothing, not even the fan. */
+  const heatsOnly = (config) => !!config.heat && !config.cool && !pretends(config);
+  const rolesOf = (config) => [...(heatsOnly(config) ? ['heat'] : core.ROLES), ...(config.fan ? [core.FAN] : [])];
+  /** When a lease may end at the latest: never after the review that allows it, also when this device dies in between. */
+  const leaseEnd = (config, mode, from) => Math.min(from + LEASE_S * 1000, mode === 'field' ? Date.parse(config.approval.valid_until) : Infinity);
   /** The outputs, with a cooling that exists only here. Everything that is read of it says so. */
   function withPretend(outputs, config, state) {
     if (!outputs || !pretends(config)) return outputs;
@@ -35,7 +39,7 @@ function createOwnership(ports, instance) {
     const a = config.approval;
     if (!a || !a.by || !a.valid_until) return no('not_approved', 'No commissioning review is stored');
     if (!(Date.parse(a.valid_until) > now)) return no('approval_expired', 'The commissioning review ended ' + a.valid_until);
-    if (!config.zone || !config.heat || !(config.cool || pretends(config))) return no('not_approved', 'The review names no sensor, heating output and cooling output');
+    if (!config.zone || !config.heat) return no('not_approved', 'The review names no sensor and heating output');
     return ok('approved', 'Reviewed by ' + a.by + ', valid until ' + a.valid_until);
   }
 
@@ -78,14 +82,14 @@ function createOwnership(ports, instance) {
       }
       state = { ...state, release: got };
     } else if (state.release && state.release.state !== 'confirmed') state = { ...state, release: await release(outputs, [], null, roles) }; // look again
-    if (!state.command) for (const role of roles) state = switched(state, role, false, now);
+    if (!state.command) for (const role of new Set([...core.ROLES, ...roles])) state = switched(state, role, false, now);
     return state;
   }
 
   async function own(state, outputs, now, mode, config) {
     if (state.command) {
       try {
-        const until = now + LEASE_S * 1000;
+        const until = leaseEnd(config, mode, now);
         if (await outputs.extend(state.command.id, until)) return { state: { ...state, command: { ...state.command, until } }, gate: ok('owner', 'This service holds the outputs') };
       } catch (e) {
         return { state, gate: no('renewal_failed', 'The lease was not renewed: ' + text(e)), lost: true };
@@ -94,9 +98,11 @@ function createOwnership(ports, instance) {
       state = { ...state, command: null };
     }
     try {
-      const got = await outputs.start(LEASE_S);
+      const seconds = Math.floor((leaseEnd(config, mode, clock.now()) - clock.now()) / 1000);
+      if (seconds < 1) return { state, gate: no('approval_expired', 'The commissioning review ends now') };
+      const got = await outputs.start(seconds);
       if (!got) return { state, gate: no('other_owner', 'Another program holds the outputs. It is left alone') };
-      const until = clock.now() + LEASE_S * 1000;
+      const until = clock.now() + seconds * 1000;
       state = { ...state, command: { id: got, until }, release: null };
       try { // before the last look at the orders: a stop has to find it
         await store.set(KEYS.claim, { id: got, until, instance, mode, heat: config.heat, cool: config.cool, fan: config.fan });

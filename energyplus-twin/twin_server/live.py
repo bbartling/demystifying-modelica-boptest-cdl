@@ -286,6 +286,7 @@ class Live:
             raise ValueError("live predictions are kept on disk; set TWIN_DB or TWIN_LIVE_DIR")
         header = dict(header or HEADER)
         options = {**DEFAULTS, **{k: v for k, v in options.items() if v is not None}}
+        building = str(header.pop("building", None) or "")[:120]  # whose readings these are; no part of the points, so a link without it stays the same
         named = header.pop("step_minutes", None)  # an option: with another step the points and the stored readings stay the same
         step = forecast.longest_step(text, options.pop("step_minutes", None) or named or 1)
         if step not in forecast.STEPS:
@@ -309,7 +310,7 @@ class Live:
                 sha, weather_sha = model.sha256(text), hashlib.sha256(epw).hexdigest()
                 _keep(self.folder / f"model-{sha[:16]}.idf", text.encode(), self.base.now())
                 _keep(self.folder / f"weather-{weather_sha[:16]}.epw", epw, self.base.now())
-                self.settings = {"on": True, "session": uuid.uuid4().hex, "exclusive": exclusive, "by": by, "at": iso(self.base.now()), "header": header, "units": units, "options": options, "model": {**identity, "sha256": sha, "weather_sha256": weather_sha}}
+                self.settings = {"on": True, "session": uuid.uuid4().hex, "exclusive": exclusive, "building": building, "by": by, "at": iso(self.base.now()), "header": header, "units": units, "options": options, "model": {**identity, "sha256": sha, "weather_sha256": weather_sha}}
                 if old is not None and old != telemetry.Header(header).doc:
                     self.box, self.senders = None, {}  # other points: nothing is carried over
                 _write(self.folder / "live.json", json.dumps(self.settings, indent=1).encode())
@@ -326,6 +327,11 @@ class Live:
         now = (self.settings.get("session") or "unnamed") if self.settings and self.settings["on"] else ""
         if session is not None and session != now:
             raise OtherSession("a live prediction runs that somebody else started" if now else "this live prediction does not run any more")
+
+    def _other(self, building: str | None) -> None:
+        mine = self.settings.get("building")
+        if building and mine and building != mine:
+            raise OtherSession(f"this live prediction is of the building {mine}, and the readings are of {building}")
 
     def switch_off(self, by: str = "", session: str | None = None) -> dict[str, Any]:
         with self.turn:
@@ -391,7 +397,7 @@ class Live:
         if path is None or not path.is_file():
             return []
         with inbox.Inbox(path, readonly=True) as box:
-            return [{**doc["row"], "receipt": doc["receipt"]} for _, _, doc in box.entries("reading") if dt.datetime.fromisoformat(doc["event"]) >= since]
+            return [{**doc["row"], "receipt": doc["receipt"]} for doc in box.readings_since(since)]
 
     def _units(self) -> dict[str, str | None]:
         """Point -> unit of the model. A link that an older server began did not write them down."""
@@ -406,9 +412,10 @@ class Live:
                 got[who] = max(event, got.get(who, event))
         self.senders = {p: kept for p, got in self.senders.items() if (kept := {w: e for w, e in got.items() if e > since})}
 
-    def push(self, readings: list[Mapping[str, Any]], sent_at: str | None = None, session: str | None = None, sender: str | None = None) -> dict[str, Any]:
+    def push(self, readings: list[Mapping[str, Any]], sent_at: str | None = None, session: str | None = None, sender: str | None = None, building: str | None = None) -> dict[str, Any]:
         """Take readings in. They are on disk when this returns. The same reading twice counts once. usable says how many of them count, also those
-        that were here before: a reading that the model can not use never does, however often it comes. sender: a name that the sender gives itself."""
+        that were here before: a reading that the model can not use never does, however often it comes. sender: a name that the sender gives itself.
+        building: readings of another building than that of the link are refused. Two houses have the same names of points."""
         if not self.settings or not self.settings["on"]:
             raise Off
         self.room.take_readings(len(readings))
@@ -417,6 +424,7 @@ class Live:
             self._same(session)
             if self.settings.get("exclusive") and session is None:
                 raise OtherSession(f"this live prediction takes only its own readings ({self.settings['header'].get('title') or 'no title'})")
+            self._other(building)
             known, now_session = {p["point"] for p in self.settings["header"]["points"]}, self.settings.get("session")
             rows = [dict(r) for r in readings if r.get("point") in known]
             ahead = (telemetry.clock.parse_utc(sent_at) - now).total_seconds() if sent_at else None
@@ -656,7 +664,8 @@ class Live:
     def latest(self, max_age_s: int = 900) -> dict[str, Any]:
         """The newest usable reading of every point of the link, as it came in, and what EnergyPlus alone said last. A point that nobody sent has no value.
         source is "web" when a weather service gave it: such a value is shown for as long as EnergyPlus may use it.
-        comparable: the two are of the same time, give or take three minutes or one step, and the prediction was not withheld. Only then their difference says something."""
+        comparable: the two are of the same time, give or take three minutes or one step, and the prediction was not withheld. Only then their difference says something.
+        simulated_age_s: how old the answers of EnergyPlus are, whenever they are asked for. Below 0 they are for a moment to come; null means that there is no answer now."""
         s = self.settings
         if not s:
             raise Off
@@ -675,7 +684,7 @@ class Live:
             out.append({"point": p["point"], "kind": p["kind"], "twin": p.get("twin"), "unit": si[p["point"]], "value": row["value"] if row else None, "event": iso(row["event"]) if row else None,
                         "age_s": round((now - row["event"]).total_seconds(), 1) if row else None, "source": row["source"] if row and row["source"] == telemetry.WEB else None, "simulated": (said.get(p["point"]) or {}).get("simulated"),
                         "comparable": bool(row and target and abs((row["event"] - target).total_seconds()) <= max(FRESH_S, 60 * self.minutes))})
-        return {"session": s.get("session") if s["on"] else None, "points": out}
+        return {"session": s.get("session") if s["on"] else None, "building": s.get("building") or None, "simulated_for": iso(target) if target else None, "simulated_age_s": round((now - target).total_seconds(), 1) if target else None, "points": out}
 
     @staticmethod
     def policy() -> dict[str, Any]:

@@ -71,7 +71,7 @@ def building(m: idf.Model, name: str, place: Mapping[str, Any], sha256: str) -> 
             "surfaces": [face(s, "boundary", "boundary_object") for s in shape["surfaces"]], "windows": [face(s, "parent") for s in shape["fenestration"]],
             "shading": [{"vertices": s["vertices"]} for s in shape["shading"]], "networks": [{"id": n["id"], "name": n["name"], "medium": n["medium"], "parts": [{k: p.get(k) for k in ("id", "name", "category", "object", "zones", "bypass", "also_in")} for p in n["parts"]],
                           "links": [{k: x.get(k) for k in ("from", "to", "by", "section", "points")} for x in n["links"]]} for n in pipes["networks"]],
-            "alone": [{k: p.get(k) for k in ("id", "name", "category", "object", "zones")} for p in pipes["alone"]]}
+            "alone": [{k: p.get(k) for k in ("id", "name", "category", "object", "zones", "whole")} for p in pipes["alone"]], "not_drawn": [{k: p[k] for k in ("name", "object")} for p in pipes["not_drawn"]]}
 
 
 # --- the points of a real building -------------------------------------------------------------
@@ -375,6 +375,7 @@ def commands(m: idf.Model, wanted: Mapping[str, Any]) -> dict[str, float]:
 
 def package(m: idf.Model, page: Mapping[str, Any], weather_sha256: str | None, result: Mapping[str, Any], step_minutes: int = EDGE_STEP_MIN) -> dict[str, Any]:
     """The building file: all that an edge device needs to draw this building and to talk about it, with or without this server."""
-    header = link_header(m, step_minutes)
+    rooms = "|".join(sorted(z["id"] for z in page["zones"]))  # with the rooms, because many models are called Building. Another calibration does not change it
+    header = {**link_header(m, step_minutes), "building": f"{graph.slug(str(page['name'])) or 'building'}-{hashlib.sha256(rooms.encode()).hexdigest()[:8]}"}
     return {"format": FORMAT, "id": graph.slug(str(page["name"])) or "building", "name": page["name"], "made": datetime.now(timezone.utc).isoformat(timespec="seconds"), "model_sha256": page["sha256"], "weather_sha256": weather_sha256,
             "calibration": {k: result.get(k) for k in ("state", "made_up", "fuel", "nmbe", "cvrmse")}, "points": sensors(header), "link": header, "model": dict(page)}

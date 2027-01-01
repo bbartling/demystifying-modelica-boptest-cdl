@@ -169,6 +169,19 @@ class Inbox:
         for seq, kind, doc in self.db.execute(f"SELECT seq, kind, doc FROM log WHERE +kind IN ({marks}) AND seq > ? ORDER BY seq", (*kinds, after)):
             yield seq, kind, json.loads(doc)
 
+    def readings_since(self, since: dt.datetime) -> list[dict[str, Any]]:
+        """The stored readings whose event is not before `since`, in their order. It reads from the end and stops, so that it takes as long after a month as after an hour.
+        An event is never later than its arrival, except for a forecast of the weather: with such points everything is read."""
+        end, out = since - dt.timedelta(seconds=telemetry.SKEW_S), []
+        whole = any(p["kind"] == "forecast" for p in self._points.values())
+        for (text,) in self.db.execute("SELECT doc FROM log WHERE kind = 'reading' ORDER BY seq DESC"):
+            doc = json.loads(text)
+            if not whole and dt.datetime.fromisoformat(doc["ingested_at"]) < end:
+                break
+            if dt.datetime.fromisoformat(doc["event"]) >= since:
+                out.append(doc)
+        return out[::-1]
+
     def count(self, kind: str = "reading") -> int:
         return self.db.execute("SELECT COUNT(*) FROM log WHERE kind = ?", (kind,)).fetchone()[0]
 
