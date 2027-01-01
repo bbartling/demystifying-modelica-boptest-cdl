@@ -50,7 +50,7 @@ export default function EdgeApp() {
     const mine = own(room) && working, call = mine ? (status!.call.heat ? 'heat' : status!.call.cool ? 'cool' : null) : null;
     const press = (by: 1 | -1) => (mine && target !== null ? () => setAsked((a) => ({ c: step(a?.c ?? target, by, unit), sent: false, failed: false })) : undefined);
     return { now: degrees(roomOf(room).real, unit, 1), also: v.twin ? degrees(roomOf(room).sim, unit, 1) : undefined, set: mine && target !== null ? degrees(target, unit) : null, up: press(1), down: press(-1), call, busy: asked && !asked.failed ? (asked.sent ? 70 : 30) : null,
-      note: asked?.failed ? 'Not saved, try again' : asked ? 'Saving' : call === 'heat' ? 'Heating' : call === 'cool' ? 'Cooling' : mine ? 'Idle' : own(room) ? 'Not connected' : '' };
+      note: asked?.failed ? 'Not saved, try again' : asked ? 'Saving' : call === 'heat' ? (status!.watch_only ? 'Wants heat' : 'Heating') : call === 'cool' ? (status!.watch_only ? 'Wants cooling' : 'Cooling') : mine ? 'Idle' : own(room) ? 'Not connected' : '' };
   };
   const choose = (d: Device) => { setMenu(false); setDevice(d.id); if (!model || !d.rooms.length) return; const z = d.rooms[0]; if (level !== null) setLevel(model.zones[z].floor); if (tab === '3d') setRoom(z); const to = list.flatMap((f) => f.items.filter((i) => i.zone === z))[0] ?? placeOf(list, model.zones[z].id)?.item; if (to) setSystem(to.id); };
   return (

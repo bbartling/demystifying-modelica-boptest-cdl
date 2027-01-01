@@ -30,7 +30,6 @@ READY = EnergyPlusAdapter().health().ok
 KEY = iter(range(10_000))
 
 
-@unittest.skipUnless(READY, "EnergyPlus 26.1 is not installed here")
 def convert(text: str, spec: dict) -> object:
     """The epJSON value of a field."""
     if idf.is_numeric(spec) and (n := idf.number(text)) is not None:
@@ -74,6 +73,7 @@ def to_epjson(items: list, sch: idf.Schema) -> dict[str, dict]:
     return out
 
 
+@unittest.skipUnless(READY, "EnergyPlus 26.1 is not installed here")
 class Case(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
