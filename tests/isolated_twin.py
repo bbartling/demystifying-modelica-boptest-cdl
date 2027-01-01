@@ -10,6 +10,8 @@ import atexit
 import os
 import tempfile
 
+import energyplus_root  # noqa: F401  (one EnergyPlus for guards and service)
+
 _folder = tempfile.TemporaryDirectory(prefix="twin-tests-", ignore_cleanup_errors=True)
 atexit.register(_folder.cleanup)
 tempfile.tempdir = _folder.name

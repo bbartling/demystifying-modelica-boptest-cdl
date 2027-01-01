@@ -9,7 +9,15 @@ curl -X POST http://127.0.0.1:5010/api/live/readings -H 'Content-Type: applicati
 curl http://127.0.0.1:5010/api/live
 ~~~
 
-Without a `header`, the points are `zone_temp`, `outdoor_temp` and the commands of the little house. Another building sends its own list, as in the [first line of a trace](FORECAST.md). The [edge service](edge/README.md) sends these readings by itself once `twin_url` is set.
+Without a `header`, the points are `zone_temp`, `outdoor_temp` and the commands of the little house. Another building sends its own list, as in the [first line of a trace](FORECAST.md). The [edge service](edge/README.md) sends these readings by itself once `twin_url` is set. The outdoor temperature always comes from that side: this server asks no weather service.
+
+**Weather beside the temperature.** A list of points can also name `weather.relative_humidity_pct`, `weather.direct_w_m2`, `weather.diffuse_w_m2`, `weather.wind_speed_m_s` and `weather.wind_direction_deg`. Where nobody sends one, EnergyPlus gets a **constant, not the weather file**: 50 % humidity, no sun, 3 m/s from north. `last.weather` in `GET /api/live` says so: an entry with a `point` was sent, one without is assumed. `"optional": true` lets predictions go on with that constant when such a point is silent. The outdoor temperature is never optional.
+
+**What came from a weather service** says `"source": "web"` in the reading. It counts for an hour, because such a service has a new value only every 15 minutes. A sensor has `weather_max_age_s`, 15 minutes by default, and never more because of the web.
+
+**Delivered is not taken.** The answer to `readings` counts `new`, `duplicates`, `refused`, `marked` and `unknown`, and names the `session` and the `taken_points`. A `202` alone proves none of them.
+
+**One session at a time.** Each start answers with its own `session`, also when somebody else starts right after it, and `GET /api/live` names it with its `origin`. `"replaces": ""` starts only when nothing runs, and `"replaces": "<session>"` only in place of that one. A stop or readings that name a `session` count for that one alone. With `"exclusive": true` readings without the right session are refused. Otherwise the answer is `409` and nothing changes. Made readings use all of this and `"origin": "synthetic"`, so they never mix with those of a building. Without these fields everything works as before.
 
 ## Which time is which
 
@@ -22,7 +30,11 @@ Without a `header`, the points are `zone_temp`, `outdoor_temp` and the commands 
 | `predicted_for` | *t* + 60 s. EnergyPlus simulated exactly this minute |
 | `compared_at` | when the newest usable reading of that minute was laid beside it |
 
-Differences are **measured minus predicted**. `GET /api/live/trend` lists every prediction with the reading that counts for it.
+`GET /api/live/latest` gives the newest reading of every point: sensors, commands, and what a relay or a valve reports (kind `feedback`, which may have no point in the model). Nothing is filled in. `source` is `web` for weather that was not measured at the building. `comparable` is true when the reading and EnergyPlus are of the same time, give or take three minutes, and the newest prediction was not withheld: only then their difference says something.
+
+A sender may name itself with `sender`. `GET /api/live` then lists by point, as `sent_by`, who sent a usable reading of it in the last 15 minutes (`""` for somebody without a name). The name is not checked; it tells sources apart, and who may send at all is a matter of the tokens. The answer to readings has `usable`: how many of them count. A refused or marked reading that comes again is refused or marked again, and never a duplicate.
+
+Differences are **measured minus predicted**. `GET /api/live/trend` lists every prediction with the reading that counts for it, and names the `session` that runs: a page that shows another link leaves the answer out.
 
 ## Which reading counts
 
@@ -33,9 +45,9 @@ Differences are **measured minus predicted**. `GET /api/live/trend` lists every 
 
 ## What the numbers say
 
-`score` covers the last day, per point: how many could be judged (`compared`), why the others were not (`not_scored`), the mean difference (`bias`) and its size (`rmse`). **Compare `rmse` with `rmse_of_no_change`**, which simply repeats the last reading. A room changes little in a minute, so that is hard to beat. If the model is worse, it does not fit this building yet, or commands arrive late. [ACCURACY.md](examples/forecast/ACCURACY.md) says in which made buildings and how far ahead the twin was better.
+`score` covers the last day, or `?score_minutes=`, per point: how many could be judged (`compared`), why the others were not (`not_scored`), the mean difference (`bias`) and its size (`rmse`). **Compare `rmse` with `rmse_of_no_change`**, which simply repeats the last reading. A room changes little in a minute, so that is hard to beat. If the model is worse, it does not fit this building yet, or commands arrive late. [ACCURACY.md](examples/forecast/ACCURACY.md) says in which made buildings and how far ahead the twin was better.
 
-- `withheld`: the outdoor temperature was too old, or the minute was reached more than 60 s late. Such a minute is not made up for.
+- `withheld`: the outdoor temperature was too old (`weather_max_age_s` of the start, 15 minutes by default, or an hour for a value of a weather service), or the minute was reached more than 60 s late. Such a minute is not made up for.
 - `not_predicted`: the server was off, or a new day began.
 - `warming`: EnergyPlus needs the recorded weather and commands of at least 12 hours before walls and floor are right. Predictions of that time are shown and not scored.
 

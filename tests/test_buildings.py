@@ -1,7 +1,6 @@
 """Made-up buildings: the fixtures, whether their zones close, and the way of an older model through the converters. EnergyPlus judges with us."""
 from __future__ import annotations
 
-import os
 import re
 import subprocess
 import sys
@@ -15,6 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import isolated_twin  # noqa: E402,F401
+from energyplus_root import HAS_EP, ROOT  # noqa: E402
 from repo_paths import APP  # noqa: E402
 
 sys.path[:0] = [str(APP), str(APP / "examples" / "buildings")]
@@ -23,9 +23,7 @@ import mock_edge  # noqa: E402
 from twin_server import convert, enclosure, geometry, idf  # noqa: E402
 from twin_server.model_store import ModelStore  # noqa: E402
 
-ROOT = Path(os.environ.get("ENERGYPLUS_DIR") or r"C:\EnergyPlusV26-1-0")
-HAS_EP = (ROOT / ("energyplus.exe" if os.name == "nt" else "energyplus")).is_file() and (ROOT / "Energy+.schema.epJSON").is_file()
-HAS_TOOLS = HAS_EP and convert.plan("9.5", "26.1", ROOT)["possible"]
+HAS_TOOLS = convert.plan("9.5", "26.1", ROOT)["possible"]
 
 
 def simulate(text: str, folder: Path) -> tuple[str, str]:

@@ -554,10 +554,6 @@ class ModelStore:
         with self._open() as db:
             return self._content(db, self._candidate(db, candidate_id)[0])
 
-    def candidate_weather(self, candidate_id: str) -> str | None:
-        with self._open() as db:
-            return self._inputs(db, "candidate_inputs", "candidate_id", candidate_id).get(WEATHER)
-
     def publish_candidate(self, candidate_id: str) -> dict[str, Any]:
         """Publish on the model the candidate was staged on. After another publication or a restore it is refused and kept."""
         with self._open(write=True) as db:

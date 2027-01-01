@@ -25,6 +25,15 @@ describe('settings', () => {
     expect(mergeConfig('', file, 'http://last:5010')).toMatchObject({ twin: 'http://file:5010', zoneTemp: 'ai.1', heatRelay: 'bo.1', coolRelay: '' });
     expect(mergeConfig('?twin=http://url:5010/&bench=ZN-T&bench_unit=f', file, null)).toMatchObject({ twin: 'http://url:5010', zoneTemp: 'ZN-T', zoneTempUnit: 'F' });
     expect(mergeConfig('', {}, 'http://last:5010').twin).toBe('http://last:5010');
+    for (const bad of ['/api/v2/command?x=', 'http://nf/api/v2/command', 'http://nf/x/../api/v2', 'http://nf?x=', 'http://nf/#', 'http://a:b@nf', 'http://nf/%2e%2e/api', 'javascript:1', 'nf:5010']) {
+      expect(mergeConfig(`?twin=${encodeURIComponent(bad)}`, {}, null).twin).toBe('');
+      expect(mergeConfig(`?twin=${encodeURIComponent(bad)}`, file, bad).twin).toBe('http://file:5010');
+    }
+    // A page that only watches: no address and no older settings file brings an output or another sensor back.
+    const old = { ...file, bindings: [{ id: 'zone_temp', real_point: 'ai.1' }, { id: 'heat_call', real_point: 'bo.1' }, { id: 'cool_call', real_point: 'bo.2' }] };
+    const watch = mergeConfig('?heatRelay=bo.7&coolRelay=bo.8&zoneTemp=ai.9&bench=ai.9&bench_unit=C&twin=http://url:5010', old, null, true);
+    expect(watch).toMatchObject({ twin: 'http://url:5010', zoneTemp: 'ai.1', heatRelay: '', coolRelay: '' });
+    expect(watch.bindings.map((b) => b.id)).toEqual(['zone_temp']);
   });
 });
 

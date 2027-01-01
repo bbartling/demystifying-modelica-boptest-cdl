@@ -24,10 +24,6 @@ def heat_pump_actuator_targets(heating_on: bool, cooling_on: bool) -> tuple[floa
     return cdl_operating_setpoints(heating_on, cooling_on)
 
 
-def heat_pump_modulating_targets(heat_frac: float, cool_frac: float) -> tuple[float, float, float]:
-    return cdl_modulating_actuator_targets(heat_frac, cool_frac)
-
-
 def heating_schedule_name(idf_text: str) -> str:
     text = re.sub(r"!.*", "", idf_text)
     for raw in text.split(";"):

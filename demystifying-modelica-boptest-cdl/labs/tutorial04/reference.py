@@ -33,10 +33,6 @@ def default_setpoints() -> tuple[float, float]:
     return documented_setpoints()
 
 
-def default_setpoint_C() -> float:
-    return documented_setpoints()[0]
-
-
 class HeatingThermostat:
     def __init__(
         self,

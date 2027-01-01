@@ -90,8 +90,3 @@ def layout_from_positions(
         )
 
     return ET.tostring(svg, encoding="unicode")
-
-
-def load_diagram(path: Path) -> str:
-    doc = json.loads(path.read_text(encoding="utf-8"))
-    return layout_from_positions(doc)

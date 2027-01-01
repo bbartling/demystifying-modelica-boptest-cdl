@@ -316,6 +316,14 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
     def model_idf_working():
         return model_workspace.current_idf()
 
+    @app.get("/api/model/weather", tags=["models"], response_class=PlainTextResponse)
+    def model_weather():
+        """The weather file that the active model is simulated with, as EnergyPlus reads it (EPW)."""
+        try:
+            return model_workspace.resolve("active").weather_bytes(adapter).decode("latin-1")
+        except (AttributeError, NotImplementedError, OSError) as exc:
+            raise fail(404, "not found", "this engine has no weather file") from exc
+
     @app.get("/api/model/io_map", tags=["models"])
     def model_io_map():
         path = model.LAB / "model" / "io_map.json"

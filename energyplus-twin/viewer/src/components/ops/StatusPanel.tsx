@@ -66,6 +66,7 @@ export function StatusPanel({ e, unit, real, open, onCheck }: { e: Evidence; uni
         <dt>Temperature used</dt><dd>{by === 'edge' && s ? s.zone.source : 'simulated house'}</dd>
         <dt>Controller</dt><dd>{by === 'edge' ? `Edge service, ${s!.mode} mode` : `${p.controller}${p.controls ? '' : ', watching'}`}</dd>
         {e.host === 'edge' && <><dt>Edge service</dt><dd data-testid="status-edge">{s ? `${s.mode} mode, last minute ${ago(s.tick_at, device)}, ${s.counts.missed} missed` : e.edgeError ? `not known: ${e.edgeError}` : 'has stored nothing'}</dd></>}
+        {e.host === 'edge' && s?.comparison && <><dt>Comparison</dt><dd data-testid="status-comparison" data-state={s.comparison.state} className={s.comparison.state === 'ready' ? undefined : 'warn'}>{s.comparison.text}</dd></>}
         {e.host === 'edge' && s?.release && <><dt>Last release</dt><dd data-testid="status-release" data-state={s.release.state} className={s.release.state === 'confirmed' ? undefined : 'warn'}>{RELEASE[s.release.state] ?? 'not known'}, {ago(s.release.at, device)}. {s.release.text}</dd></>}
         <dt>Run</dt><dd><code>{p.runId?.slice(0, 8) ?? 'none'}</code> {p.runText}</dd>
         {outputs.map(([role, r]) => (

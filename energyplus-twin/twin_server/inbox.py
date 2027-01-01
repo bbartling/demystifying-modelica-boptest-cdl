@@ -224,8 +224,15 @@ class Inbox:
         rows = self.db.execute("SELECT doc FROM log WHERE kind = ? AND key = ?", (kind, key)).fetchall()
         return bool(rows) and (kind == "refused" or any(json.loads(d).get("receipt", "") <= doc["receipt"] for (d,) in rows))
 
-    def ingest(self, page: Mapping[str, Any]) -> dict[str, Any]:
-        """One page: its readings and its cursor, all or nothing."""
+    def counts(self, doc: Mapping[str, Any], units: Mapping[str, str | None]) -> bool:
+        """Whether the model takes this stored reading. units: point -> unit of the model."""
+        row = doc["row"]
+        point = self._points[row["point"]]
+        return "marks" not in doc and telemetry.judge(point, row, units.get(row["point"], row.get("unit") or point["unit"]))[1] is None
+
+    def ingest(self, page: Mapping[str, Any], units: Mapping[str, str | None] | None = None) -> dict[str, Any]:
+        """One page: its readings and its cursor, all or nothing. usable: point and event of every reading that the model takes, also of one that was here before.
+        again: how many copies of refused or marked readings came once more; they are among the duplicates and no proof that anything was taken."""
         readings, cursor, source_time = page.get("readings"), page.get("cursor"), page.get("source_time")
         if not isinstance(readings, list):
             raise SourceFailed("the source gave no list of readings")
@@ -241,7 +248,9 @@ class Inbox:
         if size > self.max_poll_bytes:
             raise SourceFailed(f"the source gave {size} bytes at once; at most {self.max_poll_bytes} are taken")
         now = self.clock.now()
-        out = {"new": 0, "duplicates": 0, "refused": 0, "marked": 0}
+        out, taken = {"new": 0, "duplicates": 0, "refused": 0, "marked": 0}, []
+        again = {"refused": 0, "marked": 0}
+        sender = str(page.get("sender") or "")[:80]
         with self._transaction():
             self.fault("begin")
             old = self.cursor
@@ -250,8 +259,15 @@ class Inbox:
             held = self.count() + self.count("refused")  # a view of the inbox holds both
             for raw in readings:
                 kind, key, doc = self._read(raw, now, cursor)
+                bad = "refused" if kind == "refused" else "marked" if "marks" in doc else ""
+                if kind == "reading" and self.counts(doc, units or {}):
+                    taken.append((raw["point"], dt.datetime.fromisoformat(doc["event"])))
+                if sender and kind == "reading":
+                    doc["sender"] = sender
                 if self._known(kind, key, doc):
                     out["duplicates"] += 1
+                    if bad:
+                        again[bad] += 1
                     continue
                 if held + out["new"] + out["refused"] >= self.max_readings:
                     raise Overfull(f"the inbox holds {self.max_readings} readings, refused ones included; start a new inbox")
@@ -267,7 +283,7 @@ class Inbox:
             self._room()
             self.fault("commit")
         self.fault("committed")
-        return out
+        return {**out, "usable": taken, "again": again}
 
     def _room(self) -> None:
         used = self.db.execute("PRAGMA page_count").fetchone()[0] * self.db.execute("PRAGMA page_size").fetchone()[0]

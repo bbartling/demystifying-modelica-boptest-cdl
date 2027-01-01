@@ -316,10 +316,6 @@ def history() -> dict[str, Any]:
     return {"active_version_id": active["version_id"], "active_sha256": active["sha256"], "active_revision": active["revision"], "active_token": active["token"], **doc}
 
 
-def list_versions() -> list[dict[str, Any]]:
-    return history()["versions"]
-
-
 def active_version_id() -> str | None:
     return active_revision()["version_id"]
 

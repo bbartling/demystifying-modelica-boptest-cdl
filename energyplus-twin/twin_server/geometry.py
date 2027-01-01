@@ -42,10 +42,6 @@ def _dot(a: Vector, b: Vector) -> float:
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
 
-def _cross(a: Vector, b: Vector) -> Vector:
-    return a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]
-
-
 def _unit(a: Vector) -> Vector:
     size = math.sqrt(_dot(a, a))
     return (a[0] / size, a[1] / size, a[2] / size) if size else (0.0, 0.0, 0.0)

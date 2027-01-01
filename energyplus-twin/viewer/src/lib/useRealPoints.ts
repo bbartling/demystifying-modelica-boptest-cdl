@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { fetchPointData, type HistoryPoint, layerPoints, nfNow, type RawPoint } from './nfApi';
 import { type DevicePoint, pickPoint } from './binding';
 import type { PointBinding } from './twinConfig';
-import { type Quantity, quantityOf, toSi } from './units';
+import { type Quantity, quantityOf, sensorUnit, toSi } from './units';
 
 /** Newest value of a field sensor in SI (°C, Pa); null when it is missing, older than ten minutes or from the future. `last` is what was seen last, whatever its age, and `failed` tells that the newest try to read did not work. */
 export type RealPoint = { value: number | null; last: number | null; failed: boolean; point?: DevicePoint; at: number | null; name: string; quantity: Quantity; unit?: string; error: string; history: RawPoint[] };
@@ -13,6 +13,7 @@ const KEEP_MS = 6 * 3600000;
 const STALE_MS = 10 * 60000;
 const AHEAD_MS = 5000;
 const EVERY_MS = 20000;
+const AGAIN_MS = 10 * 60000; // a unit or a device can change while the page is open
 const nothing = (name: string, error: string): RealPoint => ({ value: null, last: null, failed: true, at: null, name, quantity: 'none', error, history: [] });
 /** The newest sample of a history in any order, and why its value may not be shown as the present one. */
 export function newestOf(history: RawPoint[], now: number): { value: number | null; last: number | null; at: number | null; error: string } {
@@ -31,6 +32,7 @@ export function useRealPoints(bindings: PointBinding[]): Record<string, RealPoin
     if (!wanted.length) return;
     let off = false;
     let timer = 0;
+    let listed = 0;
     const found = new Map<string, Found>();
     const seen: Record<string, RealPoint> = {};
     const read = async (b: PointBinding) => {
@@ -45,13 +47,19 @@ export function useRealPoints(bindings: PointBinding[]): Record<string, RealPoin
     const lost = (b: PointBinding, e: Error) => { seen[b.id] = { ...(seen[b.id] ?? nothing(b.real_point, '')), value: null, failed: true, error: e.message }; };
     const look = async () => {
       try {
-        const missing = wanted.filter((b) => !found.has(b.id));
+        const all = Date.now() - listed > AGAIN_MS;
+        const missing = wanted.filter((b) => all || !found.has(b.id));
         const list = missing.length ? await layerPoints() : [];
+        if (all) listed = Date.now();
         for (const b of missing) {
           try {
             const p = pickPoint(list, b.real_point);
-            found.set(b.id, { point: p, uuid: p.uuid, name: p.name, unit: b.real_unit || p.units || '' });
+            const unit = sensorUnit(b.id, p.units, b.real_unit, b.pin?.unit);
+            const had = found.get(b.id);
+            if (had && (had.unit !== unit || had.uuid !== p.uuid)) delete seen[b.id]; // its history has other units or is of another sensor
+            found.set(b.id, { point: p, uuid: p.uuid, name: p.name, unit });
           } catch (e) {
+            found.delete(b.id);
             seen[b.id] = nothing(b.real_point, (e as Error).message);
           }
         }

@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import isolated_twin  # noqa: E402,F401
+from energyplus_root import ROOT  # noqa: E402
 from repo_paths import APP  # noqa: E402
 
 sys.path.insert(0, str(APP))
@@ -21,7 +22,6 @@ from twin_server import geometry, idf, model  # noqa: E402
 from twin_server.api import create_app  # noqa: E402
 from twin_server.eplus_adapter import EnergyPlusAdapter  # noqa: E402
 
-ROOT = Path(os.environ.get("ENERGYPLUS_DIR") or "no-energyplus")
 SCHEMA = idf.schema(ROOT)
 EXE = ROOT / ("energyplus.exe" if os.name == "nt" else "energyplus")
 EXAMPLES = ROOT / "ExampleFiles"

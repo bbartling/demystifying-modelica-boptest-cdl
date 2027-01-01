@@ -1,10 +1,35 @@
 import { describe, expect, it } from 'vitest';
-import { nearness, placePin, type PinId } from './pins';
+import * as THREE from 'three';
+import { insideShift, nearness, overviewCamera, placePin, type PinId } from './pins';
 import type { HouseBounds } from './geometry';
 
 const house: HouseBounds = { center: [5, 2.5, 4], size: [10, 5, 8], minY: 0, maxY: 5 };
 const side: PinId[] = ['south', 'north', 'floor', 'real'];
 const all: PinId[] = [...side, 'zone', 'outdoor'];
+
+describe('overview in a narrow window', () => {
+  it('keeps the end of every pin inside of the window, from a wide screen to a phone', () => {
+    for (const aspect of [2, 1.3, 1, 0.66, 0.5]) {
+      const camera = new THREE.PerspectiveCamera(45, aspect, 0.1, 200);
+      camera.position.set(...overviewCamera(house, aspect));
+      camera.lookAt(5, 2.1, 4);
+      camera.updateMatrixWorld();
+      for (const id of all) {
+        const at = new THREE.Vector3(...placePin(id, house).tip).project(camera);
+        expect(Math.abs(at.x), `${id} at ${aspect}`).toBeLessThan(1);
+        expect(Math.abs(at.y), `${id} at ${aspect}`).toBeLessThan(1);
+      }
+    }
+  });
+
+  it('moves a label into the window, and lets it go with a pin that is not in it', () => {
+    expect(insideShift(200, 50, 390)).toBe(0);
+    expect(insideShift(10, 50, 390)).toBe(44);
+    expect(insideShift(380, 50, 390)).toBe(-44);
+    expect(insideShift(-5, 50, 390)).toBe(0);
+    expect(insideShift(10, 300, 390)).toBe(0);
+  });
+});
 
 describe('callout pins', () => {
   it('puts every side pin on one ring outside the house', () => {

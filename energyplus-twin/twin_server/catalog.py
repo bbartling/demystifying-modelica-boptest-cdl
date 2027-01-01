@@ -48,10 +48,6 @@ def default_step_seconds() -> int:
     return max(60, step - step % 60)
 
 
-def validate_controller_clock(_controller_id: str, _clock_mode: str) -> str | None:
-    return None
-
-
 def weather_summary(weather_sha: str | None = None) -> dict[str, str]:
     if weather_sha:
         from . import model_workspace, project_config

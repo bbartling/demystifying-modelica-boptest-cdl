@@ -35,6 +35,13 @@ SKEW_S = 2.0  # an arrival may lie this much before its event, because two clock
 UNITS = {("degF", "degC"): (5 / 9, -160 / 9), ("K", "degC"): (1, -273.15), ("kW", "W"): (1000, 0), ("%", "1"): (0.01, 0), ("1", "%"): (100, 0), ("mph", "m/s"): (0.44704, 0), ("kt", "m/s"): (0.514444, 0),
          ("km/h", "m/s"): (1 / 3.6, 0), ("Btu/h", "W"): (0.29307107, 0), ("g/kg", "kg/kg"): (0.001, 0), ("lb/min", "kg/s"): (0.45359237 / 60, 0), ("kW/m2", "W/m2"): (1000, 0)}
 UTC = dt.timezone.utc
+WEB = "web"  # the source of a reading that a weather service gave. Nobody measured it at this building
+WEB_MAX_AGE_S = 3600.0  # such a service has a new value only every 15 minutes, and a sensor has one every minute
+
+
+def max_age(row: Mapping[str, Any], of_a_sensor: float) -> float:
+    """How old this reading of the weather may be. An hour from a weather service, and never longer for a sensor because of it."""
+    return max(of_a_sensor, WEB_MAX_AGE_S) if row.get("source") == WEB else of_a_sensor
 
 
 def convert(value: float, unit: str | None, wanted: str | None) -> float:
@@ -52,6 +59,29 @@ def _finite(v: Any) -> bool:
         return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
     except OverflowError:  # a whole number with hundreds of digits
         return False
+
+
+def judge(point: Mapping[str, Any], row: Mapping[str, Any], wanted: str | None) -> tuple[Any, str | None]:
+    """The value of a reading in the unit `wanted`, and why it does not count; None when it does. The model and the answer to a sender use this one rule.
+    A command that is given back has no value and counts."""
+    value, unit, quality = row.get("value"), row.get("unit") or point["unit"], row.get("quality") or "good"
+    if quality != "good":
+        return value, f"quality {quality}"
+    if value is None and point["kind"] == "command":
+        return None, None
+    if not _finite(value):
+        return value, "no finite number"
+    try:
+        value = convert(float(value), unit, wanted)
+        low, high = (convert(float(v), point["unit"], wanted) for v in point["range"]) if point.get("range") else (-math.inf, math.inf)
+    except ValueError as exc:
+        return value, str(exc)
+    return value, None if low <= value <= high else OUTSIDE
+
+
+def units_of(header: Mapping[str, Any]) -> dict[str, str | None]:
+    """The unit of EnergyPlus for every point, as far as the points themselves tell it. What belongs to no place in the model keeps its own."""
+    return {p["point"]: next((b for a, b in UNITS if a == p["unit"] and a not in ("%", "1") and p.get("twin")), p["unit"]) for p in header["points"]}
 
 
 def _occupied(doc: Any, tz: str | None) -> dict[str, Any]:
@@ -102,6 +132,8 @@ class Header:
                 raise ValueError(f"{name}: expires_s is a number of seconds, at most {LONGEST_INTERVAL_S}")
             if (span := p.get("range")) is not None and not (isinstance(span, list) and len(span) == 2 and all(map(_finite, span)) and span[0] < span[1]):
                 raise ValueError(f"{name}: range is two numbers in the unit of the point, the lower one first")
+            if p.get("optional") is not None and not (p["optional"] is True and str(p.get("twin")).startswith("weather.") and p["twin"] != "weather.dry_bulb_c"):
+                raise ValueError(f"{name}: only weather other than the outdoor temperature can be optional")
             self.points[name] = {"twin": None, "unit": None, "interval": "instant", **p}
         if not self.points:
             raise ValueError("the trace has no points")
@@ -230,31 +262,14 @@ class Known:
         self.excluded: dict[str, int] = {}
         self.changed: dict[str, dt.datetime] = {}  # the first event of a point that got another version; whoever built on it takes it out
 
-    def _limit(self, name: str, value: float) -> float:
-        unit = self.header.points[name]["unit"]
-        return convert(float(value), unit, self.units.get(name, unit))
-
     def exclude(self, why: str) -> None:
         self.excluded[why] = self.excluded.get(why, 0) + 1
 
     def accept(self, readings: Iterable[Mapping[str, Any]]) -> None:
         for r in readings:
             name, row = r["point"], dict(r)
-            released = self.header.points[name]["kind"] == "command" and row["value"] is None and row["quality"] == "good"
-            row["good"], row["why"] = True, None
-            if row["quality"] != "good":
-                row["good"], row["why"] = False, f"quality {row['quality']}"
-            elif not released and not _finite(row["value"]):
-                row["good"], row["why"] = False, "no finite number"
-            elif not released:
-                try:
-                    row["value"] = convert(float(row["value"]), row["unit"], self.units.get(name, row["unit"]))
-                except ValueError as exc:
-                    row["good"], row["why"] = False, str(exc)
-                else:
-                    span = self.header.points[name].get("range")
-                    if span and not self._limit(name, span[0]) <= row["value"] <= self._limit(name, span[1]):
-                        row["good"], row["why"] = False, OUTSIDE
+            row["value"], row["why"] = judge(self.header.points[name], row, self.units.get(name, row["unit"]))
+            row["good"] = row["why"] is None
             if not row["good"]:
                 self.exclude(row["why"])
             same = self.rows.setdefault(name, {}).setdefault(row["event"], [])

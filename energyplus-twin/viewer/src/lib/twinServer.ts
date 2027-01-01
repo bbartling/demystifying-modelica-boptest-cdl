@@ -126,6 +126,7 @@ export class TwinServer {
       r = await fetch(this.url + path, {
         method: options.method ?? (body === undefined ? 'GET' : 'POST'),
         cache: 'no-store',
+        redirect: 'error', // an answer that leads elsewhere, for example back to the platform of this page, is not followed
         headers: { ...this.headers(body !== undefined || options.method === 'DELETE', options.key), ...(options.version ? { 'If-Match-Version': options.version } : {}) },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(options.timeoutMs ?? 10000),

@@ -60,7 +60,3 @@ def december_zone_frame(csv_path: Path) -> pd.DataFrame:
     if out.empty:
         raise RuntimeError(f"No December zone temperatures in {csv_path}")
     return out.reset_index(drop=True)
-
-
-def december_zone_series(csv_path: Path) -> pd.Series:
-    return december_zone_frame(csv_path)["zone_c"].reset_index(drop=True)

@@ -1,7 +1,6 @@
 """One form for every step, and a report that can also say: leave it alone."""
 from __future__ import annotations
 
-import os
 import re
 import sys
 import unittest
@@ -9,14 +8,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import isolated_twin  # noqa: E402,F401
+from energyplus_root import HAS_EP, ROOT  # noqa: E402
 from repo_paths import APP  # noqa: E402
 
 sys.path[:0] = [str(APP), str(APP / "examples" / "buildings")]
 import make  # noqa: E402
 from twin_server import engineering, idf, physics  # noqa: E402
 
-ROOT = Path(os.environ.get("ENERGYPLUS_DIR") or r"C:\EnergyPlusV26-1-0")
-HAS_EP = (ROOT / ("energyplus.exe" if os.name == "nt" else "energyplus")).is_file() and (ROOT / "Energy+.schema.epJSON").is_file()
 TOPICS = {"conduction_ctf", "conduction_condfd", "moisture_empd", "moisture_hamt", "convection_inside", "convection_outside", "solar_distribution", "zone_air_integration", "zone_timestep", "sizing_timestep"}
 MELTS = "\n  MaterialProperty:PhaseChange, Board, 0, -20, 1000, 21, 40000, 23, 240000, 60, 290000;\n"
 

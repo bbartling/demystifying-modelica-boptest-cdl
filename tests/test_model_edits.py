@@ -30,6 +30,11 @@ class ModelEditsTests(unittest.TestCase):
         self.stack.enter_context(patch.dict(os.environ, TWIN_MODEL_DB=str(root / "models.db")))
         self.client = self.stack.enter_context(TestClient(create_app()))
 
+    def test_weather_of_the_active_model(self):
+        with patch("twin_server.snapshot.Snapshot.weather_bytes", return_value=b"LOCATION,Montr\xe9al\n"):
+            answer = self.client.get("/api/model/weather")
+        self.assertEqual((answer.status_code, answer.text), (200, "LOCATION,Montr\u00e9al\n"))
+
     def test_apply_download_compare_revert(self):
         original = self.original
         edited = original + "\n! comment-only edit\n"

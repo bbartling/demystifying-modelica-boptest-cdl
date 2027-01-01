@@ -129,6 +129,18 @@ paths:
           description: IDF text
           content:
             text/plain: {schema: {type: string}}
+  /api/model/weather:
+    get:
+      tags: [models]
+      operationId: getWeather
+      summary: Weather file (EPW) that the active model is simulated with
+      responses:
+        '200':
+          description: EPW text
+          content:
+            text/plain: {schema: {type: string}}
+        '404':
+          description: This engine has no weather file
   /api/model/heat-transfer:
     get:
       tags: [models]
@@ -1525,8 +1537,18 @@ paths:
       tags: [live]
       operationId: getLive
       summary: State of the live predictions with every clock apart and the score of the last day
+      parameters:
+        - {name: score_minutes, in: query, schema: {type: integer, minimum: 1, maximum: 1440, default: 1440}}
       responses:
         '200': {description: 'State of the live predictions with every clock apart and the score of the last day', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/live/latest:
+    get:
+      tags: [live]
+      operationId: getLiveLatest
+      summary: Newest reading of every point of the link, and EnergyPlus alone beside it
+      responses:
+        '200': {description: 'session, and points, each with point, kind, twin, unit, value, event, age_s, source (web or null), simulated and comparable (both are of the same time and the prediction was not withheld); value is null when nobody sent one in the last 15 minutes, or in the last hour from a weather service', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {description: No link}
   /api/live/trend:
     get:
       tags: [live]
@@ -1537,7 +1559,7 @@ paths:
         - {name: minutes, in: query, schema: {type: integer, minimum: 1, maximum: 4320, default: 180}}
         - {name: setup, in: query, description: 'Predictions of an earlier configuration, from other_setups', schema: {type: string}}
       responses:
-        '200': {description: 'Each stored prediction and what was measured afterwards', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '200': {description: 'Each stored prediction and what was measured afterwards. session is the one that runs now, or null: a page that shows another one leaves the answer out', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
   /api/live/start:
     post:
       tags: [live]
@@ -1547,9 +1569,10 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, properties: {version: {type: string, default: active}, header: {type: object}, lead_in_minutes: {type: integer}, weather_max_age_s: {type: number}, correction_minutes: {type: number}, by: {type: string}}}
+            schema: {type: object, properties: {version: {type: string, default: active}, header: {type: object}, lead_in_minutes: {type: integer}, weather_max_age_s: {type: number}, correction_minutes: {type: number}, by: {type: string}, replaces: {type: string, description: 'Start only while this session runs; empty: only while none runs'}, exclusive: {type: boolean, default: false, description: 'Take only readings that name the session of this start'}}}
       responses:
         '200': {description: 'Follow a building from now on', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/Invalid'}
   /api/live/ahead:
     get:
@@ -1580,9 +1603,10 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, properties: {by: {type: string}}}
+            schema: {type: object, properties: {by: {type: string}, session: {type: string, description: 'Stop only this session'}}}
       responses:
         '200': {description: 'Stop; what is stored stays', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/Invalid'}
   /api/live/segment/close:
     post:
@@ -1701,9 +1725,9 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [readings], properties: {readings: {type: array, maxItems: 1000, items: {type: object}}, sent_at: {type: string}}}
+            schema: {type: object, required: [readings], properties: {readings: {type: array, maxItems: 1000, items: {type: object}}, sent_at: {type: string}, session: {type: string, description: 'Only for this session'}, sender: {type: string, maxLength: 80, description: 'A name that the sender gives itself; GET /api/live lists it by point as sent_by'}}}
       responses:
-        '202': {description: 'Take readings in; the same one twice counts once', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '202': {description: 'new, duplicates, refused, marked, unknown, and usable: how many of them the model takes by value, unit, range and quality, also those that were here before', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/Invalid'}
   /api/traces:

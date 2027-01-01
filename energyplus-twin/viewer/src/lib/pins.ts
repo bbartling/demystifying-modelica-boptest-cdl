@@ -37,6 +37,23 @@ export function placePin(id: PinId, b: HouseBounds, wallHeight = 3): PinPlace {
   };
 }
 
+/** How much farther than usual the camera has to stand so that house and pins fit into a window that is narrower than wide. */
+export const stepBack = (aspect: number): number => Math.max(1, 1.3 / Math.max(0.2, aspect));
+
+/** Where the overview camera stands: south-west of the house, so that window, thermostat wall and most pins are in view. */
+export function overviewCamera(b: HouseBounds, aspect: number): Vec3 {
+  const [sx, sy, sz] = b.size;
+  const r = Math.max(sx, sz, sy) * 1.45;
+  const f = stepBack(aspect);
+  return [b.center[0] - r * 0.85 * f, b.center[1] + (sy * 0.85 + 2) * f, b.center[2] + r * f];
+}
+
+/** How far a label moves sideways to end inside the window, in px. A label whose place is not in the window goes with it. */
+export function insideShift(x: number, half: number, width: number, margin = 4): number {
+  if (x < 0 || x > width || 2 * (half + margin) > width) return 0;
+  return Math.max(0, half + margin - x) + Math.min(0, width - margin - half - x);
+}
+
 /** 1 in front of the house, down to 0 behind it, seen from the camera. A pin above the house is always in front. */
 export function nearness(tip: Vec3, center: Vec3, camera: Vec3): number {
   const px = tip[0] - center[0];

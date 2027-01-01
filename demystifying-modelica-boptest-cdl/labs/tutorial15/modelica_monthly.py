@@ -106,10 +106,6 @@ def december_zone_frame(rows: list[dict[str, str]]) -> pd.DataFrame:
     return out.reset_index(drop=True)
 
 
-def december_zone_c(rows: list[dict[str, str]]) -> pd.Series:
-    return december_zone_frame(rows)["zone_c"].reset_index(drop=True)
-
-
 def simulate_monthly(
     *,
     ua_scale: float,

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import os
 import random
 import sys
 import unittest
@@ -10,14 +9,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import isolated_twin  # noqa: E402,F401
+from energyplus_root import HAS_EP, ROOT  # noqa: E402
 from repo_paths import APP  # noqa: E402
 
 sys.path[:0] = [str(APP), str(APP / "examples" / "buildings")]
 import make  # noqa: E402
 from twin_server import flow, graph, idf  # noqa: E402
 
-ROOT = Path(os.environ.get("ENERGYPLUS_DIR") or r"C:\EnergyPlusV26-1-0")
-HAS_EP = (ROOT / ("energyplus.exe" if os.name == "nt" else "energyplus")).is_file() and (ROOT / "Energy+.schema.epJSON").is_file()
 
 
 @unittest.skipUnless(HAS_EP, "EnergyPlus is not installed")

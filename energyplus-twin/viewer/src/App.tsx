@@ -23,7 +23,7 @@ import {
   type HistoryPoint,
 } from './lib/nfApi';
 import { runHookOnce } from './lib/nfHook';
-import { cFromRaw, formatTemp, isFahrenheitUnits } from './lib/units';
+import { cFromRaw, formatTemp, Units } from './lib/units';
 import { setUnits, useUnits } from './lib/useUnits';
 import { aroundSetpoint, moveSetpoint, type Setpoints } from './lib/setpoints';
 import {
@@ -218,7 +218,11 @@ export default function App() {
       setBenchC(null);
       return;
     }
-    const u = (benchCfg.unit || (isFahrenheitUnits(pt.units) ? 'F' : 'C')) as 'C' | 'F';
+    const { unit: u } = Units.temperatureUnit({ device: pt.units, binding: benchCfg.unit });
+    if (!u) {
+      setBenchC(null);
+      return;
+    }
     setBenchUnit(u);
     setBenchC(cFromRaw(val, u));
   }, [benchCfg, backend]);

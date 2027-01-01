@@ -1,6 +1,6 @@
 /** Which BACnet device a point is on, and whether it is still the one a person reviewed. The same rules as edge/nf_ports.js; a test compares the two. */
 
-export type Pin = { uuid: string; object: string; device: { id?: string; net?: number; mac?: string; adr?: string } };
+export type Pin = { uuid: string; object: string; device: { id?: string; net?: number; mac?: string; adr?: string }; /** The unit that the device showed at the review. */ unit?: string };
 export type DevicePoint = {
   uuid: string;
   name: string;

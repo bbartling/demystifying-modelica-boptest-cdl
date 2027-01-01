@@ -68,11 +68,6 @@ def load_setpoints(*, prefer_g36: bool = True) -> dict[str, float]:
     return values
 
 
-def load_setpoint_C() -> float:
-    """Heating setpoint only (kept for older callers). Prefers G36 when present."""
-    return float(load_setpoints()["heating_setpoint_c"])
-
-
 def write_house_data(build_dir: Path) -> dict[str, float]:
     """Write HouseData.mo with heat and cool setpoints. Returns the setpoint dict."""
     build_dir.mkdir(parents=True, exist_ok=True)

@@ -4,6 +4,7 @@
 !energyplus-twin/**
 energyplus-twin/viewer/node_modules
 energyplus-twin/viewer/dist
+energyplus-twin/viewer/dist-read-only
 energyplus-twin/data/model_workspace
 energyplus-twin/**/.env*
 energyplus-twin/**/*.db*

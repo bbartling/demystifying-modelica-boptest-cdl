@@ -191,10 +191,6 @@ def heat_pump_unit_name(idf_text: str) -> str:
     return heat_pump_fields(idf_text)[1]
 
 
-def heat_pump_supply_node(idf_text: str) -> str:
-    return heat_pump_fields(idf_text)[4]
-
-
 def _zone_context_from_openstudio_idf(text: str) -> tuple[str, str]:
     """Zone name and zone air node from a comment-stripped EquipmentConnections object."""
     zone_name = "ZONE ONE"

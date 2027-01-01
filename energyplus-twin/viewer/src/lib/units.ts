@@ -1,4 +1,24 @@
+import * as shared from '../../../edge/units.js';
+
 export type UnitMode = 'C' | 'F';
+
+/** The one rule of edge/units.js, which the edge service uses too. CommonJS in a build, a global in a test. */
+type Rule = {
+  unitOf(text: unknown): '' | UnitMode;
+  temperatureUnit(given: { device?: string; reviewed?: string; binding?: string }): { unit: '' | UnitMode; problem: string };
+  toC(value: number, unit: UnitMode): number;
+  valueProblem(id: string, value_c: number): string;
+};
+export const Units = ((shared as { default?: Rule }).default ?? (globalThis as unknown as { TemperatureUnits: Rule }).TemperatureUnits) as Rule;
+
+/** The unit of a field sensor. A temperature whose unit is not named, not known or named differently in two places is an error and never shown. */
+export function sensorUnit(id: string, device?: string, binding?: string, reviewed?: string): string {
+  const given = { device, reviewed, binding };
+  if (!/_temp$/.test(id) && !Object.values(given).some((u) => Units.unitOf(u))) return binding || device || '';
+  const { unit, problem } = Units.temperatureUnit(given);
+  if (problem) throw new Error(problem);
+  return unit;
+}
 
 /** Texts of the thermostat and the edge service say °C. Shown in the unit of the page; differences in K stay as they are. */
 export const inUnit = (text: string, mode: UnitMode) => (mode === 'C' ? text : text.replace(/(-?\d+(?:\.\d+)?) ?°C/g, (_, c) => formatTemp(Number(c), 'F')));
@@ -9,13 +29,8 @@ export function formatTemp(c: number | null | undefined, mode: UnitMode, digits 
   return `${c.toFixed(digits)}°C`;
 }
 
-export function formatPowerKw(w: number | null | undefined, digits = 2): string {
-  if (w === null || w === undefined || !Number.isFinite(w)) return '—';
-  return `${(w / 1000).toFixed(digits)} kW`;
-}
-
 export function cFromRaw(value: number, unit: 'C' | 'F'): number {
-  return unit === 'F' ? ((value - 32) * 5) / 9 : value;
+  return Units.toC(value, unit);
 }
 
 export type Quantity = 'temperature' | 'pressure' | 'power' | 'none';
@@ -24,7 +39,7 @@ const PASCALS: [RegExp, number][] = [[/INCH|IN[._ -]?(WC|WG|H2O)/i, 249.089], [/
 
 export function quantityOf(unit: string | undefined | null): Quantity {
   const u = String(unit ?? '');
-  if (/CELSIUS|DEG[-_]?C|^°?C$/i.test(u) || isFahrenheitUnits(u) || /^°?F$/i.test(u)) return 'temperature';
+  if (Units.unitOf(u)) return 'temperature';
   if (PASCALS.some(([name]) => name.test(u))) return 'pressure';
   return /^K?W$|WATT/i.test(u) ? 'power' : 'none';
 }
@@ -33,7 +48,7 @@ export function quantityOf(unit: string | undefined | null): Quantity {
 export function toSi(value: number, unit: string | undefined | null): number {
   const u = String(unit ?? '');
   const quantity = quantityOf(u);
-  if (quantity === 'temperature') return cFromRaw(value, isFahrenheitUnits(u) || /^°?F$/i.test(u) ? 'F' : 'C');
+  if (quantity === 'temperature') return cFromRaw(value, Units.unitOf(u) as UnitMode);
   if (quantity === 'pressure') return value * PASCALS.find(([name]) => name.test(u))![1];
   return quantity === 'power' && /^KW$|KILOWATT/i.test(u) ? value * 1000 : value;
 }
@@ -49,7 +64,7 @@ export function formatSi(value: number | null | undefined, quantity: Quantity, m
 
 /** BACnet / NF unit strings for Fahrenheit (matches twin_bar.js plus common DEG_F). */
 export function isFahrenheitUnits(units: string | undefined | null): boolean {
-  return /FAHR|DEG[-_]?F/i.test(String(units ?? ''));
+  return Units.unitOf(units) === 'F';
 }
 const isC = (unit: string | null | undefined) => unit === 'degC';
 const withUnit = (v: number, digits: number, name: string | null | undefined) => `${v.toFixed(Math.abs(v) >= 100 ? (name === '°F' ? 1 : 0) : digits)}${name && name !== '1' ? ` ${name}` : ''}`;
