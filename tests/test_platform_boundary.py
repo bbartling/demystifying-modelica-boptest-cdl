@@ -12,7 +12,7 @@ NF_APP = ROOT / "demystifying-modelica-boptest-cdl" / "labs" / "tutorial10" / "n
 PLATFORM_CALL = re.compile(r"/api/v[12]/(point|bacnet|command|apps)\b")
 PLATFORM_NAME = re.compile(r"normal ?framework|\bbacnet\b", re.I)
 ADAPTERS = {"viewer/src/edge.ts", "viewer/src/nf.ts"}  # the only files of the core folder that call the platform
-PORTABLE = ("controller/heating_thermostat.cdl.js", "controller/thermostat_core.js", "edge/sequence_core.js", "edge/service.js", "edge/fake_outputs.js", "edge/health.js", "edge/units.js")
+PORTABLE = ("controller/heating_thermostat.cdl.js", "controller/thermostat_core.js", "edge/sequence_core.js", "edge/service.js", "edge/records.js", "edge/ownership.js", "edge/operator_orders.js", "edge/gates.js", "edge/fake_outputs.js", "edge/health.js", "edge/units.js")
 
 
 def sources(suffixes: tuple[str, ...]) -> list[Path]:
@@ -48,15 +48,14 @@ class BoundaryTests(unittest.TestCase):
     def test_only_the_adapters_call_the_platform(self):
         found = {p.relative_to(TWIN).as_posix() for p in sources((".js", ".ts", ".tsx", ".mjs"))
                  if not re.search(r"\.test\.|/scripts/|/examples/|/dist/|/public/", p.as_posix()) and PLATFORM_CALL.search(code_of(p))}
-        expected = ADAPTERS | {rel for rel in ("edge/nf_ports.js", "edge/nf_outputs.js") if NF_APP.is_dir() and (TWIN / rel).is_file()}
-        self.assertEqual(found, expected)
+        self.assertEqual({rel for rel in found if not (NF_APP.is_dir() and re.fullmatch(r"edge/nf_\w+\.js", rel))}, ADAPTERS)  # edge/nf_*.js comes with the app
 
     def test_portable_control_needs_only_portable_control(self):
         for rel in PORTABLE:
             text = code_of(TWIN / rel)
             self.assertIsNone(PLATFORM_CALL.search(text), rel)
             for name in re.findall(r"require\('([^']+)'\)", text):
-                self.assertIn(name.split("/")[-1], ("heating_thermostat.cdl.js", "thermostat_core.js", "sequence_core.js", "node:fs", "node:os"), f"{rel} needs {name}")
+                self.assertIn(name.split("/")[-1], [*(Path(p).name for p in PORTABLE), "node:fs", "node:os"], f"{rel} needs {name}")
 
     def test_nothing_in_the_core_reaches_into_the_app(self):
         for path in sources((".js", ".ts", ".tsx", ".py")):

@@ -58,10 +58,7 @@ services:
     environment:
       TWIN_URL: http://twin:5010
       CONTROLLER_BACKEND: fmu
-      FMU_PATH: /fmu/controller.fmu
       CONTROLLER_MINUTES: "${CONTROLLER_MINUTES:-1440}"
-    volumes:
-      - ./fmu:/fmu:ro
     depends_on:
       twin:
         condition: service_healthy

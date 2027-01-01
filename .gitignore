@@ -26,6 +26,7 @@ ModelicaMatIO.*
 *.stackdump
 omc_*.txt
 *.fmu
+!energyplus-twin/controller/heating_thermostat.fmu
 
 # EnergyPlus compiler and simulation outputs
 **/energyplus/output/

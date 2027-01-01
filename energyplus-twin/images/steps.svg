@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1010" font-family="Nunito Sans, Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">One control sequence, two translations</title>
+  <desc id="d">Step 1: the control is written once in CDL. Step 2: OpenModelica compiles it to an FMU, and obc translates it to JavaScript. Step 3: on the server the FMU controls EnergyPlus for a whole year, which is compared with the bills. Step 4: on the edge the JavaScript controls the real building through BACnet. The server gives the edge one building file, gets readings and sends predictions.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#2b2822"/></marker>
+    <marker id="o" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#c2481d"/></marker>
+    <marker id="g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#1b7a4b"/></marker>
+    <marker id="p" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#7a4fa3"/></marker>
+    <style>
+      .card{fill:#fffdf7;stroke:#d9d2c2;stroke-width:1.5}.h{font-size:25px;font-weight:800;fill:#2b2822}.t{font-size:19px;fill:#4d483e}.s{font-size:17px;fill:#6d6758}
+      .m{font-family:Consolas,Menlo,monospace;font-size:17px;fill:#2b2822}.n{fill:#c2481d}.nn{font-size:24px;font-weight:800;fill:#fff;text-anchor:middle}
+      .w{fill:none;stroke:#2b2822;stroke-width:3}.c{text-anchor:middle}
+    </style>
+  </defs>
+  <rect width="1200" height="1010" rx="28" fill="#ece7db"/>
+
+  <!-- 1 -->
+  <rect class="card" x="290" y="34" width="620" height="208" rx="22"/>
+  <circle class="n" cx="330" cy="76" r="21"/><text class="nn" x="330" y="84">1</text>
+  <text class="h" x="366" y="85">Write the control once, in CDL</text>
+  <text class="m" x="366" y="113">HeatingThermostat.mo</text>
+  <g stroke="#2b2822" stroke-width="2.5" fill="none">
+    <path d="M350 168h68M350 206h68M490 187h74M664 187h74" marker-end="url(#a)"/>
+    <rect x="420" y="146" width="70" height="80" rx="10" fill="#f6efdf"/><rect x="566" y="146" width="98" height="80" rx="10" fill="#f6efdf"/>
+    <path d="M584 206h40v-40h24M604 206v-40h20" stroke="#c2481d"/>
+  </g>
+  <text class="h c" x="455" y="196">−</text>
+  <text class="s" x="334" y="152">setpoint</text><text class="s" x="334" y="231">room</text>
+  <text class="t" x="746" y="193" font-weight="700">heat, cool</text>
+
+  <!-- 2 -->
+  <path class="w" d="M440 242C440 286 300 276 300 318" marker-end="url(#a)"/>
+  <path class="w" d="M760 242C760 286 900 276 900 318" marker-end="url(#a)"/>
+  <circle class="n" cx="600" cy="300" r="21"/><text class="nn" x="600" y="308">2</text>
+  <text class="h c" x="600" y="352">Translate</text><text class="h c" x="600" y="382">it twice</text>
+  <rect class="card" x="60" y="322" width="460" height="128" rx="22"/>
+  <text class="h" x="88" y="364">FMU, for the simulation</text>
+  <text class="t" x="88" y="396">OpenModelica compiles it</text><text class="m" x="88" y="426">heating_thermostat.fmu</text>
+  <rect class="card" x="680" y="322" width="460" height="128" rx="22"/>
+  <text class="h" x="708" y="364">JavaScript, for the edge</text>
+  <text class="t" x="708" y="396">modelica-json and obc translate it</text><text class="m" x="708" y="426">heating_thermostat.cdl.js</text>
+  <path d="M530 428H670" stroke="#6d6758" stroke-width="2" stroke-dasharray="5 6"/><text class="s c" x="600" y="420">same answers</text>
+
+  <!-- 3 and 4 -->
+  <path class="w" d="M290 450V504" marker-end="url(#a)"/><path class="w" d="M910 450V504" marker-end="url(#a)"/>
+  <rect class="card" x="40" y="508" width="450" height="330" rx="22"/>
+  <circle class="n" cx="80" cy="550" r="21"/><text class="nn" x="80" y="558">3</text>
+  <text class="h" x="114" y="559">EnergyPlus server</text>
+  <text class="t" x="68" y="600">Fit the model to the bills, then</text><text class="t" x="68" y="627">simulate a year with this control</text>
+  <g fill="#2b6cb0"><rect x="76" y="700" width="17" height="68"/><rect x="128" y="722" width="17" height="46"/><rect x="180" y="738" width="17" height="30"/><rect x="232" y="716" width="17" height="52"/></g>
+  <g fill="#e08a2c"><rect x="95" y="704" width="17" height="64"/><rect x="147" y="718" width="17" height="50"/><rect x="199" y="741" width="17" height="27"/><rect x="251" y="713" width="17" height="55"/></g>
+  <path d="M68 769H280" stroke="#2b2822" stroke-width="2"/>
+  <g stroke="#2b2822" stroke-width="2.5" stroke-linejoin="round"><path d="M322 712l62-26 66 20v62l-64 20-64-22z" fill="#f2c9a5"/><path d="M322 712l64 20 64-26M386 732v56" fill="none"/></g>
+  <text class="s" x="68" y="804">bills and model</text><text class="s" x="332" y="816">Docker, any PC</text>
+
+  <rect class="card" x="710" y="508" width="450" height="330" rx="22"/>
+  <circle class="n" cx="750" cy="550" r="21"/><text class="nn" x="750" y="558">4</text>
+  <text class="h" x="784" y="559">IoT edge, in the building</text>
+  <text class="t" x="738" y="600">Control every minute, with or without</text><text class="t" x="738" y="627">the server. Same page, real values</text>
+  <rect x="738" y="656" width="394" height="150" rx="16" fill="#f6efdf" stroke="#d9d2c2"/>
+  <text class="t" x="760" y="688" font-weight="700">Any IoT framework can do this</text>
+  <text class="s" x="760" y="716">HTTP and plain JavaScript are enough.</text>
+  <text class="s" x="760" y="754">Ready to install:</text>
+  <text class="t" x="760" y="782" font-weight="700" fill="#c2481d" style="fill:#c2481d">app for Normal Framework</text>
+
+  <g stroke-width="3.5" fill="none">
+    <path d="M494 590H704" stroke="#c2481d" marker-end="url(#o)"/><path d="M706 686H496" stroke="#1b7a4b" marker-end="url(#g)"/><path d="M494 782H704" stroke="#7a4fa3" marker-end="url(#p)"/>
+  </g>
+  <text class="t c" x="600" y="578" font-weight="700">building file</text><text class="s c" x="600" y="614">once</text>
+  <text class="t c" x="600" y="674" font-weight="700">readings</text><text class="s c" x="600" y="710">every minute</text>
+  <text class="t c" x="600" y="770" font-weight="700">predictions</text><text class="s c" x="600" y="806">every 10 minutes</text>
+
+  <path d="M935 840V894" stroke="#1b7a4b" stroke-width="3.5" marker-start="url(#g)" marker-end="url(#g)"/>
+  <text class="s" x="952" y="874">BACnet</text>
+  <rect class="card" x="710" y="898" width="450" height="78" rx="22"/>
+  <text class="h c" x="935" y="946">Sensors, fans, valves, relays</text>
+  <text class="t" x="44" y="914" font-weight="700">An AI agent does the work at every step.</text>
+  <text class="t" x="44" y="942">People look at the pages and decide.</text>
+</svg>

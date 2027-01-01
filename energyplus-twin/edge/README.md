@@ -5,7 +5,10 @@ This service is the thermostat. It runs once a minute on the edge device itself,
 | File | What it does |
 | --- | --- |
 | [`sequence_core.js`](sequence_core.js) | One decision from one set of values: setpoints by schedule, sensor checks, thermostat, minimum times, never both outputs. No clock, network or platform in it. |
-| [`service.js`](service.js) | One minute of work: claims the minute, holds the outputs, decides, switches, reads back, stores its status, then tells the twin server. |
+| [`service.js`](service.js) | One minute of work: claims the minute, decides, switches, reads back, stores its status, then tells the twin server. |
+| [`ownership.js`](ownership.js) | Takes the outputs with a lease, renews it, and frees them with proof. |
+| [`operator_orders.js`](operator_orders.js) | What a person may ask for: enable, disable, reset, hold, resume, configure. |
+| [`records.js`](records.js) | What is remembered over a restart. |
 | [`nf_ports.js`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/platform/energyplus-twin/edge/nf_ports.js) | Normal Framework: points, BACnet reads, commands, stored keys. The only file that knows its addresses. |
 | [`web_weather.js`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/platform/energyplus-twin/edge/web_weather.js) | The outdoor weather from Open-Meteo: temperature, humidity, sun and wind, each only where no sensor is linked. It is asked after the decision, has a few seconds for all of it, and keeps the time of the service. |
 | [`units.js`](units.js) | The unit of a temperature. The decision and the readings for the twin server both use it. Names that do not agree are refused. |

@@ -3,3 +3,4 @@
 !energyplus-twin/controller/thermostat_core.js
 !energyplus-twin/controller/heating_thermostat.cdl.js
 !energyplus-twin/controller/vectors.json
+!energyplus-twin/controller/heating_thermostat.fmu

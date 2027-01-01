@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Generic digital-twin API (Lesson 14)
-  version: 0.4.3
+  version: 0.4.4
   description: >-
     Engine-agnostic control and data plane for digital-twin runs backed by
     Postgres. engine and engine_version are opaque labels that route jobs to a

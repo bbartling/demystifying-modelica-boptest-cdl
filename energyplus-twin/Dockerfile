@@ -31,12 +31,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends libx11-6 && rm 
 COPY --from=energyplus /opt/energyplus /opt/energyplus
 WORKDIR /app/energyplus-twin
 COPY energyplus-twin/requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+# FMPy names a compiler and notebooks as its needs. Running an FMU needs only these, which saves 190 MB.
+RUN grep -v fmpy requirements.txt > /tmp/plain.txt && pip install --no-cache-dir -r /tmp/plain.txt && pip install --no-cache-dir --no-deps attrs lxml numpy $(grep fmpy requirements.txt)
 COPY energyplus-twin/adapter_contract.py ./
 COPY energyplus-twin/data ./data
 COPY energyplus-twin/model ./model
 COPY energyplus-twin/twin_server ./twin_server
-COPY energyplus-twin/controller/controller_service.py ./controller/
+COPY energyplus-twin/controller/controller_service.py energyplus-twin/controller/heating_thermostat.fmu ./controller/
 COPY --from=viewer /build/viewer/dist ./viewer/dist
 RUN useradd --create-home twin && mkdir /data && chown twin /data
 # Program files, the scored model and its score stay read-only for the server; edits go to the volume.
