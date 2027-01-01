@@ -16,7 +16,7 @@ const part = async <T,>(name: string): Promise<T> => { const r = await fetch(nam
 export default function EdgeApp() {
   const [tab, setTab] = useState<'3d' | 'hvac'>(location.hash === '#hvac' ? 'hvac' : '3d'), [unit, setUnit] = useState<Unit>(kept('unit', 'F') === 'C' ? 'C' : 'F');
   const [file, setFile] = useState<File | null>(null), [site, setSite] = useState<Site>({}), [error, setError] = useState(''), [seen, setSeen] = useState<Seen>({ status: null, values: null, hold: null }), [now, setNow] = useState(Date.now());
-  const [room, setRoom] = useState<number | null>(null), [roof, setRoof] = useState(false), [level, setLevel] = useState<number | null>(null), [walls, setWalls] = useState(false), [system, setSystem] = useState<string | null>(null), [menu, setMenu] = useState(false), [device, setDevice] = useState<string | null>(null);
+  const [room, setRoom] = useState<number | null>(null), [roof, setRoof] = useState(false), [plan, setPlan] = useState(false), [level, setLevel] = useState<number | null>(null), [walls, setWalls] = useState(false), [system, setSystem] = useState<string | null>(null), [menu, setMenu] = useState(false), [device, setDevice] = useState<string | null>(null);
   const [asked, setAsked] = useState<{ c: number; sent: boolean; failed: boolean } | null>(null);
 
   useEffect(() => { keep('unit', unit); }, [unit]);
@@ -57,9 +57,9 @@ export default function EdgeApp() {
     <main data-dark={dark || undefined} style={tab === '3d' ? { background: `radial-gradient(120% 90% at 50% 35%, ${sky(light.height)}, color-mix(in srgb, ${sky(light.height)} 82%, #6d6256))` } : undefined}>
       {error ? <div className="center"><p>{error}</p></div> : !model ? <Wait /> : (
         <>
-          <Building model={model} temps={model.zones.map((_, z) => roomOf(z).real)} others={model.zones.map((_, z) => roomOf(z).sim)} range={ROOMS} unit={unit} picked={room} onPick={setRoom} roof={roof} level={level} active={tab === '3d'} light={light} dial={dial()}
+          <Building model={model} temps={model.zones.map((_, z) => roomOf(z).real)} others={model.zones.map((_, z) => roomOf(z).sim)} range={ROOMS} unit={unit} picked={room} onPick={setRoom} roof={roof} plan={plan} level={level} active={tab === '3d'} light={light} dial={dial()}
             physics={walls ? surfacePoints(model).flatMap((s) => { const x = v.sim(s.name); return x === null ? [] : [{ key: s.name, name: s.label, at: s.at, value: degrees(x, unit) }]; }) : []} />
-          {tab === '3d' && room === null && <Tools model={model} level={level} onLevel={(l) => { setLevel(l); setRoom(null); }} roof={roof} onRoof={() => setRoof(!roof)} physics={v.twin && surfacePoints(model).length ? walls : null} onPhysics={() => setWalls(!walls)} />}
+          {tab === '3d' && room === null && <Tools model={model} level={level} onLevel={(l) => { setLevel(l); setRoom(null); }} roof={roof} onRoof={() => setRoof(!roof)} plan={plan} onPlan={() => { setPlan(!plan); setRoof(false); }} physics={v.twin && surfacePoints(model).length ? walls : null} onPhysics={() => setWalls(!walls)} />}
           {tab === 'hvac' && <SystemTab model={model} values={{ sim: v.sim, real: v.real, target: (z) => (own(z) ? target : null) }} range={ROOMS} unit={unit} onRoom={(z) => { setRoom(z); if (level !== null) setLevel(model.zones[z].floor); setTab('3d'); }} source="BACnet" chosen={system} onChoose={setSystem} />}
         </>
       )}

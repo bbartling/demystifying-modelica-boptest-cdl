@@ -20,9 +20,17 @@ For advanced IDF inspection beyond the service's supported settings, follow [the
 
 When the bills fit, `GET /api/pages/building-file` gives the building file: rooms, surfaces, systems, points, the link to this model and the result of the bills. Write the bindings of the site beside it (simulator point to device point, with a reviewed `pin` for every output, and `"devices"` for the names in the menu), check them with [`bindings/check.py`](bindings/README.md), and pack both with `deploy_nf.py` of [NF functional testing](https://github.com/normalframework/nf-hvac-functional-test). Installing, and above all switching on a real output, needs the yes of the owner each time. After a new revision of the model make the file and the package again: predictions are refused when the two do not belong together.
 
+## A building that has to stay private
+
+Give it a server and a data volume of its own, open to this computer only, and import it there. Nothing of it may reach a repository, a test, a log or a screenshot: fix the app with a made-up building (`examples/buildings/make.py`) that has the same problem.
+
+```bash
+docker run -d --name private-building --restart unless-stopped --init -p 127.0.0.1:5011:5010 -v private-building:/data energyplus-twin:0.4
+```
+
 ## The pages
 
-The person looks, you change. The four tabs read `GET /api/pages/building`, `/inputs`, `/guideline14` and `/day/{winter|summer}`; they have no button that edits the model. The title of a browser tab names the app first and then the building: `EnergyPlus · <building>` and `IoT Edge · <building>`, each with its own icon. Keep that when you change a page. Keep it so, and add a control to the API instead. The drawing follows from the IDF, so a new system needs no page code ([viewer](viewer/README.md)).
+The person looks, you change. The four tabs read `GET /api/pages/building`, `/inputs`, `/guideline14` and `/day/{winter|summer}`; they have no button that edits the model. The title of a browser tab names the app first and then the building: `EnergyPlus · <building>` and `IoT Edge · <building>`, each with its own icon. Keep that when you change a page. Keep it so, and add a control to the API instead. The drawing follows from the IDF, so a new system needs no page code ([viewer](viewer/README.md)). The two days are in January and July; a model whose `RunPeriod` covers only a part of the year gets the nearest working days of that part, because its schedules and control may mean nothing outside of it.
 
 ## Bootstrap (Docker + UI)
 

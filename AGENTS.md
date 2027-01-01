@@ -53,6 +53,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2027-01-01 | this change | Larger buildings: a floor plan from straight above with the names of the rooms, up to 120 rooms of an air handler written out in the schematic, and days from the period that the model was made for. A label stands inside its room, and a long name keeps its end. Server 0.4.2. |
 | 2027-01-01 | this change | Edge service: an order from the page is done at once and not at the next minute. A fan relay goes with heating and cooling, and a missing cooling relay can be pretended. A real output needs no schedule any more: the one setpoint is enough. Browser tabs say which app they are. Server 0.4.1. |
 | 2027-01-01 | this change | One web app with four tabs: 3D, HVAC, Model, Guideline 14. It only shows; changes go through the API. The edge page is the same code with two tabs, packed from one building file (`/api/pages/building-file`). One schematic for both, worked out from the IDF for any system. The thermostat has one setpoint (72 °F) and works out heating and cooling from the deadband. The edge service stores every reading and the answer of EnergyPlus for the page. Gone: the labs, Forecast, Operator, Side by side, Commissioning and source pages, the two small apps, the rules that named causes of faults, and the files only they used. |
 | 2027-01-01 | this change | README: pictures of the office app with a made-up building and made bills. |

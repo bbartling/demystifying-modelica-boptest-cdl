@@ -16,12 +16,13 @@ export function Top<T extends string>({ children, tabs, tab, onTab, unit, onUnit
 }
 
 /** Floors, roof and wall temperatures, on the right of the building. */
-export function Tools({ model, level, onLevel, roof, onRoof, physics, onPhysics }: { model: Model; level: number | null; onLevel: (l: number) => void; roof: boolean; onRoof: () => void; physics: boolean | null; onPhysics: () => void }) {
+export function Tools({ model, level, onLevel, roof, onRoof, plan, onPlan, physics, onPhysics }: { model: Model; level: number | null; onLevel: (l: number) => void; roof: boolean; onRoof: () => void; plan: boolean; onPlan: () => void; physics: boolean | null; onPhysics: () => void }) {
   const floors = [...new Set(model.zones.map((z) => z.floor))].sort((a, b) => b - a);
   return (
     <aside>
       {floors.length > 1 && floors.map((f, i) => <button key={f} aria-pressed={level === f} aria-label={`Floor ${floors.length - i}`} onClick={() => onLevel(f)}>{floors.length - i}</button>)}
       {physics !== null && <button aria-pressed={physics} aria-label="Wall temperatures" title="Wall temperatures" onClick={onPhysics}><Diamond /></button>}
+      <button aria-pressed={plan} aria-label="Floor plan" title="Floor plan" onClick={onPlan}><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 11h7M11 4v10M11 18v2M15 20v-7h5" /></svg></button>
       <button aria-pressed={roof} aria-label="Roof" title="Roof" onClick={onRoof}><svg viewBox="0 0 24 24"><path d="M3 12L12 5l9 7M6 11v8h12v-8" /></svg></button>
     </aside>
   );

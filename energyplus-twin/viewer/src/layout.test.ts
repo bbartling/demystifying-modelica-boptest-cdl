@@ -1,8 +1,9 @@
 /** The schematic is worked out from the model, so these tests are about any model and not about one building. */
 import { describe, expect, it } from 'vitest';
 import file from '../../examples/house.building.json';
-import type { Link, Model, Part } from './data';
+import { brief, dayName, type Link, type Model, type Part } from './data';
 import { drawingOf, families, placeOf, rowsOf } from './layout';
+import { inside } from './shape';
 
 const house = file.model as unknown as Model;
 
@@ -22,6 +23,7 @@ function office(n: number): Model {
     ],
   };
 }
+const fits = (d: { w: number; h: number }, x: number, y: number) => x >= 0 && y >= 0 && x <= d.w && y <= d.h;
 const all = (m: Model) => families(m).flatMap((f) => f.items.map((i) => ({ f, i, d: drawingOf(m, f, i) })));
 
 describe('the schematic', () => {
@@ -34,17 +36,29 @@ describe('the schematic', () => {
   it('finds each kind of system in a larger building', () => {
     expect(families(office(5)).map((f) => [f.label, f.items.length])).toEqual([['Air handler', 1], ['VAV box with reheat', 3], ['VAV box', 2], ['Chilled water', 1]]);
   });
-  it.each([1, 2, 9, 16, 30, 31, 200])('fits on its page with %i rooms, each room once', (n) => {
+  it.each([1, 2, 9, 16, 30, 31, 64, 120, 121, 300])('fits on its page with %i rooms, each room once', (n) => {
     const m = office(n);
     for (const { f, d } of all(m)) {
-      const inside = (x: number, y: number) => x >= 0 && y >= 0 && x <= d.w && y <= d.h;
-      for (const p of d.pieces) expect(inside(p.x, p.y), `${f.label}: ${p.id}`).toBe(true);
-      for (const r of d.rooms) expect(inside(r.x, r.y) && inside(r.x + r.w, r.y + r.h), `${f.label}: room ${r.zone}`).toBe(true);
-      for (const r of d.runs) for (const [x, y] of r.points) expect(inside(x, y), `${f.label}: ${r.id}`).toBe(true);
+      for (const p of d.pieces) expect(fits(d, p.x, p.y), `${f.label}: ${p.id}`).toBe(true);
+      for (const r of d.rooms) expect(fits(d, r.x, r.y) && fits(d, r.x + r.w, r.y + r.h), `${f.label}: room ${r.zone}`).toBe(true);
+      for (const r of d.runs) for (const [x, y] of r.points) expect(fits(d, x, y), `${f.label}: ${r.id}`).toBe(true);
     }
-    const d = drawingOf(m, families(m)[0], families(m)[0].items[0]), rooms = [...d.rooms.map((r) => r.zone), ...(d.tiles?.zones ?? [])].sort((a, b) => a - b);
+    const d = drawingOf(m, families(m)[0], families(m)[0].items[0]), t = d.tiles;
+    if (t) { expect(t.named).toBe(n <= 120); expect(fits(d, t.x + t.w, t.y + t.h) && t.x > 110, 'the rooms leave the return duct free').toBe(true); expect(Math.ceil(n / t.cols) * t.cell[1]).toBeLessThanOrEqual(t.h - 44); }
+    const rooms = [...d.rooms.map((r) => r.zone), ...(d.tiles?.zones ?? [])].sort((a, b) => a - b);
     expect(rooms).toEqual(m.zones.map((_, i) => i));
     expect(rowsOf(m, d).filter((r) => r.kind === 'temp' && /^Room( |$)/.test(r.label)).length).toBe(n);
+  });
+  it('a day outside of the usual ones is named by its date', () => {
+    const m = { ...house, days: { winter: '2026-10-14', summer: '2026-07-15' } };
+    expect([dayName(house, 'winter'), dayName(m, 'winter'), dayName(m, 'summer')]).toEqual(['Winter', 'Oct 14', 'Summer']);
+  });
+  it('a long name keeps the end that tells rooms apart', () => {
+    expect([brief('Atrium', 19), brief('Laboratory Storage B 12', 19), brief('Laboratory Storage C 12', 19)]).toEqual(['Atrium', 'Laboratory…age B 12', 'Laboratory…age C 12']);
+  });
+  it('the label of an L-shaped room is in the room', () => {
+    const l = [0, 0, 0, 10, 0, 0, 10, 1, 0, 1, 1, 0, 1, 10, 0, 0, 10, 0], at = inside([[20, 20, 0, 21, 20, 0, 21, 21, 0, 20, 21, 0], l]), x = at.x, y = -at.z;
+    expect((y > 0 && y < 1 && x > 0 && x < 10) || (x > 0 && x < 1 && y > 0 && y < 10)).toBe(true);
   });
   it('a part leads to the system that it belongs to', () => {
     const m = office(3), d = drawingOf(m, families(m)[0], families(m)[0].items[0]);

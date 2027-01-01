@@ -83,7 +83,21 @@ const join = (g: THREE.BufferGeometry[]) => (g.length ? mergeGeometries(g.map((x
 export interface Side { normal: THREE.Vector3; solid: THREE.BufferGeometry; glass: THREE.BufferGeometry | null }
 export interface Shape {
   sides: Side[]; inner: THREE.BufferGeometry | null; base: THREE.BufferGeometry | null; roof: THREE.BufferGeometry | null; around: THREE.BufferGeometry | null;
-  rooms: { zone: number; floor: THREE.BufferGeometry; volume: THREE.BufferGeometry }[]; box: THREE.Box3; ground: number; thick: number;
+  rooms: { zone: number; floor: THREE.BufferGeometry; volume: THREE.BufferGeometry; at: THREE.Vector3 }[]; box: THREE.Box3; ground: number; thick: number;
+}
+
+/** A spot in the room: the middle of its largest piece of floor, or of the largest triangle of it where the middle lies outside. */
+export function inside(floors: number[][]) {
+  const flat = (v: number[]) => points(v).map((q) => new THREE.Vector2(q.x, q.z)), area = (v: number[]) => Math.abs(THREE.ShapeUtils.area(flat(v)));
+  const v = floors.reduce((a, b) => (area(b) > area(a) ? b : a)), p = flat(v), middle = p.reduce((a, q) => a.add(q), new THREE.Vector2()).divideScalar(p.length);
+  const within = p.reduce((odd, a, i) => { const b = p[(i + 1) % p.length]; return a.y > middle.y !== b.y > middle.y && middle.x < ((b.x - a.x) * (middle.y - a.y)) / (b.y - a.y) + a.x ? !odd : odd; }, false);
+  if (!within) {
+    const size = (t: number[]) => Math.abs(THREE.ShapeUtils.area(t.map((i) => p[i]))), best = THREE.ShapeUtils.triangulateShape(p, []).reduce((a, b) => (size(b) > size(a) ? b : a));
+    middle.set(0, 0);
+    best.forEach((i) => middle.add(p[i]));
+    middle.divideScalar(3);
+  }
+  return new THREE.Vector3(middle.x, v[2], middle.y);
 }
 
 /** What is drawn of one storey, or of all when `level` is null. */
@@ -119,7 +133,7 @@ export function build(model: Model, level: number | null): Shape {
     }
   }
   const height = Math.min(3, (size.y || 3) * 0.9);
-  const rooms = [...floors].map(([zone, list]) => ({ zone, floor: join(list.map((v) => slab(v, 0, 0.03)))!, volume: join(list.map((v) => slab(v, height, 0.05)))! }));
+  const rooms = [...floors].map(([zone, list]) => ({ zone, floor: join(list.map((v) => slab(v, 0, 0.03)))!, volume: join(list.map((v) => slab(v, height, 0.05)))!, at: inside(list) }));
   const around: THREE.BufferGeometry[] = [];
   let ground = box.min.y;
   if (level === null) for (const s of model.shading) {

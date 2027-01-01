@@ -12,7 +12,7 @@ export interface Plate { label: string; names: Names; x: number; y: number; at: 
 export interface RoomBox { zone: number; x: number; y: number; w: number; h: number; house: boolean }
 export interface Drawing {
   w: number; h: number; cabinets: { x: number; y: number; w: number; h: number; label: string; title?: number }[]; runs: Run[]; pieces: Piece[]; plates: Plate[]; rooms: RoomBox[];
-  tiles: { zones: number[]; x: number; y: number; w: number; h: number; cols: number; size: number } | null; notes: { text: string; x: number; y: number }[];
+  tiles: { zones: number[]; x: number; y: number; w: number; h: number; cols: number; cell: Spot; named: boolean } | null; notes: { text: string; x: number; y: number }[];
 }
 /** A kind of system in the building, and everything of that kind to choose from. */
 export interface Item { id: string; name: string; zone: number | null }
@@ -54,14 +54,16 @@ function follow(net: Network, from: string, stop: (p: Part) => boolean): Part[] 
   return out;
 }
 
+const NAMED = 120; // up to this many rooms of one air handler are written out, more of them are coloured squares
 const LEFT = 60, TOP = 96, DUCT = 50, CABINET = 236, COL = 132, ROW = 282;
 
 interface Loop { title: string; units: Part[]; back: Part[]; zones: number[]; boxes: Map<number, Part>; fresh: boolean; house: boolean; loop: string | null }
 /** The unit on top, supply air down on the right, rooms at the bottom, return air up on the left. */
 function ductLoop(model: Model, { title, units, back, zones, boxes, fresh, house, loop }: Loop): Drawing {
   const out: Drawing = { w: 0, h: 0, cabinets: [], runs: [], pieces: [], plates: [], rooms: [], tiles: null, notes: [] };
-  const many = zones.length > 1, block = zones.length > 30, perRow = Math.min(10, zones.length > 10 ? Math.ceil(zones.length / Math.ceil(zones.length / 10)) : zones.length), rows = many && !block ? Math.ceil(zones.length / perRow) : 1;
-  const gap = 150, inner = Math.max(units.length * gap + 30, many && !block ? perRow * COL : 660), right = LEFT + inner + 210, mid = TOP + 112;
+  const many = zones.length > 1, block = zones.length > 30, named = zones.length <= NAMED, perRow = Math.min(10, zones.length > 10 ? Math.ceil(zones.length / Math.ceil(zones.length / 10)) : zones.length), rows = many && !block ? Math.ceil(zones.length / perRow) : 1;
+  const cell: Spot = named ? [116, 56] : [34, 34], cols = Math.max(1, named ? Math.ceil(Math.sqrt(zones.length * 1.3)) : Math.ceil(Math.sqrt(zones.length * 2.6)));
+  const gap = 150, inner = Math.max(units.length * gap + 30, many && !block ? perRow * COL : 660, block ? cols * cell[0] + 90 : 0), right = LEFT + inner + 210, mid = TOP + 112;
   const first = LEFT + 105, width = right - LEFT - 210, step = width / Math.max(1, units.length);
   const supply = loop ? [`${loop}.supply_temp_c`] : ['supply_air_temp_c'], returned = loop ? [`${loop}.return_temp_c`] : ['zone_temp_c', ...(zones.length ? [`${slug(model.zones[zones[0]].id)}.temp_c`] : [])];
   const flow = loop ? [`${loop}.supply_flow_kg_s`] : ['supply_air_flow_kg_s', ...units.filter((u) => kindOf(u) === 'fan').map((u) => `${slug(u.id)}.flow_kg_s`)], home = loop ? [`${loop}.return_flow_kg_s`, ...flow] : flow;
@@ -73,10 +75,10 @@ function ductLoop(model: Model, { title, units, back, zones, boxes, fresh, house
   if (fresh && mix && loop) { run('fresh', [[mix.x, 26], [mix.x, mid]], DUCT, OUTDOOR, [`${loop}.outdoor_air_kg_s`]); out.cabinets[0].title = mix.x + 48; }
   let low = 0;
   if (!many || block) {
-    const y = TOP + CABINET + 150, cx = (LEFT + right) / 2, size = 34, cols = Math.max(1, Math.min(18, Math.ceil(Math.sqrt(zones.length * 2.6)))), w = block ? cols * size + 40 : 300, h = block ? Math.ceil(zones.length / cols) * size + 62 : 172;
+    const y = TOP + CABINET + (back.length ? 180 : 150), cx = (LEFT + right) / 2, w = block ? cols * cell[0] + 40 : 300, h = block ? Math.ceil(zones.length / cols) * cell[1] + 62 : 172;
     run('return', [[cx - w / 2, y], [LEFT, y], [LEFT, mid], [turn, mid]], DUCT, returned, home);
     run('supply', [[turn, mid], [right, mid], [right, y], [cx + w / 2, y]], DUCT, supply, flow);
-    if (block) out.tiles = { zones, x: cx - w / 2, y: y - 60, w, h, cols, size };
+    if (block) out.tiles = { zones, x: cx - w / 2, y: y - 60, w, h, cols, cell, named };
     else if (zones.length) out.rooms.push({ zone: zones[0], x: cx - w / 2, y: y - 76, w, h, house: true });
     low = Math.max(y + 60, block ? y - 60 + h : y - 76 + h);
   } else {
@@ -98,7 +100,7 @@ function ductLoop(model: Model, { title, units, back, zones, boxes, fresh, house
     }
     low = last + 216 + 30;
   }
-  back.slice(0, 1).forEach((p) => out.pieces.push(piece(p, LEFT, TOP + CABINET + 40, { scale: 0.72, side: true }))); // a fan in the return duct
+  back.slice(0, 1).forEach((p) => out.pieces.push(piece(p, LEFT, TOP + CABINET + (many && !block ? 40 : 118), { scale: 0.72, side: true }))); // a fan in the return duct
   out.plates.push({ label: 'Outdoor', names: OUTDOOR, x: fresh && mix ? mix.x + 40 : LEFT - 34, y: 8, at: fresh && mix ? [mix.x, 46] : null },
     { label: 'Return air', names: returned, x: LEFT + 44, y: TOP + CABINET + (many ? -4 : 18), at: [LEFT, TOP + CABINET + (many ? 26 : 48)] }, { label: 'Supply air', names: supply, x: right - 44 - 150, y: TOP + CABINET + (many ? -4 : 18), at: [right, TOP + CABINET + (many ? 26 : 48)] });
   if (many && !block) out.plates.slice(1).forEach((p, i) => { p.y = mid - 30; p.x = i ? right + 40 : LEFT - 190; p.at = [i ? right : LEFT, mid + 60]; });
@@ -119,7 +121,7 @@ function shift(d: Drawing, by: number) {
 function ductBox(model: Model, net: Network, item: Item): Drawing {
   const box = net.parts.find((p) => p.id === item.id)!, s = slug(box.id), loop = slug(net.id), zone = item.zone === null ? null : model.zones[item.zone].id;
   const inside = net.parts.filter((p) => p.id !== box.id && zone !== null && p.zones?.length === 1 && p.zones[0] === zone && ['heat', 'backup', 'cool', 'fan'].includes(kindOf(p)));
-  const parts = [box, ...inside], y = 190, x0 = 330, gap = 170, end = x0 + parts.length * gap, room = end + 150;
+  const parts = [box, ...inside], y = 190, x0 = 330, gap = Math.max(170, (item.name.length * 11.5 + 30) / parts.length), end = x0 + parts.length * gap, room = end + 150;
   const into = [`${s}.inlet_temp_c`, `${loop}.supply_temp_c`], after = [`${s}.outlet_temp_c`, ...inside.map((p) => `${slug(p.id)}.outlet_temp_c`)], flow = [`${s}.outlet_flow_kg_s`, `${s}.inlet_flow_kg_s`];
   const pieces = parts.map((p, i) => piece(p, x0 + gap * (i + 0.5), y, { to: p.also_in?.find((a) => !a.startsWith('air_loop:')), ...(i ? { label: kindOf(p) === 'fan' ? 'Fan' : 'Reheat' } : { scale: 1.4, power: undefined, share: [`${s}.damper_fraction`], flow: [`${s}.outlet_flow_kg_s`] }) }));
   const turn = pieces.at(-1)!.x;

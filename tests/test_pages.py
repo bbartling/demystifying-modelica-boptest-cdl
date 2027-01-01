@@ -1,6 +1,7 @@
 """What the two pages get from the server: building, inputs, Guideline 14 result, one day, and the building file for the edge device."""
 from __future__ import annotations
 
+import functools
 import gzip
 import json
 import sys
@@ -108,6 +109,26 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(got["weather"]["days"], [{"month": 1, "day": 1, "low": -5.0, "high": 3.0, "sun": 0.5}, {"month": 1, "day": 2, "low": -7.0, "high": 1.0, "sun": 0.0}])
         self.assertIn({"name": "Plug loads", "value": "500 to 3,500 W"}, pages.energy(read(TWO_ZONE)))
 
+    def test_a_model_of_a_part_of_the_year_shows_days_of_that_part(self):
+        house = read(HOUSE).without("RunPeriod")
+        days = lambda *periods: [d.strftime("%m-%d") for d in pages.seasons(functools.reduce(lambda m, p: m.append("RunPeriod", ["p", p[0], p[1], "", p[2], p[3], ""]), periods, house)).values()]
+        self.assertEqual(days(), ["01-15", "07-15"])
+        self.assertEqual(days((1, 1, 12, 31)), ["01-15", "07-15"])
+        self.assertEqual(days((9, 1, 11, 20)), ["11-20", "09-02"])  # the day before belongs to the run and has to be in the period too
+        self.assertEqual(days((11, 1, 2, 29)), ["01-15", "11-02"])  # over the end of the year, and a leap day
+        self.assertEqual(days((1, 10, 1, 20), (7, 10, 7, 20)), ["01-15", "07-15"])
+        self.assertEqual(days((3, 7, 3, 8)), ["01-15", "07-15"])  # a weekend has no working day with one before it
+
+    def test_a_schedule_that_never_changes_is_a_constant_setpoint(self):
+        m = read(HOUSE)
+        before, fixed = pages.held(m), m.all("Schedule:Constant")
+        m = m.without("Schedule:Constant")
+        for i in fixed:
+            m = m.append("Schedule:Compact", [i.get(0), "", "Through: 12/31", "For: AllDays", "Until: 24:00", i.get(2)])
+        self.assertEqual((pages.held(m), list(before.values())), (before, [(21, 24)]))
+        m = m.without("Schedule:Compact").append("Schedule:Compact", ["HeatSetpoint", "", "Through: 12/31", "For: AllDays", "Until: 06:00", 16, "Until: 24:00", 21])
+        self.assertEqual(list(pages.held(m).values()), [(None, None)])
+
     def test_only_a_sensible_setpoint_of_a_known_room_reaches_a_run(self):
         house, two = read(HOUSE), read(TWO_ZONE)
         room = pages.building(house, "", {}, "")["zones"][0]["id"].split(":")[1]
@@ -169,7 +190,7 @@ class RouteTests(unittest.TestCase):
     def test_the_pages_follow_the_active_model(self):
         ask = lambda what: self.c.get(f"/api/pages/{what}").json()
         house = ask("building")
-        self.assertEqual((house["name"], len(house["zones"])), ("Small Office Box", 1))
+        self.assertEqual((house["name"], len(house["zones"]), house["days"]), ("Small Office Box", 1, {"winter": "2026-01-15", "summer": "2026-07-15"}))
         self.assertIn("O'Hare".replace("'", "").casefold(), ask("inputs")["weather"]["place"].casefold())
         self.publish(TWO_ZONE)
         self.assertEqual((ask("guideline14")["state"], len(ask("building")["zones"])), ("none", 2))

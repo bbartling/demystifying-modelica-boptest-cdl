@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Generic digital-twin API (Lesson 14)
-  version: 0.4.1
+  version: 0.4.2
   description: >-
     Engine-agnostic control and data plane for digital-twin runs backed by
     Postgres. engine and engine_version are opaque labels that route jobs to a
@@ -1801,7 +1801,7 @@ paths:
       operationId: getPageBuilding
       summary: Shape, rooms, air and water of the active model, ready to draw
       responses:
-        '200': {description: 'Shape, rooms, air and water of the active model, ready to draw', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '200': {description: 'Shape, rooms, air and water of the active model, ready to draw, and under days the dates of the cold and the warm day; a model with a RunPeriod of a part of the year gets days of that part', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '422': {$ref: '#/components/responses/Invalid'}
   /api/pages/inputs:
     get:
