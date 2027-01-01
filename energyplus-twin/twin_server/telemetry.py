@@ -1,7 +1,6 @@
 """Recorded building data as this service reads it: who measured what, when it happened, and when anybody could know it.
 
-A trace is a header with the points and a list of readings. A file holds one JSON object per line, the header first. MemorySource and
-FileSource give the same readings in the same order. Nothing here writes to a building or knows a building system; a program that talks
+A trace is a header with the points and a list of readings. A file holds one JSON object per line, the header first. Nothing here writes to a building or knows a building system; a program that talks
 to one makes readings of this form and nothing else.
 
 Two times are kept for each reading. `event` is when the value was true. `receipt` is when it arrived. A question asked at time t sees
@@ -17,8 +16,7 @@ import json
 import math
 import re
 from bisect import bisect_right
-from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Sequence
 
 from . import clock
 
@@ -36,6 +34,8 @@ UNITS = {("degF", "degC"): (5 / 9, -160 / 9), ("K", "degC"): (1, -273.15), ("kW"
          ("km/h", "m/s"): (1 / 3.6, 0), ("Btu/h", "W"): (0.29307107, 0), ("g/kg", "kg/kg"): (0.001, 0), ("lb/min", "kg/s"): (0.45359237 / 60, 0), ("kW/m2", "W/m2"): (1000, 0)}
 UTC = dt.timezone.utc
 WEB = "web"  # the source of a reading that a weather service gave. Nobody measured it at this building
+SETTLE = 30  # minutes after a change of what the model controls
+AT_SETPOINT = 0.1  # K from the setpoint within which the model is taken to hold it
 WEB_MAX_AGE_S = 3600.0  # such a service has a new value only every 15 minutes, and a sensor has one every minute
 
 
@@ -246,12 +246,6 @@ def parse_lines(text: str) -> tuple[dict[str, Any], list[dict[str, Any]], list[s
     return docs[0], docs[1:], notes
 
 
-class FileSource(MemorySource):
-    def __init__(self, path: Path):
-        header, rows, self.notes = parse_lines(Path(path).read_text(encoding="utf-8"))
-        super().__init__(header, rows)
-
-
 class Known:
     """Everything that has arrived so far. Readings only come in; an answer given earlier can not change what is stored here, nor the reverse."""
 
@@ -388,4 +382,45 @@ def bind(header: Header, points: Iterable[Mapping[str, Any]], graph: Mapping[str
         if state:
             row["status"], row["why"] = state
         out.append(row)
+    return out
+
+
+def _part_of(twin: str) -> str:
+    return twin.rsplit(".", 1)[0]
+
+
+def _zone_of(owner: str, zones: Iterable[str]) -> str | None:
+    return next((z for z in sorted(zones, key=len, reverse=True) if owner == z or owner.startswith(z + "_")), None)
+
+
+def states_of(kept: Sequence[Mapping[str, Any]], twins: Mapping[str, str]) -> dict[str, list[str]]:
+    """What the model controls at each minute, for every point: does it hold a setpoint of the zone and of the supply air, or does the
+    temperature float? The model errs by little where a setpoint is held and by much where nothing is controlled."""
+    point_of = {t: n for n, t in twins.items()}
+    zones = sorted({_part_of(t) for t in point_of if t.endswith(".temp_c")})
+    supplies = sorted(_part_of(t) for t in point_of if t.endswith(".supply_temp_c"))
+
+    def series(point: str, cooling: str, heating: str | None) -> list[str]:
+        out, before, since = [], None, SETTLE
+        for r in kept:
+            v = (r["predictions"].get(point) or {}).get("simulated")
+            cool, heat = ((r["commands"].get(c) or {}).get("used") if c else None for c in (cooling, heating))
+            if v is None or cool is None and heat is None:
+                now = "?"
+            elif cool is not None and v >= cool - AT_SETPOINT:
+                now = "cooling" if v <= cool + AT_SETPOINT else "too warm"
+            else:
+                now = "heating" if heat is not None and v <= heat + AT_SETPOINT else "free"
+            since = 1 if before is not None and now != before else since + 1
+            before = now
+            out.append("turning" if since <= SETTLE else now)
+        return out
+    zone = {z: series(point_of[f"{z}.temp_c"], f"{z}.cooling_setpoint_c", f"{z}.heating_setpoint_c") for z in zones}
+    supply = {a: series(point_of[f"{a}.supply_temp_c"], f"{a}.cooling_supply_setpoint_c", None) for a in supplies}
+    out = {}
+    for n, t in twins.items():
+        z = _zone_of(_part_of(t), zones)
+        own = [zone[z]] if z else [] if t.endswith(".supply_temp_c") else list(zone.values())
+        air = supply.values() if t.endswith((".supply_temp_c", ".outlet_temp_c")) else ()
+        out[n] = ["turning" if "turning" in x else " / ".join(x) for x in zip(*own, *air)] or ["?"] * len(kept)
     return out

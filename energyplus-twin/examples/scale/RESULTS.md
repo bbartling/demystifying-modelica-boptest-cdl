@@ -1,5 +1,7 @@
 # Large buildings through the service
 
+Measured with an earlier version. The routes for equipment, events and diagnosis in the tables were removed on 2027-01-01.
+
 Written by `large_models.py`. **The recordings are synthetic**: each is one day of the model itself with small noise, so the forecast errors are not shown here and would say nothing.
 
 Machine: Windows 11, 8 logical processors, Python 3.14.11. Other work ran on it; the CPU share of the whole computer during each building is given.

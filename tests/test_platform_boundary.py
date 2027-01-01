@@ -11,9 +11,7 @@ TWIN = ROOT / "energyplus-twin"
 NF_APP = ROOT / "demystifying-modelica-boptest-cdl" / "labs" / "tutorial10" / "nf_app"
 PLATFORM_CALL = re.compile(r"/api/v[12]/(point|bacnet|command|apps)\b")
 PLATFORM_NAME = re.compile(r"normal ?framework|\bbacnet\b", re.I)
-ADAPTERS = {  # the only files of the core folder that call the platform
-    "viewer/src/lib/binding.ts", "viewer/src/lib/nfApi.ts", "viewer/src/lib/nfHook.ts", "viewer/src/lib/opsRead.ts", "viewer/src/lib/relay.ts",
-}
+ADAPTERS = {"viewer/src/edge.ts", "viewer/src/nf.ts"}  # the only files of the core folder that call the platform
 PORTABLE = ("controller/thermostat_core.js", "edge/sequence_core.js", "edge/service.js", "edge/fake_outputs.js", "edge/health.js", "edge/units.js")
 
 
@@ -23,7 +21,7 @@ def sources(suffixes: tuple[str, ...]) -> list[Path]:
     while open_:
         for path in open_.pop().iterdir():
             if path.is_dir():
-                if path.name not in ("node_modules", "dist", "dist-read-only", "dist-simple", "static", "results", "__pycache__") and not path.name.startswith("."):
+                if path.name not in ("node_modules", "dist", "dist-edge", "results", "__pycache__") and not path.name.startswith("."):
                     open_.append(path)
             elif path.name.endswith(suffixes):
                 found.append(path)

@@ -13,16 +13,16 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Callable, Literal, Optional
 
-from . import airside, catalog, comparison, graph, idf
+from . import airside, comparison, graph, idf
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field, model_validator
 
-from . import agent_catalog, api_calibration, api_diagnosis, api_forecast, api_geometry, api_live, api_models, api_physics, api_points, api_storage, auth, calibration_metrics, checks, clock, heat_transfer, manifest, model, model_workspace, profiles, project_config, recovery, repeat_year, score, snapshot, sources
+from . import agent_catalog, api_calibration, api_forecast, api_geometry, api_live, api_models, api_pages, api_physics, api_points, api_storage, auth, calibration_metrics, checks, clock, heat_transfer, manifest, model, model_workspace, profiles, recovery, repeat_year, score, snapshot, weather_label
 from .eplus_adapter import EnergyPlusAdapter
 from .guard import RequestGuard
 from . import workdir
@@ -32,9 +32,8 @@ from .runner import DAY_S, Busy, Runner, StaleRun
 from .model_store import MANIFEST, StaleRevision, StoreError
 from .store import Conflict, Repository, SqliteRepository, utc_now
 
-STATIC = Path(__file__).parent / "static"
 VIEWER = Path(os.environ.get("TWIN_VIEWER_DIR", model.LAB / "viewer" / "dist"))
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 
 class ModelCreate(RequestBody):
@@ -51,10 +50,10 @@ class ModelCreate(RequestBody):
 class RunCreate(RequestBody):
     model_id: Optional[uuid.UUID] = Field(None, description="Left out: the built-in calibrated house")
     asset_id: Optional[uuid.UUID] = None
-    step_seconds: int = Field(default_factory=catalog.default_step_seconds, ge=60, description="Wall-clock and simulation step size; must be a multiple of 60 s")
+    step_seconds: int = Field(default_factory=clock.default_step_seconds, ge=60, description="Wall-clock and simulation step size; must be a multiple of 60 s")
     clock_mode: Literal["external", "realtime", "batch"] = "realtime"
     duration_s: Optional[int] = Field(None, ge=60, le=30 * DAY_S, description="End of the run in simulated seconds; realtime and batch default to 24 h")
-    controller_id: str = Field(default=catalog.DEFAULT_CONTROLLER, description="Legacy client label; control always runs outside this service")
+    controller_id: str = Field("energyplus_builtin", description="A label of the client, kept with the run; control always runs outside this service")
     fan_mode: Literal["auto", "on"] = "auto"
     inputs: dict[str, Any] = Field({}, description="Generic inputs from model/io_map.json; null releases an override to the IDF")
     control_owner: Optional[str] = Field(None, max_length=120, description="Optional client id; mutating calls must send matching X-Control-Owner")
@@ -217,15 +216,11 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
     async def busy(_request, exc: Busy):
         return JSONResponse({"error": "conflict", "detail": str(exc)}, 409)
 
-    def enrich_run(run: dict) -> dict:
-        pub = catalog.controller_public(run.get("controller_id", catalog.DEFAULT_CONTROLLER))
-        return {**run, "controller": pub}
-
     def get_run(run_id: uuid.UUID) -> dict:
         run = repo.run(str(run_id))
         if run is None:
             raise fail(404, "not found", "no such run")
-        return enrich_run(run)
+        return run
 
     def table_of(run_id: str) -> profiles.Table | None:
         """The points this run was started with, also after it has ended or the model has changed."""
@@ -290,27 +285,6 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
             "holdout": calibration_metrics.holdout_months(),
             **base,
         }
-
-    @app.get("/api/config", tags=["service"])
-    def twin_config(active_controller: Optional[str] = Query(None, description="Viewer-reported controller_id for placement")):
-        """Validated project config: simulation mode, site, weather mismatch, algorithm placement."""
-        return project_config.public_bundle(active_controller=active_controller, adapter=adapter)
-
-    @app.get("/api/config/schema", tags=["service"])
-    def twin_config_schema():
-        return project_config.json_schema()
-
-    @app.get("/api/sources", tags=["models"])
-    def list_model_sources():
-        return {"sources": sources.list_sources(), "cdl": sources.cdl_bundle()}
-
-    @app.get("/api/sources/{source_id}", tags=["models"])
-    def read_model_source(source_id: str):
-        try:
-            text, mime = sources.read_source(source_id)
-        except KeyError as exc:
-            raise fail(404, "not found", "no such source") from exc
-        return PlainTextResponse(text, media_type=mime)
 
     @app.get("/api/model/idf", tags=["models"], response_class=PlainTextResponse)
     def model_idf_working():
@@ -470,23 +444,24 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
     api_forecast.add_routes(app, adapter, repo, lab, fail, may_run, may_propose)
     api_calibration.add_routes(app, adapter, revisions, repo, lab, fail, may_propose)
     repeat_year.add_routes(app, adapter, revisions, repo, lab, fail, may_propose)
-    api_diagnosis.add_routes(app, adapter, repo, fail, may_propose, table_of)
     api_storage.add_routes(app, repo, revisions, fail, may_propose, may_reset)
+
+    def drop_run(run_id: str) -> None:
+        """A day of a page is kept as a file, so its run goes and takes no place of a run that somebody asked for."""
+        deadline = time.monotonic() + 30
+        while run_id in runner.threads and time.monotonic() < deadline:
+            time.sleep(0.05)
+        repo.drop(run_id)
+        release_models([run_id])
+
+    api_pages.add_routes(app, adapter, revisions, repo, run_db and Path(run_db).parent / "page_days", fail, may_run,
+                         lambda doc: start_run(RunCreate(**doc), None, ("pages", None, ""))["run_id"], runner.stop, drop_run)
     following = api_live.add_routes(app, adapter, run_db, fail, may_run, may_control, may_propose, may_reset)
 
     # --- runs ------------------------------------------------------------------------------------
     @app.get("/api/runs", tags=["runs"])
     def list_runs(active: bool = False, limit: int = Query(20, ge=1, le=100)):
-        return [enrich_run(r) for r in repo.runs(active, limit)]
-
-    @app.get("/api/controllers", tags=["service"])
-    def list_controllers():
-        return {"controllers": catalog.CONTROLLERS, "default": catalog.DEFAULT_CONTROLLER, "sidecars": catalog.sidecar_status()}
-
-    @app.get("/api/demo", tags=["service"])
-    def demo():
-        """One answer for agents: models, controller choices, weather, engine health and active runs."""
-        return catalog.demo_bundle(adapter, default, (VIEWER / "index.html").is_file(), len(runner.threads), runner.max_runs, VERSION)
+        return repo.runs(active, limit)
 
     @app.get("/api/whoami", tags=["service"])
     def whoami(authorization: Optional[str] = auth_header):
@@ -517,8 +492,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         with runner.once("runs", key):
             old = repo.replay("runs", key, text)
             if old:
-                stored = repo.run(old["run_id"])
-                return enrich_run(stored) if stored else old
+                return repo.run(old["run_id"]) or old
             return start_run(body, control_owner_h, ("runs", key, text))
 
     def start_run(body: RunCreate, control_owner_h: str | None, once: tuple[str, str | None, str]) -> dict:
@@ -552,12 +526,12 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
                 doc |= {"model_version_id": pinned["version_id"], "model_sha256": pinned["sha256"], "weather_sha256": pinned.get("weather_sha256")}
                 if not hasattr(adapter, "prepare"):
                     check_inputs(body.inputs)
-                    return enrich_run(runner.create(doc, "sha256:" + pinned["sha256"], once))
+                    return runner.create(doc, "sha256:" + pinned["sha256"], once)
                 weather = revisions.blob(pinned["weather_sha256"]) if pinned.get("weather_sha256") else None
                 chosen = body.config.get("surface_points") or (revisions.setting("surface_points") or {}).get("choice")
                 ready = adapter.prepare(revisions.content(pinned["sha256"]), weather, {**body.config, "surface_points": chosen})
                 check_inputs(body.inputs, ready["table"])
-                return enrich_run(launch(doc, ready["artifacts"], ready["table"], ready["start_at"], ready["utc_offset_h"], once))
+                return launch(doc, ready["artifacts"], ready["table"], ready["start_at"], ready["utc_offset_h"], once)
             except ValueError as exc:
                 release_models([run_id])
                 raise fail(422, "invalid", str(exc)) from exc
@@ -602,7 +576,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         scope, request = "reproduce/" + run["run_id"], body.model_dump_json()
         with runner.once(scope, key):
             if old := repo.replay(scope, key, request):
-                return enrich_run(repo.run(old["run_id"]) or old)
+                return repo.run(old["run_id"]) or old
             if run["run_id"] in runner.threads:
                 raise fail(409, "conflict", "the run is still active; stop it first")
             if not run["step_index"]:
@@ -618,7 +592,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
                     "inputs": was["inputs"], "config": was["config"], "replay_of": run["run_id"]}
             revisions.pin_run(run_id, run["model_sha256"])
             try:
-                return enrich_run(launch(doc, files, table, was["time"]["start_at"], was["time"]["utc_offset_h"], (scope, key, request), repo.commands(run["run_id"])))
+                return launch(doc, files, table, was["time"]["start_at"], was["time"]["utc_offset_h"], (scope, key, request), repo.commands(run["run_id"]))
             except BaseException:
                 release_models([run_id])
                 raise
@@ -757,7 +731,7 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
         h = adapter.health()
         try:
             active, problem = model_workspace.active_revision(), None
-            weather = catalog.weather_summary(active.get("weather_sha256"))
+            weather = weather_label.summary(revisions.blob(active["weather_sha256"]) if active.get("weather_sha256") else None)
         except StoreError as exc:
             active, problem = None, str(exc)
             weather = None
@@ -768,34 +742,23 @@ def create_app(adapter=None, repo: Repository | None = None, stop_wait_s: float 
             "model_sha256": active and active["sha256"], "active_revision": active and active["revision"], "active_token": active and active["token"], "calibrated_sha256": default["sha256"],
             "active_runs": len(runner.threads), "max_runs": runner.max_runs, "viewer": viewer,
             "weather": weather, "auth": gate.public()["mode"], "clock": clock.CONVENTION,
-            "defaults": {"step_seconds": catalog.default_step_seconds(), "clock_mode": "realtime"},
+            "defaults": {"step_seconds": clock.default_step_seconds(), "clock_mode": "realtime"},
             "io_map": "/api/model/io_map",
             "agent": "/api/agent",
-            "demo": "/api/demo",
-            "controllers": "/api/controllers",
-            "config": "/api/config",
         }, 200 if ok else 503)
 
+    viewer_built = (VIEWER / "index.html").is_file()
+
     @app.get("/", include_in_schema=False)
-    def smoke_page():
-        return FileResponse(STATIC / "index.html")
+    def first_page():
+        return RedirectResponse("/viewer/" if viewer_built else "/docs")
 
-    @app.get("/service_page.js", include_in_schema=False)
-    def service_page_script():
-        return FileResponse(STATIC / "service_page.js", media_type="application/javascript")
-
-    if (VIEWER / "index.html").is_file():
+    if viewer_built:
         @app.get("/viewer", include_in_schema=False)
         def viewer_root(request: Request):
             return RedirectResponse("/viewer/" + (f"?{request.url.query}" if request.url.query else ""))
 
-        @app.get("/viewer/", include_in_schema=False)
-        @app.get("/viewer/index.html", include_in_schema=False)
-        def viewer_page():
-            html = (VIEWER / "index.html").read_text(encoding="utf-8")
-            return PlainTextResponse(html.replace('name="twin-backend" content="flask"', 'name="twin-backend" content="server"'), media_type="text/html")
-
-        app.mount("/viewer", StaticFiles(directory=VIEWER))
+        app.mount("/viewer", StaticFiles(directory=VIEWER, html=True))
     return app
 
 

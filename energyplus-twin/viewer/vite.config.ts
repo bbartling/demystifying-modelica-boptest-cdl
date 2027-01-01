@@ -1,38 +1,11 @@
-import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import path from 'node:path';
+import { defineConfig } from 'vitest/config';
 
-/** The same sources give the same name, on every computer: line ends do not count. */
-const here = import.meta.dirname;
-const SOURCES = ['src', 'public', 'index.html', 'package-lock.json', 'vite.config.ts', '../controller/thermostat_core.js', '../edge/sequence_core.js', '../edge/fake_outputs.js', '../edge/units.js'];
-function buildName(): string {
-  const files = SOURCES.flatMap((s) => (statSync(path.join(here, s)).isDirectory() ? readdirSync(path.join(here, s), { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.relative(here, path.join(f.parentPath, f.name))) : [s]));
-  const hash = createHash('sha256');
-  for (const f of files.map((x) => x.replaceAll('\\', '/')).filter((x) => !x.startsWith('public/streaming/')).sort()) hash.update(`${f}\0`).update(readFileSync(path.join(here, f), 'latin1').replaceAll('\r\n', '\n')).update('\0');
-  return hash.digest('hex').slice(0, 12);
-}
-/** TWIN_READ_ONLY=1: the page of a device that only watches. The code that commands an output is left out, so no setting and no address can bring it back. */
-const READ_ONLY = process.env.TWIN_READ_ONLY === '1';
-const BUILD = buildName();
-
-export default defineConfig({
-  plugins: [react(), { name: 'build-name', generateBundle() { this.emitFile({ type: 'asset', fileName: 'build.json', source: `${JSON.stringify({ build: BUILD, read_only: READ_ONLY })}\n` }); } }],
-  define: { __TWIN_BUILD__: JSON.stringify(BUILD), __TWIN_READ_ONLY__: JSON.stringify(READ_ONLY) },
-  server: { fs: { allow: ['..'] } },
+/** Two pages from the same parts: index.html is the EnergyPlus app, edge.html (--mode edge) the one that an edge device serves. */
+export default defineConfig(({ mode }) => ({
+  plugins: [react()],
   base: './',
-  build: {
-    outDir: READ_ONLY ? 'dist-read-only' : 'dist',
-    target: 'es2022',
-    assetsInlineLimit: 4096,
-    rollupOptions: {
-      output: {
-        manualChunks(id) {
-          if (id.includes('node_modules/three')) return 'three';
-          if (id.includes('@react-three')) return 'r3f';
-        },
-      },
-    },
-  },
-});
+  server: { proxy: { '/api': process.env.TWIN ?? 'http://127.0.0.1:5010' } },
+  build: { outDir: mode === 'edge' ? 'dist-edge' : 'dist', target: 'es2022', chunkSizeWarningLimit: 1500, rollupOptions: { input: mode === 'edge' ? 'edge.html' : 'index.html' } },
+  test: { environment: 'node' },
+}));

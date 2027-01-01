@@ -2,7 +2,7 @@
 
 [Service README](README.md) | [Calibration guide](CALIBRATION.md) | [Operations](OPERATIONS.md) | [Agent guide](AGENTS.md)
 
-The viewer shows all of this under **Heat transfer** and **Models & sources**. Every page has an API behind it, and no answer needs a language model.
+All of this is in the API, and no answer needs a language model. The **Model** tab of the page shows the active settings.
 
 ## From an idea to an active model, and back
 
@@ -21,7 +21,7 @@ The viewer shows all of this under **Heat transfer** and **Models & sources**. E
 
 ## A model from somewhere else
 
-**Models & sources, Import & check** does these steps in order. Nothing is active before the last one.
+An agent does these steps in order through the API. Nothing is active before the last one.
 
 1. **Keep.** The original bytes and their hash are stored first and never change. The stated version is read before anything else.
 2. **Convert, when the version is older.** `GET /api/model/imports/{id}/conversion` shows the steps and what is missing; `POST` starts them, `DELETE` stops them. Each step is one program of the IDFVersionUpdater folder of the installed EnergyPlus (9.0 to 26.1), run in a private folder. Before the first step the text is compared with the input definition of the version that it states: a model with the wrong version number has believable vertices in the wrong fields, and is refused. After each step the version, the layout and every vertex are checked. The record has the hash of each program, input and result, the warnings, and the differences by object and field. A step takes about 2 to 14 seconds. epJSON of another version is not converted: export IDF.

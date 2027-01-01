@@ -17,7 +17,7 @@
   const TICK_MS = 60000;
   const FUTURE_MS = 120000; // a reading this far ahead of our clock is not believed
   const LIMITS = { min_on_s: 180, min_off_s: 300, changeover_s: 600, sensor_max_age_s: 300, zone_low_c: 2, zone_high_c: 45 };
-  const DEFAULTS = { heat_c: 20, cool_c: 22 };
+  const DEFAULTS = cdl.effective(cdl.SETPOINT_C); // 72 °F, heating from 71 and cooling from 73
 
   const idle = () => ({ heating: false, cooling: false });
   const fresh = () => ({ v: 1, tick: null, memory: idle(), on: { heat: false, cool: false }, on_at: { heat: null, cool: null }, off_at: { heat: null, cool: null }, hold: null });
@@ -58,9 +58,11 @@
     return out;
   }
 
+  /** A hold without an end stays until somebody changes it, as on every thermostat on a wall. */
+  const holds = (hold, ms) => !!hold && (!hold.until || ms < hold.until);
   /** The setpoints in force: an operator's hold until it ends, else the newest schedule row, else the defaults. */
   function setpointsAt(ms, config, hold) {
-    if (hold && ms < hold.until) return { heat_c: hold.heat_c, cool_c: hold.cool_c, source: 'operator hold', until: hold.until };
+    if (holds(hold, ms)) return { heat_c: hold.heat_c, cool_c: hold.cool_c, source: 'operator hold', until: hold.until || null };
     const rows = (config && config.schedule) || [];
     if (!rows.length) return { ...DEFAULTS, ...((config && config.setpoints) || {}), source: 'default' };
     const now = localTime(ms, (config && config.tz) || 'UTC');
@@ -112,7 +114,7 @@
     const now = input.now;
     const limits = { ...LIMITS, ...((config && config.limits) || {}) };
     const next = { ...state, memory: { ...state.memory }, on: { ...state.on }, on_at: { ...state.on_at }, off_at: { ...state.off_at } };
-    if (next.hold && now >= next.hold.until) next.hold = null;
+    if (!holds(next.hold, now)) next.hold = null;
     const sp = setpointsAt(now, config, next.hold);
     const spWhy = pairProblem(sp.heat_c, sp.cool_c);
     const sensor = sensorStep(input.zone, limits, now);

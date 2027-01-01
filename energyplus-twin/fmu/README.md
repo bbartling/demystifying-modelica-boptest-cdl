@@ -10,7 +10,7 @@ The repository does **not** ship `controller.fmu`. Build it once from the Lesson
 | --- | --- |
 | EnergyPlus house + Chicago EPW | `twin` service (port 5010) |
 | `controller.fmu` + FMPy | `controller-fmu` service (compose profile `fmu`) |
-| CDL on Normal Framework | `eplus-twin` hook on the edge device (not this FMU) |
+| CDL on Normal Framework | `edge-twin` hook on the edge device (not this FMU) |
 
 Lesson 3 **co-simulates** FMU + EnergyPlus in one Python loop. Lesson 14 keeps EnergyPlus on the twin host and treats the FMU container like any other HTTP client.
 
@@ -51,12 +51,6 @@ docker compose --profile fmu up --build
 ~~~
 
 Docker mounts this folder read-only at `/fmu/controller.fmu`. The sidecar creates the twin run, steps with FMPy, and calls `POST /api/runs/{id}/advance` the same way as [`examples/cdl_controller.py`](../examples/cdl_controller.py).
-
-Inspect active runs and controller metadata:
-
-~~~bash
-curl -s http://127.0.0.1:5010/api/demo | jq '.controllers[] | select(.id|test("fmu"))'
-~~~
 
 ## FMU interface (must match)
 

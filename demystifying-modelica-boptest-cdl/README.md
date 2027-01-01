@@ -19,7 +19,7 @@ flowchart LR
   L10 -.->|optional edge UI| L14
 ```
 
-Lessons 3–7 deepen CDL deploy and FMU memory; Lessons 9–10 teach BOPTEST and Normal Framework using the same [`energyplus-twin/viewer`](../energyplus-twin/viewer/) build where noted.
+Lessons 3–7 deepen CDL deploy and FMU memory; Lessons 9–10 teach BOPTEST and Normal Framework.
 
 ## Lessons (index)
 
@@ -64,4 +64,4 @@ python ../run_all.py --dry-run     # from repository root (wrapper)
 python run_all.py --verify         # unittest + viewer tests (+ twin smoke if :5010 is up)
 ```
 
-Shared house inputs: [`labs/house.json`](labs/house.json). Prerequisites match the root [README](../README.md#develop-and-test); EnergyPlus 26.1, OpenModelica, Docker, and Normal Framework are only required for the lessons that use them.
+Shared house inputs: [`labs/house.json`](labs/house.json). Prerequisites match the root [README](../README.md#test); EnergyPlus 26.1, OpenModelica, Docker, and Normal Framework are only required for the lessons that use them.

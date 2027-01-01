@@ -4,15 +4,9 @@
 !energyplus-twin/**
 energyplus-twin/viewer/node_modules
 energyplus-twin/viewer/dist
-energyplus-twin/viewer/dist-read-only
+energyplus-twin/viewer/dist-edge
 energyplus-twin/data/model_workspace
 energyplus-twin/**/.env*
 energyplus-twin/**/*.db*
 
-!demystifying-modelica-boptest-cdl
-!demystifying-modelica-boptest-cdl/labs
-!demystifying-modelica-boptest-cdl/labs/tutorial05
-!demystifying-modelica-boptest-cdl/labs/tutorial05/webgl
-!demystifying-modelica-boptest-cdl/labs/tutorial05/webgl/StreamingAssets
-!demystifying-modelica-boptest-cdl/labs/tutorial05/webgl/StreamingAssets/**
 **/__pycache__

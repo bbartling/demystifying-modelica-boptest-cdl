@@ -13,9 +13,8 @@ from bisect import bisect_right
 from typing import Any, Iterable, Mapping, Sequence
 
 from . import telemetry
-from .detect import states_of
-from .forecast import STEP, iso
-from .telemetry import HOUSE, Known, LIMITS_C, minute_of, truth  # noqa: F401  the rule for the reading that counts is there
+from .forecast import STEP
+from .telemetry import HOUSE, Known, LIMITS_C, states_of
 
 FORMAT = "twin-zone-comparison/v1"
 STALE_MOST = 30  # minutes. TWIN_OLD_READING_MINUTES may shorten it

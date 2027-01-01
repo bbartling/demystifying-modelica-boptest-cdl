@@ -16,7 +16,6 @@ from .idf import Item, Model, number
 FORMAT = "twin-plausibility/v1"
 AUTO = ("autosize", "autocalculate")
 HEATERS = ("coil:heating", "zonehvac:baseboard", "zonehvac:lowtemperatureradiant", "zonehvac:hightemperatureradiant", "zonehvac:ventilatedslab", "coilsystem:heating", "coil:userdefined")
-WARMEST = ("setpointmanager:warmest", "setpointmanager:warmesttemperatureflow", "setpointmanager:multizone:cooling:average", "setpointmanager:singlezone:cooling", "setpointmanager:singlezone:reheat", "setpointmanager:coldest", "setpointmanager:followoutdoorairtemperature", "setpointmanager:outdoorairpretreat")
 CURVE_TOLERANCE = 0.10  # EnergyPlus itself warns outside 10 % for most of these
 HOT_C = 45.0  # as in airside.py: hotter air stays at the ceiling in most rooms
 COLD_K, FLOW_KG_S, HEAT_W, SAMPLES_MIN = 1.0, 0.01, 50.0, 60

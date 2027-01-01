@@ -26,7 +26,6 @@ from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 HERE = Path(__file__).resolve().parent
 LESSON05 = HERE.parent / "tutorial05"
-TWIN_DIST = HERE.parent / "twin_viewer" / "dist"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(LESSON05))
 from boptest_client import BoptestClient
@@ -185,10 +184,6 @@ app = Flask(__name__)
 loop: BoptestLoop | None = None
 
 
-def find_twin_dist() -> Path | None:
-    return TWIN_DIST if (TWIN_DIST / "index.html").is_file() else None
-
-
 def get_loop() -> BoptestLoop:
     global loop
     if loop is None:
@@ -199,7 +194,7 @@ def get_loop() -> BoptestLoop:
 
 @app.get("/api/health")
 def health():
-    return jsonify(ok=True, twin=find_twin_dist() is not None, webgl=find_build_root() is not None, boptest=get_loop().url)
+    return jsonify(ok=True, webgl=find_build_root() is not None, boptest=get_loop().url)
 
 
 @app.get("/api/live")
@@ -266,13 +261,6 @@ def _unity_index_html() -> str:
 
 
 @app.get("/")
-def index():
-    twin = find_twin_dist()
-    if twin is not None:
-        return Response((twin / "index.html").read_text(encoding="utf-8"), mimetype="text/html")
-    return Response(_unity_index_html(), mimetype="text/html")
-
-
 @app.get("/unity/")
 @app.get("/unity")
 def unity_viewer():
@@ -310,9 +298,6 @@ def unity_assets(asset_path: str):
 
 @app.get("/<path:asset_path>")
 def assets(asset_path: str):
-    twin = find_twin_dist()
-    if twin is not None and (twin / asset_path).is_file():
-        return _send_build_file(twin, asset_path)
     root = find_build_root()
     if root is None:
         abort(404)

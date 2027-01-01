@@ -236,12 +236,9 @@ def live_run(meter: Meter, graph: Mapping, n: int, result: dict) -> None:
         while call(None, "GET", f"/api/runs/{run}")[1].get("step_index", i + 1) <= i and time.perf_counter() - began < 60:
             time.sleep(0.01)
         meter.routes.setdefault("one run step, request to stored", {"cold": [], "warm": [], "bytes": 0, "status": {}, "refusal": None})["warm"].append((time.perf_counter() - began) * 1000)
-    ids = [z["id"] for z in graph["zones"]] + [e["id"] for e in graph["equipment"]]
     for path in ("", "/points", "/values", "/airside", "/control"):
         for _ in range(n):
             call(f"GET /api/runs/{{id}}{path}", "GET", f"/api/runs/{run}{path}")
-    for i in range(n):
-        call("GET /api/runs/{id}/equipment/{equipment_id}", "GET", f"/api/runs/{run}/equipment/{urllib.parse.quote(ids[i * len(ids) // n], safe='')}")
     call("POST /api/runs/{id}/stop", "POST", f"/api/runs/{run}/stop")
 
 
@@ -417,31 +414,14 @@ def measure(name: str, root: Path, out: Path, n: int, checks: int, cold_starts: 
         if main and main["state"] == "done":
             fid = main["forecast_id"]
             result["storage"] = step_bytes(server.data / "runs.db", fid)
-            targets, ids = main["targets"], [z["id"] for z in graph["zones"]] + [e["id"] for e in graph["equipment"]]
+            targets = main["targets"]
             fixed = [("GET /api/forecasts", "/api/forecasts"), ("GET /api/forecasts/{id}", f"/api/forecasts/{fid}"), ("GET /api/forecasts/{id}/graph", f"/api/forecasts/{fid}/graph"),
                      ("GET /api/forecasts/{id}/commands", f"/api/forecasts/{fid}/commands")]
             reads(fixed)
             for i in range(n):
                 call("GET /api/forecasts/{id}/series", "GET", f"/api/forecasts/{fid}/series?point={urllib.parse.quote(targets[i % len(targets)])}")
                 call("GET /api/forecasts/{id}/steps/{k}", "GET", f"/api/forecasts/{fid}/steps/{720 + i * 3}")
-                call("GET /api/forecasts/{id}/equipment/{equipment_id}", "GET", f"/api/forecasts/{fid}/equipment/{urllib.parse.quote(ids[i * len(ids) // n], safe='')}")
-            phase("series and drill-down")
-            judged, reference = [f"/api/forecasts/{fid}/events", f"/api/forecasts/{fid}/diagnosis"], None
-            if all(d and d["state"] == "done" for d in done[1:]):
-                wanted = {"title": "two made periods", "forecast_ids": [d["forecast_id"] for d in done[1:]], "checked_by_note": "synthetic run of the model itself, no fault was added"}
-                for i in range(n):
-                    status, doc = call("POST /api/diagnosis/references", "POST", "/api/diagnosis/references", wanted, cold=i == 0)
-                    if status != 201:
-                        break
-                    reference = doc["reference_id"]
-            if reference:
-                reads([("GET /api/diagnosis/references", "/api/diagnosis/references"), ("GET /api/diagnosis/references/{id}", f"/api/diagnosis/references/{reference}")])
-                for label, path in (("GET /api/forecasts/{id}/events", judged[0]), ("GET /api/forecasts/{id}/diagnosis", judged[1])):
-                    for i in range(n + 1):
-                        status, doc = call(label, "GET", f"{path}?reference={reference}", cold=i == 0)
-                    if status == 200 and "events" in doc:
-                        result["events"] = {"count": len(doc["events"]), "more": bool(doc["next_cursor"])}
-            phase("events and diagnosis")
+            phase("series")
         for i in range(n):
             status, doc = call("POST /api/forecasts (then cancelled)", "POST", "/api/forecasts", body_for(12))
             if status != 202:
@@ -456,10 +436,7 @@ def measure(name: str, root: Path, out: Path, n: int, checks: int, cold_starts: 
 
         cold = list(model_reads) + [("GET /api/traces/{id}", f"/api/traces/{trace}?{query}")]
         if main and main["state"] == "done":
-            cold += fixed + [("GET /api/forecasts/{id}/series", f"/api/forecasts/{fid}/series?point={urllib.parse.quote(targets[0])}"),
-                             ("GET /api/forecasts/{id}/equipment/{equipment_id}", f"/api/forecasts/{fid}/equipment/{urllib.parse.quote(ids[0], safe='')}")]
-            if reference:
-                cold += [("GET /api/forecasts/{id}/events", f"/api/forecasts/{fid}/events?reference={reference}"), ("GET /api/forecasts/{id}/diagnosis", f"/api/forecasts/{fid}/diagnosis?reference={reference}")]
+            cold += fixed + [("GET /api/forecasts/{id}/series", f"/api/forecasts/{fid}/series?point={urllib.parse.quote(targets[0])}")]
         starts = []
         for _ in range(cold_starts):
             server.stop()

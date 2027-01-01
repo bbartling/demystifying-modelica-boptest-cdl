@@ -3,13 +3,8 @@ FROM node:22-slim AS viewer
 WORKDIR /build/viewer
 COPY energyplus-twin/viewer/package.json energyplus-twin/viewer/package-lock.json ./
 RUN npm ci
-COPY demystifying-modelica-boptest-cdl/labs/tutorial05/webgl/StreamingAssets /course/StreamingAssets
-ENV STREAMING_ASSETS_SRC=/course/StreamingAssets
 COPY energyplus-twin/viewer ./
-COPY energyplus-twin/examples/two_zone/sample_day.json /build/examples/two_zone/sample_day.json
-COPY energyplus-twin/data/calibration_policy.json /build/data/calibration_policy.json
-COPY energyplus-twin/controller/thermostat_core.js energyplus-twin/controller/thermostat_core.d.ts /build/controller/
-COPY energyplus-twin/edge/sequence_core.js energyplus-twin/edge/sequence_core.d.ts energyplus-twin/edge/fake_outputs.js energyplus-twin/edge/fake_outputs.d.ts energyplus-twin/edge/units.js energyplus-twin/edge/units.d.ts /build/edge/
+COPY energyplus-twin/examples/house.building.json /build/examples/
 RUN npm run build
 
 FROM python:3.12-slim AS energyplus

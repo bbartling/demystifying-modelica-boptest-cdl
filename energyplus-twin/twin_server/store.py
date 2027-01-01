@@ -45,6 +45,7 @@ class Repository(Protocol):
     def replay(self, scope: str, key: str | None, body: str) -> dict | None: ...
     def remember(self, scope: str, key: str | None, body: str, answer: dict) -> None: ...
     def prune(self, keep_runs: int) -> list[str]: ...
+    def drop(self, run_id: str) -> None: ...
     def run_links(self) -> RunLinks: ...
     def bind_model_store(self, store_id: str) -> None: ...
     def close(self) -> None: ...
@@ -305,8 +306,12 @@ class SqliteRepository:
         originals = {r.get("replay_of") for i, r in enumerate(runs) if i < keep_runs or r["status"] in ACTIVE}
         old = [r["run_id"] for r in runs[keep_runs:] if r["status"] not in ACTIVE and r["run_id"] not in originals]
         for run_id in old:
-            with self._transaction():
-                for sql in ("DELETE FROM samples WHERE run_id = ?", "DELETE FROM commands WHERE run_id = ?", "DELETE FROM runs WHERE run_id = ?",
-                            "DELETE FROM answers WHERE scope LIKE '%' || ?", "DELETE FROM answers WHERE scope = 'runs' AND json_extract(answer, '$.run_id') = ?"):
-                    self.db.execute(sql, (run_id,))
+            self.drop(run_id)
         return old
+
+    def drop(self, run_id: str) -> None:
+        """Delete one run with all that it left."""
+        with self._transaction():
+            for sql in ("DELETE FROM samples WHERE run_id = ?", "DELETE FROM commands WHERE run_id = ?", "DELETE FROM runs WHERE run_id = ?",
+                        "DELETE FROM answers WHERE scope LIKE '%' || ?", "DELETE FROM answers WHERE scope = 'runs' AND json_extract(answer, '$.run_id') = ?"):
+                self.db.execute(sql, (run_id,))

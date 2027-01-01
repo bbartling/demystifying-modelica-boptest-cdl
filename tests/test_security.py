@@ -108,7 +108,7 @@ class RoleTests(Case):
         self.assertFalse(any(token in self.file.read_text(encoding="utf-8") for token in self.tokens.values()))
         refused = self.ask(None, "POST", "/api/runs", {}, Authorization="Bearer wrong-secret")
         self.assertEqual((refused.status_code, refused.headers["www-authenticate"], "wrong-secret" in refused.text), (401, "Bearer", False))
-        for path in ("/health", "/api/agent", "/api/demo", "/api/config"):
+        for path in ("/health", "/api/agent", "/api/whoami"):
             self.assertNotIn(auth.token_hash(self.tokens["admin"]), self.client.get(path).text)
 
     def test_a_damaged_or_empty_file_does_not_open_the_server(self):

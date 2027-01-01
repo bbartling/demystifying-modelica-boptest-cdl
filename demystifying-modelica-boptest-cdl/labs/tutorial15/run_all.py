@@ -67,7 +67,6 @@ def main() -> int:
     require_tools()
     print("LESSON 15 STEP 1/8: derive parameters + house extract", flush=True)
     run_py("derive_parameters.py")
-    run_py("sync_viewer_sources.py")
     run_py("extract_house.py")
 
     print("\nLESSON 15 STEP 2/8: compile + simulate staged RC models (all stages)", flush=True)

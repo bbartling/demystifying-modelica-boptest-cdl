@@ -11,27 +11,18 @@ For advanced IDF inspection beyond the service's supported settings, follow [the
 1. **Establish the baseline.** Confirm the intended server, model revision, EnergyPlus build, geometry, HVAC graph, weather and billing boundary. Keep the original IDF and evidence private. For a calibrated import, reproduce the prior fit before proposing changes. For a fresh model, validate a short run and a baseline year. A single modeled floor needs its own metering boundary or a defensible allocation. Whole-building bills alone cannot validate that floor.
 2. **Build the evidence table.** Align bill start and end dates, time zone, fuels, energy units, missing intervals and actual weather. Reserve later periods before fitting. Document estimates and exclusions. Keep design weather and illustrative temperatures out of measured evidence. A fresh annual run or a stored score from the example house cannot qualify an import.
 3. **Choose what can move.** Read [the parameter policy](data/calibration_policy.json) and [calibration guide](CALIBRATION.md). Lock known operating hours, setpoints and equipment sequences. With monthly data start with one baseload and one weather-sensitive parameter, subject to the sensitivity check. Separate lights from plugs only with independent evidence. Require schedules or counts for people, and measured airflow or operating evidence before trading ventilation against infiltration. Record units, initial value, defensible bounds, source, sensitivity and reason for every free or fixed parameter.
-4. **Choose a fitting route.** [Offline SciPy](examples/calibration/README.md) uses `scipy.optimize.minimize` with bounded, scaled Nelder–Mead in [calibration_fit.fit](examples/calibration/calibration_fit.py). Supply a simulator returning interval kWh keyed by start, end and fuel. Adapt the house example's object bindings before using a different IDF. Cap evaluations and compare starts. The [service fit](twin_server/calibration_plan.py) uses bounded damped Gauss–Newton from three starts. The browser's synthetic lab is a separate teaching example. Record which route ran.
+4. **Choose a fitting route.** [Offline SciPy](examples/calibration/README.md) uses `scipy.optimize.minimize` with bounded, scaled Nelder–Mead in [calibration_fit.fit](examples/calibration/calibration_fit.py). Supply a simulator returning interval kWh keyed by start, end and fuel. Adapt the house example's object bindings before using a different IDF. Cap evaluations and compare starts. The [service fit](twin_server/calibration_plan.py) uses bounded damped Gauss–Newton from three starts. Record which route ran.
 5. **Review the physics.** Use [PHYSICS.md](PHYSICS.md) and the model-specific report. Compare conduction, convection, zone air solver and timestep choices as separate experiments with identical weather and controls. Check material data and affected surfaces before choosing CondFD, EMPD or HAMT. Record requested and effective timesteps, warnings, comfort, capacity and runtime. Never optimize solver names to lower bill error.
 6. **Deliver a decision.** Report per-fuel baseline and candidate NMBE and CVRMSE, sign convention, sample counts, degrees of freedom, applicable acceptance criteria, holdout dates and bound hits. Include the revision diff, reproducible run IDs, limitations and rollback target. With no independent data, mark validation outstanding. Stage the candidate for review.
 7. **Tune in shadow mode.** Follow [LIVE.md](LIVE.md). Use only readings available at issue time. Trend raw and corrected residuals beside persistence by zone, horizon and operating state. Preserve missing and withheld minutes. Freeze learning during suspected faults, stale telemetry or overrides. Test proposed physical changes on a separate revision and replay healthy and fault periods before promotion. A residual alone cannot distinguish a sensor issue from a sequence, airflow or envelope error.
 
-## Maintain and verify the browser
+## Carry the building to the edge
 
-Start with [TwinApp.tsx](viewer/src/TwinApp.tsx) for host-specific tabs, [workbench](viewer/src/components/workbench) for model and physics tools, [geometry](viewer/src/components/geometry) for IDF rendering and [the lab](viewer/src/lab) for calibration examples. Preserve the distinction between example, simulated and observed data. Verify units, stale and unavailable states, zoom and selection, narrow layouts and a multizone model. Keep platform deployment code in [NF functional testing](https://github.com/normalframework/nf-hvac-functional-test).
+When the bills fit, `GET /api/pages/building-file` gives the building file: rooms, surfaces, systems, points, the link to this model and the result of the bills. Write the bindings of the site beside it (simulator point to device point, with a reviewed `pin` for every output, and `"devices"` for the names in the menu), check them with [`bindings/check.py`](bindings/README.md), and pack both with `deploy_nf.py` of [NF functional testing](https://github.com/normalframework/nf-hvac-functional-test). Installing, and above all switching on a real output, needs the yes of the owner each time. After a new revision of the model make the file and the package again: predictions are refused when the two do not belong together.
 
-From the repository root, with Python dependencies installed, run these checks individually.
+## The pages
 
-```sh
-python -m unittest discover -s tests -p "test_calibration*.py"
-python -m unittest discover -s tests -p "test_platform_boundary.py"
-cd energyplus-twin/viewer
-npm ci
-npm test
-npm run build
-```
-
-Read the fixture requirements at the top of the relevant [browser checks](viewer/scripts). Use disposable storage and a dedicated test port. The journey test publishes revisions. Keep it away from an operator's server and private demonstration.
+The person looks, you change. The four tabs read `GET /api/pages/building`, `/inputs`, `/guideline14` and `/day/{winter|summer}`; they have no button that edits the model. Keep it so, and add a control to the API instead. The drawing follows from the IDF, so a new system needs no page code ([viewer](viewer/README.md)).
 
 ## Bootstrap (Docker + UI)
 
@@ -41,7 +32,7 @@ From the repository root:
 docker compose -f energyplus-twin/docker-compose.yml up --build
 ```
 
-Wait for `GET http://127.0.0.1:5010/health` with `"ok": true`, then open `http://127.0.0.1:5010/viewer/`. Interactive API docs: `/docs`.
+Wait for `GET http://127.0.0.1:5010/health` with `"ok": true`, then open `http://127.0.0.1:5010/`. Interactive API docs: `/docs`.
 
 Send `Authorization: Bearer <token>` when the server has tokens. Ask for the `engineer` role: it can check, import, stage and simulate, and it can not publish. See [OPERATIONS.md](OPERATIONS.md).
 
@@ -94,19 +85,4 @@ Generic I/O names: `GET /api/model/io_map`. Default run: `clock_mode=realtime`, 
 - `POST /api/runs/{id}/inputs` — actuator overrides (`Idempotency-Key` required); omit or stale inputs fall back to IDF controls.
 - `POST /api/runs/reset` — stop all runs before model edits or a new session.
 
-Full contract: `openapi.yaml`, `/docs`, `GET /api/demo`, and `GET /api/config` (Pydantic `TwinProjectConfig` in `twin_server/project_config.py`, JSON Schema at `/api/config/schema`).
-
-## Models tab (viewer)
-
-The React viewer loads **Models & sources** from:
-
-- `GET /api/config` — simulation mode (`energyplus_only` default), site and EPW derived from the active IDF/EPW on disk, `location` block (name + coordinates from IDF when explicit, else EPW; separate `weather_station` when they differ), calibration vs validation, `model_revision` (IDF SHA) for polling, optional `active_controller` query for algorithm rows
-- `GET /api/sources` and `GET /api/sources/{id}` — working IDF, **Lesson 15 LittleHouse** Modelica `.mo` + overview diagram, **CDL thermostat** fixture JSON + signal-flow SVG
-
-Bundled files live under `data/sources/`. Offline diagrams: `twin_server/diagram_svg.py` (shared wires/layout), `cdl_diagram.py` (thermostat), `modelica_diagram.py` (house). Source panes: Prism for JSON; lightweight IDF/Modelica highlighters in `viewer/src/lib/highlight.ts` (theme-aware via `--code-*` CSS variables). Do not ship ModelScript (AGPL).
-
-**Where it runs layout:** the topology row uses a full-width two-column grid (`models-row` in `twin.css`): Simulation mode ~40%, Building & weather ~60%; the algorithms table spans the full width below. Weather file paths scroll horizontally inside the card (no mid-word wrap).
-
-## Normal Framework deploy (Lesson 10)
-
-[The NF packager](https://github.com/normalframework/nf-hvac-functional-test) packages `energyplus-twin/viewer/dist/` into NF static files. It **rebuilds the viewer when `dist/` is missing or older than `viewer/src/`** (see `twin_viewer_dist_stale()`). Stale local `dist/` with unchanged hashes caused zero-file NF uploads after viewer UI changes — do not skip the rebuild step manually.
+Full contract: `openapi.yaml` and `/docs`.

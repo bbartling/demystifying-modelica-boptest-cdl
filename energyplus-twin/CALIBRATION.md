@@ -1,6 +1,6 @@
 # Calibrating a building before and after connecting the BAS
 
-Use this guide with [Tutorial 0](../demystifying-modelica-boptest-cdl/labs/tutorial00/README.md), the [offline SciPy example](examples/calibration/README.md) and the [machine-readable parameter catalog](data/calibration_policy.json). The catalog is also returned under `calibration` by `GET /api/agent`. The viewer's **Calibration & VAV lab** opens at `/viewer/?lab=calibration`. Fit plan exports a proposal for human and agent review. It never runs or edits a field model.
+Use this guide with [Tutorial 0](../demystifying-modelica-boptest-cdl/labs/tutorial00/README.md), the [offline SciPy example](examples/calibration/README.md) and the [machine-readable parameter catalog](data/calibration_policy.json). The catalog is also returned under `calibration` by `GET /api/agent`.
 
 
 ## Five things that are easily mixed up
@@ -15,7 +15,7 @@ Use this guide with [Tutorial 0](../demystifying-modelica-boptest-cdl/labs/tutor
 
 A fresh year names its controller, time step, weather file, setpoint schedules, model revision, physics settings and EnergyPlus build. With the model's own controller the bundled house repeats the stored months to 0.01 kWh.
 
-**Repeat a calibrated import.** The preview names the text, engine, weather bytes, calendar, schedules, time step, the bills with the request they came from, and the time that earlier repeats took. Nothing runs yet. Its `preview_sha256` starts one simulation, once: a second click gives the same one, and when an input changed the start is refused. The days are counted while it runs, and `DELETE /api/calibration/repeats/{repeat_id}` stops it without a result. The answer is kept for good beside the import. It never changes the stored check, the score or the model. A repetition shows that the result can be had again. It says nothing about bills that a fit did not see, and nobody told the server whether the model was fitted to those of the check. If it differs, look at the engine first. In the viewer: **Guideline 14**, part 2.
+**Repeat a calibrated import.** The preview names the text, engine, weather bytes, calendar, schedules, time step, the bills with the request they came from, and the time that earlier repeats took. Nothing runs yet. Its `preview_sha256` starts one simulation, once: a second click gives the same one, and when an input changed the start is refused. The days are counted while it runs, and `DELETE /api/calibration/repeats/{repeat_id}` stops it without a result. The answer is kept for good beside the import. It never changes the stored check, the score or the model. A repetition shows that the result can be had again. It says nothing about bills that a fit did not see, and nobody told the server whether the model was fitted to those of the check. If it differs, look at the engine first.
 
 EnergyPlus runs a year with the schedules and thermostats of the model file. No FMU is needed. `"controllers": ["native", "cdl_thermostat"]` adds a second year in which the shared CDL thermostat decides once a minute from the same setpoint schedules. It needs a plain dual setpoint in every controlled zone, and refuses other models by name. In the bundled house the two differ by 0.7 % in electricity and 0.2 K RMS in zone temperature. The CDL year uses less for the fan and for cooling, and more for heating. It has no minimum on and off times, which the edge service adds, so its number of starts is not that of a real unit.
 
@@ -27,7 +27,7 @@ The lesson's [bounded, scaled Nelder–Mead search](../demystifying-modelica-bop
 
 ### What the house experiment found
 
-The viewer contains 27 actual annual simulations at 15-minute zone steps. These are discrete model runs. The browser selects among them without interpolation or a running solver. At 0.39 ACH the following alternatives have identical combined design watts per square metre.
+27 annual simulations at 15-minute zone steps were made for it. At 0.39 ACH the following alternatives have identical combined design watts per square metre.
 
 | Lighting W/m² | Plug W/m² | Annual electricity kWh |
 | ---: | ---: | ---: |
@@ -84,9 +84,9 @@ Choose the model form from physical evidence, then hold it fixed for a fit. Thes
 | Solar and shading | Verify north axis, openings, obstructions and actual shade operation. | Check transmitted solar distribution assumptions for atria, complex interiors and significant interzone glazing. Check geometry constraints before changing distribution algorithms. |
 | Time integration | Screen at a tested coarser step, then rerun shortlisted cases and controls at the target step. | Compare peaks, cycling, warm-up, convergence, hourly temperatures and annual fuel. A one-minute zone step does not guarantee minute-resolution input data or correct internal actuator timing. |
 
-### Reproducible sensitivity experiment
+### Sensitivity experiment
 
-Run `python energyplus-twin/examples/house_sweep.py /path/to/energyplus` from a clean calibrated checkout. The [generated data](viewer/src/lab/house.json) includes model and weather hashes. The operating model uses the same physics assumptions as the tutorial but changes the timestep. The following results are from the annual test with original parameters, independent of the rounded slider grid.
+The operating model uses the same physics assumptions as the tutorial but changes the timestep. The following results are from the annual test with original parameters.
 
 | Change at 3-minute steps unless stated | Annual electricity (kWh) | Largest absolute difference in hourly mean zone air (°C) |
 | --- | ---: | ---: |
@@ -111,7 +111,7 @@ In this fixture, convection choices moved hourly temperatures more than the zone
 2. Run read-only. At time t, freeze only information available then. Save predictions for t+1, t+15 and t+60 minutes before ingesting their targets. Evaluate thermal drift against persistence, grouped by occupancy, HVAC mode and horizon. Report coverage, MAE, bias, peak error and timing. Score replay with realized commands separately from genuine forecasts.
 3. Estimate short-lived state corrections separately from slow physical parameters. Do not overwrite a prediction with the target and then score it. Retain a frozen comparison model. Suppress tuning on poor data, overrides, zero-flow coil conditions or suspected faults. A recurring residual triggers an investigation before a parameter update.
 4. Periodically fit a small, bounded candidate using historical windows. Replay on untouched days across modes and verify that other zones and fuel balances do not regress. Keep the old revision available. Promotion and physical write permissions are separate engineering decisions. See [time-series subcalibration research](https://docs.nlr.gov/docs/fy19osti/70865.pdf).
-5. For the [two-zone fixture](examples/two_zone/README.md), compare each terminal's mass flow and its zone response while sharing the same upstream SAT. The viewer is a static one-day simulation replay. Live weather ingestion, full VAV actuation and automatic online adaptation remain future work.
+5. For the [two-zone fixture](examples/two_zone/README.md), compare each terminal's mass flow and its zone response while sharing the same upstream SAT. Full VAV actuation and automatic online adaptation remain future work.
 
 ## The workbench: real bills on the server
 

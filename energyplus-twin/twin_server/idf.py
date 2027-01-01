@@ -164,49 +164,6 @@ def is_numeric(spec: dict) -> bool:
     return any(v.get("type") in ("number", "integer") for v in variants(spec))
 
 
-def convert(text: str, spec: dict) -> Any:
-    """The epJSON value of a field."""
-    if is_numeric(spec) and (n := number(text)) is not None:
-        return int(n) if n == int(n) and "." not in text and "e" not in text.lower() else n
-    for choice in (c for v in variants(spec) for c in v.get("enum", ())):
-        if isinstance(choice, str) and choice.casefold() == text.casefold():
-            return choice
-    return text
-
-
-def to_epjson(items: Iterable[Item], sch: Schema) -> dict[str, dict]:
-    out: dict[str, dict] = {}
-    for item in items:
-        kind = sch.name(item.kind)
-        if kind is None:
-            raise ValueError(f"line {item.line}: unknown object {item.kind}")
-        spec, body, name = sch.objects[kind], {}, None
-        extension = spec["legacy_idd"].get("extension")
-        for i, text in enumerate(item.fields):
-            place = sch.field_at(kind, i)
-            if place is None:
-                raise ValueError(f"line {item.line}: {kind} has more fields than EnergyPlus knows")
-            key, fs, group = place
-            if group is None and key == "name" and "name" in spec and i == 0:
-                name = text
-            elif text == "" and group is None:
-                continue
-            elif group is None:
-                body[key] = convert(text, fs)
-            else:
-                rows = body.setdefault(extension, [])
-                while len(rows) <= group:
-                    rows.append({})
-                if text != "":
-                    rows[group][key] = convert(text, fs)
-        for rows in [body.get(extension)] if extension else []:
-            while rows and not rows[-1]:
-                rows.pop()
-        group_of = out.setdefault(kind, {})
-        group_of[name if name else f"{kind} {len(group_of) + 1}"] = body
-    return out
-
-
 def render(kind: str, fields: Iterable[Any]) -> str:
     return ",\n  ".join([kind, *("" if v is None else str(v) for v in fields)]) + ";\n"
 

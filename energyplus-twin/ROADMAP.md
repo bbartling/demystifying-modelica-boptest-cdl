@@ -8,7 +8,7 @@ Start with A, then run the two-zone experiment in B before investing in a full b
 
 | Placement | Edge responsibility | Simulation responsibility |
 | --- | --- | --- |
-| Small bench | NF serves the viewer and hook on a small Pi. Keep builds off the device. | Run EnergyPlus on a separate workstation. |
+| Small bench | NF serves the edge page and the thermostat on a small Pi. Keep builds off the device. | Run EnergyPlus on a separate workstation. |
 | Larger edge host | Run the selected integration adapter alongside the twin. Keep local control available during network loss. | Size the host from the large-model benchmark and verify engine CPU architecture support. |
 | Hosted service | Buffer field data locally and initiate authenticated outbound connections. Retain local safety logic. | Isolate sites, authorize access, meter resource use and enforce quotas before offering a paid service. |
 
@@ -36,7 +36,7 @@ Local EnergyPlus 26.1 returned the two coarse updates at 1.02 and 2.00 seconds. 
 
 ## B. Prove the design on one larger air system
 
-- [x] Generate and [replay one day](examples/two_zone/README.md) of minute samples for two unequal zones with a shared DX VAV air handler. The static viewer uses a simplified isometric diagram. Live bindings and plant extensions remain open.
+- [x] Generate and [replay one day](examples/two_zone/README.md) of minute samples for two unequal zones with a shared DX VAV air handler.
 
 Build a fixture with one AHU, outdoor and return air, a cooling coil, supply fan and two VAV boxes with reheat serving zones with different loads. Then replicate terminals and add a second AHU sharing a chilled-water loop. Reuse the [equipment inventories](../demystifying-modelica-boptest-cdl/labs/tutorial11/README.md), [bindings](bindings/README.md) and [replay pilot](../demystifying-modelica-boptest-cdl/labs/tutorial12/README.md).
 
@@ -62,13 +62,13 @@ Build a fixture with one AHU, outdoor and return air, a cooling coil, supply fan
 - [ ] Fit electricity and gas on actual billing intervals with matching weather. Keep parameter bounds and uncertainty. Label the current Q4 subset as retrospective until excluded from fitting. Evaluate unseen periods separately. Monthly energy agreement alone cannot validate minute-level temperature or coil response.
   - Done with made bills of both fuels, and a second year that was not used ([results](examples/calibration/RESULTS.md)). Open: real bills and weather.
 - [ ] Run blinded synthetic cases with sensor bias, low airflow, fouled coil, stuck damper, clock skew, missing data and no fault. Score false alarms, detection delay and diagnosis ranking. A residual warrants investigation. Require independent evidence before attributing a sensor or balancing fault.
-  - Done on made days with hidden labels ([results](examples/diagnosis/RESULTS.md)). Open: smaller faults, two faults at once, a stuck damper, real data, and a place in the service.
+  - Tried on made days with hidden labels. The rules that named causes were not good enough and were removed.
 
 ## D. Make the UI and agent workflow scale with the model
 
 - [ ] Generate geometry and schematics from the same revision. Triangulate concave polygons and openings. Test five-sided surfaces, shared walls, multiple floors and selection by stable ID.
 - [ ] Link a zone in 3D to its upstream equipment, schematic, commands and trends. Display actual, predicted, signed difference, timestamp and quality. Mark gaps, stale readings and accelerated runs. Include units and an accessible table.
-  - Done for the schematic in the Forecast tab. Open: the 3D view.
+  - Done: the schematic and the 3D view follow from the IDF.
 - [ ] Replace serial browser point reads and discarded trace requests with batched or incremental updates. Test partial failures and large point counts. Add screenshot tests for dense schematics, overlapping labels, missing data and tablet layouts.
 - [x] Give agents a schema-driven inspect → propose → validate → preview → compare → publish workflow. Preserve diffs and rollback. Prove an agent can add a zone, bind points and render both views without changing shared components.
   - Evidence: `workflow` in `GET /api/agent`, [PHYSICS.md](PHYSICS.md), `tests/test_physics.py`. The 3D view still draws the house only.

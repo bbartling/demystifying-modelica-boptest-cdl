@@ -55,7 +55,7 @@ KINDS = {
 # Tables that hold the forecasts themselves, or values and no links. In every other table an id of a forecast or trace is a link that protects it.
 NO_LINKS = {t for t, _, _ in KINDS.values()} - {"diagnosis_references"} | {"answers", "samples", "commands", "models", "meta", "storage_policy", "storage_archives", "sqlite_sequence"}
 
-REFERENCES = "CREATE TABLE IF NOT EXISTS diagnosis_references (reference_id TEXT PRIMARY KEY, created_at TEXT, doc TEXT)"  # as in api_diagnosis
+REFERENCES = "CREATE TABLE IF NOT EXISTS diagnosis_references (reference_id TEXT PRIMARY KEY, created_at TEXT, doc TEXT)"  # no route makes these any more; older databases and archives have them
 
 
 class Refused(Exception):

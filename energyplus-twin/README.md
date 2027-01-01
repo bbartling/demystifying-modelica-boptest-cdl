@@ -1,7 +1,5 @@
 # EnergyPlus twin service and Postgres design
 
-**Start with the [calibration guide](CALIBRATION.md).** Open the viewer's **Calibration & VAV lab** for a synthetic 27-case bill fit, an exportable parameter plan, a solver comparison and a [two-zone VAV replay](examples/two_zone/README.md). These static experiments run independently of the active house and edge framework. The [SciPy example](examples/calibration/README.md) runs offline.
-
 [Course home](../demystifying-modelica-boptest-cdl/README.md) | [Lesson 14 walkthrough](../demystifying-modelica-boptest-cdl/labs/tutorial14/README.md) | [Agent guide](AGENTS.md) | [Bindings](bindings/README.md) | [Engineering roadmap](ROADMAP.md) | [Physics](PHYSICS.md) | [Forecasts](FORECAST.md) | [Operations](OPERATIONS.md)
 
 This lesson has two parts:
@@ -20,8 +18,7 @@ Open <http://127.0.0.1:5010/>. You need only Docker. The first build downloads E
 
 | Address | What it is |
 | --- | --- |
-| `/` | Service page: engine health, model summary, simulation log |
-| `/viewer/` | React twin: digital twin, HVAC schematic, **Models & sources**, Guideline 14 |
+| `/` | The page: **3D**, **HVAC**, **Model**, **Guideline 14** |
 | `/docs` | Every endpoint, ready to try |
 | `/health` | Engine state and active runs |
 | `/api/calibration/guideline14` | The 365-day result of the same model as JSON |
@@ -31,33 +28,26 @@ The heat-transfer endpoint reports global settings for the current working IDF. 
 
 To use it from other computers, set `TWIN_BIND=0.0.0.0`, and set tokens first: **without them everybody who reaches the port may change models and runs.** [OPERATIONS.md](OPERATIONS.md) has roles, settings, upgrade steps and the origin rule for viewers on another host.
 
-Bring in your own building under **Models & sources, Import & check**. [PHYSICS.md](PHYSICS.md) explains the way from a proposal to an active model, the physics settings and the experiments.
+Bring in your own building through the API; the [agent guide](AGENTS.md) has the steps. [PHYSICS.md](PHYSICS.md) explains the way from a proposal to an active model, the physics settings and the experiments.
 
-The service page (`/`), the same React build at [`/viewer/`](viewer/README.md) on this container, and the Normal Framework [`energyplus-twin`](../demystifying-modelica-boptest-cdl/labs/tutorial10/README.md) static app all call this HTTP API. Rebuild the viewer with [`energyplus-twin/viewer`](viewer/README.md) and redeploy Docker or the edge app to refresh the UI. Open [`openapi.yaml`](openapi.yaml) or `/docs` for the full spec.
-
-### Demo HTTP API (agents and scripts)
+### HTTP API (agents and scripts)
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /api/demo` | One JSON bundle: models, controller choices, Chicago weather, engine health, viewer hints |
-| `GET /api/controllers` | Controller catalog and optional compose sidecar probe |
-| `GET /health` | Short health plus weather location and which thermostat each viewer uses |
-| `GET /api/models` | List models (one built-in house) |
-| `POST /api/runs` | Start a run; set `controller_id` and `fan_mode` |
-| `GET /api/runs/{run_id}` | Status, progress, and `controller` (id, label, `runs_on`) |
-| `POST /api/runs/{run_id}/stop` | Stop one run |
-| `POST /api/runs/reset` | Stop every active run |
+| `GET /api/agent` | Where an agent starts: commands, routes, permissions |
+| `GET /health` | Engine, active runs, weather |
+| `GET /api/pages/building` | Rooms, surfaces, systems and points of the active model |
+| `GET /api/pages/building-file` | The same as one file for the edge |
+| `GET /api/models` | List models |
+| `POST /api/runs` | Start a run |
+| `GET /api/runs/{run_id}` | Status and progress |
+| `POST /api/runs/{run_id}/stop`, `POST /api/runs/reset` | Stop one run, or all |
 | `GET /api/runs/{run_id}/values` | Latest or ranged point values |
 | `POST /api/runs/{run_id}/inputs` | Setpoints and overrides (`Idempotency-Key` required) |
 
-Writables such as `heating_setpoint_c` and `cooling_setpoint_c` map to EnergyPlus actuators (see [`model/io_map.json`](model/io_map.json)). Refresh them on your step interval; if a client stops posting, overrides go stale and the IDF schedules resume. Optional `control_owner` on create plus header `X-Control-Owner` on `inputs`, `advance`, and `stop` gives one controlling client per run. Remote hosting can set env `TWIN_API_KEY`; mutating routes then need `Authorization: Bearer …`. The service does not run CDL or FMU loops internally — use [`examples/edge_client.py`](examples/edge_client.py), [`examples/cdl_controller.py`](examples/cdl_controller.py), the [Lesson 10 hook](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/nf_app/hooks/eplus_twin.js), or [`fmu/README.md`](fmu/README.md).
+Writables such as `heating_setpoint_c` and `cooling_setpoint_c` map to EnergyPlus actuators (see [`model/io_map.json`](model/io_map.json)). Refresh them on your step interval; if a client stops posting, overrides go stale and the thermostat of the model takes over.
 
 ~~~bash
-# Agent bootstrap JSON (also GET /api/agent)
-curl -s http://127.0.0.1:5010/api/agent | jq .
-
-curl -s http://127.0.0.1:5010/api/demo | jq .
-
 # Near real time: default step 60 s (override TWIN_STEP_SECONDS)
 curl -s -X POST http://127.0.0.1:5010/api/runs -H 'Content-Type: application/json' \
   -d '{"clock_mode":"realtime","duration_s":86400,"inputs":{"heating_setpoint_c":21,"cooling_setpoint_c":24}}'
@@ -66,23 +56,19 @@ curl -s -X POST http://127.0.0.1:5010/api/runs -H 'Content-Type: application/jso
 curl -s -X POST http://127.0.0.1:5010/api/runs -H 'Content-Type: application/json' \
   -d '{"clock_mode":"batch","duration_s":86400,"config":{"start_at":"01-15","steps_per_second":120},
        "inputs":{"heating_setpoint_c":21,"cooling_setpoint_c":24}}'
-
-curl -s -X POST http://127.0.0.1:5010/api/runs/reset | jq .
 ~~~
-
-`controller_id` on `POST /api/runs` is legacy metadata for viewers and scripts; physics and control separation are unchanged. See `GET /api/controllers` and [AGENTS.md](AGENTS.md) (`GET /api/agent`).
 
 ### Who runs what
 
-The **twin host** is a computer that runs Docker and the `twin` service (EnergyPlus 26.1, port 5010). The **edge device** is where you open the browser twin and, in the bench setup, where Normal Framework runs the CDL hook. EnergyPlus never runs on the edge device; it only talks over HTTP and JSON.
+The **twin host** is a computer that runs Docker and the `twin` service (EnergyPlus 26.1, port 5010). The **edge device** talks BACnet, runs the CDL thermostat once a minute in Normal Framework, and serves its own page. EnergyPlus never runs on the edge device; it only talks over HTTP and JSON.
 
 | Piece | Where it runs (implemented today) | Code |
 | --- | --- | --- |
 | Building physics, heat pump, fans | Twin host: EnergyPlus in the `twin` container | [`twin_server/eplus_worker.py`](twin_server/eplus_worker.py), [`model/house.idf`](model/house.idf) |
 | Weather | Twin host: Chicago O'Hare TMY3 EPW bundled with EnergyPlus in the image | [`data/guideline14.json`](data/guideline14.json) (`USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.epw`), [`Dockerfile`](Dockerfile) |
 | Unattended control on the edge device, simulated outputs only | Normal Framework schedule | [`edge/`](edge/README.md) |
-| Control logic (CDL, timers, FMU, BACnet) | Edge or any host that can reach the twin API | [`examples/edge_client.py`](examples/edge_client.py), [`controller/thermostat_core.js`](controller/thermostat_core.js) + [`eplus_twin.js`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/nf_app/hooks/eplus_twin.js) |
-| React 3D house page | Browser on edge or on the twin host (`/viewer/`) | [`viewer/`](viewer/README.md); Normal Framework app via [`deploy_nf.py`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/deploy_nf.py) |
+| Control logic (CDL, timers, FMU, BACnet) | Edge or any host that can reach the twin API | [`examples/edge_client.py`](examples/edge_client.py), [`controller/thermostat_core.js`](controller/thermostat_core.js) + [`edge_twin.js`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/nf_app/hooks/edge_twin.js) |
+| The two pages | The browser; served by the twin host and by the edge device | [`viewer/`](viewer/README.md), packed for the edge by [`deploy_nf.py`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/deploy_nf.py) |
 | Optional CDL or FMU **HTTP sidecars** | Separate containers (`--profile cdl` / `fmu`) | [`controller/controller_service.py`](controller/controller_service.py), [`docker-compose.yml`](docker-compose.yml), [`fmu/README.md`](fmu/README.md) |
 | IDF native thermostat fallback | Twin host when inputs are stale or null | [`model/house.idf`](model/house.idf) |
 
@@ -91,29 +77,23 @@ The **twin host** is a computer that runs Docker and the `twin` service (EnergyP
 | Planned or optional | Status |
 | --- | --- |
 | Postgres job queue and multiple engine workers | Design only: [`schema.sql`](schema.sql), rest of this README below |
-| Live outdoor air from a weather service | Mentioned in [bindings](bindings/README.md); not implemented |
-| BACnet bench sensor and relays on the 3D page | Normal Framework only; wiring is [Lesson 10](../demystifying-modelica-boptest-cdl/labs/tutorial10/README.md) + viewer query parameters |
+| BACnet sensors and relays | On the edge page only; [NF functional testing](https://github.com/normalframework/nf-hvac-functional-test) |
 
 ~~~mermaid
 flowchart LR
-    B[Browser] -->|page and API calls| EDGE
     subgraph EDGE ["Edge device (e.g. Normal Framework)"]
-        NF["3D viewer static app"]
-        HOOK["eplus-twin hook:<br/>CDL thermostat_core.js"]
-        NF --- HOOK
+        D["BACnet controller"] <--> HOOK["edge-twin hook:<br/>CDL thermostat_core.js"]
+        HOOK --> PAGE["Edge page"]
     end
     subgraph HOST ["Twin host (Docker, port 5010)"]
-        T["Twin server API"]
-        EP["EnergyPlus process<br/>house.idf + Chicago EPW"]
-        T --- EP
+        T["Twin server API"] --- EP["EnergyPlus"]
+        T --- V["Page with four tabs"]
     end
-    HOOK <-->|"HTTP JSON:<br/>zone temp in, setpoints out"| T
-    EDGE -.->|optional BACnet| D["Bench sensor / relays"]
-    B -->|"service page<br/>/ and /docs"| T
-    X["Script, Python controller,<br/>FMU container"] -.->|same HTTP API| T
+    HOOK <-->|"HTTP JSON:<br/>readings in, predictions out"| T
+    X["Script, AI agent,<br/>FMU container"] -.->|same HTTP API| T
 ~~~
 
-Normal Framework is one client of the twin server. The server does not load the hook or BACnet. Without Normal Framework, `docker compose up` and the built-in pages still run the same EnergyPlus model.
+Normal Framework is one client of the twin server. The server does not load the hook or BACnet. Without Normal Framework, `docker compose up` and the page still runs the same EnergyPlus model.
 
 ### Three clocks
 
@@ -149,13 +129,13 @@ The CDL thermostat is written once, in [`controller/thermostat_core.js`](control
 
 | Client | How it gets the same controller |
 | --- | --- |
-| Normal Framework hook [`eplus_twin.js`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/nf_app/hooks/eplus_twin.js) | The source loads `thermostat_core.js`. [`deploy_nf.py`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/deploy_nf.py) bundles that file into the packaged hook, so Normal Framework still gets one self-contained file |
+| Normal Framework hook [`edge_twin.js`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/nf_app/hooks/edge_twin.js) | The source loads `thermostat_core.js`. [`deploy_nf.py`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/deploy_nf.py) bundles that file into the packaged hook, so Normal Framework still gets one self-contained file |
 | [`examples/cdl_controller.py`](examples/cdl_controller.py) | Runs [`controller/controller_service.py`](controller/controller_service.py), the same loop in standard-library Python |
 | A compiled Modelica/CDL FMU | The same service with `--backend fmu`, in its own small container. The FMU decides the call; the margins and the unit check stay the shared ones |
 
 ~~~bash
 cd energyplus-twin
-docker compose up --build                     # twin server API and service page on port 5010
+docker compose up --build                     # twin server and its page on port 5010
 docker compose --profile cdl up --build       # also controller-cdl: one fast day, then it prints PASS and stops
 docker compose --profile fmu up --build       # also controller-fmu: the same, decided by fmu/controller.fmu
 ~~~
@@ -179,7 +159,7 @@ They run the vectors through `thermostat_core.js`, the source hook, the hook pac
 | You want to change | Change this, not the IDF |
 | --- | --- |
 | Setpoints, fan, unit on or off | `POST /api/runs/{run_id}/inputs` |
-| Control sequence (CDL, PID, FPT) | Your client: [`examples/cdl_controller.py`](examples/cdl_controller.py) or the [Lesson 10 hook](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/nf_app/hooks/eplus_twin.js) |
+| Control sequence (CDL, PID, FPT) | Your client: [`examples/cdl_controller.py`](examples/cdl_controller.py) or the [edge hook](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/nf_app/hooks/edge_twin.js) |
 | A sensor or actuator the API should offer | The tables in [`eplus_worker.py`](twin_server/eplus_worker.py), which use `get_variable_value`, `get_actuator_handle` and `set_actuator_value` of the EnergyPlus Python API |
 | More zones or units, a Modelica FMU, another engine | An adapter behind [`EngineAdapter`](adapter_contract.py). More zones belong in this same IDF, scored again |
 | The building itself | This IDF, through Lesson 0; then `python -m twin_server.guideline14` scores it again |
@@ -194,7 +174,7 @@ The live house and the Guideline 14 result therefore use the same file. Each run
 | Same, 60 s steps | −0.06 % | 2.83 % | pass |
 | Before calibration | −58.0 % | 60.5 % | fail |
 
-What this does not show: the bills are the made-up example bills of Lesson 0, not a real building. There are no hourly bills, so the hourly limits (10 % / 30 %) are not scored. The solved house is a simple box without a window; the 3D drawing is the Lesson 1 house with a gable roof.
+What this does not show: the bills are the made-up example bills of Lesson 0, not a real building. There are no hourly bills, so the hourly limits (10 % / 30 %) are not scored. The solved house is a simple box without a window.
 
 ### Model revisions and recovery
 
@@ -367,7 +347,7 @@ Three layers, each replaceable:
 
 ## HTTP/JSON API
 
-All twin resources are under `/api` (for example `/api/runs`, `/api/demo`). Mutating requests accept an `Idempotency-Key` header; `POST /api/runs/{run_id}/inputs` requires one.
+All twin resources are under `/api` (for example `/api/runs`). Mutating requests accept an `Idempotency-Key` header; `POST /api/runs/{run_id}/inputs` requires one.
 
 | Method and path | Purpose | Success |
 | --- | --- | --- |

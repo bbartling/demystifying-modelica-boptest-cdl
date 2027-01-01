@@ -28,7 +28,7 @@ So the comparison is *same controller logic, different building and interface*, 
 | --- | --- |
 | Lesson 2 CDL thermostat logic: two hysteresis blocks, ±0.5 K band ([`HeatingThermostat.mo`](../tutorial02/models/HeatingThermostat.mo)), ported line for line to [`cdl_thermostat.py`](cdl_thermostat.py) and tested step by step against a trace of the compiled FMU | Test case selection, FMU simulation, weather, baseline controller |
 | `labs/house.json` setpoints 21 °C heating / 24 °C cooling | Scenario days (`peak_heat_day`, `typical_heat_day`), initialization |
-| Lesson 5 house geometry; default [`energyplus-twin/viewer`](../../../energyplus-twin/viewer/) React Three Fiber twin; legacy Unity at `/unity/` | KPI calculation and result storage |
+| Lesson 5 house geometry and its Unity page | KPI calculation and result storage |
 | Lesson 8 idea of forcing and releasing supervisory points | Overwrite semantics (`_activate` 1 = override, 0 = release) |
 
 The supervisor maps the CDL heating call onto BOPTEST's setpoint overwrite: heating ON writes 21 °C, heating OFF writes a 16 °C setback, both with `oveTSet_activate = 1`. `baseline` mode releases the overwrite (`oveTSet_activate = 0`). The CDL cooling call is computed and shown, but this test case has no cooling equipment, so the bridge reports cooling as `unsupported`. A missing BOPTEST value stays missing in the CSV and the viewer; it is never replaced by 0.
@@ -73,21 +73,18 @@ Measured on the local Docker service (BOPTEST 0.9.0, `peak_heat_day`, 1 day, 900
 
 *Zone operative temperature and heat-pump electrical power for the peak heating day. The baseline PI controller modulates the heat pump and uses its own night setback (baseline setpoint 15 °C during the day hours shown in the CSV). The CDL supervisor switches the setpoint between 21 °C and 16 °C with a ±0.5 K hysteresis, so the heat pump cycles fully on and off. CSV files go to the gitignored `results/` folder.*
 
-## 3. Digital twin through Flask (React Three Fiber default, Unity legacy)
-
-Build the viewer once (`cd energyplus-twin/viewer && npm ci && npm run build`), then:
+## 3. Digital twin through Flask
 
 ~~~powershell
 .\.venv\Scripts\python.exe labs\tutorial09\flask_app.py
 # open http://127.0.0.1:5009/ — Start / Step / Play control BOPTEST directly
-# legacy Unity + original overlay: http://127.0.0.1:5009/unity/
 ~~~
 
-Flask keeps one BOPTEST session, advances it once per wall second (15 simulated minutes per step), applies the CDL supervisor, and maps each sample to zone temperature, outdoor air, heat-pump power and CDL calls. The default page is the minimal R3F twin ([`energyplus-twin/viewer/README.md`](../../../energyplus-twin/viewer/README.md)); the Lesson 5 Unity WebGL build is unchanged and still available at `/unity/` for readers following the original Unity lesson. `--boptest https://api.boptest.net` uses the public service.
+Flask keeps one BOPTEST session, advances it once per wall second (15 simulated minutes per step), applies the CDL supervisor, and maps each sample to zone temperature, outdoor air, heat-pump power and CDL calls. The page is the Unity build of Lesson 5. `--boptest https://api.boptest.net` uses the public service.
 
 REST calls used, all upstream BOPTEST 0.9: `GET /version`, `POST /testcases/{tc}/select-async`, `GET /status/{testid}`, `PUT /scenario/{testid}`, `PUT|GET /step/{testid}`, `GET /inputs/{testid}`, `GET /measurements/{testid}`, `POST /advance/{testid}`, `GET /kpi/{testid}`, `PUT /results/{testid}`, `PUT /stop/{testid}`.
 
-The viewer page uses the shared overlay [`twin_ui.js`](twin_ui.js), the same header, controls and telemetry cards as the
+The page uses the shared overlay [`twin_ui.js`](twin_ui.js), the same header, controls and telemetry cards as the
 Lesson 10 Normal Framework app. It shows the BOPTEST twin zone temperature, heating setpoint, outdoor temperature and
 heat-pump power. Lesson 9 has no Normal Framework or bench controller, so the bench sensor card says
 "No live bench sensor configured".

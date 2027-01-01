@@ -6,7 +6,7 @@ Three clocks are kept apart:
   replay speed      how fast simulation time passes; it never changes a model time
 
 EnergyPlus works in local standard time all year, with the fixed offset of the weather file. There is no missing and no double
-hour. A building's own clock follows daylight saving; site_time() converts, and the offset it returns keeps both 01:30s apart.
+hour. A building's own clock follows daylight saving; from_site_time() converts, and refuses a 01:30 that happened twice.
 
 A sample is the state at the END of its interval: the sample at 00:01 covers (00:00, 00:01]. EnergyPlus gives its first sample after
 one zone timestep, so sample 0 of a run that starts at midnight is 00:01 and is the initial state, not a step.
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import os
 from typing import Any, Iterable, Mapping
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -24,6 +25,15 @@ CONVENTION = {
     "first_sample": "initial state after the first zone timestep; a midnight start has its first sample at 00:01",
     "days": "1440 one-minute steps after the initial sample", "wall_clock": "UTC", "leap_day": "02-29 is refused: the model year has no leap day",
 }
+
+
+def default_step_seconds() -> int:
+    """TWIN_STEP_SECONDS in whole minutes, or one minute."""
+    try:
+        step = int(os.environ.get("TWIN_STEP_SECONDS") or 60)
+    except ValueError:
+        step = 60
+    return max(60, step - step % 60)
 
 
 def parse_utc(text: str) -> dt.datetime:
@@ -39,13 +49,6 @@ def zone(name: str) -> ZoneInfo:
         return ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError) as exc:
         raise ValueError(f"unknown time zone {name!r}; use an IANA name such as America/Chicago") from exc
-
-
-def site_time(instant: dt.datetime, tz: str) -> str:
-    """The building's own clock at an instant, with the offset in force then."""
-    if instant.tzinfo is None:
-        raise ValueError("the instant has no UTC offset")
-    return instant.astimezone(zone(tz)).isoformat()
 
 
 def from_site_time(text: str, tz: str, fold: int | None = None) -> dt.datetime:

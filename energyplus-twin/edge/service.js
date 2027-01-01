@@ -6,7 +6,7 @@
 //   outputs                                                      null in shadow mode: then there is nothing to write with
 //   health.look()                                                memory, load and temperature of the device; not needed
 //   fieldOutputs                                                 true only in a program that is built with real outputs: said in the status
-//   twin.push(readings)                                          after the control work, and never needed for it
+//   twin.push(readings), twin.answers()                          after the control work, and never needed for it: set and get of EnergyPlus
 //   bench.step(...)                                              bench mode: the simulated house
 //   log(event)
 // The store has no compare-and-swap, so nobody writes back what somebody else decided. A minute writes state, status and audit. Each kind of
@@ -25,14 +25,16 @@
 'use strict';
 
 const core = require('./sequence_core.js');
+const cdl = require('../controller/thermostat_core.js');
 
-const KEYS = { state: 'energyplus-twin/edge/state', config: 'energyplus-twin/edge/config', status: 'energyplus-twin/edge/status', audit: 'energyplus-twin/edge/audit', stop: 'energyplus-twin/edge/stop', enable: 'energyplus-twin/edge/enable', hold: 'energyplus-twin/edge/hold', reset: 'energyplus-twin/edge/reset', orders_audit: 'energyplus-twin/edge/orders-audit', claim: 'energyplus-twin/edge/claim' };
+const KEYS = { state: 'energyplus-twin/edge/state', config: 'energyplus-twin/edge/config', status: 'energyplus-twin/edge/status', values: 'energyplus-twin/edge/values', audit: 'energyplus-twin/edge/audit', stop: 'energyplus-twin/edge/stop', enable: 'energyplus-twin/edge/enable', hold: 'energyplus-twin/edge/hold', reset: 'energyplus-twin/edge/reset', orders_audit: 'energyplus-twin/edge/orders-audit', claim: 'energyplus-twin/edge/claim' };
 const LEASE_S = 150; // the platform releases the outputs by itself when nothing renewed them for this long: two missed minutes
 const TAKEOVER_MS = 150000; // another instance that worked within this time is alive
 const LOCKOUT_AFTER = 3; // failed commands in a row, then a person has to look
 const AUDIT_ROWS = 200;
 const WRITE_WITHIN_MS = 30000; // a minute that took longer than this to get here does not switch anything on
 const FORMAT = 'edge-status/v1';
+const VALUES = 'edge-values/v1';
 
 const text = (e) => String((e && e.message) || e).slice(0, 300);
 const ok = (code, t) => ({ ok: true, code, text: t });
@@ -58,7 +60,7 @@ function create(ports) {
     const reset = await store.get(KEYS.reset);
     const stop = await store.get(KEYS.stop);
     const on = !!(grant && stop && stop.id && grant.over === stop.id && grant.revision === revision);
-    return { enable: on ? { on, by: grant.by, at: grant.at } : { on, by: stop ? stop.by : '', at: stop ? stop.at : null }, stop, grant, hold: hold && hold.until ? hold : null, reset_at: reset ? reset.at : null };
+    return { enable: on ? { on, by: grant.by, at: grant.at } : { on, by: stop ? stop.by : '', at: stop ? stop.at : null }, stop, grant, hold: hold && hold.by ? hold : null, reset_at: reset ? reset.at : null };
   }
   /** A device that can not be asked how it is, is no reason to stop. */
   const look = () => { try { return ports.health ? ports.health.look() : null; } catch (e) { return { at: clock.now(), state: 'unknown', text: text(e) }; } };
@@ -316,15 +318,25 @@ function create(ports) {
       return { ok: true, skipped: 'standby', text: 'Another instance took over' };
     }
 
+    // Everything for the page is stored here, so that it has to ask nobody else: what was measured, and what EnergyPlus said to it.
+    let readings = null, unread = null;
+    try { readings = await ports.inputs.telemetry(config, { now, zone, relays, setpoints: seen.setpoints, mode, call: seen.usable ? seen.call : null }); } catch (e) { unread = e; }
+    const values = {};
+    for (const r of readings || []) if (!values[r.point] || Date.parse(r.event) >= values[r.point].at) values[r.point] = { value: r.value, at: Date.parse(r.event), ...(r.source ? { source: r.source } : {}) };
+    const show = async (said) => { if (await stillMine()) await store.set(KEYS.values, { format: VALUES, at: clock.now(), values, twin: said }); };
+    const earlier = await store.get(KEYS.values).catch(() => null);
+    await show((earlier && earlier.twin) || null); // with its own time, so the page knows how old it is
     if (ports.twin) { // last, so that a slow or absent twin delays nothing
       let twin;
       try {
-        const readings = await ports.inputs.telemetry(config, { now, zone, relays, setpoints: seen.setpoints, mode });
+        if (unread) throw unread;
         const answer = await ports.twin.push(readings);
         twin = { at: clock.now(), ok: answer.sent === 0 ? null : true, error: '', ...answer }; // null: nothing was sent, so nothing is known
       } catch (e) {
         twin = { ...(state.twin || {}), at: clock.now(), ok: false, error: text(e), ...(e.counts || {}) };
       }
+      const said = twin.ok !== false && ports.twin.answers ? await ports.twin.answers().catch(() => null) : null;
+      if (said) await show(said);
       status.twin = twin;
       if (await stillMine()) {
         await store.set(KEYS.state, { ...state, twin });
@@ -385,14 +397,17 @@ function create(ports) {
       await store.set(KEYS.reset, { at: now, by });
       released = await stop(state, config, 'switched off by ' + by, rows);
     } else if (args.action === 'hold') {
-      const heat = Number(args.heat_c);
-      const cool = Number(args.cool_c);
+      // One setpoint, as the thermostat on the wall has it, stays until it is changed. A pair is for programs and ends by itself.
+      const one = args.setpoint_c !== undefined;
+      const pair = one ? cdl.effective(Number(args.setpoint_c)) : {};
+      const heat = one ? pair.heat_c : Number(args.heat_c);
+      const cool = one ? pair.cool_c : Number(args.cool_c);
       const hours = args.hours === undefined ? 2 : Number(args.hours);
       const why = core.pairProblem(heat, cool);
       if (why) throw new Error(why);
       if (!(hours > 0 && hours <= 24)) throw new Error('hours must be more than 0 and at most 24');
-      await store.set(KEYS.hold, { heat_c: heat, cool_c: cool, until: now + hours * 3600000, by });
-      rows[0].why = heat + ' / ' + cool + ' °C';
+      await store.set(KEYS.hold, { heat_c: heat, cool_c: cool, until: one && args.hours === undefined ? null : now + hours * 3600000, by });
+      rows[0].why = one ? Number(args.setpoint_c).toFixed(1) + ' °C' : heat + ' / ' + cool + ' °C';
     } else if (args.action === 'resume') {
       await store.set(KEYS.hold, {});
     } else if (args.action === 'configure') {
@@ -421,4 +436,4 @@ function create(ports) {
   return { tick, operate, instance };
 }
 
-module.exports = { create, KEYS, LEASE_S, WRITE_WITHIN_MS, TAKEOVER_MS, FORMAT, LOCKOUT_AFTER, AUDIT_ROWS };
+module.exports = { create, KEYS, LEASE_S, AUDIT_ROWS };

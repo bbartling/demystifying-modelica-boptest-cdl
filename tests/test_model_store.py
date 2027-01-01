@@ -273,7 +273,7 @@ model_workspace.ensure_baseline()
             self.path.write_bytes(self.path.read_bytes().replace(b"! edit A", b"! edit Z"))
             health = c.get("/health")
             self.assertEqual((health.status_code, health.json()["ok"]), (503, False))
-            for path in ("/api/model/idf", "/api/config", "/api/calibration/guideline14"):
+            for path in ("/api/model/idf", "/api/calibration/guideline14"):
                 self.assertEqual(c.get(path).status_code, 503, path)
 
     def test_a_lost_store_is_not_a_first_run(self):

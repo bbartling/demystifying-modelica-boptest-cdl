@@ -31,6 +31,49 @@ KEY = iter(range(10_000))
 
 
 @unittest.skipUnless(READY, "EnergyPlus 26.1 is not installed here")
+def convert(text: str, spec: dict) -> object:
+    """The epJSON value of a field."""
+    if idf.is_numeric(spec) and (n := idf.number(text)) is not None:
+        return int(n) if n == int(n) and "." not in text and "e" not in text.lower() else n
+    for choice in (c for v in idf.variants(spec) for c in v.get("enum", ())):
+        if isinstance(choice, str) and choice.casefold() == text.casefold():
+            return choice
+    return text
+
+
+def to_epjson(items: list, sch: idf.Schema) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    for item in items:
+        kind = sch.name(item.kind)
+        if kind is None:
+            raise ValueError(f"line {item.line}: unknown object {item.kind}")
+        spec, body, name = sch.objects[kind], {}, None
+        extension = spec["legacy_idd"].get("extension")
+        for i, text in enumerate(item.fields):
+            place = sch.field_at(kind, i)
+            if place is None:
+                raise ValueError(f"line {item.line}: {kind} has more fields than EnergyPlus knows")
+            key, fs, group = place
+            if group is None and key == "name" and "name" in spec and i == 0:
+                name = text
+            elif text == "" and group is None:
+                continue
+            elif group is None:
+                body[key] = convert(text, fs)
+            else:
+                rows = body.setdefault(extension, [])
+                while len(rows) <= group:
+                    rows.append({})
+                if text != "":
+                    rows[group][key] = convert(text, fs)
+        for rows in [body.get(extension)] if extension else []:
+            while rows and not rows[-1]:
+                rows.pop()
+        group_of = out.setdefault(kind, {})
+        group_of[name if name else f"{kind} {len(group_of) + 1}"] = body
+    return out
+
+
 class Case(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -138,7 +181,7 @@ class PublicationTests(Case):
         epw = self.adapter.weather()
         m = idf.Model(TWO_ZONE)
         text = m.set(m.one("Timestep"), 0, 4).text  # the year runs in seconds
-        epjson = json.dumps(idf.to_epjson(idf.parse(text), idf.schema(self.adapter.root)))
+        epjson = json.dumps(to_epjson(idf.parse(text), idf.schema(self.adapter.root)))
         doc = self.c.post("/api/model/imports", json={"kind": "calibrated", "model": {"name": "b.epJSON", "text": epjson}, "calibration": {"cvrmse_pct": 3},
                                                       "weather": {"name": "site.epw", "base64": base64.b64encode(epw + b"\n").decode()}, "evidence": [{"name": "bills.csv", "text": "x"}]}).json()
         self.assertEqual((doc["format"], doc["readiness"]), ("epJSON", "static_ok"), doc["findings"])
