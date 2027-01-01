@@ -1,6 +1,6 @@
 # Edge service: control without a browser
 
-This service is the thermostat. It runs once a minute on the edge device itself, and no page has to be open. It is simulator-first: **real outputs are switched off in the code** (`FIELD_OUTPUTS` in [`edge_twin.js`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/nf_app/hooks/edge_twin.js)), and no setting can change that. Everything below was tested against doubles, never on equipment.
+This service is the thermostat. It runs once a minute on the edge device itself, and no page has to be open. It is simulator-first: **real outputs are switched off in the code**, and only a package built with `--outputs` has them (`FIELD_OUTPUTS` in [`edge_twin.js`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/nf_app/hooks/edge_twin.js)), and no setting can change that. Everything below was tested against doubles. On 2027-01-01 a bench controller with two relays (fan and heat, no equipment behind them) followed the setpoint in 2 to 6 seconds and let both relays go 1 second after `disable`.
 
 | File | What it does |
 | --- | --- |
@@ -14,7 +14,11 @@ This service is the thermostat. It runs once a minute on the edge device itself,
 
 ## One setpoint
 
-A person sets one number, 72 °F at first. The service heats and cools 1 °F to each side of it (`DEADBAND_C` in `thermostat_core.js`), and the CDL hysteresis works around those two. An order from the page (`hold` with `setpoint_c`) stays until the next one.
+A person sets one number, 72 °F at first. The service heats and cools 1 °F to each side of it (`DEADBAND_C` in `thermostat_core.js`), and the CDL hysteresis works around those two. An order from the page (`hold` with `setpoint_c`) stays until the next one, and is done at once: after its minute the run stays and looks for a new order every second until second 53. An order in the last seconds of a minute is done by the next one.
+
+## Fan, heating, cooling
+
+A linked fan relay goes on before heating or cooling and off after it, and nothing heats without it. Where no cooling relay is linked, `pretend_cooling` lets the thermostat cool on paper: the fan runs, EnergyPlus cools, nothing is written for cooling, and its reading says `pretend`.
 
 ## What the page reads
 
@@ -26,7 +30,7 @@ The page asks nobody but the store of the platform: `status` (what the thermosta
 | --- | --- | --- |
 | `shadow` (default) | the real sensor | none. It reads the relays and shows what it would do |
 | `bench` | the simulated house of the twin server | simulated relays |
-| `field` | the real sensor | BACnet outputs. **Not available in this version** |
+| `field` | the real sensor | BACnet outputs, in a package built with `--outputs`, after somebody switched it on |
 
 A failed real sensor is never replaced by the simulated temperature. Weather, a forecast, the twin server and the browser are not needed for a decision.
 
@@ -39,7 +43,7 @@ A failed real sensor is never replaced by the simulated temperature. Weather, a 
 - **When each output was last switched** is in `changed_at`. The page counts a read or a separate measurement as proof only when it is from after that moment.
 - **It stops, the outputs are released.** Nothing renews the lease, and the platform takes the command back. This is the watchdog. The safeties of the equipment and of its own controller stay in charge.
 - **Bad input releases at once.** No, old, future or impossible readings, a point on another device, a missing priority array, or another program in any priority slot. A slot of somebody else is never cleared.
-- **Equipment protection.** At least 3 min on, 5 min off, 10 min between heating and cooling. These are defaults to check against the unit, not values of a maker. After a lost memory or a new configuration the longest wait applies.
+- **Equipment protection.** At least 3 min on, 5 min off, 10 min between heating and cooling. These are defaults to check against the unit, not values of a maker. A bench with bare relays can set them to 0 (`limits`), a compressor never. After a lost memory or a new configuration the longest wait applies.
 - **Read-back.** An output counts as on only when its present value says so. Three failures in a row lock the service until a person resets it. A BACnet value is **not** proof that a relay contact closed: only a separate physical measurement is.
 - **Late and missed minutes** are counted and never made up for. After 30 s a minute may only switch off.
 
@@ -68,7 +72,7 @@ Its documentation does not say what happens with overlapping scheduled runs, min
 
 ## Before a real output
 
-This needs a version with real outputs, which needs its own review. Then, with a person at the equipment and the unit isolated: record each point with its UUID, object and device, set the schedule and time zone, note who reviewed it and until when (`approval`), and watch shadow mode for some days. Without all of that the service names the missing part and writes nothing.
+Have a person at the equipment and the unit isolated. Record each point with its UUID, object and device, note who reviewed it and until when (`approval`), and watch shadow mode for some days. Without a complete review the service names the missing part and writes nothing.
 
 ## Back to the earlier setup
 

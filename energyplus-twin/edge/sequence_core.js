@@ -12,6 +12,7 @@
   else root.SequenceCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (cdl) {
   const ROLES = ['heat', 'cool'];
+  const FAN = 'fan'; // runs with either of them, where a fan relay is linked: on before and off after
   const OTHER = { heat: 'cool', cool: 'heat' };
   const MODES = ['shadow', 'bench', 'field'];
   const TICK_MS = 60000;
@@ -177,5 +178,5 @@
 
   const tickOf = (ms) => Math.floor(ms / TICK_MS);
 
-  return { ROLES, MODES, LIMITS, DEFAULTS, TICK_MS, fresh, problems, pairProblem, setpointsAt, localTime, occupied, step, confirm, tickOf };
+  return { ROLES, FAN, MODES, LIMITS, DEFAULTS, TICK_MS, fresh, problems, pairProblem, setpointsAt, localTime, occupied, terminalStep, step, confirm, tickOf };
 });

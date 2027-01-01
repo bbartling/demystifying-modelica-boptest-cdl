@@ -28,7 +28,7 @@ export default function EnergyApp() {
 
   useEffect(() => { keep('unit', unit); keep('season', season); }, [unit, season]);
   useEffect(() => { history.replaceState(null, '', `#${tab}`); }, [tab]);
-  useEffect(() => { json<Model>('/api/pages/building').then((m) => { setModel(m); setLevel(topFloor(m)); document.title = m.name; }, trouble); }, [again]);
+  useEffect(() => { json<Model>('/api/pages/building').then((m) => { setModel(m); setLevel(topFloor(m)); document.title = `EnergyPlus · ${m.name}`; }, trouble); }, [again]);
   useEffect(() => { // the agent may publish another model at any time: the page follows
     const timer = setInterval(() => { if (!document.hidden) json<Model>('/api/pages/building').then((m) => setModel((old) => { if (!old || old.sha256 === m.sha256) return old; setLevel(topFloor(m)); setRoom(null); setTurned({}); setSystem(null); return m; }), () => undefined); }, 60000);
     return () => clearInterval(timer);

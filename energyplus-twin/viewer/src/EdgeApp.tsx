@@ -21,18 +21,18 @@ export default function EdgeApp() {
 
   useEffect(() => { keep('unit', unit); }, [unit]);
   useEffect(() => { history.replaceState(null, '', `#${tab}`); }, [tab]);
-  useEffect(() => { Promise.all([part<File>('building.json'), part<Site>('site.json')]).then(([f, s]) => { if (f.format !== 'building-package/v2') throw new Error('This building file is of another version'); setFile(f); setSite(s); setLevel(topFloor(f.model)); document.title = f.model.name; }).catch((e) => setError(e.message)); }, []);
+  useEffect(() => { Promise.all([part<File>('building.json'), part<Site>('site.json')]).then(([f, s]) => { if (f.format !== 'building-package/v2') throw new Error('This building file is of another version'); setFile(f); setSite(s); setLevel(topFloor(f.model)); document.title = `IoT Edge · ${f.model.name}`; }).catch((e) => setError(e.message)); }, []);
   useEffect(() => {
     let alive = true;
     const read = () => look().then((s) => alive && setSeen(s), () => undefined); // what was read before gets old by the clock
     void read();
-    const slow = setInterval(() => { if (!document.hidden) void read(); }, 5000), tick = setInterval(() => setNow(Date.now()), 1000);
+    const slow = setInterval(() => { if (!document.hidden) void read(); }, 2000), tick = setInterval(() => setNow(Date.now()), 1000);
     return () => { alive = false; clearInterval(slow); clearInterval(tick); };
   }, []);
   const model = file?.model ?? null, { status } = seen, set = setTo(seen, now), target = asked?.c ?? set;
   useEffect(() => { // a press is sent a moment after the last one
     if (!asked || asked.sent || asked.failed) return;
-    const timer = setTimeout(() => { setAsked({ ...asked, sent: true }); hold(asked.c).catch(() => setAsked((a) => a && { ...a, failed: true })); }, 800);
+    const timer = setTimeout(() => { setAsked({ ...asked, sent: true }); hold(asked.c).catch(() => setAsked((a) => a && { ...a, failed: true })); }, 400);
     return () => clearTimeout(timer);
   }, [asked]);
   useEffect(() => { // until the thermostat itself says it
@@ -50,7 +50,7 @@ export default function EdgeApp() {
     const mine = own(room) && working, call = mine ? (status!.call.heat ? 'heat' : status!.call.cool ? 'cool' : null) : null;
     const press = (by: 1 | -1) => (mine && target !== null ? () => setAsked((a) => ({ c: step(a?.c ?? target, by, unit), sent: false, failed: false })) : undefined);
     return { now: degrees(roomOf(room).real, unit, 1), also: v.twin ? degrees(roomOf(room).sim, unit, 1) : undefined, set: mine && target !== null ? degrees(target, unit) : null, up: press(1), down: press(-1), call, busy: asked && !asked.failed ? (asked.sent ? 70 : 30) : null,
-      note: asked?.failed ? 'Not saved, try again' : asked ? 'Saving' : call === 'heat' ? (status!.watch_only ? 'Wants heat' : 'Heating') : call === 'cool' ? (status!.watch_only ? 'Wants cooling' : 'Cooling') : mine ? 'Idle' : own(room) ? 'Not connected' : '' };
+      note: asked?.failed ? 'Not saved, try again' : asked ? 'Saving' : call === 'heat' ? (status!.on.heat ? 'Heating' : 'Wants heat') : call === 'cool' ? (status!.on.cool ? 'Cooling' : 'Wants cooling') : mine ? 'Idle' : own(room) ? 'Not connected' : '' };
   };
   const choose = (d: Device) => { setMenu(false); setDevice(d.id); if (!model || !d.rooms.length) return; const z = d.rooms[0]; if (level !== null) setLevel(model.zones[z].floor); if (tab === '3d') setRoom(z); const to = list.flatMap((f) => f.items.filter((i) => i.zone === z))[0] ?? placeOf(list, model.zones[z].id)?.item; if (to) setSystem(to.id); };
   return (

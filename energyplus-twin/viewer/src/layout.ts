@@ -36,7 +36,7 @@ function piece(p: Part, x: number, y: number, more: Partial<Piece> = {}): Piece 
   return { id: p.id, kind, label, name: plain(p.name), x, y, scale: 1, power: [`${s}.power_w`, `${s}.total_cooling_w`, `${s}.sensible_cooling_w`, `${s}.cooling_w`, `${s}.heating_w`], state: [`status:${s}`], valve: [`valve:${s}`], ...more };
 }
 /** The one unit of the small house. */
-const OWN: Partial<Record<Kind, Partial<Piece>>> = { fan: { power: ['fan_power_w'] }, cool: { power: ['cooling_power_w'], state: ['cool_relay'] }, heat: { power: ['compressor_heating_w'], state: ['heat_relay'] }, backup: { power: ['backup_heating_w'], state: [] } };
+const OWN: Partial<Record<Kind, Partial<Piece>>> = { fan: { power: ['fan_power_w'], state: ['fan_relay'] }, cool: { power: ['cooling_power_w'], state: ['cool_relay'] }, heat: { power: ['compressor_heating_w'], state: ['heat_relay'] }, backup: { power: ['backup_heating_w'], state: [] } };
 
 /** Which way the air goes through the parts that are drawn. */
 function follow(net: Network, from: string, stop: (p: Part) => boolean): Part[] {
