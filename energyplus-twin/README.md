@@ -69,7 +69,8 @@ The **twin host** is a computer that runs Docker and the `twin` service (EnergyP
 | Unattended control on the edge device, simulated outputs only | Normal Framework schedule | [`edge/`](edge/README.md) |
 | Control logic (CDL, timers, FMU, BACnet) | Edge or any host that can reach the twin API | [`examples/edge_client.py`](examples/edge_client.py), [`controller/thermostat_core.js`](controller/thermostat_core.js) + [`edge_twin.js`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/nf_app/hooks/edge_twin.js) |
 | The two pages | The browser; served by the twin host and by the edge device | [`viewer/`](viewer/README.md), packed for the edge by [`deploy_nf.py`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/deploy_nf.py) |
-| Optional CDL or FMU **HTTP sidecars** | Separate containers (`--profile cdl` / `fmu`) | [`controller/controller_service.py`](controller/controller_service.py), [`docker-compose.yml`](docker-compose.yml), [`fmu/README.md`](fmu/README.md) |
+| Optional CDL or FMU **HTTP sidecars** | Separate containers (`--profile cdl` / `fmu`) | [`controller/controller_service.py`](controller/controller_service.py), [`docker-compose.yml`](docker-compose.yml) |
+| The same CDL thermostat for a simulated year | Twin host: an FMU beside EnergyPlus, called by [`twin_server/study.py`](twin_server/study.py) | [`controller/CDL.md`](controller/CDL.md) |
 | IDF native thermostat fallback | Twin host when inputs are stale or null | [`model/house.idf`](model/house.idf) |
 
 **Not in Lesson 14:** [Lesson 3](../demystifying-modelica-boptest-cdl/labs/tutorial03/README.md) co-simulation, where Python runs the FMU inside the same process loop as EnergyPlus. Here the FMU profile is a separate HTTP client, like the hook.
@@ -137,10 +138,10 @@ The thermostat is written once, in CDL, and [translated to JavaScript](controlle
 cd energyplus-twin
 docker compose up --build                     # twin server and its page on port 5010
 docker compose --profile cdl up --build       # also controller-cdl: one fast day, then it prints PASS and stops
-docker compose --profile fmu up --build       # also controller-fmu: the same, decided by fmu/controller.fmu
+docker compose --profile fmu up --build       # also controller-fmu: the same, decided by the FMU
 ~~~
 
-The controller containers are clients of the twin over HTTP, like any other. They are not part of the twin image, which keeps its one IDF and its size. Put a compiled controller FMU in [`fmu/`](fmu/README.md) as `controller.fmu`; FMU files are not kept in the repository. Without Normal Framework, `controller_service.py --serve` offers the same decisions over HTTP (`GET /health`, `POST /step`).
+The controller containers are clients of the twin over HTTP, like any other. They are not part of the twin image, which keeps its one IDF and its size. The FMU is [`controller/heating_thermostat.fmu`](controller/CDL.md), the same one as in the simulated year. Without Normal Framework, `controller_service.py --serve` offers the same decisions over HTTP (`GET /health`, `POST /step`).
 
 **Drift check.** [`controller/vectors.json`](controller/vectors.json) holds golden steps: heating and cooling calls, holds inside the band, switching off, fan auto and on, and the unit check. From the repository root:
 

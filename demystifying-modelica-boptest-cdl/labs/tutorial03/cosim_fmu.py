@@ -251,7 +251,7 @@ class CdlFmu:
             self.fmu.terminate()
         finally:
             self.fmu.freeInstance()
-            shutil.rmtree(self.unzip)
+            shutil.rmtree(self.unzip, ignore_errors=True)  # Windows keeps a DLL of the FMU until the program ends
 
 
 class CdlEdgePythonController:

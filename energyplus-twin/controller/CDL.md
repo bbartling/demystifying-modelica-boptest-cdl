@@ -1,20 +1,28 @@
-# From CDL to the JavaScript on the edge
+# One CDL file, two translations
+
+![The four steps](../images/steps.svg)
 
 The thermostat is written once, in CDL: [`HeatingThermostat.mo`](../../demystifying-modelica-boptest-cdl/labs/tutorial02/models/HeatingThermostat.mo). Everything that runs is made from it.
 
-~~~text
-HeatingThermostat.mo             the source. A person or an agent edits only this
-   |  modelica-json              reads the .mo with the Buildings library
-CXF, a JSON-LD graph             the exchange form of ASHRAE 231P
-   |  obc of Normal Framework    translates the graph
-JavaScript                       blocks and connections
-   |  translate_cdl.py           puts sequence and blocks into one file, unchanged
-heating_thermostat.cdl.js        committed, never edited
-   |  thermostat_core.js         setpoints, limits and the points of the twin around it
-edge service and its package     deploy_nf.py bundles both files
+| | For the simulated year | For the edge |
+| --- | --- | --- |
+| Tool | OpenModelica | modelica-json, then obc of Normal Framework |
+| On the way | C code | CXF, the exchange form of ASHRAE 231P |
+| Result, committed and never edited | [`heating_thermostat.fmu`](heating_thermostat.fmu), for Windows and Linux | [`heating_thermostat.cdl.js`](heating_thermostat.cdl.js) |
+| Made by | [`build_fmu.py`](build_fmu.py) | [`translate_cdl.py`](translate_cdl.py) |
+| Who runs it | `twin_server/study.py` with FMPy: EnergyPlus gives the temperature, the FMU decides, the actuator of EnergyPlus gets the answer. One instance for each room | [`thermostat_core.js`](thermostat_core.js) in the edge service, once a minute |
+
+After the building is carried to the edge, no FMU is needed any more: the edge decides, and EnergyPlus gets what it decided.
+
+## Make the FMU
+
+~~~powershell
+python energyplus-twin/controller/build_fmu.py
 ~~~
 
-## Translate
+It needs OpenModelica with `Buildings 13.0.1` as in [Lesson 2](../../demystifying-modelica-boptest-cdl/labs/tutorial02/README.md), and Docker for the Linux part. Simulate with it: **Control: CDL thermostat of the edge** in the Guideline 14 tab, or `POST /api/annual` with `{"controllers": ["cdl_thermostat"]}`. It decides every minute, so the year has steps of one minute and takes longer than an hourly one.
+
+## Make the JavaScript
 
 ~~~powershell
 git clone https://github.com/lbl-srg/modelica-json
@@ -30,16 +38,16 @@ These are tools of a workstation. The edge device and the twin server need neith
 ## Change the sequence
 
 1. Edit the `.mo` file and test it in Lesson 2.
-2. Translate. Read the difference of the made file.
+2. Make the JavaScript and the FMU again. Read the difference of the JavaScript.
 3. Run `python -m unittest test_cdl_translation test_controller_parity test_fmu_parity` in `tests`, and `node --test tests/js/*.test.js`.
 4. Commit source and made file together. A test fails when only one of them changed.
 5. Repin and package in [NF functional testing](https://github.com/normalframework/nf-hvac-functional-test). Switching on an output needs the yes of the owner.
 
 ## What the tests hold
 
-- The made file names the hash of the `.mo` file, and its limits are those of the `.mo` file.
+- Both made files name the hash of the `.mo` file, and the limits are those of the `.mo` file.
 - 20,000 random steps give the calls of the equations, also exactly at the limits.
-- The golden vectors, the Python copy and, when it was exported, the FMU give the same answers.
+- 10,000 steps of a made day give the same calls in the FMU, the JavaScript and the small Python copy for clients, and so do the golden vectors.
 
 ## Memory, and a larger sequence
 

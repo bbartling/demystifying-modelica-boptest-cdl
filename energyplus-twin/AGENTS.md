@@ -4,6 +4,31 @@ Before proposing a model fit, read [the calibration guide](CALIBRATION.md) and t
 
 Read **`GET /api/agent`** (or `agent.json` at the service root) first. It lists bootstrap commands, API paths, defaults, and error shape.
 
+## You do the work
+
+A person looks at the pages and says what they want. You change the code, the model and the devices, and you prove it. Nobody needs a menu for what you can do over the API or in a file. ![The four steps](images/steps.svg)
+
+| They ask for | Change | Prove it with |
+| --- | --- | --- |
+| Another control sequence | the `.mo` file, then both translations: [controller/CDL.md](controller/CDL.md) | `test_cdl_translation`, `test_fmu_parity`, `tests/js`, a year with `cdl_thermostat` |
+| Another building | the API: `/api/model/check`, candidates, publish. No code | `/api/pages/building`, a year, the score |
+| Another look, page or chart | `viewer/src`: [which file does what](viewer/README.md) | `npm test`, both builds, and your own eyes at desk and phone width |
+| Equipment that is drawn as a plain box | `kindOf` in `viewer/src/layout.ts` and a symbol | `layout.test.ts` |
+| A value that is not shown | `twin_server/graph.py`: points follow from the IDF objects | `test_flow`, `test_pages` |
+| Another edge platform | files like `nf_*.js` of the Normal Framework app, for the same ports of `edge/service.js` | the tests of that service on a double |
+| The Normal Framework device | [its repository](https://github.com/normalframework/nf-hvac-functional-test): build, install, way back | its `workspace.py --check` |
+
+**Ask a person first** before you install on a device, switch on an output, publish a model that others use, or send data away.
+
+### Keep it fit for large systems
+
+- Never ask for one thing at a time: read and send points in batches, and ask EnergyPlus once in a step.
+- Never draw what nobody can read. A drawing shows up to 120 rooms by name and above that a grid; 300 are tested.
+- A page gets a file for each building and a value for each name. Do not put a list of rooms or systems into code.
+- Work that takes longer than a few seconds is a job with progress and a stop, as the year is. It may run for 12 hours.
+- **If the simulation is too slow**, change the time step before anything else: hourly for a first year, 15 minutes for a fit, 10 to 30 minutes beside a building. Then run experiments side by side (`TWIN_STUDY_WORKERS`), then leave out output that nobody reads. Measure before and after, and write both numbers down.
+- The control does not get slower with the building: it runs on the edge without EnergyPlus.
+
 ## Agent checklist for a new building
 
 For advanced IDF inspection beyond the service's supported settings, follow [the optional EnergyPlus-MCP procedure](MCP.md). Keep edits in a scratch copy and validate imports with the target engine.
@@ -28,7 +53,7 @@ When the bills fit, `GET /api/pages/building-file` gives the building file: room
 
 ## Control logic comes from CDL
 
-`HeatingThermostat.mo` is the source, [`controller/heating_thermostat.cdl.js`](controller/heating_thermostat.cdl.js) is made from it, and nobody edits that file. Steps, limits and tests: [controller/CDL.md](controller/CDL.md).
+`HeatingThermostat.mo` is the source. The FMU for the simulated year and the JavaScript for the edge are made from it, and nobody edits either. Steps, limits and tests: [controller/CDL.md](controller/CDL.md).
 
 ## A building that has to stay private
 

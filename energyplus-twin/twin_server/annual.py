@@ -4,8 +4,9 @@ This is not a score. A score compares a year with measured bills, and the stored
 written once. This module runs EnergyPlus again and never takes an earlier answer from the cache.
 
 Two controllers can be used. `native` is what the model file says: its own schedules and thermostats decide, and nothing outside EnergyPlus is
-needed. `cdl_thermostat` lets the shared CDL thermostat decide once a minute from the same setpoint schedules, as the edge device does. It is
-the Python copy of the thermostat, tested against the JavaScript of the edge and an exported FMU. No FMU is needed for either.
+needed. `cdl_thermostat` lets the CDL thermostat decide once a minute from the same setpoint schedules, as the edge device does. It is an FMU,
+compiled from the same HeatingThermostat.mo that is translated to JavaScript for the edge (see controller/CDL.md). EnergyPlus gives the
+temperatures, the FMU decides, and its answer goes back through the setpoint actuators.
 """
 from __future__ import annotations
 
@@ -17,10 +18,11 @@ from typing import Any, Callable, Mapping, Sequence
 from . import idf, model, physics, profiles, study, weather_label
 
 THERMOSTAT = Path(__file__).resolve().parents[1] / "controller" / "controller_service.py"
+FMU = THERMOSTAT.with_name("heating_thermostat.fmu")
 NATIVE, CDL = "native", "cdl_thermostat"
 CONTROLLERS = {
     NATIVE: {"id": NATIVE, "label": "Schedules and thermostats of the model file", "runs_in": "EnergyPlus", "fmu": False},
-    CDL: {"id": CDL, "label": "CDL thermostat, once a minute", "runs_in": "Python beside EnergyPlus, through its setpoint actuators", "fmu": False},
+    CDL: {"id": CDL, "label": "CDL thermostat, once a minute", "runs_in": "FMU beside EnergyPlus, through its setpoint actuators", "fmu": True},
 }
 LONGEST_S = 12 * 3600  # a year of a very large building takes hours
 NOTE = "A simulated year is not a measurement. Two controllers that use the same energy are not both right; they only do the same in this model."
@@ -49,7 +51,7 @@ def control(m: idf.Model) -> dict[str, Any]:
     """What study.simulate needs to let the CDL thermostat decide."""
     enable = profiles.io_map()["inputs"]["unit_enable"]
     house = not profiles.house_missing(m)
-    return {"file": str(THERMOSTAT), "zones": thermostats(m), "enable": [enable["type"], enable["control"], enable["key"]] if house else None}
+    return {"file": str(THERMOSTAT), "fmu": str(FMU), "step_s": 60, "zones": thermostats(m), "enable": [enable["type"], enable["control"], enable["key"]] if house else None}
 
 
 def plan(text: str, controllers: Sequence[str], steps: int | None, sch: Any = None) -> list[dict[str, Any]]:

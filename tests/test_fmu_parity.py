@@ -1,7 +1,7 @@
 """One long made day through the three thermostats that are in use: JavaScript (edge and page), Python (service and simulated year), and an exported FMU.
 
-The FMU is not in the repository. Export it with labs/tutorial02/export_fmu.py, or name one in TWIN_TEST_FMU. Without it the FMU is skipped by
-name and stays unverified; JavaScript and Python are compared in any case.
+The FMU is the one that the simulated year uses, controller/heating_thermostat.fmu. build_fmu.py makes it from the same .mo file as the JavaScript.
+Name another one in TWIN_TEST_FMU. Without FMPy the FMU is skipped by name and stays unverified.
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from repo_paths import APP, LABS  # noqa: E402
 
 CONTROLLER = APP / "controller"
-FMU = Path(os.environ.get("TWIN_TEST_FMU") or LABS / "tutorial02" / "build" / "HeatingThermostat.fmu")
+FMU = Path(os.environ.get("TWIN_TEST_FMU") or CONTROLLER / "heating_thermostat.fmu")
 spec = importlib.util.spec_from_file_location("controller_service_fmu", CONTROLLER / "controller_service.py")
 service = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(service)

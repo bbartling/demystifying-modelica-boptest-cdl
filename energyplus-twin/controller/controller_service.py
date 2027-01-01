@@ -2,7 +2,7 @@
 
   python controller_service.py --run --url http://127.0.0.1:5010 --minutes 1440      # loop: decide, advance one minute
   python controller_service.py --serve --port 5020                                   # HTTP: GET /health, POST /step
-  python controller_service.py --serve --backend fmu --fmu fmu/controller.fmu        # the same, decided by an FMU
+  python controller_service.py --serve --backend fmu --fmu heating_thermostat.fmu    # the same, decided by an FMU
 
 --backend cdl (default) is the thermostat of thermostat_core.js, written here in standard-library Python. The tests run
 vectors.json through both, so the two can not drift. --backend fmu loads an FMI 2.0 co-simulation FMU with FMPy, which is
@@ -79,23 +79,26 @@ class FmuBackend:
              "troom": ("input", "Real", {"TRoom"}), "heating": ("output", "Boolean", {"heating"}),
              "cooling": ("output", "Boolean", {"cooling"})}
 
-    def __init__(self, path: str | Path | None, dt: float = 60.0):
+    def __init__(self, path: str | Path | None, dt: float = 60.0, like: "FmuBackend | None" = None, folder: str | None = None):
+        """`like`: another instance of the same FMU. Its unpacked files are used again, so that a hundred rooms do not unpack it a hundred times.
+        `folder`: unpack there, and leave it to the caller to delete it."""
         if not path:
             raise ControllerError("--backend fmu needs --fmu <file> (or FMU_PATH)")
         self.path = Path(path)
         if not self.path.is_file():
-            raise ControllerError(f"FMU not found: {self.path}. Put the compiled controller there, e.g. labs/tutorial02/build/HeatingThermostat.fmu")
+            raise ControllerError(f"FMU not found: {self.path}. The one of this repository is controller/heating_thermostat.fmu")
         try:
             from fmpy import extract, read_model_description
             from fmpy.fmi2 import FMU2Slave
         except ImportError as exc:
             raise ControllerError("--backend fmu needs FMPy: pip install fmpy (the controller-fmu image has it)") from exc
-        description = read_model_description(str(self.path))
+        self.description = description = like.description if like else read_model_description(str(self.path))
         if description.fmiVersion != "2.0" or description.coSimulation is None:
             raise ControllerError(f"{self.path} is not an FMI 2.0 co-simulation FMU")
         self.refs = self._ports(description.modelVariables)
         self.dt, self.time, self.started = dt, 0.0, False
-        self.unzip = extract(str(self.path))
+        self.owner = like is None and folder is None
+        self.unzip = like.unzip if like else extract(str(self.path), folder)
         self.fmu = FMU2Slave(guid=description.guid, unzipDirectory=self.unzip, modelIdentifier=description.coSimulation.modelIdentifier,
                              instanceName="controller")
         self.fmu.instantiate()
@@ -131,7 +134,14 @@ class FmuBackend:
             self.fmu.terminate()
         finally:
             self.fmu.freeInstance()
-            shutil.rmtree(self.unzip, ignore_errors=True)
+            if self.owner:
+                shutil.rmtree(self.unzip, ignore_errors=True)
+
+
+def instances(path: str | Path, count: int, dt: float = 60.0, folder: str | None = None) -> list[FmuBackend]:
+    """One FMU for each room, each with a memory of its own."""
+    first = FmuBackend(path, dt, folder=folder)
+    return [first, *(FmuBackend(path, dt, first) for _ in range(count - 1))]
 
 
 def make_backend(backend: str, fmu: str | None = None):

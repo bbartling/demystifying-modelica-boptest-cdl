@@ -91,10 +91,12 @@ def series_of(text: str) -> dict[str, list[str]]:
 
 
 class _Thermostats:
-    """The shared CDL thermostat for every controlled zone, once in each zone step, with the setpoints of the model's own schedules."""
+    """The CDL thermostat as an FMU for every controlled zone, once in each zone step, with the setpoints of the model's own schedules. EnergyPlus is
+    read and set here, and the FMU decides in between. Each zone has an instance of its own, because the FMU remembers its last call."""
 
-    def __init__(self, ex: Any, shared: Any, control: Mapping[str, Any]):
+    def __init__(self, ex: Any, shared: Any, control: Mapping[str, Any], folder: str):
         self.ex, self.shared, self.zones, self.enable = ex, shared, control["zones"], control["enable"]
+        self.fmus = shared.instances(control["fmu"], len(self.zones), control["step_s"], folder)
         self.memory = [dict(shared.IDLE) for _ in self.zones]
         self.handles: list[dict[str, int]] = []
         self.switch, self.count = -1, 0
@@ -119,7 +121,7 @@ class _Thermostats:
         read, on = self.ex.get_variable_value, 0
         for n, h in enumerate(self.handles):
             heat, cool = read(s, h["heat"]), read(s, h["cool"])
-            self.memory[n] = self.shared.thermostat(self.memory[n], heat, cool, read(s, h["zone"]))
+            self.memory[n] = self.fmus[n].decide(self.memory[n], heat, cool, read(s, h["zone"]))
             sent = self.shared.commands(self.memory[n], heat, cool)
             self.ex.set_actuator_value(s, h["to_heat"], sent["heating_setpoint_c"])
             self.ex.set_actuator_value(s, h["to_cool"], sent["cooling_setpoint_c"])
@@ -155,7 +157,7 @@ def _engine(conn, energyplus: str, idf_path: str, epw: str, out: str, series: di
         for z in control["zones"]:
             for variable, key in (("Zone Mean Air Temperature", z["zone"]), ("Schedule Value", z["heating_schedule"]), ("Schedule Value", z["cooling_schedule"])):
                 ex.request_variable(state, variable, key)
-        decide = _Thermostats(ex, shared, control)
+        decide = _Thermostats(ex, shared, control, os.path.join(os.path.dirname(idf_path), "fmu"))  # goes with the work folder of this run
     handles: dict[str, Any] = {}
     hourly: dict[str, list[float]] = {}
     monthly = {name: [0.0] * 12 for name in meters}
