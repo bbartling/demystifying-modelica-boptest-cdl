@@ -4,18 +4,22 @@ The reference is another simulation. A small difference means that a choice hard
 """
 from __future__ import annotations
 
-import os
+import contextlib
 import hashlib
+import json
+import os
 import queue
 import threading
 import time
 import uuid
+from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from . import idf, model, physics, study
 from .model_store import utc
 
 MAX_CASES, MAX_WAITING, KEEP = 24, 4, 20
+KEEP_YEARS = 5
 NOTE = ("All differences are between simulations of the same model. The reference is the first case, not a measurement. A solver that agrees with another one is not more accurate for that reason.")
 
 
@@ -43,13 +47,29 @@ def plan(text: str, body: Mapping[str, Any]) -> list[dict[str, Any]]:
 class Lab:
     """One experiment at a time, so that live runs keep their processor time."""
 
-    def __init__(self, adapter: Any):
-        self.adapter, self.docs, self.stops = adapter, {}, {}
+    def __init__(self, adapter: Any, years: Path | None = None):
+        """years: a folder that keeps the newest simulated years, because one of a large building takes hours."""
+        self.adapter, self.docs, self.stops, self.years = adapter, {}, {}, years
+        for path in self._kept():
+            with contextlib.suppress(ValueError, KeyError, OSError):  # a file that can not be read is no result
+                doc = json.loads(path.read_text(encoding="utf-8"))
+                self.docs[doc["id"]], self.stops[doc["id"]] = doc, threading.Event()
         self.waiting: queue.Queue = queue.Queue()
         self.lock = threading.Lock()
         self.thread: threading.Thread | None = None
         self.closed = False
         self.workers = max(1, int(os.environ.get("TWIN_STUDY_WORKERS", 2)))
+
+    def _kept(self) -> list[Path]:
+        return sorted(self.years.glob("year-*.json"), key=lambda p: p.stat().st_mtime) if self.years and self.years.is_dir() else []
+
+    def _keep(self, doc: dict[str, Any]) -> None:
+        self.years.mkdir(parents=True, exist_ok=True)
+        part = self.years / f"{doc['id']}.part"
+        part.write_text(json.dumps(doc), encoding="utf-8")
+        part.replace(self.years / f"year-{doc['id']}.json")
+        for old in self._kept()[:-KEEP_YEARS]:
+            old.unlink(missing_ok=True)
 
     def submit(self, doc: dict[str, Any], work: Callable[[dict[str, Any], threading.Event, Callable[..., None]], dict[str, Any]], dropped: Callable[[], None] = lambda: None) -> dict[str, Any]:
         """`dropped` is called once, instead of the work, when the job is cancelled or the server closes before it begins."""
@@ -116,6 +136,11 @@ class Lab:
             if doc["state"] == "cancelled":
                 doc["error"] = None
             doc["runtime_s"] = round(time.monotonic() - began, 1)
+            if self.years and doc.get("kind") == "annual" and doc["state"] == "done":
+                try:
+                    self._keep(doc)
+                except OSError as exc:  # a full disk takes no result away that is there already
+                    doc["not_kept"] = str(exc)[:200]
 
     @staticmethod
     def _drop(doc: dict[str, Any], dropped: Callable[[], None]) -> None:

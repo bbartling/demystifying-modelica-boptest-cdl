@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any, Mapping
 
-from . import eplus_worker, idf, model, model_workspace, profiles, validate
+from . import eplus_worker, idf, model, model_workspace, profiles, timesteps, validate
 from .workdir import WorkDir
 
 sys.path.insert(0, str(model.LAB))
@@ -90,15 +90,18 @@ class EnergyPlusAdapter:
         epw.write_bytes(files["weather.epw"])
         context = multiprocessing.get_context("spawn")
         ours, theirs = context.Pipe()
-        # The first sample is the end of the first minute, so the run starts there.
-        skip = begin.hour * 60 + begin.minute
+        # The first sample is the end of the first step, so the run starts there.
+        each = int(run_config.config.get("engine_minutes") or 1)  # as in the effective.idf of these artifacts
+        if 60 % each or begin.minute % each:
+            raise ValueError(f"a run with steps of {each} minutes begins at a full step")
+        skip = (begin.hour * 60 + begin.minute) // each
         process = context.Process(target=eplus_worker.main, daemon=True,
                                   args=(theirs, str(self.root), str(idf_path), str(epw), str(work / "out"), max(skip, 1), table.spec()))
         process.start()
         theirs.close()
         state = AdapterState(run_id=run_config.run_id, data={
             "process": process, "conn": ours, "folder": folder, "table": table, "commands": {}, "overrides": {}, "sample": {}, "applied": {}, "missing": [], "log": "",
-            "start": begin.replace(hour=0, minute=0) + dt.timedelta(minutes=max(skip, 1)), "utc_offset_h": offset})
+            "each_s": each * 60, "start": begin.replace(hour=0, minute=0) + dt.timedelta(minutes=max(skip, 1) * each), "utc_offset_h": offset})
         try:
             state.data["sample"] = self._receive(state, limit, stop, starting=True)
         except Exception:
@@ -109,21 +112,22 @@ class EnergyPlusAdapter:
     def advance(self, state: AdapterState, dt: float, inputs: Mapping[str, PointValue]) -> StepResult:
         if state.stopped:
             raise RuntimeError("run is stopped")
-        if dt <= 0 or dt % 60:
-            raise ValueError("dt must be a multiple of 60 seconds")
         d = state.data
+        each = d.get("each_s", 60)
+        if dt <= 0 or dt % each:
+            raise ValueError(f"dt must be a multiple of {each} seconds")
         commands = dict(d["commands"])
         self._merge(commands, inputs)
         self._check(state, {**commands, **d["overrides"]}, inputs)
         self._merge(d["commands"], inputs)
-        for _ in range(int(dt // 60)):
+        for _ in range(int(dt // each)):
             try:
                 table = self.table(state)
                 d["conn"].send(("step", {n: v for n, v in table.targets(self._effective(state)).items() if v is not None}))
                 d["sample"] = self._receive(state, STEP_TIMEOUT_S)
             except (OSError, EOFError) as exc:
                 raise RuntimeError(f"EnergyPlus ended: {exc or 'process closed'}") from exc
-            state.time_s += 60
+            state.time_s += each
         state.step_index += 1
         return StepResult(state.time_s, state.step_index, self.read_points(state))
 
@@ -161,9 +165,13 @@ class EnergyPlusAdapter:
         conn.close()
         with contextlib.suppress(OSError):
             state.data["log"] = (state.data["folder"].path / "out" / "eplusout.err").read_text(encoding="utf-8", errors="replace")[:500_000]
-        if state.data.get("keep_eio"):
+        coils = {n: p for n, p in self.table(state).points.items() if "coil" in p}
+        if state.data.get("keep_eio") or coils:
             with contextlib.suppress(OSError):
-                state.data["eio"] = (state.data["folder"].path / "out" / "eplusout.eio").read_text(encoding="utf-8", errors="replace")[:20_000_000]
+                eio = (state.data["folder"].path / "out" / "eplusout.eio").read_text(encoding="utf-8", errors="replace")[:20_000_000]
+                state.data["most"] = timesteps.most_water(eio, coils)
+                if state.data.get("keep_eio"):
+                    state.data["eio"] = eio
         state.data["folder"].close()
 
     def health(self) -> Health:

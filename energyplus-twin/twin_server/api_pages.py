@@ -6,11 +6,11 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Literal
 
-from fastapi import FastAPI, Response
+from fastapi import FastAPI, Query, Response
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
-from . import idf, model, model_workspace, pages
+from . import forecast, idf, model, model_workspace, pages
 from .body import RequestBody
 
 Season = Literal["winter", "summer"]
@@ -91,6 +91,15 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, repo: Any, folder: Pa
         snap = active()
         return JSONResponse(made(lambda: _inputs(snap.text, adapter.root, adapter.engine_version, snap.weather_bytes(adapter), weather_name(snap))))
 
+    @app.get("/api/pages/zone/{zone_id}", tags=["pages"])
+    def page_zone(zone_id: str):
+        """How one zone of the active model is set up: size, loads, walls and what is behind them, its equipment, and its objects of the IDF. zone_id as in /api/pages/building."""
+        snap = active()
+        try:
+            return JSONResponse(pages.zone(_read(snap.text, adapter.root), zone_id))
+        except ValueError as exc:
+            raise fail(404, "not found", str(exc)) from exc
+
     @app.get("/api/pages/guideline14", tags=["pages"])
     def page_bills():
         """Bills and model month by month with the two Guideline 14 numbers. state none: this model was not compared with bills here."""
@@ -107,11 +116,13 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, repo: Any, folder: Pa
         return answer_day(season, body.rooms, True)
 
     @app.get("/api/pages/building-file", tags=["pages"])
-    def building_file():
+    def building_file(step_minutes: int = Query(pages.EDGE_STEP_MIN, ge=1, le=30, description="Of EnergyPlus beside the building: 1, 2, 3, 5, 10, 15, 20 or 30. Relays and readings do not wait for it")):
         """The building file for an edge device: shape, schematic, points, the header of the live link and the Guideline 14 result of the active model. It holds no IDF and no weather file."""
+        if step_minutes not in forecast.STEPS:
+            raise fail(422, "invalid", f"step_minutes must be one of {', '.join(map(str, forecast.STEPS))}")
         snap = active()
         page = shape(snap)
-        doc = made(lambda: pages.package(_read(snap.text, adapter.root), page, snap.weather_sha256, result(snap)))
+        doc = made(lambda: pages.package(_read(snap.text, adapter.root), page, snap.weather_sha256, result(snap), step_minutes))
         return Response(json.dumps(doc, separators=(",", ":")), media_type="application/json", headers={"Content-Disposition": f'attachment; filename="{doc["id"]}.building.json"', "Cache-Control": "no-store"})
 
     return days

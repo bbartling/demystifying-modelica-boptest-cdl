@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
 import { file, json } from './api';
+import Year, { kwh, MONTHS } from './Year';
 
 interface Result { state: 'pass' | 'fail' | 'none'; made_up?: boolean; fuel?: string; nmbe?: number; cvrmse?: number; limits: { nmbe_pct: number; cvrmse_pct: number }; bills?: number[] | null; model?: number[] | null; before?: number[] | null }
-const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
-const kwh = (v: number) => Math.round(v).toLocaleString('en-US');
 
 /** One of the two numbers of Guideline 14 on its scale: inside of the green part it passes. */
 function Gauge({ name, says, value, limit }: { name: string; says: string; value: number; limit: number }) {
@@ -45,25 +44,25 @@ function Months({ bills, model, before }: { bills: number[]; model: number[]; be
 }
 
 function Hand({ ready }: { ready: boolean }) {
-  const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [step, setStep] = useState(10);
   const save = async () => {
     setBusy(true); setError('');
     try {
-      const url = URL.createObjectURL(await file('/api/pages/building-file')), a = Object.assign(document.createElement('a'), { href: url, download: 'building.json' });
+      const url = URL.createObjectURL(await file(`/api/pages/building-file?step_minutes=${step}`)), a = Object.assign(document.createElement('a'), { href: url, download: 'building.json' });
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
     } catch (e) { setError((e as Error).message); }
     setBusy(false);
   };
-  return <section className="hand" data-ready={ready || undefined}><div><h3>{ready ? 'Ready for the IoT edge' : 'Building file for the IoT edge'}</h3><p className="soft">3D model, schematic and point list in one file. The IDF stays here.</p>{error && <p role="alert">{error}</p>}</div><button onClick={save} disabled={busy}>{busy ? 'Packing…' : 'Download'}</button></section>;
+  return <section className="hand" data-ready={ready || undefined}><div><h3>{ready ? 'Ready for the IoT edge' : 'Building file for the IoT edge'}</h3><p className="soft">3D model, schematic and point list in one file. The IDF stays here. Relays always follow at once; the time step is only for EnergyPlus beside them.</p>{error && <p role="alert">{error}</p>}</div><label>Time step on the edge<select value={step} onChange={(e) => setStep(Number(e.target.value))}>{[1, 5, 10, 15, 30].map((n) => <option key={n} value={n}>{n === 1 ? '1 minute' : `${n} minutes`}</option>)}</select></label><button onClick={save} disabled={busy}>{busy ? 'Packing…' : 'Download'}</button></section>;
 }
 
-export default function Bills() {
+export default function Bills({ sha256 }: { sha256: string }) {
   const [r, setR] = useState<Result | null>(null), [error, setError] = useState(''), [old, setOld] = useState(false);
   useEffect(() => { json<Result>('/api/pages/guideline14').then(setR, (e) => setError(e.message)); }, []);
   if (error) return <div className="center"><p>{error}</p></div>;
   if (!r) return <div className="center"><div className="dots" /></div>;
-  if (r.state === 'none') return <div className="sheet bills"><header className="result"><span className="badge" aria-hidden="true">?</span><div><h2>No bills yet</h2><p>Give the AI agent 12 months of utility bills. It calibrates the model, and the result shows here.</p></div></header><Hand ready={false} /></div>;
+  if (r.state === 'none') return <div className="sheet bills"><header className="result"><span className="badge" aria-hidden="true">?</span><div><h2>No bills yet</h2><p>Give the AI agent 12 months of utility bills. It calibrates the model, and the result shows here.</p></div></header><Year sha256={sha256} /><Hand ready={false} /></div>;
   const pass = r.state === 'pass';
   return (
     <div className="sheet bills">
@@ -72,6 +71,7 @@ export default function Bills() {
       {r.bills && r.model && <Months bills={r.bills} model={r.model} before={old && r.before ? r.before : null} />}
       {r.before && <label className="check"><input type="checkbox" checked={old} onChange={(e) => setOld(e.target.checked)} />Show before calibration</label>}
       {r.bills && r.model && <details className="fold"><summary>Numbers by month</summary><table><thead><tr><th>Month</th><th>Bill, kWh</th><th>EnergyPlus, kWh</th><th>Off by</th></tr></thead><tbody>{r.bills.map((b, i) => <tr key={i}><td>{MONTHS[i]}</td><td>{kwh(b)}</td><td>{kwh(r.model![i])}</td><td>{((r.model![i] / b - 1) * 100).toFixed(1).replace('-', '\u2212')}%</td></tr>)}</tbody></table></details>}
+      <Year sha256={sha256} />
       <Hand ready={pass} />
     </div>
   );

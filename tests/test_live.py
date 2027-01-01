@@ -171,6 +171,39 @@ class LiveTests(LiveCase):
         self.assertGreater(sum(x is not None for x in zone["residual"]), 30)  # still shown
         self.assertEqual(set(zone["state"]) - {"ok", "stale"}, set())
 
+    def test_steps_of_ten_minutes_follow_the_same_rules(self):
+        start = dt.datetime(2026, 1, 12, 15, 3, 20, tzinfo=UTC)
+        with mock.patch.object(live, "WARM_MINUTES", 60):
+            s, clock = self.run_for(start, 130, history=95, step_minutes=10)
+        records = self.records(s)
+        self.assertTrue(all(dt.datetime.fromisoformat(r["target"]) - dt.datetime.fromisoformat(r["issue_at"]) == 10 * MINUTE for r in records))
+        self.assertEqual({dt.datetime.fromisoformat(r["issue_at"]).minute % 10 for r in records}, {0})
+        issued = [r for r in records if r["status"] == "issued"]
+        self.assertGreaterEqual(len(issued), 12)
+        self.assertEqual([r for r in records if r["status"] == "withheld"], [])
+        rows = [r for r in s.trend("zone_temp", 180) if r["measured"] is not None]
+        for r in rows:  # stored before its time, and compared with the minute that ends then
+            stored, seen, target = (dt.datetime.fromisoformat(r[k]) for k in ("stored_at", "measured_at", "target"))
+            self.assertTrue(stored < seen <= target < seen + MINUTE, r)
+        score = s.score()
+        self.assertEqual((score["not_predicted"], score["points"]["zone_temp"]["compared"] >= 8), (0, True), score)
+        self.assertEqual(s.status()["options"]["step_minutes"], 10)
+        self.assertIn("every 10 minutes", s.text)
+
+    def test_the_step_comes_from_the_start_or_the_building_file_and_one_minute_is_not_named(self):
+        clock = Building(dt.datetime(2026, 1, 12, 15, 3, 20, tzinfo=UTC), 1)
+        s = self.service(clock)
+        begin = lambda text=TEXT, **more: s.start(text, ADAPTER.weather(), {"version_id": "test"}, {**live.HEADER, **more.pop("header", {})}, more)["options"].get("step_minutes")
+        with mock.patch.object(s, "_run"):
+            self.assertIsNone(begin())
+            self.assertEqual(begin(header={"step_minutes": 10}), 10)
+            self.assertEqual(begin(header={"step_minutes": 10}, step_minutes=5), 5)
+            self.assertIsNone(begin(header={"step_minutes": 10}, step_minutes=1))
+            with self.assertRaisesRegex(ValueError, "step_minutes"):
+                begin(step_minutes=7)
+        fine = TEXT + "\nSurfaceProperty:HeatTransferAlgorithm, Roof, ConductionFiniteDifference;\n"
+        self.assertEqual((forecast.longest_step(TEXT, 10), forecast.longest_step(fine, 10)), (10, 3))
+
     def test_warm_predictions_are_scored_with_their_sign(self):
         with mock.patch.object(live, "WARM_MINUTES", 60):
             s, clock = self.run_for(dt.datetime(2026, 1, 12, 15, 0, 20, tzinfo=UTC), 90, history=80)

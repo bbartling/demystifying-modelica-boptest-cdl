@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Generic digital-twin API (Lesson 14)
-  version: 0.4.2
+  version: 0.4.3
   description: >-
     Engine-agnostic control and data plane for digital-twin runs backed by
     Postgres. engine and engine_version are opaque labels that route jobs to a
@@ -767,7 +767,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, properties: {version: {type: string, default: active}, controllers: {type: array, minItems: 1, maxItems: 2, items: {type: string, enum: [native, cdl_thermostat]}}, steps_per_hour: {type: integer, nullable: true, description: Native run only. Empty means those of the model}}}
+            schema: {type: object, properties: {version: {type: string, default: active}, controllers: {type: array, minItems: 1, maxItems: 2, items: {type: string, enum: [native, cdl_thermostat]}}, steps_per_hour: {type: integer, nullable: true, description: 'Native run only, 1 to 60. 1 is an hourly simulation, the fastest. Empty means those of the model'}}}
       responses:
         '202': {description: 'Accepted. Read it at /api/experiments/{experiment_id}', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '404': {$ref: '#/components/responses/NotFound'}
@@ -1492,7 +1492,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, properties: {version: {type: string, default: active}, header: {type: object}, lead_in_minutes: {type: integer}, weather_max_age_s: {type: number}, correction_minutes: {type: number}, by: {type: string}, replaces: {type: string, description: 'Start only while this session runs; empty: only while none runs'}, exclusive: {type: boolean, default: false, description: 'Take only readings that name the session of this start'}}}
+            schema: {type: object, properties: {version: {type: string, default: active}, header: {type: object}, lead_in_minutes: {type: integer}, step_minutes: {type: integer, enum: [1, 2, 3, 5, 10, 15, 20, 30], description: 'One step of EnergyPlus and one prediction every so many minutes. Without it that of the header, or 1'}, weather_max_age_s: {type: number}, correction_minutes: {type: number}, by: {type: string}, replaces: {type: string, description: 'Start only while this session runs; empty: only while none runs'}, exclusive: {type: boolean, default: false, description: 'Take only readings that name the session of this start'}}}
       responses:
         '200': {description: 'Follow a building from now on', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '409': {$ref: '#/components/responses/Conflict'}
@@ -1811,6 +1811,17 @@ paths:
       responses:
         '200': {description: 'Energy inputs in US units, heat transfer methods, constructions and weather of the active model', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '422': {$ref: '#/components/responses/Invalid'}
+  /api/pages/zone/{zone_id}:
+    get:
+      tags: [pages]
+      operationId: getPageZone
+      summary: How one room is set up in the active model. Size, loads, neighbours, wall layers, its HVAC and its IDF objects
+      parameters:
+        - {name: zone_id, in: path, required: true, description: 'The id of the room in /api/pages/building', schema: {type: string}}
+      responses:
+        '200': {description: 'How one room is set up in the active model', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
   /api/pages/guideline14:
     get:
       tags: [pages]
@@ -1823,6 +1834,8 @@ paths:
       tags: [pages]
       operationId: getBuildingFile
       summary: The building file for the edge device. 3D model, schematic, points, link header, Guideline 14 result; no IDF and no weather file
+      parameters:
+        - {name: step_minutes, in: query, required: false, description: 'Of EnergyPlus beside the building. Relays and readings do not wait for it', schema: {type: integer, enum: [1, 2, 3, 5, 10, 15, 20, 30], default: 10}}
       responses:
         '200': {description: 'The building file for the edge device. 3D model, schematic, points, link header, Guideline 14 result; no IDF and no weather file', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '422': {$ref: '#/components/responses/Invalid'}

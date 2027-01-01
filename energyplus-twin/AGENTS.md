@@ -20,6 +20,16 @@ For advanced IDF inspection beyond the service's supported settings, follow [the
 
 When the bills fit, `GET /api/pages/building-file` gives the building file: rooms, surfaces, systems, points, the link to this model and the result of the bills. Write the bindings of the site beside it (simulator point to device point, with a reviewed `pin` for every output, and `"devices"` for the names in the menu), check them with [`bindings/check.py`](bindings/README.md), and pack both with `deploy_nf.py` of [NF functional testing](https://github.com/normalframework/nf-hvac-functional-test). Installing, and above all switching on a real output, needs the yes of the owner each time. After a new revision of the model make the file and the package again: predictions are refused when the two do not belong together.
 
+## Time steps, from the year to the edge
+
+- **Year**: `POST /api/annual` with `{"steps_per_hour": 1}`, the same as the button *Simulate* in the Guideline 14 tab. Read `done` of `total` days at `GET /api/experiments/{id}`, and stop it with `DELETE`. The newest five years are kept over a restart. Hourly is for a quick look: in a made-up office it was 2.5 times as fast as 15 minutes and 4 to 5 % lower in yearly electricity. Calibrate and score with the steps of the model, 4 an hour or more.
+- **Edge**: EnergyPlus follows a building in steps of 10 minutes, and only the last two days are simulated to warm it up, never a year. Change it with `step_minutes` of the building file or of `POST /api/live/start`. Measure a large model first: one step has to be ready long before it is over. See [LIVE.md](LIVE.md#how-the-model-warms-up-and-its-time-step).
+- **Relays** follow the thermostat at once, whatever EnergyPlus does.
+
+## Control logic comes from CDL
+
+`HeatingThermostat.mo` is the source, [`controller/heating_thermostat.cdl.js`](controller/heating_thermostat.cdl.js) is made from it, and nobody edits that file. Steps, limits and tests: [controller/CDL.md](controller/CDL.md).
+
 ## A building that has to stay private
 
 Give it a server and a data volume of its own, open to this computer only, and import it there. Nothing of it may reach a repository, a test, a log or a screenshot: fix the app with a made-up building (`examples/buildings/make.py`) that has the same problem.
@@ -30,7 +40,7 @@ docker run -d --name private-building --restart unless-stopped --init -p 127.0.0
 
 ## The pages
 
-The person looks, you change. The four tabs read `GET /api/pages/building`, `/inputs`, `/guideline14` and `/day/{winter|summer}`; they have no button that edits the model. The title of a browser tab names the app first and then the building: `EnergyPlus · <building>` and `IoT Edge · <building>`, each with its own icon. Keep that when you change a page. Keep it so, and add a control to the API instead. The drawing follows from the IDF, so a new system needs no page code ([viewer](viewer/README.md)). The two days are in January and July; a model whose `RunPeriod` covers only a part of the year gets the nearest working days of that part, because its schedules and control may mean nothing outside of it.
+The person looks, you change. The four tabs read `GET /api/pages/building`, `/inputs`, `/guideline14`, `/day/{winter|summer}` and, for the window of one room, `/zone/{id}`; they have no button that edits the model. The HVAC tab keeps electricity, fuel and delivered heat apart. EnergyPlus has no valve: *Valve 43%* is the water flow of a coil in percent of its largest flow. The title of a browser tab names the app first and then the building: `EnergyPlus · <building>` and `IoT Edge · <building>`, each with its own icon. Keep that when you change a page. Keep it so, and add a control to the API instead. The drawing follows from the IDF, so a new system needs no page code ([viewer](viewer/README.md)). The two days are in January and July; a model whose `RunPeriod` covers only a part of the year gets the nearest working days of that part, because its schedules and control may mean nothing outside of it.
 
 ## Bootstrap (Docker + UI)
 

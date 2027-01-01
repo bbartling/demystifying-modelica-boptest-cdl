@@ -80,16 +80,16 @@ def sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def one_minute(idf: str) -> str:
-    """Same building and equipment, 60 steps per hour."""
+def one_minute(idf: str, steps: int = STEPS_PER_HOUR) -> str:
+    """Same building and equipment, 60 steps per hour, or as many as asked for."""
     m = Model(idf)
     step = m.one("Timestep")
-    return (m.set(step, 0, STEPS_PER_HOUR) if step else m.append("Timestep", [STEPS_PER_HOUR])).text
+    return (m.set(step, 0, steps) if step else m.append("Timestep", [steps])).text
 
 
-def live_idf(idf: str, start: dt.date, days: int = MAX_DAYS) -> str:
-    """One-minute model for a run that starts on the given day. Only run control changes, never the building."""
-    m = Model(one_minute(idf))
+def live_idf(idf: str, start: dt.date, days: int = MAX_DAYS, minutes: int = 1) -> str:
+    """Model with steps of one minute, or of `minutes`, for a run that starts on the given day. Only run control changes, never the building."""
+    m = Model(one_minute(idf, 60 // minutes))
     if any(i.kind.casefold().startswith("hvactemplate:") for i in m.items):
         raise ValueError("the model has HVACTemplate objects; run ExpandObjects first")
     end = start + dt.timedelta(days=days - 1)

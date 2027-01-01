@@ -21,6 +21,7 @@ class LiveBody(RequestBody):
     version: str = Field("active", max_length=80, description=VERSION + ". This model stays in use until somebody starts again, also when another one is published")
     header: Optional[dict[str, Any]] = Field(None, description="Points as in the first line of a trace, see FORECAST.md. Without it: zone_temp, outdoor_temp and the commands of the little house")
     lead_in_minutes: Optional[int] = Field(None, ge=1, le=forecast.MAX_LEAD_IN)
+    step_minutes: Optional[int] = Field(None, ge=1, le=30, description="One step of EnergyPlus and one prediction every so many minutes: 1, 2, 3, 5, 10, 15, 20 or 30. Without it the step_minutes of the header, which is 10 in a building file, or 1. A large building needs longer steps. Relays and readings do not wait for it")
     weather_max_age_s: Optional[float] = Field(None, gt=0, le=86400)
     correction_minutes: Optional[float] = Field(None, ge=0, le=1440, description="Only for correction 'recent'")
     correction: Optional[Literal["recent", "learned-v1"]] = Field(None, description="How predictions lean on the readings; learned-v1 when nothing is said")
@@ -152,7 +153,7 @@ def add_routes(app: FastAPI, adapter: Any, run_db: Path | None, fail: Any, may_r
             raise fail(501, "not supported", "this engine can not follow a building")
         snap = pick(body.version)
         try:
-            return service.start(snap.text, snap.weather_bytes(adapter), snap.identity(), body.header, {k: getattr(body, k) for k in ("lead_in_minutes", "weather_max_age_s", "correction_minutes", "correction")}, body.by, body.replaces, body.exclusive)
+            return service.start(snap.text, snap.weather_bytes(adapter), snap.identity(), body.header, {k: getattr(body, k) for k in ("lead_in_minutes", "step_minutes", "weather_max_age_s", "correction_minutes", "correction")}, body.by, body.replaces, body.exclusive)
         except live.OtherSession as exc:
             raise fail(409, "conflict", str(exc)) from exc
         except (ValueError, TypeError, AttributeError) as exc:

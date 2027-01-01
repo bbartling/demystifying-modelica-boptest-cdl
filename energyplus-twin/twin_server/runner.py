@@ -216,7 +216,7 @@ class RunThread(threading.Thread):
 
     def run(self) -> None:
         run = self.run_doc
-        failure, log = None, None
+        failure, log, last_most = None, None, {}
         try:
             self.repo.update_run(self.run_id, status="starting")
             self.state = self.adapter.start(RunConfig(self.run_id, self.artifact, self.adapter.engine, self.adapter.engine_version,
@@ -245,8 +245,10 @@ class RunThread(threading.Thread):
                     except Exception as exc:  # noqa: BLE001 - the run still has to end for its clients
                         failure = failure or f"the engine did not end cleanly: {exc}"
                     log = engine_log(self.state.data.get("log") or "")
+                    if most := self.state.data.get("most"):
+                        last_most = {"largest_water_flow_kg_s": most}
                 last = self.progress(self.at_end()) if self.state is not None else {}
-                self.repo.update_run(self.run_id, **{**last, "status": "failed" if failure else "stopped", "error_text": failure or self.idle_text, "eta_s": None, "engine_log": log})
+                self.repo.update_run(self.run_id, **{**last, "status": "failed" if failure else "stopped", "error_text": failure or self.idle_text, "eta_s": None, "engine_log": log, **last_most})
             finally:  # also when the disk is full: the slot is free again and nobody waits for ever
                 self.close_jobs(failure)
 

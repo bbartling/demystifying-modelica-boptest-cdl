@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { brief, degrees, type Model, mix, plain, power, type Range, tint, inkOn, type Unit } from './data';
-import { type Drawing, type Piece, type Plate, type RoomBox, roomNames, type Run, type Spot } from './layout';
+import { type Drawing, type Piece, type Plate, type RoomBox, roomNames, type Run, type Spot, totalsOf, WHOLE } from './layout';
 import { HEAT, COOL, Symbol } from './symbols';
 
 /** What is known now. sim: EnergyPlus. real: what the building reports, null on a page without one. target: the setpoint of a room, °C. */
@@ -12,10 +12,10 @@ const flowTint = (c: number | null) => (c === null ? '#b9b6ad' : c < 21 ? mix(CO
 export const flowText = (kg: number | null, water: boolean, unit: Unit) => (kg === null ? '–' : water ? (unit === 'F' ? `${Math.round(kg * 15.85)} gpm` : `${kg.toFixed(1)} L/s`) : unit === 'F' ? `${Math.round((kg / 1.204) * 2118.9).toLocaleString('en-US')} cfm` : `${Math.round((kg / 1.204) * 3600).toLocaleString('en-US')} m³/h`);
 
 /** Whether a part runs. The building decides when it says so; without a word of it, EnergyPlus. Null: nobody knows. */
-export function runs(p: Pick<Piece, 'power' | 'flow' | 'share' | 'state' | 'valve'>, v: Values): boolean | null {
+export function runs(p: Pick<Piece, 'power' | 'gives' | 'fuel' | 'flow' | 'share' | 'state' | 'valve'>, v: Values): boolean | null {
   const own = pick(v.real, p.state), valve = pick(v.real, p.valve);
   if (own !== null || valve !== null) return (own ?? valve)! > 0;
-  const w = pick(v.sim, p.power), kg = pick(v.sim, p.flow), share = pick(v.sim, p.share);
+  const w = pick(v.sim, [...(p.power ?? []), ...(p.gives ?? []), ...(p.fuel ?? [])]), kg = pick(v.sim, p.flow), share = pick(v.sim, p.share);
   return w !== null ? w > 1 : share !== null ? share > 0.01 : kg !== null ? kg > 0.001 : null;
 }
 const corner = 26;
@@ -61,23 +61,35 @@ function PlateView({ p, v, unit }: { p: Plate; v: Values; unit: Unit }) {
   );
 }
 
+/** What EnergyPlus says of a part: first what a person looks for, its valve or what it uses, then the heat or cooling that it delivers. */
+export function says(p: Piece, v: Values, unit: Unit): [string | null, string | null] {
+  const share = pick(v.sim, p.share), w = pick(v.sim, p.power), fuel = pick(v.sim, p.fuel), gives = pick(v.sim, p.gives), open = pick(v.sim, p.open), kg = pick(v.sim, p.flow);
+  if (p.share) return [share === null ? null : `${Math.round(share * 100)}%`, null];
+  if (p.kind === 'mix') return [null, null];
+  const cold = ['cool', 'chiller'].includes(p.kind), out = gives !== null && gives > 1 && !(w !== null && !cold && Math.abs(gives - w) < 0.02 * gives) ? `${power(gives)} ${cold ? 'cooling' : 'heat'}` : null;
+  if (open !== null) return [`Valve ${Math.round(open * 100)}%`, out];
+  if (w !== null && w > 1) return [`${power(w)} electric`, out];
+  if (fuel !== null && fuel > 1) return [`${power(fuel)} fuel`, out];
+  if (w !== null || fuel !== null || gives !== null) return out ? [out, null] : ['Off', null];
+  return ['pump', 'chiller', 'boiler', 'tower'].includes(p.kind) && kg !== null ? [kg > 0.001 ? flowText(kg, true, unit) : 'Off', null] : [null, null];
+}
+
 function PieceView({ p, v, unit, onGo }: { p: Piece; v: Values; unit: Unit; onGo?: (id: string) => void }) {
-  const on = runs(p, v), share = pick(v.real, p.share) ?? pick(v.sim, p.share), w = pick(v.sim, p.power), water = ['pump', 'chiller', 'boiler', 'tower'].includes(p.kind), kg = pick(v.sim, p.flow), valve = pick(v.real, p.valve), state = pick(v.real, p.state);
+  const on = runs(p, v), share = pick(v.real, p.share) ?? pick(v.sim, p.share), [sim, more] = says(p, v, unit), valve = pick(v.real, p.valve), state = pick(v.real, p.state);
   const own = valve !== null ? `${Math.round(valve)}%` : state !== null ? (state > 0 ? 'On' : 'Off') : p.share ? (pick(v.real, p.share) === null ? null : `${Math.round(pick(v.real, p.share)! * 100)}%`) : null;
-  const sim = p.share ? (pick(v.sim, p.share) === null ? null : `${Math.round(pick(v.sim, p.share)! * 100)}%`) : p.kind === 'mix' ? null : w !== null ? (w > 1 ? power(w) : 'Off') : water && kg !== null ? (kg > 0.001 ? flowText(kg, true, unit) : 'Off') : null;
   const go = p.to && onGo ? { onClick: () => onGo(p.to!), role: 'button', tabIndex: 0, className: 'go', onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter') onGo(p.to!); } } : {};
   const line = (text: string | null, y: number, c: string) => text && <text x={p.x} y={y} textAnchor="middle" className={c}>{text}</text>;
   if (p.side) { // a part in a pipe or a narrow duct: its words stand beside it
     const small = p.kind === 'damper', x = p.x + (small ? 24 : 40);
-    return <g {...go}><g transform={`translate(${p.x} ${p.y}) scale(${p.scale})`}><Symbol kind={p.kind} on={on === true} share={share} /></g>{small ? <text x={x} y={p.y + 5} className={own ? 'val small' : 'ep'}>{own ?? sim ?? ''}</text> : <><text x={x} y={p.y - 14} className="name">{p.label}</text></>}</g>;
+    return <g {...go}><g transform={`translate(${p.x} ${p.y}) scale(${p.scale})`}><Symbol kind={p.kind} on={on === true} share={share} /></g>{small ? <text x={x} y={p.y + 5} className={own ? 'val small' : 'ep'}>{own ?? sim ?? ''}</text> : <><text x={x} y={p.y - 16} className="name">{p.label}</text>{(own ?? sim) && <text x={x} y={p.y + (p.kind === 'pump' ? 32 : 8)} className={own ? 'val small' : v.real ? 'ep' : 'val small'}>{own ?? (v.real ? `◇ ${sim}` : sim)}</text>}</>}</g>;
   }
   const y = p.y + 50 * Math.max(1, p.scale * 0.8);
   return (
     <g {...go}>
       <g transform={`translate(${p.x} ${p.y}) scale(${p.scale})`}><Symbol kind={p.kind} on={on === true} share={share} /></g>
-      <rect x={p.x - 62} y={y + 10} width="124" height={v.real ? 62 : 44} rx="10" className="cap" />
+      <rect x={p.x - 62} y={y + 10} width="124" height={(v.real ? (own ? 62 : 44) : 44) + (more ? 18 : 0)} rx="10" className="cap" />
       {line(p.label, y + 28, 'name mid')}
-      {v.real ? <>{own ? line(own, y + 46, 'val small') : null}{sim && line(`◇ ${sim}`, y + (own ? 64 : 48), 'ep')}</> : line(sim, y + 47, 'val small')}
+      {v.real ? <>{own ? line(own, y + 46, 'val small') : null}{sim && line(`◇ ${sim}`, y + (own ? 64 : 48), 'ep')}{more && line(more, y + (own ? 82 : 66), 'ep')}</> : <>{line(sim, y + 47, 'val small')}{line(more, y + 66, 'name')}</>}
     </g>
   );
 }
@@ -103,6 +115,14 @@ function RoomView({ r, model, v, range, unit, onRoom }: { r: RoomBox; model: Mod
       <title>{name}</title>
     </g>
   );
+}
+
+/** What the systems use now, one number for each group, and what the whole building uses. */
+export function Totals({ model, values: v }: { model: Model; values: Values }) {
+  const list = useMemo(() => totalsOf(model), [model]), sum = (names: string[]) => names.reduce<number | null>((a, n) => { const x = v.sim(n); return x === null ? a : (a ?? 0) + x; }, null);
+  const rows = list.map((t) => ({ label: t.label, fuel: t.fuel, w: sum(t.names) })).filter((t) => t.w !== null), all = pick(v.sim, WHOLE);
+  if (!rows.length) return null;
+  return <dl className="totals" aria-label="Energy use now">{rows.map((t) => <div key={t.label + t.fuel}><dt>{t.label}{t.fuel && ', fuel'}</dt><dd>{power(t.w)}</dd></div>)}{all !== null && <div data-all><dt>Whole building, electric</dt><dd>{power(all)}</dd></div>}</dl>;
 }
 
 /** The one schematic of both pages. It fits the space it gets; on a narrow screen it is pulled sideways. */

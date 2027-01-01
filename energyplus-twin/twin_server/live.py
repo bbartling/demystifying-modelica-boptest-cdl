@@ -257,6 +257,11 @@ class Live:
     def setup(self) -> str | None:
         return self.shown()["setup"]
 
+    @property
+    def minutes(self) -> int:
+        """Of one step of EnergyPlus and from one prediction to the next."""
+        return (self.settings or {}).get("options", {}).get("step_minutes", 1)
+
     def _engine(self) -> Any:
         return self.adapter.build() if hasattr(self.adapter, "build") else None
 
@@ -281,12 +286,17 @@ class Live:
             raise ValueError("live predictions are kept on disk; set TWIN_DB or TWIN_LIVE_DIR")
         header = dict(header or HEADER)
         options = {**DEFAULTS, **{k: v for k, v in options.items() if v is not None}}
+        named = header.pop("step_minutes", None)  # an option: with another step the points and the stored readings stay the same
+        step = forecast.longest_step(text, options.pop("step_minutes", None) or named or 1)
+        if step not in forecast.STEPS:
+            raise ValueError(f"step_minutes must be one of {', '.join(map(str, forecast.STEPS))}")
+        options |= {"step_minutes": step} if step > 1 else {}  # one minute is not named: setups from before this choice existed stay the same
         # Everything that would stop a segment is found now.
         source = telemetry.MemorySource(header, [])
         try:
-            first, lead, count = self._span(self.base.now().replace(second=0, microsecond=0), 2, model.location(epw)[2])
+            first, lead, count = self._span(self._full(self.base.now(), step), 2 * step, model.location(epw)[2], step)
         except Waiting:  # it can still be switched on today
-            first, lead, count = dt.datetime(2026, 1, 5, 12, tzinfo=UTC), 2, 2
+            first, lead, count = dt.datetime(2026, 1, 5, 12, tzinfo=UTC), 2 * step, 2 * step
         bound = forecast.plan(self.adapter, text, epw, source, {**options, "first_issue_at": iso(first), "lead_in_minutes": lead, "intervals": count})["bindings"]
         units = {b["point"]: b["twin_unit"] for b in bound if b["status"] == "ok"}
         with self.turn:
@@ -450,8 +460,13 @@ class Live:
                 break
 
     @staticmethod
-    def _span(first: dt.datetime, lead: int, offset: float) -> tuple[dt.datetime, int, int]:
-        """The first decision, the lead-in and the number of minutes, cut so that the weather year has all of them."""
+    def _full(at: dt.datetime, step: int) -> dt.datetime:
+        """The last full step. The steps of an hour are the same in every time zone that differs by full half hours."""
+        return at.replace(minute=at.minute - at.minute % step, second=0, microsecond=0)
+
+    @staticmethod
+    def _span(first: dt.datetime, lead: int, offset: float, step: int = 1) -> tuple[dt.datetime, int, int]:
+        """The first decision, the lead-in and the number of minutes, in full steps and cut so that the weather year has all of them."""
         local = first.astimezone(dt.timezone(dt.timedelta(hours=offset)))
         if (local.month, local.day) == (2, 29):
             raise Waiting("29 February is not in the weather year of EnergyPlus; predictions go on on 1 March")
@@ -462,6 +477,7 @@ class Live:
             since, until = (march, until) if local >= march else (year, march - dt.timedelta(days=1))
         lead = min(lead, int((local - since) / STEP))
         count = min(SEGMENT_MINUTES, int((until - STEP - local) / STEP))  # the last target is before midnight
+        lead, count = lead - lead % step, count - count % step
         if lead < 1 or count < 1:
             raise Waiting("around this midnight there is no minute to begin with; it begins in a few minutes")
         return first, lead, count
@@ -473,7 +489,7 @@ class Live:
         ms = sorted(r[0] for r in self.book.rows("SELECT step_ms FROM steps WHERE segment = ? ORDER BY k DESC LIMIT 200", found[0][0]) if r[0]) if found else []
         most = CARRIED_ROWS // max(1, points)
         if ms:
-            most = min(most, int(self.start_s * 500 / ms[len(ms) // 2]))
+            most = min(most, int(self.start_s * 500 / ms[len(ms) // 2]) * self.minutes)
         return min(asked, max(WARM_MINUTES, most))
 
     def _need_room(self) -> None:
@@ -488,7 +504,11 @@ class Live:
         self._need_room()
         now = clock.now().astimezone(UTC)
         begun = time.perf_counter()
+        step = self.minutes
         first = (now + dt.timedelta(seconds=self.start_s)).replace(second=0, microsecond=0) + STEP
+        if step > 1:  # the step that runs already counts while there is time to compute it, so that nobody waits for the next one
+            begun_step = self._full(now, step)
+            first = begun_step if now + dt.timedelta(seconds=2 * self.start_s) < begun_step + (step - 1) * STEP else begun_step + step * STEP
         with self.gate:
             wanted = self._lead(options["lead_in_minutes"], len(cfg["header"]["points"]), target)
             rows = self._carried(first - max((wanted + 5) * STEP, REVISE))
@@ -500,7 +520,9 @@ class Live:
             lead = min(wanted, int((first - start) / STEP))
             if lead < 1:
                 raise Waiting("the first readings have arrived; it begins in a minute")
-            first, lead, count = self._span(first, lead, model.location(epw)[2])
+            if lead < step:
+                raise Waiting(f"the first readings have arrived; it begins after one step of {step} minutes")
+            first, lead, count = self._span(first, lead, model.location(epw)[2], step)
             path = self._new_box(rows)
         segment = str(uuid.uuid4())
         self.state, self.text, self.segment = "starting", f"EnergyPlus repeats the last {lead} minutes", segment
@@ -513,16 +535,16 @@ class Live:
             def keep(k: int, record: dict[str, Any], chain: str, ms: float) -> None:
                 wall = clock.now()
                 issue = dt.datetime.fromisoformat(record["issue_at"])
-                warm = k >= WARM_MINUTES
+                warm = k * step >= WARM_MINUTES
                 self.book.add("steps", segment, k, record["issue_at"], record["target"], record["status"], int(warm), zlib.compress(json.dumps(record).encode()), chain, iso(wall), round((wall - issue).total_seconds(), 3), round(ms, 2))
-                if k < began:
+                if k * step < began:
                     return
-                self.last = {"issue_at": record["issue_at"], "target": record["target"], "stored_at": iso(wall), "status": record["status"], "why": record["why"], "warm": warm, "minutes_simulated": k + 1,
+                self.last = {"issue_at": record["issue_at"], "target": record["target"], "stored_at": iso(wall), "status": record["status"], "why": record["why"], "warm": warm, "minutes_simulated": (k + 1) * step,
                              "predictions": {n: {key: p[key] for key in ("value", "simulated", "correction", "last", "last_age_s")} for n, p in record["predictions"].items()},
                              "weather": record["weather"], "commands": {n: {"used": c["used"], "rule": c["rule"]} for n, c in record["commands"].items()}}
                 self._compare(run.known, follower, clock.now())
                 self.state = "running" if warm else "warming"
-                self.text = "One prediction a minute" if warm else f"Predicting, and still warming up: {k + 1} of {WARM_MINUTES} minutes are simulated"
+                self.text = ("One prediction a minute" if step == 1 else f"One prediction every {step} minutes") if warm else f"Predicting, and still warming up: {(k + 1) * step} of {WARM_MINUTES} minutes are simulated"
                 if not k % ROOM_MINUTES:
                     self._need_room()
                 if self.roll:
@@ -634,7 +656,7 @@ class Live:
     def latest(self, max_age_s: int = 900) -> dict[str, Any]:
         """The newest usable reading of every point of the link, as it came in, and what EnergyPlus alone said last. A point that nobody sent has no value.
         source is "web" when a weather service gave it: such a value is shown for as long as EnergyPlus may use it.
-        comparable: the two are of the same time, give or take three minutes, and the prediction was not withheld. Only then their difference says something."""
+        comparable: the two are of the same time, give or take three minutes or one step, and the prediction was not withheld. Only then their difference says something."""
         s = self.settings
         if not s:
             raise Off
@@ -652,7 +674,7 @@ class Live:
                 row = None
             out.append({"point": p["point"], "kind": p["kind"], "twin": p.get("twin"), "unit": si[p["point"]], "value": row["value"] if row else None, "event": iso(row["event"]) if row else None,
                         "age_s": round((now - row["event"]).total_seconds(), 1) if row else None, "source": row["source"] if row and row["source"] == telemetry.WEB else None, "simulated": (said.get(p["point"]) or {}).get("simulated"),
-                        "comparable": bool(row and target and abs((row["event"] - target).total_seconds()) <= FRESH_S)})
+                        "comparable": bool(row and target and abs((row["event"] - target).total_seconds()) <= max(FRESH_S, 60 * self.minutes))})
         return {"session": s.get("session") if s["on"] else None, "points": out}
 
     @staticmethod
@@ -671,7 +693,7 @@ class Live:
         segments = self.book.segments(since)
         names = sorted({n for s in {step[0] for step in steps} for n in segments[s]["targets"]})
         first, last = (dt.datetime.fromisoformat(steps[i][3]) for i in (0, -1)) if steps else (None, None)
-        possible = int((max(last, now - 2 * STEP) - first) / STEP) + 1 if steps else 0
+        possible = int((max(last, now - 2 * self.minutes * STEP) - first) / (self.minutes * STEP)) + 1 if steps else 0
         out = {}
         for name in names:
             rows = []

@@ -474,12 +474,14 @@ class Follower:
 
 
 class LiveForecaster(forecast.Forecaster):
-    """A forecast from a Follower: a step that is made more than 60 s after its decision time is withheld as missed, not issued."""
+    """A forecast from a Follower: a step that is made more than 60 s after its decision time is withheld as missed, not issued.
+    A longer step may be made later, as long as a minute is left before the time that it predicts."""
 
     def record(self, k: int, t: dt.datetime, *more: Any) -> dict[str, Any]:
         out = super().record(k, t, *more)
-        if out["status"] != "lead-in" and (t.astimezone(UTC) in self.source.missed or (self.source.clock.now() - t).total_seconds() > LATE_S):
-            out["status"], out["why"] = "withheld", [f"missed: made more than {LATE_S:g} s after its decision time", *out["why"]]
+        late = max(LATE_S, 60.0 * (self.step_minutes - 1))
+        if out["status"] != "lead-in" and (self.step_minutes == 1 and t.astimezone(UTC) in self.source.missed or (self.source.clock.now() - t).total_seconds() > late):
+            out["status"], out["why"] = "withheld", [f"missed: made more than {late:g} s after its decision time", *out["why"]]
         return out
 
 

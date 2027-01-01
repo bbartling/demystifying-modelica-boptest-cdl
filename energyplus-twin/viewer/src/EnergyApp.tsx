@@ -7,6 +7,7 @@ import { placeOf, families } from './layout';
 import { keep, kept, Scale, Tools, Top, topFloor, Wait } from './parts';
 import { surfacePoints } from './shape';
 import SystemTab from './SystemTab';
+import ZoneCard from './ZoneCard';
 
 const ModelTab = lazy(() => import('./ModelTab'));
 const TABS = [['3d', '3D'], ['hvac', 'HVAC'], ['model', 'Model'], ['bills', 'Guideline 14']] as const;
@@ -23,14 +24,14 @@ export default function EnergyApp() {
   const [tab, setTab] = useState<Tab>((TABS.find(([t]) => `#${t}` === location.hash) ?? TABS[0])[0]), [unit, setUnit] = useState<Unit>(kept('unit', 'F') === 'C' ? 'C' : 'F'), [season, setSeason] = useState<Season>(kept('season', 'winter') === 'summer' ? 'summer' : 'winter');
   const [model, setModel] = useState<Model | null>(null), [error, setError] = useState(''), [locked, setLocked] = useState(false), [again, setAgain] = useState(0);
   const [base, setBase] = useState<Day | null>(null), [trial, setTrial] = useState<Day | null>(null), [turned, setTurned] = useState<Record<string, [number, number]>>({}), [wait, setWait] = useState<number | null>(null);
-  const [t, setT] = useState(540), [play, setPlay] = useState(false), [room, setRoom] = useState<number | null>(null), [roof, setRoof] = useState(false), [plan, setPlan] = useState(false), [level, setLevel] = useState<number | null>(null), [walls, setWalls] = useState(true), [system, setSystem] = useState<string | null>(null);
+  const [t, setT] = useState(540), [play, setPlay] = useState(false), [room, setRoom] = useState<number | null>(null), [roof, setRoof] = useState(false), [plan, setPlan] = useState(false), [level, setLevel] = useState<number | null>(null), [walls, setWalls] = useState(true), [system, setSystem] = useState<string | null>(null), [card, setCard] = useState<number | null>(null);
   const trouble = (e: Error) => { setWait(null); if (e instanceof Refused) setLocked(true); else setError(e.message); };
 
   useEffect(() => { keep('unit', unit); keep('season', season); }, [unit, season]);
   useEffect(() => { history.replaceState(null, '', `#${tab}`); }, [tab]);
   useEffect(() => { json<Model>('/api/pages/building').then((m) => { setModel(m); setLevel(topFloor(m)); document.title = `EnergyPlus · ${m.name}`; }, trouble); }, [again]);
   useEffect(() => { // the agent may publish another model at any time: the page follows
-    const timer = setInterval(() => { if (!document.hidden) json<Model>('/api/pages/building').then((m) => setModel((old) => { if (!old || old.sha256 === m.sha256) return old; setLevel(topFloor(m)); setRoom(null); setTurned({}); setSystem(null); return m; }), () => undefined); }, 60000);
+    const timer = setInterval(() => { if (!document.hidden) json<Model>('/api/pages/building').then((m) => setModel((old) => { if (!old || old.sha256 === m.sha256) return old; setLevel(topFloor(m)); setRoom(null); setCard(null); setTurned({}); setSystem(null); return m; }), () => undefined); }, 60000);
     return () => clearInterval(timer);
   }, []);
   useEffect(() => {
@@ -69,16 +70,17 @@ export default function EnergyApp() {
     <main data-dark={dark || undefined} style={tab === '3d' ? { background: `radial-gradient(120% 90% at 50% 35%, ${sky(light.height)}, color-mix(in srgb, ${sky(light.height)} 82%, #6d6256))` } : undefined}>
       {locked ? <Token onDone={() => { setLocked(false); setAgain(again + 1); }} /> : error ? <div className="center"><p>{error}</p><button onClick={() => { setError(''); setTurned({}); setAgain(again + 1); }}>Try again</button></div> : !model ? <Wait /> : (
         <>
-          <Building model={model} temps={model.zones.map((z) => at(day, roomPoints(day, z).temp, t))} others={null} range={ROOMS} unit={unit} picked={room} onPick={setRoom} roof={roof} plan={plan} level={level} active={tab === '3d'} light={light} dial={dial()}
+          <Building model={model} temps={model.zones.map((z) => at(day, roomPoints(day, z).temp, t))} others={null} range={ROOMS} unit={unit} picked={room} onPick={(z) => { setRoom(z); if (card !== null) setCard(z); }} details={card} onDetails={setCard} roof={roof} plan={plan} level={level} active={tab === '3d'} light={light} dial={dial()}
             physics={walls ? surfacePoints(model).flatMap((s) => { const v = at(day, s.name, t); return v === null ? [] : [{ key: s.name, name: s.label, at: s.at, value: degrees(v, unit) }]; }) : []} />
-          {tab === '3d' && room === null && <Tools model={model} level={level} onLevel={(l) => { setLevel(l); setRoom(null); }} roof={roof} onRoof={() => setRoof(!roof)} plan={plan} onPlan={() => { setPlan(!plan); setRoof(false); }} physics={surfacePoints(model).length ? walls : null} onPhysics={() => setWalls(!walls)} />}
+          {tab === '3d' && card !== null && <ZoneCard id={model.zones[card].id} onClose={() => setCard(null)} />}
+          {tab === '3d' && room === null && card === null && <Tools model={model} level={level} onLevel={(l) => { setLevel(l); setRoom(null); setCard(null); }} roof={roof} onRoof={() => setRoof(!roof)} plan={plan} onPlan={() => { setPlan(!plan); setRoof(false); }} physics={surfacePoints(model).length ? walls : null} onPhysics={() => setWalls(!walls)} />}
           {tab === 'hvac' && <SystemTab model={model} values={{ sim: (n) => at(day, n, t), real: null, target: (z) => { const p = pair(z); return p && middle(p); } }} range={ROOMS} unit={unit} onRoom={showRoom} source="" chosen={system} onChoose={setSystem} />}
           {tab === 'model' && <Suspense fallback={<Wait />}><ModelTab key={model.sha256} /></Suspense>}
-          {tab === 'bills' && <Bills key={model.sha256} />}
+          {tab === 'bills' && <Bills key={model.sha256} sha256={model.sha256} />}
         </>
       )}
-      <Top tabs={TABS} tab={tab} onTab={(x) => { setTab(x); setRoom(null); }} unit={unit} onUnit={() => setUnit(unit === 'F' ? 'C' : 'F')}><h1>{model?.name ?? ''}</h1></Top>
-      {timed && room !== null && <div className="pill"><button onClick={() => setRoom(null)}>Back</button><button onClick={() => openSystem(room)}>HVAC</button>{Object.keys(turned).length > 0 && <button onClick={() => setTurned({})}>Reset setpoints</button>}</div>}
+      <Top tabs={TABS} tab={tab} onTab={(x) => { setTab(x); setRoom(null); setCard(null); }} unit={unit} onUnit={() => setUnit(unit === 'F' ? 'C' : 'F')}><h1>{model?.name ?? ''}</h1></Top>
+      {timed && room !== null && <div className="pill"><button onClick={() => setRoom(null)}>Back</button><button onClick={() => openSystem(room)}>HVAC</button>{tab === '3d' && <button aria-pressed={card !== null} onClick={() => setCard(card === null ? room : null)}>Details</button>}{Object.keys(turned).length > 0 && <button onClick={() => setTurned({})}>Reset setpoints</button>}</div>}
       {timed && room === null && Object.keys(turned).length > 0 && <div className="pill"><button onClick={() => setTurned({})}>Reset setpoints</button></div>}
       {timed && model && !error && !locked && (
         <footer className="clock">

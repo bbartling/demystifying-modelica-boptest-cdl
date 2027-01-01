@@ -21,9 +21,14 @@ CATEGORIES = (("coilsystem:cooling", "cooling coil system"), ("coilsystem:heatin
               ("airterminal:", "air terminal"), ("outdoorair:mixer", "outdoor air mixer"), ("airloophvac:outdoorairsystem", "outdoor air system"),
               ("airloophvac:zonesplitter", "splitter"), ("airloophvac:zonemixer", "mixer"), ("airloophvac:supplyplenum", "plenum"), ("airloophvac:returnplenum", "plenum"),
               ("zonehvac:airdistributionunit", "air distribution unit"), ("airloophvac:unitary", "unitary system"), ("humidifier:", "humidifier"),
-              ("heatexchanger:airtoair", "heat recovery"), ("zonehvac:", "zone unit"), ("boiler:", "boiler"), ("chiller:", "chiller"), ("pump:", "pump"))
+              ("heatexchanger:airtoair", "heat recovery"), ("zonehvac:", "zone unit"), ("boiler:", "boiler"), ("chiller:", "chiller"), ("pump:", "pump"), ("headeredpumps:", "pump"), ("coolingtower:", "cooling tower"))
 # Schedules that only these kinds of objects use can be driven without a side effect on the rest of the building.
 HVAC_USERS = ("availabilitymanager", "fan:", "coil", "zonehvac:", "airterminal:", "airloophvac", "setpointmanager", "controller:", "humidifier:", "zonecontrol:")
+
+
+# What the plant uses and what it gives: electricity, output, name of its point, words for it.
+PLANT = {"pump": ("Pump Electricity Rate", None, "", ""), "chiller": ("Chiller Electricity Rate", "Chiller Evaporator Cooling Rate", "cooling_w", "heat from the water"),
+         "boiler": ("Boiler Electricity Rate", "Boiler Heating Rate", "heating_w", "heat to the water"), "cooling tower": ("Cooling Tower Fan Electricity Rate", None, "", "")}
 
 
 def slug(text: str) -> str:
@@ -275,6 +280,8 @@ class _Builder:
                 self.read(ident, "heating_w", "W", "Heating Coil Heating Rate", name, f"{name} heat to the air")
                 if "water" not in item.kind.casefold() and "steam" not in item.kind.casefold():
                     self.read(ident, "power_w", "W", "Heating Coil Electricity Rate", name, f"{name} electric power")
+                    self.fuel(ident, row, "Heating Coil", name)
+                self.water(ident, item, row)
             elif e["category"] == "cooling coil":
                 for part, text in (("total", "heat from the air"), ("sensible", "sensible heat from the air"), ("latent", "latent heat from the air")):
                     if part == "latent" and "water" in item.kind.casefold():
@@ -282,11 +289,20 @@ class _Builder:
                     self.read(ident, f"{part}_cooling_w", "W", f"Cooling Coil {part.title()} Cooling Rate", name, f"{name} {text}")
                 if "water" not in item.kind.casefold():
                     self.read(ident, "power_w", "W", "Cooling Coil Electricity Rate", name, f"{name} electric power")
+                self.water(ident, item, row)
                 self.node(ident, "inlet", [row.get("air_inlet_node_name", "")], name, humidity=True)
                 self.node(ident, "outlet", [row.get("air_outlet_node_name", "")], name, humidity=True)
             elif e["category"] == "fan":
                 self.read(ident, "power_w", "W", "Fan Electricity Rate", name, f"{name} electric power")
                 self.read(ident, "flow_kg_s", "kg/s", "Fan Air Mass Flow Rate", name, f"{name} air flow")
+            elif e["category"] in PLANT:
+                electric, output, leaf, text = PLANT[e["category"]]
+                if row.get("fuel_type", "electricity").casefold() == "electricity":
+                    self.read(ident, "power_w", "W", electric, name, f"{name} electric power")
+                else:
+                    self.fuel(ident, row, "Boiler", name)
+                if output:
+                    self.read(ident, leaf, "W", output, name, f"{name} {text}")
             elif e["category"] == "zone unit":
                 self.node(ident, "outlet", [row.get("air_outlet_node_name", "")], name)
                 if (act := self.schedule(row.get("availability_schedule_name", ""))):
@@ -331,6 +347,19 @@ class _Builder:
             owner = self.ident("surface", face["name"])
             for side in face["sides"]:
                 self.read(owner, f"{side}_temp_c", "degC", f"Surface {side.title()} Face Temperature", face["name"], f"{face['name']} {side} face")
+
+    def fuel(self, ident: str, row: Mapping[str, Any], part: str, name: str) -> None:
+        """What a part burns, when it does."""
+        kind = str(row.get("fuel_type") or "")
+        if kind and kind.casefold() != "electricity":
+            self.read(ident, "fuel_w", "W", f"{part} {kind} Rate", name, f"{name} {kind}")
+
+    def water(self, ident: str, item: Item, row: Mapping[str, Any]) -> None:
+        """The water through a coil, with what its largest flow is called, so that a page can say how far the valve is open."""
+        if (node := row.get("water_inlet_node_name")):
+            point = self.read(ident, "water_flow_kg_s", "kg/s", "System Node Mass Flow Rate", node, f"{item.get(0)} water flow")
+            most = number(str(row.get("design_water_flow_rate") or row.get("maximum_water_flow_rate") or ""))
+            self.points[point] |= {"coil": [item.kind, item.get(0)], "most_m3_s": most}
 
     def root(self, ident: str) -> str:
         while (up := self.equipment[ident]["parent"]) is not None:

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { Edges, Html, OrbitControls, RoundedBox } from '@react-three/drei';
 import * as THREE from 'three';
-import { brief, degrees, inkOn, type Model, plain, type Range, sky, tint, type Unit } from './data';
+import { brief, degrees, inkOn, mix, type Model, plain, type Range, sky, tint, type Unit } from './data';
 import { build, dispose, type Shape, type Side, spotOf } from './shape';
 
 const none = () => null;
@@ -35,9 +35,11 @@ function Walls({ side, night }: { side: Side; night: number }) {
   );
 }
 
-function Room({ geometry, volume, color, on, picked, onHover, onPick }: {
-  geometry: THREE.BufferGeometry; volume: THREE.BufferGeometry; color: string; on: boolean; picked: boolean; onHover: (e: ThreeEvent<PointerEvent> | null) => void; onPick: () => void;
+/** The colour is the temperature. The room that is looked at gets a deeper shade and an outline, and while there is one the others step back. */
+function Room({ geometry, volume, color: warm, on, picked, back, onHover, onPick, onDetails }: {
+  geometry: THREE.BufferGeometry; volume: THREE.BufferGeometry; color: string; on: boolean; picked: boolean; back: boolean; onHover: (e: ThreeEvent<PointerEvent> | null) => void; onPick: () => void; onDetails?: () => void;
 }) {
+  const color = picked ? mix(warm, '#14283c', 0.24) : on ? mix(warm, '#14283c', 0.12) : back ? mix(warm, '#efe9dd', 0.6) : warm;
   const air = useRef<THREE.Mesh>(null), grow = useRef(0.001);
   useFrame((_, dt) => {
     grow.current += ((picked ? 1 : on ? 0.35 : 0.001) - grow.current) * ease(9, dt);
@@ -49,12 +51,14 @@ function Room({ geometry, volume, color, on, picked, onHover, onPick }: {
   useMemo(() => volume.computeBoundingBox(), [volume]);
   return (
     <>
-      <mesh geometry={geometry} receiveShadow onPointerMove={(e) => { e.stopPropagation(); onHover(e); }} onPointerOut={() => onHover(null)} onClick={(e) => { e.stopPropagation(); if (e.delta <= 5) onPick(); }}>
+      <mesh geometry={geometry} receiveShadow onPointerMove={(e) => { e.stopPropagation(); onHover(e); }} onPointerOut={() => onHover(null)} onClick={(e) => { e.stopPropagation(); if (e.delta <= 5) onPick(); }}
+        onContextMenu={(e) => { e.stopPropagation(); e.nativeEvent.preventDefault(); if (e.delta <= 5) onDetails?.(); }}>
         <meshStandardMaterial color={color} roughness={0.95} emissive={color} emissiveIntensity={0.18} />
+        <Edges threshold={30} color={mix(warm, '#14283c', 0.45)} lineWidth={1.2} raycast={none} />
       </mesh>
       <mesh ref={air} geometry={volume} raycast={none} renderOrder={3}>
-        <meshStandardMaterial color={color} transparent opacity={picked ? 0.62 : 0.4} depthWrite={false} emissive={color} emissiveIntensity={0.25} />
-        {picked && <Edges threshold={30} color="#2b2a28" lineWidth={1.5} raycast={none} />}
+        <meshStandardMaterial color={color} transparent opacity={picked ? 0.72 : 0.45} depthWrite={false} emissive={color} emissiveIntensity={0.25} />
+        {picked && <Edges threshold={30} color="#14283c" lineWidth={2.5} raycast={none} />}
       </mesh>
     </>
   );
@@ -221,8 +225,8 @@ function Sun({ shape, height, direction, north }: { shape: Shape; height: number
 export const Diamond = () => <svg className="diamond" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1l5 5-5 5-5-5z" /></svg>;
 
 /** temps: what is shown in the rooms, °C. others: EnergyPlus beside it, where `temps` comes from sensors. */
-export default function Building({ model, temps, others, range, unit, picked, onPick, roof, plan, level, active, light, dial, physics }: {
-  model: Model; temps: (number | null)[]; others: (number | null)[] | null; range: Range; unit: Unit; picked: number | null; onPick: (zone: number | null) => void; roof: boolean; plan: boolean; dial: Dial | null; physics: Physics[]; level: number | null; active: boolean; light: { height: number; direction: number };
+export default function Building({ model, temps, others, range, unit, picked, onPick, roof, plan, level, active, light, dial, physics, details = null, onDetails }: {
+  model: Model; temps: (number | null)[]; others: (number | null)[] | null; range: Range; unit: Unit; picked: number | null; onPick: (zone: number | null) => void; roof: boolean; plan: boolean; dial: Dial | null; physics: Physics[]; level: number | null; active: boolean; light: { height: number; direction: number }; details?: number | null; onDetails?: (zone: number) => void;
 }) {
   const shape = useMemo(() => build(model, level), [model, level]);
   useEffect(() => () => dispose(shape), [shape]);
@@ -245,7 +249,7 @@ export default function Building({ model, temps, others, range, unit, picked, on
         {shape.inner && <mesh geometry={shape.inner} raycast={none} castShadow receiveShadow><meshStandardMaterial color="#fffaf0" roughness={0.9} side={THREE.DoubleSide} /></mesh>}
         {shape.sides.map((s, i) => <Walls key={i} side={s} night={night} />)}
         {shape.rooms.map((r) => (
-          <Room key={r.zone} geometry={r.floor} volume={r.volume} color={tint(temps[r.zone], range)} on={hover?.zone === r.zone} picked={picked === r.zone}
+          <Room key={r.zone} geometry={r.floor} volume={r.volume} color={tint(temps[r.zone], range)} on={hover?.zone === r.zone} picked={picked === r.zone || details === r.zone} back={picked !== null || details !== null} onDetails={onDetails && (() => onDetails(r.zone))}
             onHover={(e) => setHover(e && !e.buttons ? { zone: r.zone, x: e.nativeEvent.clientX, y: e.nativeEvent.clientY } : null)} onPick={() => onPick(picked === r.zone ? null : r.zone)} />
         ))}
         {shape.roof && <Roof key={model.sha256} geometry={shape.roof} on={roof} height={Math.max(6, size * 0.16)} />}
@@ -257,7 +261,7 @@ export default function Building({ model, temps, others, range, unit, picked, on
         {spot && dial && <Thermostat spot={spot} dial={dial} face={face} />}
       </Canvas>
       <div className="face" ref={face} />
-      <div className="tags" ref={tags} data-plan={plan || undefined}>{shape.rooms.map((r) => <button key={r.zone} data-zone={r.zone} style={{ background: tint(temps[r.zone], range), color: inkOn(tint(temps[r.zone], range)) }} onClick={() => onPick(r.zone)} aria-label={`${plain(model.zones[r.zone].name)} ${tag(r.zone)}`}>{others ? <span><i />{tag(r.zone)}</span> : tag(r.zone)}{others && others[r.zone] !== null && <em><Diamond />{degrees(others[r.zone], unit)}</em>}{names && <small>{names[r.zone]}</small>}</button>)}</div>
+      <div className="tags" ref={tags} data-plan={plan || undefined}>{shape.rooms.map((r) => <button key={r.zone} data-zone={r.zone} style={{ background: tint(temps[r.zone], range), color: inkOn(tint(temps[r.zone], range)) }} onClick={() => onPick(r.zone)} onContextMenu={onDetails && ((e) => { e.preventDefault(); onDetails(r.zone); })} aria-label={`${plain(model.zones[r.zone].name)} ${tag(r.zone)}`}>{others ? <span><i />{tag(r.zone)}</span> : tag(r.zone)}{others && others[r.zone] !== null && <em><Diamond />{degrees(others[r.zone], unit)}</em>}{names && <small>{names[r.zone]}</small>}</button>)}</div>
       {!spot && physics.length > 0 && <div className="chips" ref={chips}>{physics.map((p) => <span key={p.key} data-key={p.key}><Diamond /><i>{p.name}</i> <b>{p.value}</b></span>)}</div>}
       {active && hover && !spot && <div className="tip" style={{ left: hover.x, top: hover.y }}>{plain(model.zones[hover.zone].name)} <b>{tag(hover.zone)}</b></div>}
     </div>

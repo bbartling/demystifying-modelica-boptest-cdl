@@ -1,12 +1,10 @@
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { json, words } from './api';
+import { Fold, List, type Setting, type Wall, Walls } from './facts';
 
-interface Setting { name: string; value: string; why?: string }
-interface Wall { name: string; kinds: string[]; area_m2: number; r_ip: number | null; layers: { name: string; mm: number | null }[] }
 interface Weather { file: string; place: string; source: string; latitude: number; longitude: number; elevation_m: number; days: { month: number; day: number; low: number; high: number; sun: number }[] }
 const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 const F = (c: number) => Math.round(c * 1.8 + 32);
-const spaced = (v: unknown) => String(v).replace(/([a-z])([A-Z])/g, '$1 $2');
 
 /** The lowest and highest temperature of every day of the weather file, and the sun below. */
 function Year({ w }: { w: Weather }) {
@@ -71,28 +69,11 @@ function Idf({ text }: { text: string }) {
   );
 }
 
-
-const List = ({ rows }: { rows: Setting[] }) => <dl className="facts">{rows.map((r) => <div key={r.name + r.value}><dt>{r.name}</dt><dd>{spaced(r.value)}</dd>{r.why && <p>{r.why}</p>}</div>)}</dl>;
-/** A part of the page that opens. Its content is made when it is opened first. */
-function Fold({ name, says, open = false, children }: { name: string; says?: string; open?: boolean; children: () => React.ReactNode }) {
-  const [seen, setSeen] = useState(open);
-  return <details className="fold" open={open} onToggle={(e) => { if (e.currentTarget.open) setSeen(true); }}><summary>{name}{says && <span>{says}</span>}</summary>{seen && children()}</details>;
-}
 function IdfFile() {
   const [text, setText] = useState<string | null>(null), [error, setError] = useState('');
   useEffect(() => { words('/api/model/idf').then(setText, (e) => setError(e.message)); }, []);
   return error ? <p>{error}</p> : text === null ? <div className="dots" /> : <Idf text={text} />;
 }
-function Walls({ walls }: { walls: Wall[] }) {
-  return <div className="walls">{walls.map((w) => (
-    <section key={w.name}>
-      <h3>{spaced(w.name)}{w.r_ip !== null && <b>R-{w.r_ip}</b>}</h3><p className="soft">{w.kinds.join(', ')}, {Math.round(w.area_m2 * 10.764).toLocaleString('en-US')} ft²</p>
-      <ol>{w.layers.map((l, i) => <li key={i} style={{ flexGrow: Math.max(40, Math.min(160, l.mm ?? 40)) }}><span>{spaced(l.name)}</span>{l.mm ? <em>{(l.mm / 25.4).toFixed(1)} in</em> : null}</li>)}</ol>
-      <p className="ends"><span>Outside</span><span>Inside</span></p>
-    </section>
-  ))}</div>;
-}
-
 interface Inputs { energy: Setting[]; heat: Setting[]; heat_more: Setting[]; walls: Wall[]; weather: Weather }
 /** What EnergyPlus runs with. To be read: the AI agent makes the changes through the API. */
 export default function ModelTab() {

@@ -12,7 +12,7 @@ NF_APP = ROOT / "demystifying-modelica-boptest-cdl" / "labs" / "tutorial10" / "n
 PLATFORM_CALL = re.compile(r"/api/v[12]/(point|bacnet|command|apps)\b")
 PLATFORM_NAME = re.compile(r"normal ?framework|\bbacnet\b", re.I)
 ADAPTERS = {"viewer/src/edge.ts", "viewer/src/nf.ts"}  # the only files of the core folder that call the platform
-PORTABLE = ("controller/thermostat_core.js", "edge/sequence_core.js", "edge/service.js", "edge/fake_outputs.js", "edge/health.js", "edge/units.js")
+PORTABLE = ("controller/heating_thermostat.cdl.js", "controller/thermostat_core.js", "edge/sequence_core.js", "edge/service.js", "edge/fake_outputs.js", "edge/health.js", "edge/units.js")
 
 
 def sources(suffixes: tuple[str, ...]) -> list[Path]:
@@ -56,7 +56,7 @@ class BoundaryTests(unittest.TestCase):
             text = code_of(TWIN / rel)
             self.assertIsNone(PLATFORM_CALL.search(text), rel)
             for name in re.findall(r"require\('([^']+)'\)", text):
-                self.assertIn(name.split("/")[-1], ("thermostat_core.js", "sequence_core.js", "node:fs", "node:os"), f"{rel} needs {name}")
+                self.assertIn(name.split("/")[-1], ("heating_thermostat.cdl.js", "thermostat_core.js", "sequence_core.js", "node:fs", "node:os"), f"{rel} needs {name}")
 
     def test_nothing_in_the_core_reaches_into_the_app(self):
         for path in sources((".js", ".ts", ".tsx", ".py")):
