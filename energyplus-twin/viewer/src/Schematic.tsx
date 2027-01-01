@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { degrees, type Model, mix, plain, power, type Range, tint, inkOn, type Unit } from './data';
+import { brief, degrees, type Model, mix, plain, power, type Range, tint, inkOn, type Unit } from './data';
 import { type Drawing, type Piece, type Plate, type RoomBox, roomNames, type Run, type Spot } from './layout';
 import { HEAT, COOL, Symbol } from './symbols';
 
@@ -99,7 +99,7 @@ function RoomView({ r, model, v, range, unit, onRoom }: { r: RoomBox; model: Mod
     <g {...act}>
       <rect x={r.x} y={r.y} width={r.w} height={r.h} rx="12" fill={color} className="room" />
       <text x={cx} y={r.y + 27} textAnchor="middle" style={{ fontSize: 21, fontWeight: 650, fill: inkOn(color) }}>{degrees(now, unit)}{both && sim !== null && <tspan style={{ fontSize: 14, fontWeight: 500 }}> ◇{degrees(sim, unit)}</tspan>}</text>
-      <text x={cx} y={r.y + 50} textAnchor="middle" style={{ fontSize: 12.5, fill: inkOn(color) }}>{name.length > 17 ? `${name.slice(0, 16)}…` : name}</text>
+      <text x={cx} y={r.y + 50} textAnchor="middle" style={{ fontSize: 12.5, fill: inkOn(color) }}>{brief(name, 17)}</text>
       <title>{name}</title>
     </g>
   );
@@ -123,7 +123,15 @@ export default function Schematic({ model, drawing: d, values: v, range, unit, o
         {d.pieces.map((p) => <PieceView key={p.id} p={p} v={v} unit={unit} onGo={onGo} />)}
         {d.rooms.map((r) => <RoomView key={r.zone} r={r} model={model} v={v} range={range} unit={unit} onRoom={onRoom} />)}
         {d.tiles && <g><rect x={d.tiles.x} y={d.tiles.y} width={d.tiles.w} height={d.tiles.h} rx="22" className="plate" /><text x={d.tiles.x + 20} y={d.tiles.y + 30} className="name" style={{ fontSize: 17 }}>{d.tiles.zones.length} rooms</text>
-          {d.tiles.zones.map((z, i) => <rect key={z} x={d.tiles!.x + 20 + (i % d.tiles!.cols) * d.tiles!.size + 2} y={d.tiles!.y + 44 + Math.floor(i / d.tiles!.cols) * d.tiles!.size + 2} width={d.tiles!.size - 4} height={d.tiles!.size - 4} rx="6" fill={tint(now(z), range)} className="tile" onClick={() => onRoom(z)} onPointerMove={(e) => setHover({ zone: z, x: e.clientX, y: e.clientY })} onPointerLeave={() => setHover(null)} />)}</g>}
+          {d.tiles.zones.map((z, i) => {
+            const { cell: [w, h], cols, named } = d.tiles!, x = d.tiles!.x + 20 + (i % cols) * w, y = d.tiles!.y + 44 + Math.floor(i / cols) * h, color = tint(now(z), range), name = plain(model.zones[z].name);
+            return (
+              <g key={z} className="tile" role={named ? 'button' : undefined} tabIndex={named ? 0 : undefined} aria-label={`${name}, thermostat`} onClick={() => onRoom(z)} onKeyDown={(e) => { if (e.key === 'Enter') onRoom(z); }} onPointerMove={(e) => setHover({ zone: z, x: e.clientX, y: e.clientY })} onPointerLeave={() => setHover(null)}>
+                <rect x={x + 2} y={y + 2} width={w - 4} height={h - 4} rx={named ? 9 : 6} fill={color} />
+                {named && <><text x={x + w / 2} y={y + 24} textAnchor="middle" style={{ fontSize: 18, fontWeight: 650, fill: inkOn(color) }}>{degrees(now(z), unit)}</text><text x={x + w / 2} y={y + 43} textAnchor="middle" style={{ fontSize: 12, fill: inkOn(color) }}>{brief(name, 17)}</text></>}
+              </g>
+            );
+          })}</g>}
       </svg>
       {hover && <div className="tip" style={{ left: hover.x, top: hover.y }}>{plain(model.zones[hover.zone].name)} <b>{degrees(now(hover.zone), unit, 1)}</b></div>}
     </div>

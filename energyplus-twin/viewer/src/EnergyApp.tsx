@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { json, Refused, type Season, simulatedDay, useToken } from './api';
 import Bills from './Bills';
 import Building, { type Dial } from './Building';
-import { around, at, clock, type Day, degrees, isDark, middle, type Model, plain, ROOMS, roomPoints, sky, slug, step, sun, type Unit } from './data';
+import { around, at, clock, type Day, dayName, degrees, isDark, middle, type Model, plain, ROOMS, roomPoints, sky, slug, step, sun, type Unit } from './data';
 import { placeOf, families } from './layout';
 import { keep, kept, Scale, Tools, Top, topFloor, Wait } from './parts';
 import { surfacePoints } from './shape';
@@ -23,7 +23,7 @@ export default function EnergyApp() {
   const [tab, setTab] = useState<Tab>((TABS.find(([t]) => `#${t}` === location.hash) ?? TABS[0])[0]), [unit, setUnit] = useState<Unit>(kept('unit', 'F') === 'C' ? 'C' : 'F'), [season, setSeason] = useState<Season>(kept('season', 'winter') === 'summer' ? 'summer' : 'winter');
   const [model, setModel] = useState<Model | null>(null), [error, setError] = useState(''), [locked, setLocked] = useState(false), [again, setAgain] = useState(0);
   const [base, setBase] = useState<Day | null>(null), [trial, setTrial] = useState<Day | null>(null), [turned, setTurned] = useState<Record<string, [number, number]>>({}), [wait, setWait] = useState<number | null>(null);
-  const [t, setT] = useState(540), [play, setPlay] = useState(false), [room, setRoom] = useState<number | null>(null), [roof, setRoof] = useState(false), [level, setLevel] = useState<number | null>(null), [walls, setWalls] = useState(true), [system, setSystem] = useState<string | null>(null);
+  const [t, setT] = useState(540), [play, setPlay] = useState(false), [room, setRoom] = useState<number | null>(null), [roof, setRoof] = useState(false), [plan, setPlan] = useState(false), [level, setLevel] = useState<number | null>(null), [walls, setWalls] = useState(true), [system, setSystem] = useState<string | null>(null);
   const trouble = (e: Error) => { setWait(null); if (e instanceof Refused) setLocked(true); else setError(e.message); };
 
   useEffect(() => { keep('unit', unit); keep('season', season); }, [unit, season]);
@@ -69,9 +69,9 @@ export default function EnergyApp() {
     <main data-dark={dark || undefined} style={tab === '3d' ? { background: `radial-gradient(120% 90% at 50% 35%, ${sky(light.height)}, color-mix(in srgb, ${sky(light.height)} 82%, #6d6256))` } : undefined}>
       {locked ? <Token onDone={() => { setLocked(false); setAgain(again + 1); }} /> : error ? <div className="center"><p>{error}</p><button onClick={() => { setError(''); setTurned({}); setAgain(again + 1); }}>Try again</button></div> : !model ? <Wait /> : (
         <>
-          <Building model={model} temps={model.zones.map((z) => at(day, roomPoints(day, z).temp, t))} others={null} range={ROOMS} unit={unit} picked={room} onPick={setRoom} roof={roof} level={level} active={tab === '3d'} light={light} dial={dial()}
+          <Building model={model} temps={model.zones.map((z) => at(day, roomPoints(day, z).temp, t))} others={null} range={ROOMS} unit={unit} picked={room} onPick={setRoom} roof={roof} plan={plan} level={level} active={tab === '3d'} light={light} dial={dial()}
             physics={walls ? surfacePoints(model).flatMap((s) => { const v = at(day, s.name, t); return v === null ? [] : [{ key: s.name, name: s.label, at: s.at, value: degrees(v, unit) }]; }) : []} />
-          {tab === '3d' && room === null && <Tools model={model} level={level} onLevel={(l) => { setLevel(l); setRoom(null); }} roof={roof} onRoof={() => setRoof(!roof)} physics={surfacePoints(model).length ? walls : null} onPhysics={() => setWalls(!walls)} />}
+          {tab === '3d' && room === null && <Tools model={model} level={level} onLevel={(l) => { setLevel(l); setRoom(null); }} roof={roof} onRoof={() => setRoof(!roof)} plan={plan} onPlan={() => { setPlan(!plan); setRoof(false); }} physics={surfacePoints(model).length ? walls : null} onPhysics={() => setWalls(!walls)} />}
           {tab === 'hvac' && <SystemTab model={model} values={{ sim: (n) => at(day, n, t), real: null, target: (z) => { const p = pair(z); return p && middle(p); } }} range={ROOMS} unit={unit} onRoom={showRoom} source="" chosen={system} onChoose={setSystem} />}
           {tab === 'model' && <Suspense fallback={<Wait />}><ModelTab key={model.sha256} /></Suspense>}
           {tab === 'bills' && <Bills key={model.sha256} />}
@@ -87,7 +87,7 @@ export default function EnergyApp() {
             <p><b>{clock(t)}</b><span>{wait !== null ? `Simulating ${wait}%` : outside !== null ? `${degrees(outside, unit)} outside` : ''}</span></p>
             <input type="range" min={0} max={1439} value={t} aria-label="Time of day" style={{ background: `linear-gradient(90deg, ${hours})` }} onChange={(e) => { setPlay(false); setT(Number(e.target.value)); }} />
           </div>
-          <div className="season">{(['winter', 'summer'] as const).map((s) => <button key={s} aria-pressed={season === s} onClick={() => setSeason(s)}>{s === 'winter' ? 'Winter' : 'Summer'}</button>)}</div>
+          <div className="season">{(['winter', 'summer'] as const).map((s) => <button key={s} aria-pressed={season === s} onClick={() => setSeason(s)}>{dayName(model, s)}</button>)}</div>
           <Scale range={ROOMS} unit={unit} />
         </footer>
       )}

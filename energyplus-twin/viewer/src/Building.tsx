@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { Edges, Html, OrbitControls, RoundedBox } from '@react-three/drei';
 import * as THREE from 'three';
-import { degrees, inkOn, type Model, plain, type Range, sky, tint, type Unit } from './data';
+import { brief, degrees, inkOn, type Model, plain, type Range, sky, tint, type Unit } from './data';
 import { build, dispose, type Shape, type Side, spotOf } from './shape';
 
 const none = () => null;
@@ -15,7 +15,7 @@ function Walls({ side, night }: { side: Side; night: number }) {
   useFrame(({ camera }, dt) => {
     camera.getWorldDirection(look);
     look.y = 0;
-    const facing = -look.normalize().dot(side.normal) > 0.12, m = solid.current!;
+    const facing = look.length() > 0.05 && -look.normalize().dot(side.normal) > 0.12, m = solid.current!;
     m.opacity += ((facing ? 0.1 : 1) - m.opacity) * ease(7, dt);
     m.transparent = m.opacity < 0.98;
     m.depthWrite = !m.transparent;
@@ -80,13 +80,14 @@ function Roof({ geometry, on, height }: { geometry: THREE.BufferGeometry; on: bo
   );
 }
 
-function Fit({ shape }: { shape: Shape }) {
+/** All of the building on the screen: from the side, or as a floor plan from straight above with its long side along the long side of the screen. */
+function Fit({ shape, plan }: { shape: Shape; plan: boolean }) {
   const camera = useThree((s) => s.camera), size = useThree((s) => s.size);
   const controls = useThree((s) => s.controls) as unknown as { target: THREE.Vector3; update: () => void; minDistance: number; maxDistance: number } | null;
   const wide = size.width > size.height;
   useEffect(() => {
     const view = camera as THREE.PerspectiveCamera, center = shape.box.getCenter(new THREE.Vector3()), s = shape.box.getSize(new THREE.Vector3());
-    const dir = new THREE.Vector3(0.45, 0.85, 0.75).normalize(), side = new THREE.Vector3(0, 1, 0).cross(dir).normalize(), up = dir.clone().cross(side);
+    const dir = (!plan ? new THREE.Vector3(0.45, 0.85, 0.75) : s.x > s.z === wide ? new THREE.Vector3(0, 1, 0.001) : new THREE.Vector3(0.001, 1, 0)).normalize(), side = new THREE.Vector3(0, 1, 0).cross(dir).normalize(), up = dir.clone().cross(side);
     const tall = Math.tan(THREE.MathUtils.degToRad(view.fov) / 2), far = Math.max(...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
       const p = new THREE.Vector3(i & 1 ? 0.5 : -0.5, i & 2 ? 0.5 : -0.5, i & 4 ? 0.5 : -0.5).multiply(s);
       return p.dot(dir) + Math.max(Math.abs(p.dot(up)) / (tall * 0.66), Math.abs(p.dot(side)) / (tall * view.aspect * 0.8));
@@ -97,7 +98,7 @@ function Fit({ shape }: { shape: Shape }) {
     view.updateProjectionMatrix();
     if (controls) { controls.target.copy(center); controls.minDistance = 0.8; controls.maxDistance = far * 2; controls.update(); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shape, controls, camera, wide]);
+  }, [shape, controls, camera, wide, plan]);
   return null;
 }
 
@@ -147,30 +148,32 @@ function Thermostat({ spot, dial, face }: { spot: Spot; dial: Dial; face: React.
 }
 
 /** Puts the temperature tags over their rooms. Larger rooms first; a tag that would cover another one waits until you come closer. */
-function Place({ shape, tags, hide }: { shape: Shape; tags: React.RefObject<HTMLDivElement | null>; hide: boolean }) {
+function Place({ shape, tags, hide, names }: { shape: Shape; tags: React.RefObject<HTMLDivElement | null>; hide: boolean; names: string[] | null }) {
   const spots = useMemo(() => shape.rooms.map((r) => {
     r.volume.computeBoundingBox();
     const b = r.volume.boundingBox!, s = b.getSize(new THREE.Vector3());
-    return { zone: r.zone, at: b.getCenter(new THREE.Vector3()).setY(b.min.y + 0.6), area: s.x * s.z };
+    return { zone: r.zone, at: r.at.clone().setY(b.min.y + 0.6), area: s.x * s.z };
   }).sort((a, b) => b.area - a.area), [shape]);
   const p = useMemo(() => new THREE.Vector3(), []), turn = useRef(0);
   useFrame(({ camera, size }) => {
     if (turn.current++ % 2) return;
-    // Every room that has the space gets its measured value first. Where there is still space, a tag shows EnergyPlus as well.
-    const placed: { zone: string; el: HTMLElement; x: number; y: number; tall: number }[] = [];
-    const free = (x: number, y: number, tall: number, me?: HTMLElement) => !placed.some((t) => t.el !== me && Math.abs(t.x - x) < 64 && Math.abs(t.y - y) < tall + t.tall);
+    // Every room that has the space gets its measured value first. Where there is still space, a tag shows EnergyPlus and, on the floor plan, the name as well.
+    const placed: { zone: number; el: HTMLElement; x: number; y: number; tall: number; wide: number }[] = [];
+    const free = (x: number, y: number, tall: number, wide: number, me?: HTMLElement) => !placed.some((t) => t.el !== me && Math.abs(t.x - x) < wide + t.wide && Math.abs(t.y - y) < tall + t.tall);
     for (const s of hide ? [] : spots) {
       p.copy(s.at).project(camera);
       const x = ((p.x + 1) / 2) * size.width, y = ((1 - p.y) / 2) * size.height, el = tags.current?.querySelector<HTMLElement>(`[data-zone="${s.zone}"]`);
-      if (!el || p.z > 1 || x < 20 || y < 60 || x > size.width - 20 || y > size.height - 60 || !free(x, y, 16)) continue;
-      placed.push({ zone: String(s.zone), el, x, y, tall: 16 });
+      if (!el || p.z > 1 || x < 20 || y < 60 || x > size.width - 20 || y > size.height - 60 || !free(x, y, 16, 32)) continue;
+      placed.push({ zone: s.zone, el, x, y, tall: 16, wide: 32 });
       el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`;
     }
     for (const t of placed) {
-      if (free(t.x, t.y, 30, t.el)) t.tall = 30;
-      t.el.toggleAttribute('data-small', t.tall === 16);
+      const wide = names ? Math.max(32, Math.min(70, names[t.zone].length * 3.3 + 14)) : 32, tall = names ? 40 : 30;
+      const more = free(t.x, t.y, tall, wide, t.el);
+      if (more) { t.tall = tall; t.wide = wide; }
+      t.el.toggleAttribute('data-small', !more);
     }
-    const shown = new Set(placed.map((t) => t.zone));
+    const shown = new Set(placed.map((t) => String(t.zone)));
     tags.current?.querySelectorAll<HTMLElement>('[data-zone]').forEach((el) => { el.style.visibility = shown.has(el.dataset.zone!) ? 'visible' : 'hidden'; });
   });
   return null;
@@ -218,15 +221,15 @@ function Sun({ shape, height, direction, north }: { shape: Shape; height: number
 export const Diamond = () => <svg className="diamond" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1l5 5-5 5-5-5z" /></svg>;
 
 /** temps: what is shown in the rooms, °C. others: EnergyPlus beside it, where `temps` comes from sensors. */
-export default function Building({ model, temps, others, range, unit, picked, onPick, roof, level, active, light, dial, physics }: {
-  model: Model; temps: (number | null)[]; others: (number | null)[] | null; range: Range; unit: Unit; picked: number | null; onPick: (zone: number | null) => void; roof: boolean; dial: Dial | null; physics: Physics[]; level: number | null; active: boolean; light: { height: number; direction: number };
+export default function Building({ model, temps, others, range, unit, picked, onPick, roof, plan, level, active, light, dial, physics }: {
+  model: Model; temps: (number | null)[]; others: (number | null)[] | null; range: Range; unit: Unit; picked: number | null; onPick: (zone: number | null) => void; roof: boolean; plan: boolean; dial: Dial | null; physics: Physics[]; level: number | null; active: boolean; light: { height: number; direction: number };
 }) {
   const shape = useMemo(() => build(model, level), [model, level]);
   useEffect(() => () => dispose(shape), [shape]);
   const [hover, setHover] = useState<{ zone: number; x: number; y: number } | null>(null);
   const [touched, setTouched] = useState(false), tags = useRef<HTMLDivElement>(null), chips = useRef<HTMLDivElement>(null), face = useRef<HTMLDivElement>(null); // one fixed place for the face of the thermostat: a place that changes while the page loads leaves it empty
   const spot = useMemo(() => (picked === null ? null : spotOf(model, model.zones[picked].name, shape.thick)), [model, picked, shape]);
-  const tag = (z: number) => degrees(temps[z], unit);
+  const tag = (z: number) => degrees(temps[z], unit), names = useMemo(() => (plan ? model.zones.map((z) => brief(plain(z.name), 19)) : null), [model, plan]);
   const night = THREE.MathUtils.clamp((2 - light.height) / 8, 0, 1), size = shape.box.getSize(new THREE.Vector3()).length();
   const c = shape.box.getCenter(new THREE.Vector3());
   return (
@@ -246,15 +249,15 @@ export default function Building({ model, temps, others, range, unit, picked, on
             onHover={(e) => setHover(e && !e.buttons ? { zone: r.zone, x: e.nativeEvent.clientX, y: e.nativeEvent.clientY } : null)} onPick={() => onPick(picked === r.zone ? null : r.zone)} />
         ))}
         {shape.roof && <Roof key={model.sha256} geometry={shape.roof} on={roof} height={Math.max(6, size * 0.16)} />}
-        <OrbitControls makeDefault enableDamping dampingFactor={0.08} autoRotate={!touched && picked === null} autoRotateSpeed={0.45} maxPolarAngle={1.45} />
-        <Fit shape={shape} />
+        <OrbitControls makeDefault enableDamping dampingFactor={0.08} autoRotate={!touched && picked === null && !plan} autoRotateSpeed={0.45} maxPolarAngle={1.45} />
+        <Fit shape={shape} plan={plan} />
         <Fly to={spot} />
-        <Place shape={shape} tags={tags} hide={spot !== null} />
+        <Place shape={shape} tags={tags} hide={spot !== null} names={names} />
         {!spot && <Diamonds list={physics} chips={chips} />}
         {spot && dial && <Thermostat spot={spot} dial={dial} face={face} />}
       </Canvas>
       <div className="face" ref={face} />
-      <div className="tags" ref={tags}>{shape.rooms.map((r) => <button key={r.zone} data-zone={r.zone} style={{ background: tint(temps[r.zone], range), color: inkOn(tint(temps[r.zone], range)) }} onClick={() => onPick(r.zone)} aria-label={`${plain(model.zones[r.zone].name)} ${tag(r.zone)}`}>{others ? <span><i />{tag(r.zone)}</span> : tag(r.zone)}{others && others[r.zone] !== null && <em><Diamond />{degrees(others[r.zone], unit)}</em>}</button>)}</div>
+      <div className="tags" ref={tags} data-plan={plan || undefined}>{shape.rooms.map((r) => <button key={r.zone} data-zone={r.zone} style={{ background: tint(temps[r.zone], range), color: inkOn(tint(temps[r.zone], range)) }} onClick={() => onPick(r.zone)} aria-label={`${plain(model.zones[r.zone].name)} ${tag(r.zone)}`}>{others ? <span><i />{tag(r.zone)}</span> : tag(r.zone)}{others && others[r.zone] !== null && <em><Diamond />{degrees(others[r.zone], unit)}</em>}{names && <small>{names[r.zone]}</small>}</button>)}</div>
       {!spot && physics.length > 0 && <div className="chips" ref={chips}>{physics.map((p) => <span key={p.key} data-key={p.key}><Diamond /><i>{p.name}</i> <b>{p.value}</b></span>)}</div>}
       {active && hover && !spot && <div className="tip" style={{ left: hover.x, top: hover.y }}>{plain(model.zones[hover.zone].name)} <b>{tag(hover.zone)}</b></div>}
     </div>

@@ -5,10 +5,15 @@ export interface Link { from: string; to: string; section: string; by?: string; 
 export interface Network { id: string; name: string; medium: string; parts: Part[]; links: Link[] }
 export interface Model {
   name: string; sha256: string; place: { latitude: number | null; longitude: number | null }; north: number;
-  zones: Zone[]; surfaces: Face[]; windows: Face[]; shading: { vertices: number[] }[]; networks: Network[]; alone: Part[];
+  zones: Zone[]; surfaces: Face[]; windows: Face[]; shading: { vertices: number[] }[]; networks: Network[]; alone: Part[]; days?: { winter: string; summer: string };
 }
 export interface Day { date: string; step_min: number; series: Record<string, (number | null)[]> }
 export type Unit = 'F' | 'C';
+/** What a day is called. A model of a part of the year has days of its own in it, and they are named by their date. */
+export const dayName = (model: Model | null, season: 'winter' | 'summer') => {
+  const d = model?.days?.[season];
+  return !d || d.endsWith(season === 'winter' ? '-01-15' : '-07-15') ? (season === 'winter' ? 'Winter' : 'Summer') : new Date(`${d}T12:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+};
 
 /** A value of the day at minute t, straight between two readings. */
 export function at(day: Day | null, name: string | undefined, t: number): number | null {
@@ -38,6 +43,9 @@ export const plain = (name: string) => {
   const spaced = name.slice(name.lastIndexOf(':') + 1).replace(/_/g, ' ').replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace(/\s+/g, ' ').trim();
   return spaced === spaced.toUpperCase() ? spaced.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase()) : spaced;
 };
+
+/** A long name keeps its beginning and its end: rooms of one kind differ at the end. */
+export const brief = (name: string, most: number) => (name.length <= most ? name : `${name.slice(0, Math.ceil(most * 0.5)).trimEnd()}…${name.slice(name.length - Math.floor(most * 0.5) + 1).trimStart()}`);
 
 export const degrees = (c: number | null, unit: Unit, digits = 0) => (c === null ? '–' : `${(unit === 'F' ? c * 1.8 + 32 : c).toFixed(digits).replace(/^-0$/, '0')}°`);
 export const power = (w: number | null) => (w === null ? '–' : Math.abs(w) >= 950 ? `${(w / 1000).toFixed(Math.abs(w) < 9500 ? 1 : 0)} kW` : `${Math.round(w)} W`);

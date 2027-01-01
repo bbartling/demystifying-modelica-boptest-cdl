@@ -26,10 +26,11 @@ def _read(text: str, root: Path) -> idf.Model:
 
 
 @lru_cache(maxsize=4)
-def _building(text: str, root: Path, sha256: str) -> dict[str, Any]:
+def _building(text: str, root: Path, sha256: str, called: str) -> dict[str, Any]:
     m = _read(text, root)
     site, named = m.one("Site:Location"), m.one("Building")
-    return pages.building(m, pages.title(named.get(0) if named else ""), {"latitude": site and idf.number(site.get(1)), "longitude": site and idf.number(site.get(2))}, sha256)
+    own = named.get(0).strip() if named else ""
+    return pages.building(m, pages.title(called if own.casefold() in pages.NAMELESS else own), {"latitude": site and idf.number(site.get(1)), "longitude": site and idf.number(site.get(2))}, sha256)
 
 
 @lru_cache(maxsize=4)
@@ -59,25 +60,30 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, repo: Any, folder: Pa
             return model.calibration()["model"]["weather_file"]
         return next((i["weather_file"] for i in revisions.imports() if i.get("weather_file") and snap.sha256 in (i.get("sha256"), (i.get("conversion") or {}).get("sha256"))), "")
 
+    def shape(snap: Any) -> dict[str, Any]:
+        called = next((i.get("title") for i in revisions.imports() if snap.sha256 in (i.get("sha256"), (i.get("conversion") or {}).get("sha256"), *(f["sha256"] for f in (i.get("derived_files") or {}).values()))), None)
+        return made(lambda: _building(snap.text, adapter.root, snap.sha256, called or "Building"))
+
     def answer_day(season: str, rooms: dict[str, list[float]], begin: bool) -> Response:
         snap = active()
         wanted = made(lambda: pages.commands(_read(snap.text, adapter.root), rooms))
-        key = days.key(season, snap.sha256, snap.weather_sha256, wanted)
+        day = pages.seasons(_read(snap.text, adapter.root))[season]
+        key = days.key(f"{season} {day}", snap.sha256, snap.weather_sha256, wanted)
         found = days.get(key)
         if found:
             return Response(found, media_type="application/json", headers={"Content-Encoding": "gzip", "Cache-Control": "no-store"})
         if not begin:
             raise fail(404, "not found", "this day was not simulated yet; POST asks for it")
-        state = days.ask(season, key, wanted)
+        state = days.ask(season, key, wanted, day)
         if "error" in state:
             raise fail(500, "the day could not be simulated", state["error"])
         return JSONResponse(state, 202)
 
     @app.get("/api/pages/building", tags=["pages"])
     def page_building():
-        """Shape, rooms, air and water of the active model, as the 3D view and the HVAC schematic draw them."""
+        """Shape, rooms, air and water of the active model, as the 3D view and the HVAC schematic draw them, and the two days that can be simulated."""
         snap = active()
-        return JSONResponse(made(lambda: _building(snap.text, adapter.root, snap.sha256)))
+        return JSONResponse({**shape(snap), "days": {k: d.isoformat() for k, d in pages.seasons(_read(snap.text, adapter.root)).items()}})
 
     @app.get("/api/pages/inputs", tags=["pages"])
     def page_inputs():
@@ -104,7 +110,7 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, repo: Any, folder: Pa
     def building_file():
         """The building file for an edge device: shape, schematic, points, the header of the live link and the Guideline 14 result of the active model. It holds no IDF and no weather file."""
         snap = active()
-        page = made(lambda: _building(snap.text, adapter.root, snap.sha256))
+        page = shape(snap)
         doc = made(lambda: pages.package(_read(snap.text, adapter.root), page, snap.weather_sha256, result(snap)))
         return Response(json.dumps(doc, separators=(",", ":")), media_type="application/json", headers={"Content-Disposition": f'attachment; filename="{doc["id"]}.building.json"', "Cache-Control": "no-store"})
 

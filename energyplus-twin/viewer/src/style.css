@@ -47,6 +47,7 @@ aside [aria-pressed='true'] .diamond path { stroke: #fff; } [data-dark] aside [a
 .tags button:hover { border-color: #2b2a28; }
 .tags button:has(em) { border-radius: 14px; }
 .tags button span { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.tags small { display: none; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; line-height: 1.2; } .tags[data-plan] small { display: block; } .tags[data-plan] [data-small] small { display: none; } .tags[data-plan] button:not([data-small]) { border-radius: 12px; }
 .tags button i { border: 1.5px solid var(--paper); }
 .tags em, .chips span { display: flex; align-items: center; gap: 5px; font-style: normal; font-size: 13px; color: #4c2f80; background: rgb(255 253 248 / 0.9); border: 1.5px dashed var(--purple); border-radius: 5px; }
 .tags em { margin: 4px -4px 0; padding: 1px 7px; } .tags [data-small] em { display: none; }
@@ -103,7 +104,7 @@ input[type='range']::-moz-range-thumb { width: 14px; height: 14px; border-radius
 .hvac .name { font-size: 15px; fill: #5f5b53; } .hvac .mid { font-weight: 600; fill: #2b2a28; } .hvac .val { font-size: 21px; font-weight: 650; letter-spacing: -0.02em; } .hvac .small { font-size: 16px; } .hvac .ep { font-size: 14.5px; font-weight: 600; fill: #5d36a3; }
 .dot { fill: var(--green); } .gem { fill: none; stroke: var(--purple); stroke-width: 2; }
 .house { fill: var(--paper); stroke: #8d877b; stroke-width: 3; stroke-linejoin: round; } .room { stroke: var(--paper); stroke-width: 3; filter: drop-shadow(0 3px 7px rgb(0 0 0 / 0.14)); }
-.go, .tile { cursor: pointer; } .go:hover .house, .go:hover .room, .tile:hover { stroke: #2b2a28; } .tile:hover { stroke-width: 2; }
+.go, .tile { cursor: pointer; } .go:hover .house, .go:hover .room, .tile:hover rect { stroke: #2b2a28; } .tile:hover rect { stroke-width: 2; }
 .wheel { animation: spin 1.2s linear infinite; transform-box: fill-box; transform-origin: center; }
 @keyframes spin { to { transform: rotate(360deg); } }
 

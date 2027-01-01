@@ -11,14 +11,16 @@ import json
 import re
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
 from . import flow, geometry, graph, idf, physics, profiles
 
 FORMAT = "building-package/v2"
-SEASONS = {"winter": "01-14", "summer": "07-14"}  # a day earlier: the first day lets the building settle and is not shown
+SEASONS = {"winter": (1, 15), "summer": (7, 15)}  # the day that is shown; the run starts a day earlier and lets the building settle
+YEAR = 2026  # of every run, see model.MODEL_YEAR
+NAMELESS = {"", "none", "building", "new building", "untitled", "not specified"}
 STEP_MIN = 10
 KEEP_DAYS = 24
 SETPOINTS = ("heating_setpoint_c", "cooling_setpoint_c")
@@ -29,10 +31,31 @@ def title(name: str) -> str:
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z])|[_\s]+", " ", name).strip() or "Building"
 
 
+def seasons(m: idf.Model) -> dict[str, date]:
+    """The cold and the warm day that the page shows. A model that was made for a part of the year is shown in that part only: outside of it
+    its schedules and its control may mean nothing. Then it is the working day nearest to the middle of January and of July."""
+    year = [date(YEAR, 1, 1) + timedelta(days=i) for i in range(365)]
+    covered: set[date] = set()
+    for i in m.all("RunPeriod"):
+        try:
+            begin, end = (date(YEAR, int(i.get(k)), min(int(i.get(k + 1)), 28) if int(i.get(k)) == 2 else int(i.get(k + 1))) for k in (1, 4))
+        except ValueError:  # a period that says no dates leaves nothing out
+            covered.update(year)
+        else:
+            covered.update(d for d in year if (begin <= d <= end if begin <= end else d >= begin or d <= end))
+    fit = [d for d in year if d in covered and d - timedelta(days=1) in covered and d.weekday() < 5]
+    away = lambda d, to: min((d - to).days % 365, (to - d).days % 365)
+    return {name: min(fit, key=lambda d: away(d, date(YEAR, *day))) if fit else date(YEAR, *day) for name, day in SEASONS.items()}
+
+
 # --- the building ------------------------------------------------------------------------------
 def held(m: idf.Model) -> dict[str, tuple[float | None, float | None]]:
     """Setpoints that never change, by zone. A schedule with hours in it is seen in the simulated day instead."""
     constant = {i.get(0).casefold(): idf.number(i.get(2)) for i in m.all("Schedule:Constant")}
+    for i in m.all("Schedule:Compact"):
+        values = {v for f in i.fields[2:] if (v := idf.number(f)) is not None}
+        if len(values) == 1:
+            constant[i.get(0).casefold()] = values.pop()
     dual = {i.get(0).casefold(): (constant.get(i.get(1).casefold()), constant.get(i.get(2).casefold())) for i in m.all("ThermostatSetpoint:DualSetpoint")}
     return {i.get(1).casefold(): dual[name.casefold()] for i in m.all("ZoneControl:Thermostat") for name in i.fields[3:] if name.casefold() in dual}
 
@@ -106,6 +129,7 @@ FT2 = 10.7639  # in a square metre
 CFM = 2118.88  # in a cubic metre a second
 LOADS = (("Lights", "Lighting", 3, {"watts/area": (5, "W/ft²", 1 / FT2), "lightinglevel": (4, "W", 1), "watts/person": (6, "W per person", 1)}),
          ("ElectricEquipment", "Plug loads", 3, {"watts/area": (5, "W/ft²", 1 / FT2), "equipmentlevel": (4, "W", 1), "watts/person": (6, "W per person", 1)}),
+         ("OtherEquipment", "Other equipment", 4, {"watts/area": (6, "W/ft²", 1 / FT2), "power/area": (6, "W/ft²", 1 / FT2), "equipmentlevel": (5, "W", 1), "watts/person": (7, "W per person", 1), "power/person": (7, "W per person", 1)}),
          ("People", "People", 3, {"people": (4, "people", 1), "people/area": (5, "people per 1,000 ft²", 1000 / FT2), "area/person": (6, "ft² per person", FT2)}),
          ("ZoneInfiltration:DesignFlowRate", "Air leakage", 3, {"flow/zone": (4, "cfm", CFM), "flow/area": (5, "cfm/ft²", CFM / FT2), "flow/exteriorarea": (6, "cfm/ft² outside", CFM / FT2), "flow/exteriorwallarea": (6, "cfm/ft² wall", CFM / FT2), "airchanges/hour": (7, "air changes an hour", 1)}))
 
@@ -208,8 +232,8 @@ class Days:
         self.lock = threading.Lock()
 
     @staticmethod
-    def key(season: str, sha256: str, weather_sha256: str | None, commands: Mapping[str, float]) -> str:
-        return hashlib.sha256(json.dumps([STEP_MIN, season, sha256, weather_sha256, commands], sort_keys=True).encode()).hexdigest()[:24]
+    def key(day: str, sha256: str, weather_sha256: str | None, commands: Mapping[str, float]) -> str:
+        return hashlib.sha256(json.dumps([STEP_MIN, day, sha256, weather_sha256, commands], sort_keys=True).encode()).hexdigest()[:24]
 
     def get(self, key: str) -> bytes | None:
         if key not in self.memory and self.folder and (path := self.folder / f"{key}.json.gz").is_file():
@@ -228,7 +252,7 @@ class Days:
             for old in sorted(self.folder.glob("*.json.gz"), key=lambda p: p.stat().st_mtime)[:-KEEP_DAYS]:
                 old.unlink(missing_ok=True)
 
-    def ask(self, season: str, key: str, commands: dict[str, float]) -> dict[str, Any]:
+    def ask(self, season: str, key: str, commands: dict[str, float], day: date | None = None) -> dict[str, Any]:
         """The state of this day: {"progress"} while it is made. Turned further, a day before it that nobody waits for any more is stopped."""
         with self.lock:
             job = self.jobs.get(key)
@@ -239,13 +263,13 @@ class Days:
                     for other in self.jobs.values():
                         other["stop"] = other["stop"] or other["tried"]
                 job = self.jobs[key] = {"progress": 0, "stop": False, "tried": bool(commands)}
-                threading.Thread(target=self._make, args=(season, key, commands, job), daemon=True, name="page-day").start()
+                threading.Thread(target=self._make, args=(season, key, commands, job, day or date(YEAR, *SEASONS[season])), daemon=True, name="page-day").start()
             return {"progress": job["progress"]}
 
-    def _make(self, season: str, key: str, commands: dict[str, float], job: dict[str, Any]) -> None:
+    def _make(self, season: str, key: str, commands: dict[str, float], job: dict[str, Any], day: date) -> None:
         run_id = None
         try:
-            run_id = self.start({"clock_mode": "batch", "duration_s": 2 * 86400, "step_seconds": 60 * STEP_MIN, "config": {"start_at": SEASONS[season]}, "inputs": commands})
+            run_id = self.start({"clock_mode": "batch", "duration_s": 2 * 86400, "step_seconds": 60 * STEP_MIN, "config": {"start_at": (day - timedelta(days=1)).strftime("%m-%d")}, "inputs": commands})
             while (now := self.run(run_id))["status"] not in ("completed", "stopped", "failed") and not now.get("finished"):
                 if job["stop"]:
                     self.stop(run_id)
