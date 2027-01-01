@@ -6,6 +6,14 @@ The runnable example connects a house model to a React viewer, external controll
 
 > **Status: concept.** Tested with simulated buildings and made-up data. It still needs validation in a real building before anyone relies on its predictions or fault findings.
 
+![The office app: four lights from model to live, and one room of a made-up building taken apart](energyplus-twin/viewer/images/office_room.jpg)
+
+| Model against twelve made bills | The weather file of the model |
+| --- | --- |
+| ![Monthly bars with the limits of Guideline 14](energyplus-twin/viewer/images/office_bills.jpg) | ![Lowest and highest temperature of each day, and the sun](energyplus-twin/viewer/images/office_weather.jpg) |
+
+The [office app](energyplus-twin/viewer/simple/README.md) takes an EnergyPlus model apart room by room, compares it with the bills, and then links it to a building. It also shows the heat balance settings and the whole IDF with a search. The building and the bills in the pictures are made up.
+
 ## Follow a prediction from model to meter
 
 | Stage | Try it locally | Evidence to keep |
