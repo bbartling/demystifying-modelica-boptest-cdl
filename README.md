@@ -4,6 +4,8 @@ Open Building Twin is a framework for comparing how a building behaves with what
 
 The runnable example connects a house model to a React viewer, external controllers and optional IoT adapters over HTTP. Run the simulator on a workstation, a capable edge computer or a private server. A smaller gateway can host the viewer and forward points. The simulation runs without Normal Framework.
 
+> **Status: concept.** Tested with simulated buildings and made-up data. It still needs validation in a real building before anyone relies on its predictions or fault findings.
+
 ## Follow a prediction from model to meter
 
 | Stage | Try it locally | Evidence to keep |
