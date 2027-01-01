@@ -45,6 +45,21 @@ const model = { id: 'made', name: 'Made', zones: rooms, surfaces: [], windows: [
 const day: Day = { date: '', step_min: 10, series: { 'room_2.temp_c': [21], 'box_2.damper_fraction': [0.4], 'box_2.inlet_temp_c': [13], 'box_2.outlet_temp_c': [13], 'box_2.outlet_flow_kg_s': [0.2], 'ahu.supply_temp_c': [13], 'room_13.temp_c': [21], 'rh_13.heating_w': [500], 'rh_13.outlet_temp_c': [30] } };
 const seen = (twin: string, value: number | null, simulated: number | null) => says(twin, 0, { kind: 'observation', twin, value, simulated } as Partial<Reading>);
 
+describe('an air handler with a reheat coil in every room', () => {
+  const part = (id: string, category: string, zones?: string[]) => ({ id, name: id, category, zones }), rooms = ['zone:a', 'zone:b'], all = rooms;
+  const net = { id: 'air:one', name: 'One', medium: 'air', parts: [part('m', 'outdoor air mixer', all), part('c', 'cooling coil', all), part('f', 'fan', all), part('s', 'splitter', all), part('x', 'mixer', all), part('p', 'heating coil', all), // p: a second way that is not drawn
+    ...rooms.flatMap((z) => [part(`t:${z}`, 'air terminal', [z]), part(`r:${z}`, 'heating coil', [z]), part(z, 'zone', [z])])],
+    links: [['m', 'c'], ['m', 'p'], ['p', 'f'], ['c', 'f'], ['f', 's'], ...rooms.flatMap((z) => [['s', `t:${z}`], [`t:${z}`, `r:${z}`], [`r:${z}`, z], [z, 'x']]), ['x', 'm']].map(([from, to]) => ({ from, to })) };
+  const model = { zones: rooms.map((id) => ({ id, name: id })), networks: [net], alone: [] } as unknown as Model;
+  it('keeps the coils in the rooms, and every line ends at something that is drawn', () => {
+    const family = families(model)[0], plant = drawingOf(model, null, family, family.items[0]), ids = plant.nodes.map((n) => n.id);
+    expect(ids).toContain('rooms:air:one');
+    expect(ids.filter((i) => i.startsWith('r:'))).toEqual([]);
+    expect(plant.edges.flatMap((e) => [e.from, e.to]).filter((i) => !ids.includes(i))).toEqual([]);
+    expect(plant.edges.filter((e) => e.to === 'rooms:air:one').map((e) => e.from)).toEqual(['f']);
+    expect(() => pointsOf(plant, model, null, 0, realOf(plant, []), null)).not.toThrow();
+  });
+});
 describe('one drawing for each kind of system', () => {
   const kinds = families(model);
   it('has one entry for a kind, and a list of its members in the order of their numbers', () => {

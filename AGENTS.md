@@ -53,6 +53,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2026-12-31 | this change | Site page: an air handler whose rooms have reheat coils is drawn and no longer stops the page; no line leads to a part that is not drawn. |
 | 2026-12-31 | this change | Live link: a reading counts for its sender only when the model takes it by value, unit, range and quality (`telemetry.judge`, one rule for both). The curve of a room names its session, and both small apps leave out the curve of another link or an older answer. |
 | 2026-12-31 | this change | Live link: senders can name themselves, and the site page says *BACnet* and shows the thermostat only when every room came from its own edge service for 15 minutes. Unlink names the link on the screen. While the newest prediction is withheld nothing is compared, readings of another time have no difference, a room that is off counts without a history, and nothing is judged while the model warms up. |
 | 2026-12-31 | this change | Live link: a start names its own session, readings say what was taken, an outdoor sensor counts for 15 minutes and only web weather for an hour, and weather that nobody sends is named as assumed. The small apps show no difference while a prediction is withheld, judge a building by the history of every room, forget everything when another link begins, and have arrows only beside readings of that thermostat. |

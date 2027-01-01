@@ -68,7 +68,8 @@ export function plantOf(model: Model, day: Day | null): Plant {
   for (const net of model.networks.filter((n) => n.medium === 'air')) {
     const id = `rooms:${net.id}`, s = slug(net.id);
     const zones = net.parts.filter((p) => zoneIndex.has(p.id)).map((p) => zoneIndex.get(p.id)!);
-    net.parts.filter((p) => ROOM.test(p.category.toLowerCase()) && !HIDDEN.test(p.category.toLowerCase())).forEach((p) => roomOf.set(p.id, id));
+    const boxes = new Set(net.parts.filter(terminal).map((p) => p.id)), inRoom = (p: Part) => ['heat', 'cool', 'fan'].includes(kindOf(p)) && ((zones.length > 1 && p.zones?.length === 1) || net.links.some((l) => l.to === p.id && boxes.has(l.from))); // the reheat coil of a box belongs to its room
+    net.parts.filter((p) => (ROOM.test(p.category.toLowerCase()) && !HIDDEN.test(p.category.toLowerCase())) || inRoom(p)).forEach((p) => roomOf.set(p.id, id));
     const found = walk(net, (p) => roomOf.get(p.id) ?? (HIDDEN.test(p.category.toLowerCase()) && kindOf(p) !== 'mixbox' ? null : p.id));
     const parts = new Map(net.parts.map((p) => [p.id, p])), after = new Map(found.map((e) => [e.from, e.to]));
     const start = net.parts.find((p) => kindOf(p) === 'mixbox')?.id ?? after.get(id) ?? net.parts[0]?.id;
@@ -128,7 +129,7 @@ export function plantOf(model: Model, day: Day | null): Plant {
   }
   const all = [...nodes.values()], x0 = Math.min(...all.map((n) => n.x)), y0 = Math.min(...all.map((n) => n.y));
   all.forEach((n) => { n.x -= x0; n.y -= y0; });
-  return { nodes: all, edges, width: Math.max(...all.map((n) => n.x + n.w)), height: Math.max(...all.map((n) => n.y + n.h)) };
+  return { nodes: all, edges: edges.filter((e) => nodes.has(e.from) && nodes.has(e.to)), width: Math.max(...all.map((n) => n.x + n.w)), height: Math.max(...all.map((n) => n.y + n.h)) };
 }
 
 /** Whether a part does something now. Null when the model gives no value for it. */
