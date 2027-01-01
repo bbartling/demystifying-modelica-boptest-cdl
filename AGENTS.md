@@ -53,6 +53,7 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2027-01-01 | this change | README: pictures of the office app with a made-up building and made bills. |
 | 2026-12-31 | this change | README: the project is a concept and still needs validation in a real building. |
 | 2026-12-31 | this change | Site page: an air handler whose rooms have reheat coils is drawn and no longer stops the page; no line leads to a part that is not drawn. |
 | 2026-12-31 | this change | Live link: a reading counts for its sender only when the model takes it by value, unit, range and quality (`telemetry.judge`, one rule for both). The curve of a room names its session, and both small apps leave out the curve of another link or an older answer. |
