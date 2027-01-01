@@ -68,7 +68,7 @@ export function surfacePoints(model: Model): { name: string; label: string; at: 
     const p = points(s.vertices), n = normalOf(p), at = p.reduce((a, q) => a.add(q), new THREE.Vector3()).divideScalar(p.length), kind = s.type.toLowerCase();
     const side = Math.abs(n.x) > Math.abs(n.z) ? (n.x > 0 ? 'east' : 'west') : n.z > 0 ? 'south' : 'north';
     if (kind === 'wall') at.y = Math.max(...p.map((q) => q.y));
-    return kind === 'wall' ? [{ name: `${side}_wall_in_c`, label: `${side[0].toUpperCase()}${side.slice(1)} wall`, at }] : kind === 'floor' ? [{ name: 'floor_in_c', label: 'Floor', at: at.add(new THREE.Vector3(2.5, 0.05, 2)) }] : kind === 'roof' || kind === 'ceiling' ? [{ name: 'roof_in_c', label: 'Roof', at: at.add(new THREE.Vector3(0, 0.6, 0)) }] : [];
+    return kind === 'wall' ? [{ name: `${side}_wall_in_c`, label: `${side[0].toUpperCase()}${side.slice(1)} wall`, at }] : kind === 'floor' ? [{ name: 'floor_in_c', label: 'Floor', at: at.add(new THREE.Vector3(2.5, 0.05, 2)) }] : kind === 'roof' || kind === 'ceiling' ? [{ name: 'roof_in_c', label: 'Roof', at: at.add(new THREE.Vector3(-2.5, 0.9, -2)) }] : [];
   });
 }
 
