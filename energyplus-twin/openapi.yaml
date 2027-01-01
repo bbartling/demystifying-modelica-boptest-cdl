@@ -1547,7 +1547,7 @@ paths:
       operationId: getLiveLatest
       summary: Newest reading of every point of the link, and EnergyPlus alone beside it
       responses:
-        '200': {description: 'session, and points, each with point, kind, twin, unit, value, event, age_s, source (web or null) and simulated; value is null when nobody sent one in the last 15 minutes, or in the last hour from a weather service', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '200': {description: 'session, and points, each with point, kind, twin, unit, value, event, age_s, source (web or null), simulated and comparable (both are of the same time and the prediction was not withheld); value is null when nobody sent one in the last 15 minutes, or in the last hour from a weather service', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '409': {description: No link}
   /api/live/trend:
     get:
@@ -1725,9 +1725,9 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [readings], properties: {readings: {type: array, maxItems: 1000, items: {type: object}}, sent_at: {type: string}, session: {type: string, description: 'Only for this session'}}}
+            schema: {type: object, required: [readings], properties: {readings: {type: array, maxItems: 1000, items: {type: object}}, sent_at: {type: string}, session: {type: string, description: 'Only for this session'}, sender: {type: string, maxLength: 80, description: 'A name that the sender gives itself; GET /api/live lists it by point as sent_by'}}}
       responses:
-        '202': {description: 'Take readings in; the same one twice counts once', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '202': {description: 'new, duplicates, refused, marked, unknown, and usable: how many of them count, also those that were here before', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/Invalid'}
   /api/traces:

@@ -251,7 +251,9 @@ class LiveTests(LiveCase):
             self.finish(s)
             rows = {r["target"][11:16]: r for r in self.records(s)}
             with mock.patch.object(s.base, "now", return_value=clock.now()):
-                outdoor = next(r for r in s.latest()["points"] if r["point"] == "outdoor_temp")
+                latest = {r["point"]: r for r in s.latest()["points"]}
+            outdoor, zone = latest["outdoor_temp"], latest["zone_temp"]
+            self.assertEqual((zone["value"] is not None, zone["simulated"] is not None, zone["comparable"]), (True, True, source == "web"))  # both are there, and while withheld they are no comparison
             seen[source] = (rows["18:05"]["status"], rows["18:40"]["status"], rows["18:40"]["why"], outdoor["source"], outdoor["value"] is not None)
             noon = rows["18:05"]
             self.assertAlmostEqual(noon["weather_used"]["direct_w_m2"], 600, delta=1)  # EnergyPlus had the sun that was sent
@@ -569,12 +571,42 @@ class RouteTests(unittest.TestCase):
                 # what was delivered is not what was taken: an unknown point and a reading that can not be used are named
                 got = http.post("/api/live/readings", json={"readings": [{"point": "zone_temp", "value": 20.5, "event": now}, {"point": "outdoor_temp", "value": 1, "event": "soon"}, {"point": "nobody", "value": 1, "event": now}]}).json()
                 self.assertEqual({k: got[k] for k in ("new", "duplicates", "refused", "marked", "unknown", "unknown_points", "taken_points")}, {"new": 0, "duplicates": 1, "refused": 1, "marked": 0, "unknown": 1, "unknown_points": ["nobody"], "taken_points": ["zone_temp"]})
+                # the same bad readings again: refused and marked once more, and no proof that anything arrived
+                late = (dt.datetime.now(UTC) + dt.timedelta(hours=1)).isoformat()
+                bad = [{"point": "outdoor_temp", "value": 1, "event": "soon"}, {"point": "zone_temp", "value": 20, "event": late}]
+                for _ in range(2):
+                    got = http.post("/api/live/readings", json={"readings": bad, "sender": "x"}).json()
+                    self.assertEqual({k: got[k] for k in ("duplicates", "refused", "marked", "usable", "taken_points")}, {"duplicates": 0, "refused": 1, "marked": 1, "usable": 0, "taken_points": []})
+                sent_by = lambda: {p["point"]: p["sent_by"] for p in http.get("/api/live").json()["points"]}["zone_temp"]
+                self.assertEqual(sent_by(), [""])  # a reading that does not count names nobody
                 self.assertEqual(got["session"], http.get("/api/live").json()["session"])
                 self.assertEqual(http.get("/api/live/latest").json()["session"], got["session"])
                 state = http.get("/api/live").json()
                 self.assertEqual((state["on"], state["connected"], state["by"]), (True, True, "Ann"))
                 self.assertEqual(http.get("/api/live/trend").json()["rows"], [])
                 self.assertEqual(http.post("/api/live/stop", json={}).json()["state"], "off")
+
+    def test_who_sent_the_readings_of_a_point(self):
+        clock, room = Building(dt.datetime(2026, 1, 12, 15, 0, 20, tzinfo=UTC), 60), lambda at, v=20.0: [{"point": "zone_temp", "value": v, "event": at.isoformat()}]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(live.Live, "_run", lambda self: None):
+            s = live.Live(ADAPTER, Path(tmp), clock=clock)
+            s.start(TEXT, ADAPTER.weather(), {"version_id": "test"}, None, {})
+            by = lambda of=None: {p["point"]: p["sent_by"] for p in (of or s).status()["points"]}["zone_temp"]
+            self.assertEqual(by(), [])
+            self.assertEqual(s.push(room(clock.t), sender="edge")["usable"], 1)
+            self.assertEqual(by(), ["edge"])
+            s.push(room(clock.t - 20 * MINUTE), sender="other")  # older than what can be shown
+            self.assertEqual(by(), ["edge"])
+            s.push(room(clock.t - MINUTE), sender="other")
+            self.assertEqual(by(), ["edge", "other"])
+            again = live.Live(ADAPTER, Path(tmp), clock=clock)  # a restart of the server forgets nobody
+            again.open()
+            self.assertEqual(by(again), ["edge", "other"])
+            again.close()
+            clock.t += 14 * MINUTE + dt.timedelta(seconds=30)
+            s.push(room(clock.t), sender="edge")
+            self.assertEqual(by(), ["edge"])
+            s.close()
 
     def test_made_and_measured_readings_never_share_a_session(self):
         now = dt.datetime.now(UTC).isoformat()

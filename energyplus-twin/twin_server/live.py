@@ -45,6 +45,7 @@ REVISE = dt.timedelta(hours=12)  # a correction of an older reading changes no s
 RULE = "minute-ending/v1"  # how readings and predictions are laid beside each other; part of the setup
 ROOM_MINUTES = 5  # so often the disk is looked at
 FRESH_S = 180.0  # newer than this counts as connected
+SENDERS = dt.timedelta(minutes=15)  # as long as a reading can be shown as the newest one: who sent it is remembered
 LEAD_IN = 2880  # two days give floors and walls the heat they have; after half a day the house was still 0.3 K off (examples/forecast/ACCURACY.md)
 CARRIED_ROWS = 200_000  # readings that are written again for a new segment
 DEFAULTS = {"lead_in_minutes": LEAD_IN, "weather_max_age_s": 900.0, "correction_minutes": 5.0, "correction": blend.RULE}
@@ -241,6 +242,7 @@ class Live:
         self.state, self.text, self.segment = "off", "Live predictions were never switched on", None
         self.pushed: dict[str, Any] = {"at": None, "accepted": 0, "unknown": 0, "refused": 0, "clock_ahead_s": None}
         self.last: dict[str, Any] = {}
+        self.senders: dict[str, dict[str, dt.datetime]] = {}  # point -> who sent a usable reading of it -> the newest event. '' gave no name
         self.room = live_storage.Room(self)
         self.failures, self.roll = 0, False
         self.reason: str | None = None  # a word for a failure that a person has to repair
@@ -261,6 +263,9 @@ class Live:
             self.settings = json.loads((self.folder / "live.json").read_text(encoding="utf-8"))
             self.box = max(self.folder.glob("inbox-*.db"), default=None, key=lambda p: p.name)
             self.book = Book(self.folder / "live.db")
+            if self.box:
+                with inbox.Inbox(self.box, readonly=True) as box:
+                    self._sent((doc["row"]["point"], dt.datetime.fromisoformat(doc["event"]), doc.get("sender", "")) for _, _, doc in box.entries("reading") if "marks" not in doc)
             self.text = "Switched off" + (f" by {self.settings['by']}" if self.settings.get("by") else "")
             if self.settings["on"]:
                 self._run()
@@ -291,7 +296,7 @@ class Live:
                 _keep(self.folder / f"weather-{weather_sha[:16]}.epw", epw, self.base.now())
                 self.settings = {"on": True, "session": uuid.uuid4().hex, "exclusive": exclusive, "by": by, "at": iso(self.base.now()), "header": header, "options": options, "model": {**identity, "sha256": sha, "weather_sha256": weather_sha}}
                 if old is not None and old != telemetry.Header(header).doc:
-                    self.box = None  # other points: nothing is carried over
+                    self.box, self.senders = None, {}  # other points: nothing is carried over
                 _write(self.folder / "live.json", json.dumps(self.settings, indent=1).encode())
                 self.book = self.book or Book(self.folder / "live.db")
                 if self.box is None:
@@ -373,8 +378,18 @@ class Live:
         with inbox.Inbox(path, readonly=True) as box:
             return [{**doc["row"], "receipt": doc["receipt"]} for _, _, doc in box.entries("reading") if dt.datetime.fromisoformat(doc["event"]) >= since]
 
-    def push(self, readings: list[Mapping[str, Any]], sent_at: str | None = None, session: str | None = None) -> dict[str, Any]:
-        """Take readings in. They are on disk when this returns. The same reading twice counts once."""
+    def _sent(self, rows: Any) -> None:
+        """Remember who sent the readings of the last minutes: point, event and sender of each."""
+        since = self.base.now() - SENDERS
+        for point, event, who in rows:
+            if event > since:
+                got = self.senders.setdefault(point, {})
+                got[who] = max(event, got.get(who, event))
+        self.senders = {p: kept for p, got in self.senders.items() if (kept := {w: e for w, e in got.items() if e > since})}
+
+    def push(self, readings: list[Mapping[str, Any]], sent_at: str | None = None, session: str | None = None, sender: str | None = None) -> dict[str, Any]:
+        """Take readings in. They are on disk when this returns. The same reading twice counts once. usable says how many of them count, also those
+        that were here before: a refused or marked reading never does, however often it comes. sender: a name that the sender gives itself."""
         if not self.settings or not self.settings["on"]:
             raise Off
         self.room.take_readings(len(readings))
@@ -387,11 +402,14 @@ class Live:
             rows = [dict(r) for r in readings if r.get("point") in known]
             ahead = (telemetry.clock.parse_utc(sent_at) - now).total_seconds() if sent_at else None
             with inbox.Inbox(self.box, clock=self.base) as box:
-                got = box.ingest({"readings": rows, "cursor": None})
+                got = box.ingest({"readings": rows, "cursor": None, "sender": sender})
+            self._sent((point, event, str(sender or "")[:80]) for point, event in got["usable"])
             unknown = sorted({str(r.get("point"))[:80] for r in readings} - known)[:10]
             self.pushed = {"at": now, "accepted": self.pushed["accepted"] + got["new"], "unknown": self.pushed["unknown"] + len(readings) - len(rows), "refused": self.pushed["refused"] + got["refused"] + got["marked"],
                            "clock_ahead_s": None if ahead is None else round(ahead, 1)}
-        return {"new": got["new"], "duplicates": got["duplicates"], "refused": got["refused"], "marked": got["marked"], "unknown": len(readings) - len(rows), "unknown_points": unknown, "taken_points": got["taken"], "session": now_session}
+        again = got["again"]
+        return {"new": got["new"], "duplicates": got["duplicates"] - sum(again.values()), "refused": got["refused"] + again["refused"], "marked": got["marked"] + again["marked"], "usable": len(got["usable"]),
+                "unknown": len(readings) - len(rows), "unknown_points": unknown, "taken_points": sorted({p for p, _ in got["usable"]}), "session": now_session}
 
     # --- the loop ---------------------------------------------------------------------------------
     def _work(self, stop: threading.Event) -> None:
@@ -606,11 +624,13 @@ class Live:
 
     def latest(self, max_age_s: int = 900) -> dict[str, Any]:
         """The newest usable reading of every point of the link, as it came in, and what EnergyPlus alone said last. A point that nobody sent has no value.
-        source is "web" when a weather service gave it: such a value is shown for as long as EnergyPlus may use it."""
+        source is "web" when a weather service gave it: such a value is shown for as long as EnergyPlus may use it.
+        comparable: the two are of the same time, give or take three minutes, and the prediction was not withheld. Only then their difference says something."""
         s = self.settings
         if not s:
             raise Off
         now = self.base.now().astimezone(UTC)
+        target = dt.datetime.fromisoformat(self.last["target"]) if self.last.get("target") and self.last.get("status") == "issued" else None
         with self.gate:
             source = telemetry.MemorySource(s["header"], self._carried(now - dt.timedelta(seconds=max(max_age_s, telemetry.WEB_MAX_AGE_S))))
         si = {p["point"]: next((b for a, b in telemetry.UNITS if a == p["unit"] and a not in ("%", "1") and p.get("twin")), p["unit"]) for p in s["header"]["points"]}  # without a twin it stays as it came
@@ -622,7 +642,8 @@ class Live:
             if row and (now - row["event"]).total_seconds() > telemetry.max_age(row, max_age_s):
                 row = None
             out.append({"point": p["point"], "kind": p["kind"], "twin": p.get("twin"), "unit": si[p["point"]], "value": row["value"] if row else None, "event": iso(row["event"]) if row else None,
-                        "age_s": round((now - row["event"]).total_seconds(), 1) if row else None, "source": row["source"] if row and row["source"] == telemetry.WEB else None, "simulated": (said.get(p["point"]) or {}).get("simulated")})
+                        "age_s": round((now - row["event"]).total_seconds(), 1) if row else None, "source": row["source"] if row and row["source"] == telemetry.WEB else None, "simulated": (said.get(p["point"]) or {}).get("simulated"),
+                        "comparable": bool(row and target and abs((row["event"] - target).total_seconds()) <= FRESH_S)})
         return {"session": s.get("session") if s["on"] else None, "points": out}
 
     @staticmethod
@@ -667,9 +688,10 @@ class Live:
         age = round((now - at).total_seconds(), 1) if at else None
         truth = self.book.rows("SELECT target, compared_at, event, receipt FROM truths ORDER BY id DESC LIMIT 1") if self.book else []
         s = self.settings
+        sent = {p: sorted(w for w, e in got.items() if e > now - SENDERS) for p, got in list(self.senders.items())} if s and s["on"] else {}
         return {"session": s.get("session") if s and s["on"] else None, "origin": s["header"].get("origin") if s else None, "state": self.state, "text": self.text, "reason": self.reason, "on": bool(s and s["on"]), "segment": self.segment,
                 "clocks": {"server": iso(now), "last_reading_arrived": iso(at) if at else None, "last_reading_age_s": age, "sender_ahead_s": self.pushed["clock_ahead_s"], "decision": self.last.get("issue_at"), "predicted_for": self.last.get("target"), "stored_at": self.last.get("stored_at"),
                            "last_comparison_for": truth[0][0] if truth else None, "last_measurement": truth[0][2] if truth else None, "compared_at": truth[0][1] if truth else None},
                 "connected": age is not None and age <= FRESH_S, "readings": {**{k: self.pushed[k] for k in ("accepted", "unknown", "refused")}, "corrected_too_late": self.too_late}, "last": {k: v for k, v in self.last.items() if k not in ("issue_at", "target", "stored_at")},
-                "model": s["model"] if s else None, "options": s["options"] if s else None, "points": [{k: p.get(k) for k in ("point", "kind", "unit", "twin")} for p in s["header"]["points"]] if s else [], "by": s.get("by") if s else None,
+                "model": s["model"] if s else None, "options": s["options"] if s else None, "points": [{**{k: p.get(k) for k in ("point", "kind", "unit", "twin")}, "sent_by": sent.get(p["point"], [])} for p in s["header"]["points"]] if s else [], "by": s.get("by") if s else None,
                 "stored_bytes": self.room.usage()["files_bytes"] if self.folder else 0, "storage": {k: v for k, v in self.room.state().items() if k in ("level", "why", "used_bytes", "free_bytes", "budget_bytes", "readings_taken", "resume_when")} | {"alerts": self.room.alerts()}}

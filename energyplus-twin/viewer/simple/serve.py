@@ -398,14 +398,14 @@ def rooms_now(building: str) -> dict:
         if exc.code == 409:  # not linked
             return {"session": None, "rooms": [], "points": []}
         raise
-    out = []
+    out, held = [], bool(doc["minutes"]) and doc["minutes"][-1]["status"] == "withheld"  # the newest decision counts for all, also for a room whose reading is late
     for z in doc["zones"]:
         both = [i for i, (a, b) in enumerate(zip(z.get("measured") or [], z.get("simulated") or [])) if a is not None and b is not None]
         fine = [i for i in both if z["state"][i] == "ok"]
         if both:  # an old reading is repeated each minute by the server; its own time is what counts
             i = (fine or both)[-1]
             at = datetime.fromisoformat(doc["minutes"][i]["target"]) - timedelta(seconds=0 if fine else z["age_s"][i] or 0)
-            out.append({"point": z["point"], "twin": z["twin"], "at": at.isoformat(), "sensor": z["measured"][i], "model": z["simulated"][i], "good": bool(fine), "held": doc["minutes"][i]["status"] == "withheld"})
+            out.append({"point": z["point"], "twin": z["twin"], "at": at.isoformat(), "sensor": z["measured"][i], "model": z["simulated"][i], "good": bool(fine), "held": held or doc["minutes"][i]["status"] == "withheld"})
     newest = ask(building, "/api/live/latest")
     if newest["session"] != doc["session"]:  # somebody started another link between the two answers
         return {"session": None, "rooms": [], "points": []}
@@ -639,15 +639,27 @@ def point_list(building: str) -> dict:
     return {"building": building, "bindings": [{"id": n if ":" in n or "." not in n and n not in points or n in ("zone_temp", "outdoor_temp") else f"room:{n}" if n in points else f"damper:{n}" if n.endswith(".damper_fraction") else f"temp:{n}", "real_point": "", "real_unit": ""} for n in names]}
 
 
-def link(building: str, on: bool) -> None:
+class Conflict(ValueError):
+    """What was on the screen is not what runs now."""
+
+
+def unlink(building: str, session: str | None) -> None:
+    """End the link that was on the screen, and no other one: whoever looked at a link that was replaced meanwhile ends nothing."""
+    if not session:
+        raise ValueError("The link to end has to be named. Load the page again")
+    try:
+        ask(building, "/api/live/stop", {"by": "office", "session": session})
+    except urllib.error.HTTPError as exc:
+        raise Conflict("Another link runs now, and it was not ended. Look again") if exc.code == 409 else exc
+
+
+def link(building: str, on: bool, session: str | None = None) -> None:
     """Follow a real building: outdoor air and every room. What is not sent is simply not compared. An outdoor sensor counts for 15 minutes, and a reading
     of a weather service, which says so itself, for an hour."""
     if stored(f"{building}-practice.json"):
         raise ValueError("The practice link is on. Unlink it first")
     if not on:
-        if session := ask(building, "/api/live")["session"]:
-            ask(building, "/api/live/stop", {"by": "office", "session": session})
-        return
+        return unlink(building, session)
     header, _ = practice_header(building, winter(building))
     try:
         ask(building, "/api/live/start", {"by": "office", "replaces": "", "header": {**header, "origin": "recorded", "title": "Live readings"}})
@@ -655,7 +667,7 @@ def link(building: str, on: bool) -> None:
         raise ValueError("A building is linked already") if exc.code == 409 else exc
 
 
-def practice(building: str, on: bool) -> None:
+def practice(building: str, on: bool, session: str | None = None) -> None:
     flag = CACHE / f"{building}-practice.json"
     with lock:
         if on and not flag.exists():
@@ -663,8 +675,12 @@ def practice(building: str, on: bool) -> None:
                 raise ValueError("a building is linked already")
             keep(flag.name, {"since": datetime.now(timezone.utc).isoformat()})
             threading.Thread(target=practise, args=(building,), daemon=True).start()
-        elif not on:
+        elif not on and flag.exists():
+            if (mine := (stored(flag.name) or {}).get("session")) and mine != session:
+                raise Conflict("Another link runs now, and it was not ended. Look again")
             flag.unlink(missing_ok=True)
+        elif not on:  # nobody keeps it up any more
+            unlink(building, session)
 
 
 class Page(BaseHTTPRequestHandler):
@@ -715,13 +731,16 @@ class Page(BaseHTTPRequestHandler):
                     else:
                         keep(f"{parts[1]}-bills.json", body)
                     return self.send(200, b"{}")
+                on, session = (bool(body.get("on")), body.get("session")) if isinstance(body, dict) else (bool(body), None)
                 if parts[2] == "link":
-                    link(parts[1], bool(body))
+                    link(parts[1], on, session)
                     return self.send(200, b"{}")
                 if parts[2] == "practice" and BUILDINGS[parts[1]].get("practice"):
-                    practice(parts[1], bool(body))
+                    practice(parts[1], on, session)
                     return self.send(200, b"{}")
             self.send(404, b'{"error":"not here"}')
+        except Conflict as exc:
+            self.send(409, json.dumps({"error": str(exc)}).encode())
         except ValueError as exc:
             self.send(422, json.dumps({"error": str(exc)[:300]}).encode())
         except Exception as exc:

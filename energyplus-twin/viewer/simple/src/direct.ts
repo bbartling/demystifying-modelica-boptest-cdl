@@ -1,26 +1,28 @@
 /** The site page without its small server: packed into an app of an IoT platform, with the building beside it. Readings come straight from the twin server, and the thermostat from the platform. It reads, and its one order is the hold of the thermostat. */
 import { runHookOnce } from '../../src/lib/nfHook';
 import { readEdge, readHold, readOnly } from '../../src/lib/opsRead';
-import type { Control, Took } from './link';
+import { type Control, type Raw, roomSensors, type Took } from './link';
 
-export interface EdgeStatus { mode: string; setpoints?: { heat_c: number; cool_c: number; source?: string }; enable?: { on: boolean }; field_outputs?: boolean; tick_at?: number; twin?: { ok?: boolean | null; accepted?: number; rooms?: number; session?: string | null } | null; want?: { heat: boolean; cool: boolean } | null; call?: { heat: boolean; cool: boolean } | null }
+export interface EdgeStatus { mode: string; setpoints?: { heat_c: number; cool_c: number; source?: string }; enable?: { on: boolean }; field_outputs?: boolean; tick_at?: number; twin?: { ok?: boolean | null; accepted?: number; session?: string | null; sender?: string } | null; want?: { heat: boolean; cool: boolean } | null; call?: { heat: boolean; cool: boolean } | null }
 interface Row { [key: string]: unknown }
 interface Packed { id: string; name: string; model_sha256: string; weather_sha256?: string; calibration: Row; model: Row; days: Record<string, unknown> }
 interface Zone { point: string; twin: string; sensor: string; state?: string[]; age_s?: (number | null)[]; measured?: (number | null)[]; simulated?: (number | null)[] }
 
-/** The newest minute of every room that has both, as in serve.py. The server repeats an old reading each minute with its age: its own time counts. */
+/** The newest minute of every room that has both, as in serve.py. The server repeats an old reading each minute with its age: its own time counts.
+ *  held: the newest decision was withheld. That counts for every room, also for one whose reading is late and whose last pair was fine. */
 export function newestPairs(doc: { minutes: { target: string; status?: string }[]; zones: Zone[] }) {
+  const held = doc.minutes.at(-1)?.status === 'withheld';
   return doc.zones.flatMap((z) => {
     const both = doc.minutes.map((_, i) => i).filter((i) => (z.measured?.[i] ?? null) !== null && (z.simulated?.[i] ?? null) !== null), fine = both.filter((i) => z.state?.[i] === 'ok');
     const i = (fine.length ? fine : both).at(-1);
-    return i === undefined ? [] : [{ point: z.point, twin: z.twin, at: new Date(Date.parse(doc.minutes[i].target) - (fine.length ? 0 : z.age_s?.[i] ?? 0) * 1000).toISOString(), sensor: z.measured![i]!, model: z.simulated![i]!, good: fine.length > 0, held: doc.minutes[i].status === 'withheld' }];
+    return i === undefined ? [] : [{ point: z.point, twin: z.twin, at: new Date(Date.parse(doc.minutes[i].target) - (fine.length ? 0 : z.age_s?.[i] ?? 0) * 1000).toISOString(), sensor: z.measured![i]!, model: z.simulated![i]!, good: fine.length > 0, held: held || doc.minutes[i].status === 'withheld' }];
   });
 }
 /** The state of the link in the words of the page, as in serve.py. */
-export function linkOf(s: { on: boolean; connected: boolean; state: string; text: string; session?: string | null; clocks: { last_reading_age_s: number | null }; model?: { sha256?: string; weather_sha256?: string }; origin?: string | null }, sha: string, weather?: string) {
+export function linkOf(s: { on: boolean; connected: boolean; state: string; text: string; session?: string | null; clocks: { last_reading_age_s: number | null }; model?: { sha256?: string; weather_sha256?: string }; origin?: string | null; points?: Raw['points'] }, sha: string, weather?: string) {
   const state = !s.on ? 'off' : s.model?.sha256 !== sha || (weather && s.model?.weather_sha256 !== weather) ? 'other' : !s.connected ? 'silent' : ['starting', 'waiting', 'warming'].includes(s.state) ? 'warming' : 'live';
   const practice = s.on && s.origin === 'synthetic';
-  return { state, practice, source: practice ? 'practice' as const : 'sensor' as const, can_practice: false, text: s.text, age_s: s.clocks.last_reading_age_s, raw: s };
+  return { state, practice, source: practice ? 'practice' as const : 'sensor' as const, can_practice: false, text: s.text, age_s: s.clocks.last_reading_age_s, raw: { ...s, points: s.points ?? [] } };
 }
 
 /** The page runs inside of a platform app when its address says so; there the thermostat of the edge service can be asked and turned. */
@@ -45,9 +47,12 @@ export async function holdHook(setpoints: [number, number] | null): Promise<Took
 }
 
 let packed: Promise<{ twin: string; doc: Packed } | null> | null = null;
-/** The readings of this link are those that the edge service here read: the twin server took room temperatures of it, in this very session. That something was delivered proves nothing. */
-export const fromHere = (link: { practice: boolean; raw: { session?: string | null } }, edge: EdgeStatus | null, control: Control | null) =>
-  !link.practice && !!control && !control.silent && !!edge?.twin?.ok && (edge.twin.rooms ?? 0) > 0 && !!link.raw.session && edge.twin.session === link.raw.session;
+/** The room temperatures on the screen are those that the edge service here read: in this very session, and for a quarter of an hour nobody else sent one.
+ *  A room of somebody else, or one reading without a sender, and nobody can tell what is shown: then it is a linked sensor, and no thermostat stands beside it. */
+export const fromHere = (link: { practice: boolean; raw: Pick<Raw, 'session' | 'points'> }, edge: EdgeStatus | null, control: Control | null) => {
+  const me = edge?.twin?.sender, rooms = roomSensors(link).filter((p) => p.sent_by?.length);
+  return !link.practice && !!control && !control.silent && !!edge?.twin?.ok && !!me && !!link.raw.session && edge.twin.session === link.raw.session && rooms.length > 0 && rooms.every((p) => p.sent_by!.every((who) => who === me));
+};
 const json = async (url: string) => { const r = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(20000) }); if (!r.ok) throw Object.assign(new Error(`${r.status} ${r.statusText}`), { status: r.status }); return r.json(); };
 /** null: this page has its server, which answers everything. */
 export const direct = () => (packed ??= document.querySelector('meta[name="site-source"]')?.getAttribute('content') === 'packed'

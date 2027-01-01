@@ -20,6 +20,8 @@ describe('the packed site page', () => {
     expect(newestPairs({ minutes, zones: [{ ...z, state: ['stale', 'stale'], age_s: [540, 600], measured: [20, 20], simulated: [19, 18] }] })).toEqual([{ ...same, at: '2026-01-01T09:51:00.000Z', sensor: 20, model: 18, good: false, held: false }]);
     // the outdoor temperature got too old while the rooms went on: the newest minute is no comparison
     expect(newestPairs({ minutes: [{ ...minutes[0], status: 'issued' }, { ...minutes[1], status: 'withheld' }], zones: [{ ...z, measured: [20, 21], simulated: [19, 15] }] })).toEqual([{ ...same, at: '2026-01-01T10:01:00.000Z', sensor: 21, model: 15, good: true, held: true }]);
+    // and when the reading of the room is late in that very minute, the good pair of the minute before is no comparison of now either
+    expect(newestPairs({ minutes: [{ ...minutes[0], status: 'issued' }, { ...minutes[1], status: 'withheld' }], zones: [{ ...z, measured: [20, null], simulated: [19, 15] }] })).toEqual([{ ...same, at: '2026-01-01T10:00:00.000Z', sensor: 20, model: 19, good: true, held: true }]);
   });
   it('says when the office runs another model', () => {
     const s = { on: true, connected: true, state: 'running', text: '', clocks: { last_reading_age_s: 1 }, model: { sha256: 'a' } };
@@ -57,18 +59,33 @@ describe('what counts as now', () => {
     expect(say(all(10, 0, { held: true }), live(scored(60), { why: ['weather.dry_bulb_c is older than 900 s'], weather: known }))).toEqual(['amber', 'Outdoor temperature too old']);
     expect(say(all(10, 10, { held: true }))).toEqual(['amber', 'No comparison now']);
   });
+  it('a minute before does not count while the newest prediction is withheld', () => {
+    expect(say(all(10), live(scored(60), { status: 'withheld', why: ['weather.dry_bulb_c is older than 900 s'], weather: known }))).toEqual(['amber', 'Outdoor temperature too old']);
+  });
+  it('counts a room that is off now, also when it has no history', () => {
+    const five = (minutes: number) => { const l = live({ ...scored(60, 0.2, 4), 4: { compared: minutes, rmse_of_simulation_alone: 0.2 } }); return { ...l, raw: { ...l.raw, points: l.raw.points.slice(0, 5) } } as Live; }, rooms = (off: number) => [...all(4), pair(1, { point: '4', sensor: 20.5 + off })];
+    expect(say(rooms(5), five(29))).toEqual(['amber', '1 of 5 rooms off']);
+    expect(say(rooms(5), five(30))).toEqual(['amber', '1 of 5 rooms off']);
+    expect(say(rooms(0), five(29))).toEqual(['green', 'In tune']); // four of five have a history, and the fifth is close
+  });
+  it('says nothing while the model warms up, also with the scores of the link before', () => {
+    expect(say(all(10), { ...live(), state: 'warming' })).toEqual(['amber', 'Warming up']);
+  });
   it('says which weather EnergyPlus only assumes', () => {
     const l = live(scored(60), { weather: { dry_bulb_c: { value: 1, point: 'o' }, direct_w_m2: { value: 0 }, diffuse_w_m2: { value: 0 }, wind_speed_m_s: { value: 3 }, relative_humidity_pct: { value: 40, point: 'h' } } });
     expect(assumedOf(l)).toEqual(['no sun', 'a light wind']);
     expect(say(all(10), l)).toEqual(['amber', 'Close, with assumed weather']);
+    const some = (...names: string[]) => assumedOf(live(scored(60), { weather: Object.fromEntries(['direct_w_m2', 'diffuse_w_m2', 'wind_speed_m_s', 'wind_direction_deg'].map((n) => [n, { value: 600, ...(names.includes(n) ? {} : { point: n }) }])) }));
+    expect([some('diffuse_w_m2'), some('direct_w_m2'), some('wind_direction_deg'), some()]).toEqual([['no diffuse sun'], ['no direct sun'], ['wind from the north'], []]);
   });
 });
 describe('whose readings these are', () => {
-  const now = Date.now(), edge = (twin: EdgeStatus['twin']): EdgeStatus => ({ mode: 'shadow', tick_at: now, setpoints: { heat_c: 20, cool_c: 24 }, twin }), link = { practice: false, raw: { session: 's' } }, good = { ok: true, accepted: 3, rooms: 1, session: 's' };
+  const now = Date.now(), edge = (twin: EdgeStatus['twin']): EdgeStatus => ({ mode: 'shadow', tick_at: now, setpoints: { heat_c: 20, cool_c: 24 }, twin }), room = (point: string, ...sent_by: string[]) => ({ point, kind: 'observation', twin: `${point}.temp_c`, sent_by }), link = { practice: false, raw: { session: 's', points: [room('a', 'me'), room('b'), { point: 'o', kind: 'observation', twin: 'weather.dry_bulb_c', sent_by: ['other'] }] } }, good = { ok: true, accepted: 3, session: 's', sender: 'me' };
   const here = (twin: EdgeStatus['twin'], l = link, e = edge(twin)) => fromHere(l, e, controlOf(e));
-  it('calls them BACnet only when the twin server took a room of the edge service in this session', () => {
+  it('calls them BACnet only when every room on the screen came from the edge service, in this session', () => {
     expect(here(good)).toBe(true);
-    for (const no of [{ ok: true }, { ...good, rooms: 0 }, { ...good, session: 'before' }, { ...good, ok: false }, null]) expect(here(no)).toBe(false);
+    for (const no of [{ ok: true }, { ...good, sender: undefined }, { ...good, sender: 'other' }, { ...good, session: 'before' }, { ...good, ok: false }, null]) expect(here(no)).toBe(false);
+    for (const points of [[], [room('a')], [room('a', 'me', 'other')], [room('a', '', 'me')], [room('a', 'me'), room('b', 'other')]]) expect(here(good, { ...link, raw: { session: 's', points } })).toBe(false); // somebody else sends too: nobody can tell whose value is shown
     expect(here(good, { ...link, practice: true })).toBe(false);
     expect(here(good, link, { ...edge(good), tick_at: now - 600000 })).toBe(false);
   });

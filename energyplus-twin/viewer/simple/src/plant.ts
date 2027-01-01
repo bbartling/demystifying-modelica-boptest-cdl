@@ -198,12 +198,13 @@ function boxOf(model: Model, day: Day | null, net: Network, item: Item): Plant {
   return framed(nodes, nodes.slice(1).map((n, i) => ({ id: `box|${i}`, from: nodes[i].id, to: n.id, medium: 'air', temp: first(day, ...(i ? [`${s}.outlet_temp_c`] : [`${s}.inlet_temp_c`, `${loop}.supply_temp_c`])), flow: first(day, `${s}.${i ? 'outlet' : 'inlet'}_flow_kg_s`) })));
 }
 
-/** What the building itself says about the drawing. What nobody measures stays empty: no simulated value stands in for it. `sim` is EnergyPlus alone for the same minute. `web`: the outdoor temperature when a weather service gave it. */
-export interface Real { web: Reading | null; day: Day; sim: Day; fresh: (point: string) => number | null; parts: Record<string, { on: boolean | null; says: string; temp: Reading | null; supply: Reading | null }>; moves: (e: Edge) => boolean }
+/** What the building itself says about the drawing. What nobody measures stays empty: no simulated value stands in for it. `sim` is EnergyPlus alone for the same minute. `web`: the outdoor temperature when a weather service gave it.
+ *  `unlike`: the reading of this point or series is of another time than EnergyPlus, so there is no difference between the two. */
+export interface Real { web: Reading | null; unlike: (name: string | undefined) => boolean; day: Day; sim: Day; fresh: (point: string) => number | null; parts: Record<string, { on: boolean | null; says: string; temp: Reading | null; supply: Reading | null }>; moves: (e: Edge) => boolean }
 export const FRESH_S = 300; // an older relay or valve is not shown as its state now
 const seriesOf = (twin: string) => (twin === 'weather.dry_bulb_c' ? ['site.outdoor_temp_c', 'outdoor_temp_c'] : [twin]);
 export function realOf(plant: Plant, readings: Reading[]): Real {
-  const series: Day['series'] = {}, simulated: Day['series'] = {}, byTwin = new Map<string, Reading>(), byPoint = new Map(readings.map((r) => [r.point, r]));
+  const series: Day['series'] = {}, simulated: Day['series'] = {}, byTwin = new Map<string, Reading>(), byPoint = new Map(readings.map((r) => [r.point, r])), unlike = new Set(readings.filter((r) => !r.comparable).flatMap((r) => [r.point, ...(r.twin ? seriesOf(r.twin) : [])]));
   for (const r of readings) if (r.kind === 'observation' && r.twin) for (const n of seriesOf(r.twin)) {
     if (r.value !== null) { series[n] = [r.value]; byTwin.set(r.twin, r); }
     if (r.simulated !== null) simulated[n] = [r.simulated];
@@ -223,15 +224,15 @@ export function realOf(plant: Plant, readings: Reading[]): Real {
     const kind = plant.nodes.find((n) => n.id === id)!.kind;
     if (parts[id].on && (e.medium === 'air' ? ['fan', 'cool', 'heat', 'damper'] : ['pump', 'chiller', 'boiler']).includes(kind)) running.add(net(e));
   }
-  return { web: byTwin.get('weather.dry_bulb_c')?.source === 'web' ? byTwin.get('weather.dry_bulb_c')! : null, day: { date: '', step_min: 10, series }, sim: { date: '', step_min: 10, series: simulated }, fresh, parts, moves: (e) => running.has(net(e)) };
+  return { web: byTwin.get('weather.dry_bulb_c')?.source === 'web' ? byTwin.get('weather.dry_bulb_c')! : null, unlike: (name) => !!name && unlike.has(name), day: { date: '', step_min: 10, series }, sim: { date: '', step_min: 10, series: simulated }, fresh, parts, moves: (e) => running.has(net(e)) };
 }
 
 /** Every point of a drawing: what is read from and written to the building, and what EnergyPlus says for the same thing. */
 export interface Row { label: string; way: 'read' | 'write' | 'output' | 'web'; // output: what the building commands by itself. web: from a weather service, not measured here
-   kind: 'temp' | 'state' | 'percent' | 'air' | 'water' | 'power'; real: number | null; model: number | null; at?: string } // at: when a weather service says that its value was so
+   kind: 'temp' | 'state' | 'percent' | 'air' | 'water' | 'power'; real: number | null; model: number | null; unlike?: boolean; at?: string } // unlike: the two are of different times. at: when a weather service says that its value was so
 export function pointsOf(plant: Plant, model: Model, day: Day | null, t: number, real: Real | null, control: Control | null): Row[] {
   const rows: Row[] = [], said = (name: string | undefined) => (real ? at(real.day, name, 0) : null), sim = (name: string | undefined) => (real ? at(real.sim, name, 0) : at(day, name, t));
-  const add = (label: string, way: Row['way'], kind: Row['kind'], own: number | null, name: string | undefined, as = (v: number) => v) => { const m = sim(name); if ((own !== null || name) && !rows.some((r) => r.label === label)) rows.push({ label, way, kind, real: own, model: m === null ? null : as(m) }); };
+  const add = (label: string, way: Row['way'], kind: Row['kind'], own: number | null, name: string | undefined, as = (v: number) => v, point = name) => { const m = sim(name); if ((own !== null || name) && !rows.some((r) => r.label === label)) rows.push({ label, way, kind, real: own, model: m === null ? null : as(m), ...(real?.unlike(point) ? { unlike: true } : {}) }); };
   const outdoor = (own: number | null, name: string | undefined) => { add('Outdoor air', real?.web ? 'web' : 'read', 'temp', own, name); const row = rows.find((r) => r.label === 'Outdoor air'); if (row && real?.web?.event) row.at = real.web.event; };
   const running = (v: number) => Number(v > 50), rooms = plant.nodes.filter((n) => n.kind === 'rooms'), one = rooms.length === 1 && rooms[0].zones!.length === 1 ? model.zones[rooms[0].zones![0]] : null;
   if (one) {
@@ -249,12 +250,12 @@ export function pointsOf(plant: Plant, model: Model, day: Day | null, t: number,
       const relay = n.main && ['cooling_power_w', 'compressor_heating_w'].includes(n.main);
       if (relay) { // one relay asks for heat, and EnergyPlus gives it with the compressor or, in the cold, with the backup
         const both = (n.kind === 'cool' ? [sim(n.main)] : [sim(n.main), sim(first(day, 'backup_heating_w'))]).filter((v): v is number => v !== null);
-        rows.push({ label: `${n.label} relay`, way: 'write', kind: 'state', real: real?.fresh(n.kind === 'cool' ? 'cool_relay' : 'heat_relay') ?? null, model: both.length ? running(Math.max(...both)) : null });
+        rows.push({ label: `${n.label} relay`, way: 'write', kind: 'state', real: real?.fresh(n.kind === 'cool' ? 'cool_relay' : 'heat_relay') ?? null, model: both.length ? running(Math.max(...both)) : null, ...(real?.unlike(n.kind === 'cool' ? 'cool_relay' : 'heat_relay') ? { unlike: true } : {}) });
       }
       else if (n.main === 'backup_heating_w') add('Backup heat', 'read', 'state', null, n.main, running);
       else { if (real) add(`${name} valve`, 'output', 'percent', real.fresh(`valve:${s}`), undefined); add(`${name} output`, 'read', 'power', null, n.main); if (leaves) add(`Air after ${n.label.toLowerCase()}`, 'read', 'temp', said(leaves), leaves); }
     }
-    if (['fan', 'pump', 'chiller', 'boiler', 'tower'].includes(n.kind)) add(name, 'read', 'state', real?.fresh(`status:${s}`) ?? null, n.main, (v) => Number(v > (n.kind === 'pump' ? 0.01 : 1)));
+    if (['fan', 'pump', 'chiller', 'boiler', 'tower'].includes(n.kind)) add(name, 'read', 'state', real?.fresh(`status:${s}`) ?? null, n.main, (v) => Number(v > (n.kind === 'pump' ? 0.01 : 1)), `status:${s}`);
   }
   for (const e of plant.edges) {
     const from = plant.nodes.find((n) => n.id === e.from)!, to = plant.nodes.find((n) => n.id === e.to)!;

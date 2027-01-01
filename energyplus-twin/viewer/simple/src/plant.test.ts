@@ -6,7 +6,7 @@ import { apart } from './Points';
 
 const node = (id: string, kind: Kind, label: string = kind): Node => ({ id, kind, label, name: '', x: 0, y: 0, w: 1, h: 1, extra: [] });
 const edge = (id: string, from: string, to: string, temp?: string, medium: 'air' | 'water' = 'air'): Edge => ({ id, from, to, medium, temp });
-const says = (point: string, value: number, more: Partial<Reading> = {}): Reading => ({ point, kind: 'feedback', twin: null, unit: null, value, age_s: 20, simulated: null, ...more });
+const says = (point: string, value: number, more: Partial<Reading> = {}): Reading => ({ point, kind: 'feedback', twin: null, unit: null, value, age_s: 20, simulated: null, comparable: true, ...more });
 
 describe('the drawing of a real building', () => {
   const house: Plant = { width: 1, height: 1, nodes: [node('f:fan', 'fan'), node('c:coil', 'cool'), node('h:dx', 'heat', 'Heating'), node('h:supp', 'heat', 'Backup heat'), node('rooms:all', 'rooms')],
@@ -70,6 +70,11 @@ describe('one drawing for each kind of system', () => {
     const unit: Plant = { width: 1, height: 1, edges: [], nodes: [{ ...node('h:dx', 'heat', 'Heating'), main: 'compressor_heating_w' }, { ...node('h:supp', 'heat', 'Backup heat'), main: 'backup_heating_w' }] };
     const cold = { ...day, series: { compressor_heating_w: [0], backup_heating_w: [0] } }, real = realOf(unit, [says('heat_relay', 1), seen('compressor_heating_w', null, 0), seen('backup_heating_w', null, 900)]);
     expect(pointsOf(unit, model, cold, 0, real, null)).toEqual([{ label: 'Heating relay', way: 'write', kind: 'state', real: 1, model: 1 }, { label: 'Backup heat', way: 'read', kind: 'state', real: null, model: 1 }]);
+  });
+  it('gives no difference between values of different times', () => {
+    const plant = drawingOf(model, day, kinds[1], kinds[1].items[1]), rows = (comparable: boolean) => pointsOf(plant, model, day, 0, realOf(plant, [{ ...seen('room_2.temp_c', 25, 21), comparable }]), null).filter((r) => r.label === 'Room temperature');
+    expect(rows(true).map((r) => apart(r, 'C'))).toEqual([{ text: '+4.0°', far: true }]);
+    expect(rows(false).map((r) => [r.real, r.model, apart(r, 'C')])).toEqual([[25, 21, null]]); // both are shown, and nothing is said about them
   });
   it('shows the setpoints of the thermostat as written', () => {
     const plant = drawingOf(model, day, kinds[1], kinds[1].items[1]), rows = pointsOf(plant, model, day, 0, realOf(plant, []), { heat_c: 20, cool_c: 24, held: false, writes: 'relays' });

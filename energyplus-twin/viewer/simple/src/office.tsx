@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { loadBuildings, loadModel, type Model, plain } from './data';
 import Details from './Details';
@@ -73,7 +73,12 @@ function Office() {
   const [list, setList] = useState<{ id: string; name: string }[]>([]), [id, setId] = useState(location.hash.slice(1));
   const [p, setP] = useState<Project | null>(null), [model, setModel] = useState<Model | null>(null), [rows, setRows] = useState<Minute[]>([]), [rooms, setRooms] = useState<Pair[]>([]), [picked, setPicked] = useState<string>();
   const [step, setStep] = useState<Step | null>(null), [edit, setEdit] = useState(false), [error, setError] = useState(''), [busy, setBusy] = useState(false);
-  const read = useCallback(() => (id ? get<Project>(`${id}/project`).then((x) => { setP(x); setError(''); }, (e) => setError(e.message)) : Promise.resolve()), [id]);
+  const asking = useRef(0), drawn = useRef(0);
+  const read = useCallback(() => { // a late answer changes nothing
+    if (!id) return Promise.resolve();
+    const mine = ++asking.current;
+    return get<Project>(`${id}/project`).then((x) => { if (mine > drawn.current) { drawn.current = mine; setP(x); setError(''); } }, (e) => setError(e.message));
+  }, [id]);
   useEffect(() => { loadBuildings().then((b) => { setList(b); setId((i) => (b.some((x) => x.id === i) ? i : b[0].id)); }, (e) => setError(e.message)); }, []);
   useEffect(() => {
     if (!id) return;
@@ -85,29 +90,32 @@ function Office() {
     const timer = setInterval(read, 5000);
     return () => { alive = false; clearInterval(timer); };
   }, [id, read]);
-  const now = p?.id === id ? p : null, sensor = picked && rooms.some((r) => r.point === picked) ? picked : undefined, state = now?.live.state;
+  const now = p?.id === id ? p : null, sensor = picked && rooms.some((r) => r.point === picked) ? picked : undefined, state = now?.live.state, session = now?.live.raw.session ?? null;
+  const linked = !!session && state !== 'off';
   useEffect(() => {
-    if (!id || !state || state === 'off') { setRooms([]); return; }
-    let alive = true;
-    const load = () => get<{ session: string | null; rooms: Pair[] }>(`${id}/now`).then((r) => {
-      if (!alive) return;
+    setRooms([]); setPicked(undefined); // the rooms of one link never stand beside the state of another one
+    if (!id || !linked) return;
+    let alive = true, asked = 0, last = 0;
+    const load = () => { const mine = ++asked; return get<{ session: string | null; rooms: Pair[] }>(`${id}/now`).then((r) => {
+      if (!alive || mine < last || r.session !== session) return;
+      last = mine;
       setRooms(r.rooms);
       const worst = [...r.rooms].sort((a, b) => Math.abs(b.sensor - b.model) - Math.abs(a.sensor - a.model))[0]; // the curve is that of the room that is furthest off, and stays with it
       setPicked((old) => (r.rooms.some((x) => x.point === old) ? old : worst?.point));
-    }, () => undefined); // what is there gets old by itself
+    }, () => undefined); }; // what is there gets old by itself
     load();
     const timer = setInterval(load, 15000);
     return () => { alive = false; clearInterval(timer); };
-  }, [id, state]);
+  }, [id, linked, session]);
   useEffect(() => {
     setRows([]); // the curve of another room, or of a link before, is not that of this one
-    if (!sensor || state === 'off') return;
+    if (!sensor || !linked) return;
     let alive = true;
     const load = () => trend(id, sensor).then((r) => alive && setRows(r), () => undefined);
     load();
     const timer = setInterval(load, 15000);
     return () => { alive = false; clearInterval(timer); };
-  }, [id, sensor, state === 'off', now?.live.raw.session]);
+  }, [id, sensor, linked, session]);
 
   const c = now?.calibration, live = now?.live, off = miss(rows), all = live && live.state !== 'off' ? verdict(live, rooms, Date.now()) : null;
   const assumed = assumedOf(live ?? null);
@@ -117,7 +125,7 @@ function Office() {
     odd ? ['amber', `${odd.count === odd.rooms ? (odd.rooms > 1 ? 'All rooms' : 'Room') : `${odd.count} of ${odd.rooms} rooms`} too ${odd.what} in ${odd.season}`] : ['green', 'Ready'],
     c!.pass ? ['green', c!.practice ? 'Passes · practice bills' : 'Passes · monthly'] : c!.pass === false ? ['red', 'Not there yet'] : ['amber', c!.working ? 'Simulating a year' : 'Needs bills'],
     live!.state === 'off' ? ['grey', 'Not linked'] : live!.state === 'silent' ? ['red', 'Went silent'] : ['green', live!.practice ? 'Practice link' : 'Linked'],
-    live!.state === 'off' || live!.state === 'silent' ? ['grey', 'Waiting'] : live!.state === 'warming' && !rooms.length ? ['amber', 'Warming up'] : [all!.lamp, all!.text],
+    live!.state === 'off' || live!.state === 'silent' ? ['grey', 'Waiting'] : [all!.lamp, all!.text],
   ];
   const last = (key: 'measured' | 'simulated') => { const v = [...rows].reverse().find((r) => r[key] !== null)?.[key]; return v == null ? '–' : `${f(v * 1.8 + 32)}°F`; };
   const next = lamps.findIndex(([l]) => l !== 'green'), open = (step ?? (next < 0 ? 3 : next)) as Step;
@@ -164,7 +172,7 @@ function Office() {
               <div><b>EnergyPlus</b><span>Office</span></div><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20H300" vectorEffect="non-scaling-stroke" /></svg><div><b>{live.practice ? 'Practice' : 'Edge'}</b><span>{live.practice ? 'Made readings' : 'Normal Framework'}</span></div>
               <footer>
                 {live.state === 'off' ? <>{<Package id={id} c={c} />}<div className="ways"><a href={`data/${id}/points`} download>Point list</a><button disabled={busy} onClick={() => act(send(`${id}/link`, true))}>Wait for readings</button>{live.can_practice ? <button disabled={busy} onClick={() => act(send(`${id}/practice`, true))}>Try a practice link</button> : null}</div></>
-                  : <><h2 data-tone={live.state === 'silent' ? 'red' : 'green'}>{live.state === 'silent' ? 'No readings arrive' : 'Linked'}</h2>{now.site && <a className="main" href={now.site} target="_blank" rel="noreferrer">Open the site app</a>}<button disabled={busy} onClick={() => act(send(`${id}/${live.practice ? 'practice' : 'link'}`, false))}>Unlink</button></>}
+                  : <><h2 data-tone={live.state === 'silent' ? 'red' : 'green'}>{live.state === 'silent' ? 'No readings arrive' : 'Linked'}</h2>{now.site && <a className="main" href={now.site} target="_blank" rel="noreferrer">Open the site app</a>}<button disabled={busy} onClick={() => act(send(`${id}/${live.practice ? 'practice' : 'link'}`, { on: false, session }))}>Unlink</button></>}
               </footer>
             </div>
           )}

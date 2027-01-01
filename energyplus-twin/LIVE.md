@@ -30,7 +30,9 @@ Without a `header`, the points are `zone_temp`, `outdoor_temp` and the commands 
 | `predicted_for` | *t* + 60 s. EnergyPlus simulated exactly this minute |
 | `compared_at` | when the newest usable reading of that minute was laid beside it |
 
-`GET /api/live/latest` gives the newest reading of every point: sensors, commands, and what a relay or a valve reports (kind `feedback`, which may have no point in the model). Nothing is filled in. `source` is `web` for weather that was not measured at the building.
+`GET /api/live/latest` gives the newest reading of every point: sensors, commands, and what a relay or a valve reports (kind `feedback`, which may have no point in the model). Nothing is filled in. `source` is `web` for weather that was not measured at the building. `comparable` is true when the reading and EnergyPlus are of the same time, give or take three minutes, and the newest prediction was not withheld: only then their difference says something.
+
+A sender may name itself with `sender`. `GET /api/live` then lists by point, as `sent_by`, who sent a usable reading of it in the last 15 minutes (`""` for somebody without a name). The name is not checked; it tells sources apart, and who may send at all is a matter of the tokens. The answer to readings has `usable`: how many of them count. A refused or marked reading that comes again is refused or marked again, and never a duplicate.
 
 Differences are **measured minus predicted**. `GET /api/live/trend` lists every prediction with the reading that counts for it.
 

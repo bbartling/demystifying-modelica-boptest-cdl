@@ -9,7 +9,7 @@ export const zoneOf = (zones: { id: string }[], twin: string) => (twin === 'zone
 /** What the office and the site both know: how far the project is, and what the sensors say. */
 export interface Live { state: 'off' | 'warming' | 'live' | 'silent' | 'other'; practice: boolean; can_practice: boolean; text: string; age_s: number | null; source?: Source; control?: Control | null; raw: Raw }
 /** What the twin server says about the link. last.weather names a point where a reading was used, and none where EnergyPlus got a constant. */
-export interface Raw { session?: string | null; points: { point: string; kind: string; twin: string }[]; last?: { why?: string[]; weather?: Record<string, { value: number; point?: string }> }; score?: { points?: Record<string, { compared: number; rmse_of_simulation_alone: number | null }> } }
+export interface Raw { session?: string | null; points: { point: string; kind: string; twin: string; sent_by?: string[] }[]; last?: { status?: string; why?: string[]; weather?: Record<string, { value: number; point?: string }> }; score?: { points?: Record<string, { compared: number; rmse_of_simulation_alone: number | null }> } }
 /** Where the readings come from. sensor: somebody sends them as measured, and this page can not check that. bacnet: the hook on this platform read them and sent them. */
 export type Source = 'practice' | 'bacnet' | 'sensor';
 /** What became of a turned thermostat. unsure: it may have been taken. replaced: somebody else turned it meanwhile. */
@@ -48,9 +48,9 @@ export async function trend(id: string, point: string): Promise<Minute[]> {
 }
 /** The newest minute of a room that has both: what the sensor says and what EnergyPlus says. held: the twin server withheld its prediction, so the difference says nothing. */
 export interface Pair { point: string; twin: string; at: string; sensor: number; model: number; good: boolean; held?: boolean }
-/** The newest value of any point of the link: a sensor, a command, or what a relay or a valve reports. */
-export interface Reading { point: string; kind: string; twin: string | null; unit: string | null; value: number | null; age_s: number | null; simulated: number | null; event?: string | null; source?: 'web' | null }
-export const roomSensors = (live: Live) => live.raw.points.filter((p) => p.kind === 'observation' && /(^zone_temp_c|\.temp_c)$/.test(p.twin));
+/** The newest value of any point of the link: a sensor, a command, or what a relay or a valve reports. comparable: it and EnergyPlus are of the same time. */
+export interface Reading { point: string; kind: string; twin: string | null; unit: string | null; value: number | null; age_s: number | null; simulated: number | null; comparable?: boolean; event?: string | null; source?: 'web' | null }
+export const roomSensors = (live: { raw: Pick<Raw, 'points'> }) => live.raw.points.filter((p) => p.kind === 'observation' && /(^zone_temp_c|\.temp_c)$/.test(p.twin));
 
 /** How far the model is from the sensor: the mean size of the difference and its direction, in °C. */
 export function miss(rows: Minute[]) {
@@ -63,15 +63,18 @@ export const LIMIT_C = 1.1; // about 2 °F: more than this between sensor and mo
 export const heldWhy = (live: Live | null) => { const why = (live?.raw.last?.why ?? []).join(' '); return why.includes('dry_bulb') ? 'Outdoor temperature too old' : why.includes('missed') ? 'Model was late' : 'No comparison now'; };
 /** The weather that nobody sent: EnergyPlus got a constant for it. */
 export function assumedOf(live: Live | null): string[] {
-  const w = live?.raw.last?.weather ?? {}, none = (...names: string[]) => names.some((n) => w[n] && !w[n].point);
-  return [...(none('direct_w_m2', 'diffuse_w_m2') ? ['no sun'] : []), ...(none('relative_humidity_pct') ? ['50% humidity'] : []), ...(none('wind_speed_m_s', 'wind_direction_deg') ? ['a light wind'] : [])];
+  const w = live?.raw.last?.weather ?? {}, none = (n: string) => !!w[n] && !w[n].point;
+  const direct = none('direct_w_m2'), diffuse = none('diffuse_w_m2');
+  return [...(direct && diffuse ? ['no sun'] : direct ? ['no direct sun'] : diffuse ? ['no diffuse sun'] : []), ...(none('relative_humidity_pct') ? ['50% humidity'] : []), ...(none('wind_speed_m_s') ? ['a light wind'] : none('wind_direction_deg') ? ['wind from the north'] : [])];
 }
 export const ENOUGH = 30; // minutes of a room that the twin server scored
 
-/** What can be said about the whole building, from the newest minute and the last three hours of every room. One good room is no building, and one reading is no trend. */
+/** What can be said about the whole building. Now: every room that reports counts, also one without a history. Over time: the last three hours of each room with enough minutes, and that are 80 % of them.
+ *  Nothing is said while the model warms up, and no comparison is one while the newest prediction is withheld, whatever was there a minute before. */
 export function verdict(live: Live, rooms: Pair[], now: number): { lamp: 'green' | 'amber' | 'red'; text: string; fresh: number; sensors: number; far: number; known: number } {
-  const score = live.raw.score?.points ?? {}, sensors = roomSensors(live).length, fresh = rooms.filter((p) => isFresh(p, now)), fair = fresh.filter((p) => !p.held), known = fair.filter((p) => (score[p.point]?.compared ?? 0) >= ENOUGH);
-  const nowFar = (p: Pair) => Math.abs(p.sensor - p.model) > LIMIT_C, longFar = (p: Pair) => (score[p.point]?.rmse_of_simulation_alone ?? 0) > LIMIT_C, far = known.filter((p) => nowFar(p) || longFar(p)).length, n = { fresh: fresh.length, sensors, far, known: known.length };
+  const score = live.raw.score?.points ?? {}, sensors = roomSensors(live).length, fresh = rooms.filter((p) => isFresh(p, now)), fair = live.raw.last?.status === 'withheld' ? [] : fresh.filter((p) => !p.held), known = fair.filter((p) => (score[p.point]?.compared ?? 0) >= ENOUGH);
+  const nowFar = (p: Pair) => Math.abs(p.sensor - p.model) > LIMIT_C, longFar = (p: Pair) => (score[p.point]?.rmse_of_simulation_alone ?? 0) > LIMIT_C, far = fair.filter((p) => nowFar(p) || (known.includes(p) && longFar(p))).length, n = { fresh: fresh.length, sensors, far, known: known.length };
+  if (live.state === 'warming') return { lamp: 'amber', text: 'Warming up', ...n };
   if (rooms.length && !fresh.length) return { lamp: 'red', text: 'No readings now', ...n };
   if (fresh.length && !fair.length) return { lamp: 'amber', text: heldWhy(live), ...n };
   if (fresh.length < 0.8 * sensors) return { lamp: 'amber', text: fresh.length ? `${fresh.length} of ${sensors} rooms report` : 'Not enough readings yet', ...n };

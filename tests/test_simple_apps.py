@@ -122,6 +122,8 @@ class SimpleApps(unittest.TestCase):
                                                                   {"point": "old", "twin": "a.temp_c", "at": "2026-01-01T09:52:00+00:00", "sensor": 21.0, "model": 20.5, "good": False, "held": False}], "points": [relay, wall]})
             doc["minutes"][1]["status"] = "withheld"  # the outdoor temperature is too old, and the rooms go on
             self.assertEqual([r["held"] for r in serve.rooms_now("house")["rooms"]], [True, True])
+            doc["minutes"][1]["status"], doc["minutes"][2]["status"] = "issued", "withheld"  # the reading of the withheld minute is late: the pair before is no comparison of now
+            self.assertEqual([(r["at"][14:16], r["held"]) for r in serve.rooms_now("house")["rooms"]], [("01", True), ("52", True)])
             doc["session"] = "of another link"
             self.assertEqual(serve.rooms_now("house"), {"session": None, "rooms": [], "points": []})
 
@@ -153,6 +155,28 @@ class SimpleApps(unittest.TestCase):
             serve.keep("house-practice.json", {"since": "now"})
             with self.assertRaises(ValueError):
                 serve.link("house", True)
+
+    def test_unlink_ends_only_the_link_that_was_on_the_screen(self):
+        runs, asked = ["b"], []
+
+        def ask(building, path, body=None):
+            asked.append(path)
+            if path == "/api/live/stop":
+                if body["session"] != runs[0]:
+                    raise urllib.error.HTTPError(path, 409, "conflict", {}, io.BytesIO(b"{}"))
+                runs[0] = None
+            return {"session": runs[0], "on": bool(runs[0])}
+        url = self.start(False)
+        with patch.object(serve, "ask", ask), patch.dict(serve.BUILDINGS, {"house": {"id": "house", "name": "House", "practice": True}}):
+            for body, code in (({"on": False, "session": "a"}, 409), ({"on": False}, 422), (False, 422)):  # somebody replaced a by b; a page of before names none
+                self.assertEqual((self.ask(f"{url}/data/house/link", body)[0], runs), (code, ["b"]))
+            serve.keep("house-practice.json", {"since": "now", "session": "b"})
+            self.assertEqual(self.ask(f"{url}/data/house/practice", {"on": False, "session": "a"})[0], 409)
+            self.assertIsNotNone(serve.stored("house-practice.json"))
+            self.assertEqual(self.ask(f"{url}/data/house/practice", {"on": False, "session": "b"})[0], 200)  # its worker ends it
+            self.assertIsNone(serve.stored("house-practice.json"))
+            self.assertEqual((self.ask(f"{url}/data/house/link", {"on": False, "session": "b"})[0], runs), (200, [None]))
+        self.assertNotIn("/api/live", asked)  # what runs is never looked up to be ended
 
     def practise_against(self, live, refuse=(), answers="synthetic"):
         """The practice link with a twin server on which something runs already. Returns every change that it asked for."""
