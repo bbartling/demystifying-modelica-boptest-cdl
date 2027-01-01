@@ -4,12 +4,12 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
-import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -22,7 +22,7 @@ sys.path.insert(0, str(LAB))
 from adapter_contract import EngineAdapter, FirstOrderLagAdapter, RunConfig  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from twin_server import model  # noqa: E402
+from twin_server import api, model  # noqa: E402
 from twin_server.api import create_app  # noqa: E402
 from twin_server.eplus_adapter import EnergyPlusAdapter  # noqa: E402
 from twin_server.store import SqliteRepository  # noqa: E402
@@ -77,23 +77,26 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(health["ok"])
         self.assertEqual(health["engine"], "example-first-order")
         self.assertEqual(c.get("/docs").status_code, 200)
-        self.assertIn("text/html", c.get("/").headers["content-type"])
         self.assertNotIn("access-control-allow-origin", c.get("/health", headers={"Origin": "http://elsewhere"}).headers)
         self.assertEqual(c.get("/health", headers={"Origin": "http://localhost:5173"}).headers["access-control-allow-origin"], "http://localhost:5173")
-        home = c.get("/").text
-        self.assertIn("service_page.js", home)
-        self.assertIn("twinFetch", home)
-        self.assertIn('id="model-summary"', home)
-        self.assertIn("Calibrated inputs", home)
-        self.assertEqual(c.get("/service_page.js").status_code, 200)
 
-    def test_service_page_script_tests(self):
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("node not installed")
-        script = ROOT / "tests" / "js" / "twin_service_page.test.js"
-        done = subprocess.run([node, "--test", str(script)], capture_output=True, text=True, timeout=60)
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+    def test_the_first_page_is_the_viewer_or_the_description(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(api, "VIEWER", Path(folder)):
+            self.assertEqual(self.client().get("/", follow_redirects=False).headers["location"], "/docs")
+            (Path(folder) / "index.html").write_text("<p>the page</p>", encoding="utf-8")
+            c = self.client()
+            self.assertEqual(c.get("/", follow_redirects=False).headers["location"], "/viewer/")
+            self.assertEqual(c.get("/viewer?tab=live", follow_redirects=False).headers["location"], "/viewer/?tab=live")
+            for path in ("/", "/viewer/", "/viewer/index.html"):
+                answer = c.get(path)
+                self.assertEqual((answer.status_code, answer.text), (200, "<p>the page</p>"), path)
+                self.assertIn("text/html", answer.headers["content-type"])
+
+    def test_a_run_keeps_the_label_of_its_client_and_reset_stops_it(self):
+        c = self.client()
+        runs = [self.start(c, clock_mode="external", **more) for more in ({}, {"controller_id": "edge"})]
+        self.assertEqual([c.get(f"/api/runs/{r}").json()["controller_id"] for r in runs], ["energyplus_builtin", "edge"])
+        self.assertEqual(set(c.post("/api/runs/reset").json()["stopped"]), set(runs))
 
     def test_a_setpoint_sent_while_the_engine_starts_is_kept(self):
         c = self.client(SlowStartAdapter())
@@ -225,6 +228,9 @@ class ModelTests(unittest.TestCase):
         self.assertTrue(doc["monthly"]["pass"])
         self.assertFalse(doc["baseline"]["pass"])
         self.assertFalse(doc["hourly"]["scored"])  # there are no hourly bills, so no claim
+        self.assertTrue(doc["holdout"]["scored"] and doc["holdout"]["pass"])
+        self.assertFalse(doc["holdout"]["independent"])
+        self.assertIn("used in fitting", doc["holdout"]["label"])
 
     def test_there_is_one_idf_and_it_is_the_scored_lesson_0_house(self):
         found = [p for p in (LAB / "model").rglob("*") if p.suffix.lower() in (".idf", ".epjson", ".osm")]

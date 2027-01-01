@@ -21,7 +21,6 @@ from adapter_contract import AdapterState, Health, PointSpec, PointValue, RunCon
 
 START_LIMIT_S = 600.0  # 256 zones with their air and water need more than two minutes
 STEP_TIMEOUT_S = 30.0
-MIN_GAP_K = profiles.MIN_GAP_K
 
 
 def start_limit() -> float:

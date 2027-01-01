@@ -1,6 +1,6 @@
 # Edge service: control without a browser
 
-The thermostat of the page works only while a tab is open. This service runs once a minute on the edge device itself. It is simulator-first: **real outputs are switched off in the code** (`FIELD_OUTPUTS` in [`edge_twin.js`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/nf_app/hooks/edge_twin.js)), and no setting can change that. Everything below was tested against doubles, never on equipment.
+This service is the thermostat. It runs once a minute on the edge device itself, and no page has to be open. It is simulator-first: **real outputs are switched off in the code** (`FIELD_OUTPUTS` in [`edge_twin.js`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/nf_app/hooks/edge_twin.js)), and no setting can change that. Everything below was tested against doubles, never on equipment.
 
 | File | What it does |
 | --- | --- |
@@ -8,9 +8,17 @@ The thermostat of the page works only while a tab is open. This service runs onc
 | [`service.js`](service.js) | One minute of work: claims the minute, holds the outputs, decides, switches, reads back, stores its status, then tells the twin server. |
 | [`nf_ports.js`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/platform/energyplus-twin/edge/nf_ports.js) | Normal Framework: points, BACnet reads, commands, stored keys. The only file that knows its addresses. |
 | [`web_weather.js`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/platform/energyplus-twin/edge/web_weather.js) | The outdoor weather from Open-Meteo: temperature, humidity, sun and wind, each only where no sensor is linked. It is asked after the decision, has a few seconds for all of it, and keeps the time of the service. |
-| [`units.js`](units.js) | The unit of a temperature. The page, the decision and the readings for the twin server all use it. Names that do not agree are refused. |
+| [`units.js`](units.js) | The unit of a temperature. The decision and the readings for the twin server both use it. Names that do not agree are refused. |
 | [`fake_outputs.js`](fake_outputs.js) | Simulated relays with 16 priorities and a lease. |
 | [`health.js`](health.js) | Free memory, load and temperature of the device, read once a minute from Linux files. What can not be read is reported as not known. |
+
+## One setpoint
+
+A person sets one number, 72 °F at first. The service heats and cools 1 °F to each side of it (`DEADBAND_C` in `thermostat_core.js`), and the CDL hysteresis works around those two. An order from the page (`hold` with `setpoint_c`) stays until the next one.
+
+## What the page reads
+
+The page asks nobody but the store of the platform: `status` (what the thermostat does), `values` (the last reading of every point, and the last answer of EnergyPlus with its own time) and `hold` (the newest order). If the twin server is gone, the real values stay and the predictions disappear.
 
 ## Modes
 
@@ -52,7 +60,7 @@ Every change by a person names who asked, and the last 200 events are kept. The 
 
 ## Size
 
-Measured with [`edge_footprint.js`](https://github.com/normalframework/nf-hvac-functional-test/blob/main/tests/js/edge_footprint.js) on the packaged hook for one day of made minutes, in a container with 160 MB, Node 22 on x86-64: the JavaScript heap grows by 2 MB after the first hour and then stays, the whole process takes 37 MB more than Node with its HTTP client alone, and a minute needs about 10 ms of processor time. With 5 % of one core a minute takes 0.5 s in the middle and 3.4 s at most. **This is not a Raspberry Pi**: how much slower its processor is, and what Normal Framework itself needs, has to be measured there. The hook brings no database, no simulation and no package from outside.
+Before the last redesign the packaged hook used about 37 MB more memory than Node alone on a PC, and about 10 ms of processor time a minute. Watch the free memory of a small device yourself; `status` has it.
 
 ## Not known about Normal Framework
 
@@ -66,4 +74,4 @@ This needs a version with real outputs, which needs its own review. Then, with a
 
 1. `{"action": "disable", "by": "<you>"}` releases the outputs and stays switched off after a restart. Go on only when the answer says `release.state: confirmed`; otherwise ask again or wait for the end of the lease.
 2. Check that the command `eplus-twin-output` is gone and that slot 12 of both outputs is empty.
-3. Only then arm the page, or roll back the package. The deployer removes the scheduled hook on a rollback.
+3. Only then put the earlier package back. The deployer removes the scheduled hook on a rollback.

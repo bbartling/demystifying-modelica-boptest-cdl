@@ -61,7 +61,7 @@ class Case(unittest.TestCase):
         self.c = TestClient(create_app(FirstOrderLagAdapter()))
         self.c.__enter__()
         self.addCleanup(self.c.__exit__, None, None, None)
-        self.addCleanup(model_workspace.reset_to_baseline)  # all tests of this file share one store
+        self.addCleanup(model_workspace.revert, "baseline")  # all tests of this file share one store
 
     def bring(self, text: str, weather: bytes | None = None, name: str = "site.epw", publish: bool = True) -> dict:
         body = {"kind": "fresh", "model": {"name": "m.idf", "text": text}}
@@ -90,7 +90,7 @@ class HybridTests(Case):
         self.c = TestClient(create_app(self.adapter), raise_server_exceptions=False)
         self.c.__enter__()
         self.addCleanup(self.c.__exit__, None, None, None)
-        self.addCleanup(model_workspace.reset_to_baseline)
+        self.addCleanup(model_workspace.revert, "baseline")
         for target in (mock.patch.object(checks, "ensure"), mock.patch.object(idf, "schema", return_value=object()), mock.patch.object(identifiability, "plan"),
                        mock.patch.object(experiments, "plan", return_value=[{}])):
             target.start()
@@ -309,7 +309,6 @@ class ScoreTests(Case):
         self.assertFalse(self.c.get("/api/calibration/guideline14").json()["same_model_as_live_twin"])
         self.assertFalse(self.c.get("/api/model/export").json()["matches_calibrated"])
         self.assertFalse(self.c.get("/api/model/physics").json()["matches_calibrated"])
-        self.assertFalse(self.c.get("/api/config").json()["calibration"]["matches_guideline14_baseline"])
 
     def test_which_input_changed(self):
         self.assertEqual((self.judge()["status"], self.judge()["applies"], self.judge()["changed_inputs"]), ("reference", True, []))

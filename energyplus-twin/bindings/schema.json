@@ -16,6 +16,10 @@
     "name": {
       "type": "string"
     },
+    "devices": {
+      "type": "object",
+      "description": "The name of each device for the menu of the edge page, by its number."
+    },
     "bindings": {
       "type": "array",
       "items": {
@@ -31,8 +35,8 @@
         "properties": {
           "id": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_]*$",
-            "description": "Unique in the file. A schematic refers to it as bind.real. With many zones: vav_3_zone_temp."
+            "pattern": "^[a-z][a-z0-9_]*(:[a-z0-9_.-]+)?$",
+            "description": "Unique in the file. In a building with many rooms: room:<name>, temp:<name>, valve:<name>, damper:<name>, status:<name>."
           },
           "role": {
             "type": "string",

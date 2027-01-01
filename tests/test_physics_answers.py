@@ -336,7 +336,7 @@ class DiscoveryTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.addCleanup(model_workspace.reset_to_baseline)
+        self.addCleanup(model_workspace.revert, "baseline")
         self.tokens, rows = {}, []
         for role in auth.ROLES:
             self.tokens[role], entry = auth.new_token(role, role)

@@ -1,0 +1,54 @@
+/** The schematic is worked out from the model, so these tests are about any model and not about one building. */
+import { describe, expect, it } from 'vitest';
+import file from '../../examples/house.building.json';
+import type { Link, Model, Part } from './data';
+import { drawingOf, families, placeOf, rowsOf } from './layout';
+
+const house = file.model as unknown as Model;
+
+/** A made-up building with one air handler for n rooms, VAV boxes with and without reheat, hot and chilled water. */
+function office(n: number): Model {
+  const part = (id: string, category: string, object: string, more: Partial<Part> = {}): Part => ({ id, name: id.split(':')[1].replace(/_/g, ' '), category, object, ...more });
+  const link = (from: string, to: string): Link => ({ from, to, section: 'made', points: {} }), chain = (...ids: string[]) => ids.slice(1).map((to, i) => link(ids[i], to));
+  const zones = Array.from({ length: n }, (_, i) => ({ id: `zone:room_${i + 1}`, name: `Room ${i + 1}`, floor: 0, floor_area_m2: 20 }));
+  const box = (i: number) => part(`terminal:box_${i + 1}`, 'air terminal', i % 2 ? 'AirTerminal:SingleDuct:VAV:NoReheat' : 'AirTerminal:SingleDuct:VAV:Reheat', { zones: [zones[i].id] });
+  const air = ['mixer:oa', 'cooling_coil:cc', 'heating_coil:hc', 'fan:sf'];
+  const parts = [part(air[0], 'outdoor air mixer', 'OutdoorAir:Mixer'), part(air[1], 'cooling coil', 'Coil:Cooling:Water', { also_in: ['plant_loop:chw'] }), part(air[2], 'heating coil', 'Coil:Heating:Water'), part(air[3], 'fan', 'Fan:VariableVolume')];
+  return {
+    ...house, zones, surfaces: [], windows: [], alone: [],
+    networks: [
+      { id: 'air_loop:ahu', name: 'AHU 1', medium: 'air', parts: [...parts, ...zones.map((_, i) => box(i)), ...zones.map((z) => part(z.id, 'zone', 'Zone'))], links: [...chain(...air), ...zones.flatMap((z, i) => [...chain(air[3], `terminal:box_${i + 1}`, z.id), link(z.id, air[0])])] },
+      { id: 'plant_loop:chw', name: 'CHW', medium: 'chilled water', parts: [part('pump:p', 'pump', 'Pump:VariableSpeed'), part('chiller:c', 'chiller', 'Chiller:Electric:EIR'), part(air[1], 'cooling coil', 'Coil:Cooling:Water')], links: chain('pump:p', 'chiller:c', air[1], 'pump:p') },
+    ],
+  };
+}
+const all = (m: Model) => families(m).flatMap((f) => f.items.map((i) => ({ f, i, d: drawingOf(m, f, i) })));
+
+describe('the schematic', () => {
+  it('draws the one heat pump of the house', () => {
+    const [{ f, d }, ...rest] = all(house);
+    expect([f.label, rest.length]).toEqual(['Heat pump', 0]);
+    expect(d.pieces.map((p) => p.label)).toEqual(['Fan', 'Cooling', 'Heating', 'Backup heat']);
+    expect(d.rooms.length).toBe(1);
+  });
+  it('finds each kind of system in a larger building', () => {
+    expect(families(office(5)).map((f) => [f.label, f.items.length])).toEqual([['Air handler', 1], ['VAV box with reheat', 3], ['VAV box', 2], ['Chilled water', 1]]);
+  });
+  it.each([1, 2, 9, 16, 30, 31, 200])('fits on its page with %i rooms, each room once', (n) => {
+    const m = office(n);
+    for (const { f, d } of all(m)) {
+      const inside = (x: number, y: number) => x >= 0 && y >= 0 && x <= d.w && y <= d.h;
+      for (const p of d.pieces) expect(inside(p.x, p.y), `${f.label}: ${p.id}`).toBe(true);
+      for (const r of d.rooms) expect(inside(r.x, r.y) && inside(r.x + r.w, r.y + r.h), `${f.label}: room ${r.zone}`).toBe(true);
+      for (const r of d.runs) for (const [x, y] of r.points) expect(inside(x, y), `${f.label}: ${r.id}`).toBe(true);
+    }
+    const d = drawingOf(m, families(m)[0], families(m)[0].items[0]), rooms = [...d.rooms.map((r) => r.zone), ...(d.tiles?.zones ?? [])].sort((a, b) => a - b);
+    expect(rooms).toEqual(m.zones.map((_, i) => i));
+    expect(rowsOf(m, d).filter((r) => r.kind === 'temp' && /^Room( |$)/.test(r.label)).length).toBe(n);
+  });
+  it('a part leads to the system that it belongs to', () => {
+    const m = office(3), d = drawingOf(m, families(m)[0], families(m)[0].items[0]);
+    expect(placeOf(families(m), d.pieces.find((p) => p.kind === 'cool')!.to!)?.family.label).toBe('Chilled water');
+    expect(placeOf(families(m), 'nothing')).toBeNull();
+  });
+});

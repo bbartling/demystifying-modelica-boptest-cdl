@@ -120,10 +120,3 @@ def week(m: Model, name: str) -> list[float] | None:
         return [read(at) for at in SAMPLES] if read else None
     except (LookupError, StopIteration, ValueError):
         return None
-
-
-def shape(values: list[float] | None) -> dict[str, Any]:
-    """In words for a person: range, and the share of the hours with a value above zero."""
-    if not values:
-        return {"known": False}
-    return {"known": True, "lowest": min(values), "highest": max(values), "share_above_zero": round(sum(v > 0 for v in values) / len(values), 3)}

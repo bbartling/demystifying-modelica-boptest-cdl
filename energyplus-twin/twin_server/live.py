@@ -25,7 +25,6 @@ import calendar
 import datetime as dt
 import hashlib
 import json
-import math
 import sqlite3
 import threading
 import time
@@ -538,7 +537,7 @@ class Live:
             if wall - event > REVISE:
                 self.too_late += len(known.rows[name][event]) > 1
             elif known.header.points[name]["kind"] != "command":
-                minutes.setdefault(comparison.minute_of(event), set()).add(name)
+                minutes.setdefault(telemetry.minute_of(event), set()).add(name)
         follower.fresh.clear()
         if not minutes:
             return
@@ -550,7 +549,7 @@ class Live:
             at = dt.datetime.fromisoformat(target)
             doc = None
             for name in sorted(minutes.get(at, ())):
-                found = comparison.truth(known, name, at)
+                found = telemetry.truth(known, name, at)
                 old = said.get((segment, k, name))
                 if found is None and (old is None or old[0] is None):
                     continue  # nothing usable was there, and nobody relied on it

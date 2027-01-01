@@ -25,7 +25,7 @@ jobs:
       - name: Twin viewer tests and build
         if: matrix.python-version == '3.12'
         working-directory: energyplus-twin/viewer
-        run: npm ci && npm test && npm run build && npm run build:read-only
+        run: npm ci && npm test && npm run build && npm run build:edge
       - name: List discovered lessons
         run: python run_all.py --list
       - name: Dry run every lesson
@@ -81,7 +81,7 @@ jobs:
       - name: Health, pages, Guideline 14 and one fast day
         run: python3 energyplus-twin/examples/smoke.py http://127.0.0.1:5010
       - name: Model revisions survive container replacement
-        run: python3 energyplus-twin/examples/persistence_check.py energyplus-twin:0.3
+        run: python3 energyplus-twin/examples/persistence_check.py energyplus-twin:0.4
       - name: Server log
         if: failure()
         working-directory: energyplus-twin

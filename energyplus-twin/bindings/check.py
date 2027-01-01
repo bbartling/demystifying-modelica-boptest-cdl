@@ -1,6 +1,6 @@
-"""Check a bindings file and a schematic before a page uses them. Standard library only.
+"""Check a bindings file before anything uses it. Standard library only.
 
-  python energyplus-twin/bindings/check.py bindings.json [schematic.json] [--points points.json]
+  python energyplus-twin/bindings/check.py bindings.json [--points points.json]
 
 points.json is the answer of the twin server to GET /api/runs/{id}/points; with it every simulator name is checked too.
 """
@@ -44,41 +44,27 @@ def against(schema: dict, value, where: str = "file") -> list[str]:
     return out
 
 
-def problems(bindings: dict, schematic: dict | None = None, sim_points: set[str] | None = None) -> list[str]:
-    """Everything that is wrong, as text. An empty list means both files fit together."""
+def problems(bindings: dict, sim_points: set[str] | None = None) -> list[str]:
+    """Everything that is wrong, as text. An empty list means the file can be used."""
     out = against(json.loads((HERE / "schema.json").read_text(encoding="utf-8")), bindings, "bindings")
-    if schematic is not None:
-        out += against(json.loads((HERE / "schematic.schema.json").read_text(encoding="utf-8")), schematic, "schematic")
     if out:
         return out
-    rows, nodes, edges = bindings["bindings"], (schematic or {}).get("nodes", []), (schematic or {}).get("edges", [])
-    for kind, items in (("binding", rows), ("node", nodes), ("edge", edges)):
-        ids = [i["id"] for i in items]
-        out += [f"two {kind}s are called {i}" for i in sorted({i for i in ids if ids.count(i) > 1})]
-    known, places = {r["id"] for r in rows}, {n["id"] for n in nodes}
-    used = [(f"binding {r['id']}", r["sim_point"]) for r in rows]
-    for n in nodes:
-        bind = n.get("bind", {})
-        used += [(f"node {n['id']}", bind.get(key)) for key in ("sim", "active")]
-        if "real" in bind and bind["real"] not in known:
-            out.append(f"node {n['id']}: no binding is called {bind['real']}")
-    for e in edges:
-        used.append((f"edge {e['id']}", e.get("active")))
-        out += [f"edge {e['id']}: no node is called {end}" for end in (e["from"], e["to"]) if end not in places]
+    rows = bindings["bindings"]
+    ids = [r["id"] for r in rows]
+    out += [f"two bindings are called {i}" for i in sorted({i for i in ids if ids.count(i) > 1})]
     if sim_points is not None:
-        out += [f"{who}: the simulator has no point {point}" for who, point in used if point and point not in sim_points]
+        out += [f"binding {r['id']}: the simulator has no point {r['sim_point']}" for r in rows if r["sim_point"] and r["sim_point"] not in sim_points]
     return out
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("bindings", type=Path)
-    ap.add_argument("schematic", type=Path, nargs="?")
     ap.add_argument("--points", type=Path)
     args = ap.parse_args()
     load = lambda p: json.loads(p.read_text(encoding="utf-8")) if p else None
     listed = load(args.points)
-    found = problems(load(args.bindings), load(args.schematic), {p.get("name") or p.get("point_name") for p in listed} if listed else None)
+    found = problems(load(args.bindings), {p.get("name") or p.get("point_name") for p in listed} if listed else None)
     print("\n".join(found) or "PASS")
     return 1 if found else 0
 

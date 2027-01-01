@@ -82,7 +82,6 @@ Optional: `LESSON15_CI_SKIP=1` skips the lesson when `omc` is missing (CI only).
 | --- | --- |
 | `derive_parameters.py` | `house.json` → `LittleHouse/Data.mo` |
 | `canonical_house_idf.py` / `house_idf.py` | One **ZONE ONE** IDF from `house.json` (south window, north door, PTHP); **no OpenStudio** |
-| `sync_viewer_sources.py` | Copy `Stage06_Plant.mo` (only) into `energyplus-twin/data/sources/` for the Models tab |
 | `ep_annual.py` | Annual EP runs and December zone series for GL14 |
 | `generate_synthetic_reference.py` | Synthetic train/holdout monthly bills |
 | `calibrate_synthetic.py` | GL14 before/after for EP + Modelica |
@@ -95,4 +94,4 @@ Optional: `LESSON15_CI_SKIP=1` skips the lesson when `omc` is missing (CI only).
 | `validation.py` | Fail-loud checks on `results/*.json` |
 | `make_plots.py` | `results/images/*.png` |
 
-The twin viewer **Models** tab reads the bundled **`Stage06_Plant.mo`** (MixedAir) synced from this lesson. Default deployment remains [`energyplus-twin`](../../../energyplus-twin/) (Lesson 14).
+The running twin is [`energyplus-twin`](../../../energyplus-twin/) (Lesson 14).

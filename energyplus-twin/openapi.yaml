@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Generic digital-twin API (Lesson 14)
-  version: 0.3.0
+  version: 0.4.0
   description: >-
     Engine-agnostic control and data plane for digital-twin runs backed by
     Postgres. engine and engine_version are opaque labels that route jobs to a
@@ -20,6 +20,7 @@ security:
   - {}
   - bearerToken: []
 tags:
+  - name: pages
   - name: models
   - name: runs
   - name: physics
@@ -30,28 +31,6 @@ tags:
     description: For a server with several engines. twin_server does not have these paths
   - name: service
 paths:
-  /api/demo:
-    get:
-      tags: [service]
-      operationId: demo
-      summary: Models, controllers, weather and engine health in one response
-      responses:
-        '200':
-          description: Demo bundle for agents and UIs
-          content:
-            application/json:
-              schema: {type: object, additionalProperties: true}
-  /api/controllers:
-    get:
-      tags: [service]
-      operationId: listControllers
-      summary: Thermostat and controller options and where each runs
-      responses:
-        '200':
-          description: Controller catalog
-          content:
-            application/json:
-              schema: {type: object, additionalProperties: true}
   /api/agent:
     get:
       tags: [service]
@@ -63,62 +42,6 @@ paths:
           content:
             application/json:
               schema: {type: object, additionalProperties: true}
-  /api/config:
-    get:
-      tags: [service]
-      operationId: twinConfig
-      summary: Pydantic project config, site/weather checks, algorithm placement
-      parameters:
-        - name: active_controller
-          in: query
-          required: false
-          schema: {type: string}
-          description: Viewer-reported controller_id so algorithm rows match the live session
-      responses:
-        '200':
-          description: Validated twin configuration bundle
-          content:
-            application/json:
-              schema: {type: object, additionalProperties: true}
-  /api/config/schema:
-    get:
-      tags: [service]
-      operationId: twinConfigSchema
-      summary: JSON Schema for TwinProjectConfig
-      responses:
-        '200':
-          description: JSON Schema document
-          content:
-            application/json:
-              schema: {type: object, additionalProperties: true}
-  /api/sources:
-    get:
-      tags: [models]
-      operationId: listSources
-      summary: Bundled IDF, Modelica, and CDL sources for the viewer
-      responses:
-        '200':
-          description: Source catalog
-          content:
-            application/json:
-              schema: {type: object, additionalProperties: true}
-  /api/sources/{source_id}:
-    get:
-      tags: [models]
-      operationId: getSource
-      summary: Fetch one bundled source file (idf, modelica, cdl, cdl_diagram)
-      parameters:
-        - name: source_id
-          in: path
-          required: true
-          schema: {type: string}
-      responses:
-        '200':
-          description: Source text or SVG
-          content:
-            text/plain: {schema: {type: string}}
-        '404':
-          description: Unknown source id
   /api/model/idf:
     get:
       tags: [models]
@@ -1872,92 +1795,62 @@ paths:
       responses:
         '200': {description: 'Heat balances of coils, fans and terminals in the newest minute, and what each terminal does', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '404': {$ref: '#/components/responses/NotFound'}
-  /api/diagnosis/references:
+  /api/pages/building:
     get:
-      tags: [diagnosis]
-      operationId: listReferences
-      summary: The sets of healthy days that were named
+      tags: [pages]
+      operationId: getPageBuilding
+      summary: Shape, rooms, air and water of the active model, ready to draw
       responses:
-        '200': {description: 'The sets of healthy days that were named', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '200': {description: 'Shape, rooms, air and water of the active model, ready to draw', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/pages/inputs:
+    get:
+      tags: [pages]
+      operationId: getPageInputs
+      summary: Energy inputs in US units, heat transfer methods, constructions and weather of the active model
+      responses:
+        '200': {description: 'Energy inputs in US units, heat transfer methods, constructions and weather of the active model', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/pages/guideline14:
+    get:
+      tags: [pages]
+      operationId: getPageGuideline14
+      summary: Bills and model month by month with the Guideline 14 numbers; state is pass, fail or none
+      responses:
+        '200': {description: 'Bills and model month by month with the Guideline 14 numbers; state is pass, fail or none', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/pages/building-file:
+    get:
+      tags: [pages]
+      operationId: getBuildingFile
+      summary: The building file for the edge device. 3D model, schematic, points, link header, Guideline 14 result; no IDF and no weather file
+      responses:
+        '200': {description: 'The building file for the edge device. 3D model, schematic, points, link header, Guideline 14 result; no IDF and no weather file', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/pages/day/{season}:
+    get:
+      tags: [pages]
+      operationId: getPageDay
+      summary: One simulated day of the active model, a value every ten minutes
+      parameters:
+        - {name: season, in: path, required: true, schema: {type: string, enum: [winter, summer]}}
+      responses:
+        '200': {description: 'One simulated day of the active model, a value every ten minutes', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {description: Nobody asked for this day yet}
     post:
-      tags: [diagnosis]
-      operationId: addReference
-      summary: Name finished forecasts as healthy days and learn their limits
+      tags: [pages]
+      operationId: askPageDay
+      summary: The day, simulated first if need be; ask again with the same body until it is there
+      parameters:
+        - {name: season, in: path, required: true, schema: {type: string, enum: [winter, summer]}}
       requestBody:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [title, forecast_ids, checked_by_note], additionalProperties: false, properties: {title: {type: string, minLength: 1, maxLength: 200}, forecast_ids: {type: array, minItems: 2, maxItems: 30, items: {type: string, format: uuid}}, checked_by_note: {type: string, minLength: 3, maxLength: 2000}}}
+            schema: {type: object, additionalProperties: false, properties: {rooms: {type: object, description: 'Heat to and cool to in degC by room, for this day only', additionalProperties: {type: array, items: {type: number}}}}}
       responses:
-        '201': {description: 'Name finished forecasts as healthy days and learn their limits', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '409': {$ref: '#/components/responses/Conflict'}
+        '200': {description: 'The day', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '202': {description: 'Still being simulated, with its progress in percent'}
         '422': {$ref: '#/components/responses/Invalid'}
-        '507': {description: No room for another one}
-  /api/diagnosis/references/{reference_id}:
-    get:
-      tags: [diagnosis]
-      operationId: getReference
-      summary: A reference with its learned limits and hashes
-      parameters:
-        - {name: reference_id, in: path, required: true, schema: {type: string, format: uuid}}
-      responses:
-        '200': {description: 'A reference with its learned limits and hashes', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '409': {$ref: '#/components/responses/Conflict'}
-  /api/forecasts/{forecast_id}/events:
-    get:
-      tags: [diagnosis]
-      operationId: getForecastEvents
-      summary: Deviations from the healthy days, each with its readings; no proof of a fault
-      parameters:
-        - {name: forecast_id, in: path, required: true, schema: {type: string, format: uuid}}
-        - {name: reference, in: query, required: true, schema: {type: string, format: uuid}}
-        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
-        - {name: cursor, in: query, description: 'next_cursor of the page before', schema: {type: string}}
-      responses:
-        '200': {description: 'Deviations from the healthy days, each with its readings; no proof of a fault', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '409': {$ref: '#/components/responses/Conflict'}
-        '422': {$ref: '#/components/responses/Invalid'}
-  /api/forecasts/{forecast_id}/diagnosis:
-    get:
-      tags: [diagnosis]
-      operationId: getForecastDiagnosis
-      summary: A retrospective review of the stored minutes; a cause only with independent support
-      parameters:
-        - {name: forecast_id, in: path, required: true, schema: {type: string, format: uuid}}
-        - {name: reference, in: query, required: true, schema: {type: string, format: uuid}}
-      responses:
-        '200': {description: 'A retrospective review of the stored minutes; a cause only with independent support', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '409': {$ref: '#/components/responses/Conflict'}
-        '422': {$ref: '#/components/responses/Invalid'}
-  /api/forecasts/{forecast_id}/equipment/{equipment_id}:
-    get:
-      tags: [diagnosis]
-      operationId: getForecastEquipment
-      summary: Neighbours, values with their source and commands of one stored minute
-      parameters:
-        - {name: forecast_id, in: path, required: true, schema: {type: string, format: uuid}}
-        - {name: equipment_id, in: path, required: true, description: 'An equipment or zone id of the graph', schema: {type: string}}
-        - {name: k, in: query, schema: {type: integer, minimum: 0}}
-      responses:
-        '200': {description: 'Neighbours, values with their source and commands of one stored minute', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '422': {$ref: '#/components/responses/Invalid'}
-  /api/runs/{run_id}/equipment/{equipment_id}:
-    get:
-      tags: [diagnosis]
-      operationId: getRunEquipment
-      summary: Neighbours, values with their source and commands of the newest step of a run
-      parameters:
-        - {$ref: '#/components/parameters/RunId'}
-        - {name: equipment_id, in: path, required: true, description: 'An equipment or zone id of the graph', schema: {type: string}}
-      responses:
-        '200': {description: 'Neighbours, values with their source and commands of the newest step of a run', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '501': {description: This engine does not read EnergyPlus models}
   /api/storage:
     get:
       tags: [storage]

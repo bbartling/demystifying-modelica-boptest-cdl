@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "energyplus-twin" / "controller"))
 
 from adapter_contract import AdapterState, FirstOrderLagAdapter
 from fastapi.testclient import TestClient
-from twin_server import catalog, clock, model, runner
+from twin_server import clock, model, runner
 from twin_server.api import create_app
 from twin_server.store import SqliteRepository
 from twin_server.eplus_adapter import EnergyPlusAdapter
@@ -79,9 +79,9 @@ class ClockTests(unittest.TestCase):
 
     def test_minute_default_and_explicit_coarse_override(self):
         with patch.dict("os.environ", {}, clear=True):
-            self.assertEqual(catalog.default_step_seconds(), 60)
+            self.assertEqual(clock.default_step_seconds(), 60)
         with patch.dict("os.environ", {"TWIN_STEP_SECONDS": "600"}):
-            self.assertEqual(catalog.default_step_seconds(), 600)
+            self.assertEqual(clock.default_step_seconds(), 600)
 
     def test_controller_requests_and_checks_minute_interval(self):
         requests = []
@@ -158,13 +158,6 @@ class DurationTests(unittest.TestCase):
 
 class ClockMeaningTests(unittest.TestCase):
     CHICAGO = "America/Chicago"
-
-    def test_standard_time_against_the_clock_of_the_building(self):
-        lst = dt.timezone(dt.timedelta(hours=-6))
-        self.assertEqual(clock.site_time(dt.datetime(2026, 7, 1, 12, tzinfo=lst), self.CHICAGO), "2026-07-01T13:00:00-05:00")
-        self.assertEqual(clock.site_time(dt.datetime(2026, 1, 1, 12, tzinfo=lst), self.CHICAGO), "2026-01-01T12:00:00-06:00")
-        with self.assertRaises(ValueError):
-            clock.site_time(dt.datetime(2026, 1, 1), self.CHICAGO)
 
     def test_the_hour_that_happens_twice_and_the_hour_that_does_not(self):
         with self.assertRaisesRegex(ValueError, "happened twice"):

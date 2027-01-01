@@ -4,7 +4,6 @@ from __future__ import annotations
 import datetime as dt
 import json
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -112,13 +111,10 @@ class ValueTests(unittest.TestCase):
 
 
 class SourceTests(unittest.TestCase):
-    def test_file_and_memory_give_the_same_readings(self):
+    def test_lines_and_single_rows_give_the_same_readings(self):
         rows = [row(3, 70), row(1, 68, late=5), row(2, None), row(2, 69, late=3, revision=1)]
         text = "\n".join(json.dumps(x) for x in (header(), *rows)) + "\n"
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "t.jsonl"
-            path.write_text(text, encoding="utf-8")
-            file = telemetry.FileSource(path)
+        file = telemetry.MemorySource(*telemetry.parse_lines(text)[:2])
         memory = telemetry.MemorySource(header())
         for r in rows:
             memory.add([r])
@@ -212,6 +208,16 @@ class BadInputTests(unittest.TestCase):
         k = telemetry.Known(source.header, {"T": "degC"})
         k.accept(source.poll(at(10)))
         self.assertEqual((k.newest("T", at(10))["value"], k.excluded), (20.0, {"no finite number": 1}))
+
+
+class StateTests(unittest.TestCase):
+    def test_the_states_follow_the_setpoints_of_the_model(self):
+        record = lambda t, sat: {"commands": {"zone_b.cooling_setpoint_c": {"used": 24.0}, "zone_b.heating_setpoint_c": {"used": 21.0}, "ahu.cooling_supply_setpoint_c": {"used": 13.0}}, "predictions": {"T": {"simulated": t}, "SAT": {"simulated": sat}}}
+        rows = [record(24.0, 13.0)] * 40 + [record(22.5, 13.0)] * 40 + [record(21.0, 9.0)] * 40 + [record(26.0, 9.0)] * 40
+        states = telemetry.states_of(rows, {"T": "zone_b.temp_c", "SAT": "ahu.supply_temp_c", "DAT": "zone_b_vav_reheat.outlet_temp_c"})
+        self.assertEqual([states["T"][i] for i in (39, 40, 69, 70, 119, 159)], ["cooling", "turning", "turning", "free", "heating", "too warm"])
+        self.assertEqual([states["SAT"][i] for i in (79, 80, 119)], ["cooling", "turning", "free"])
+        self.assertEqual([states["DAT"][i] for i in (79, 119)], ["free / cooling", "heating / free"])
 
 
 if __name__ == "__main__":

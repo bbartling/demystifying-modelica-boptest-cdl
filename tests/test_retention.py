@@ -89,7 +89,7 @@ class Base(jobs.Base):
             s.repo.db.execute("UPDATE forecast_steps SET stored_at = ? WHERE forecast_id = ?", (then.isoformat(), key))
 
     def refer(self, s, *keys):
-        """A reference for diagnosis as api_diagnosis stores it. These forecasts are too short to learn real limits from."""
+        """A reference for diagnosis as an older server stored it. These forecasts are too short to learn real limits from."""
         ref = str(uuid.uuid4())
         used = [{"forecast_id": k, "chain": s.keeper._parts(k)["head"], "steps": jobs.LEAD + jobs.COUNT} for k in keys]
         with s.repo._transaction():

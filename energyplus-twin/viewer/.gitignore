@@ -1,8 +1,5 @@
 node_modules/
 dist/
-dist-read-only/
-public/streaming/
+dist-edge/
 *.log
 .build.lock
-dist-simple/
-simple/.cache/

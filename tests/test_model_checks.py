@@ -273,7 +273,7 @@ class StoreFormatTests(unittest.TestCase):
 
     def test_a_failing_upgrade_makes_one_backup(self):
         model_workspace.ensure_baseline()
-        model_workspace.reset_to_baseline()  # another test may have published a model with its own weather
+        model_workspace.revert("baseline")  # another test may have published a model with its own weather
         path = model_workspace.store_path()
         old = path.with_name("old.db")
         ModelStore(path).downgrade_copy(old)

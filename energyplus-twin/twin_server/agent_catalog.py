@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from . import api_diagnosis, api_storage, auth, catalog, model
+from . import api_storage, auth, clock
 
 
 def permissions(routes) -> list[dict]:
@@ -39,14 +39,14 @@ WORKFLOW = [
 ]
 
 
-def steps(routes, workflow=None) -> list[dict]:
+def steps(routes) -> list[dict]:
     need = {p["call"]: p for p in permissions(routes)} if routes else {}
-    return [{**s, **{k: need[s["call"]][k] for k in ("permission", "roles") if s["call"] in need}} for s in (WORKFLOW if workflow is None else workflow)]
+    return [{**s, **{k: need[s["call"]][k] for k in ("permission", "roles") if s["call"] in need}} for s in WORKFLOW]
 
 
 def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: bool = True, routes=()) -> dict:
     base = base_url.rstrip("/")
-    step = catalog.default_step_seconds()
+    step = clock.default_step_seconds()
     return {
         "schema": "energyplus-twin-agent/v1",
         "calibration": json.loads((Path(__file__).resolve().parents[1] / "data" / "calibration_policy.json").read_text(encoding="utf-8")),
@@ -68,7 +68,12 @@ def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: b
                          "model-downgrade", "model-status", "model-backup", "model-restore", "model-import", "model-init", "model-prune"],
         },
         "api": {
-            "demo": "/api/demo",
+            "page_building": "/api/pages/building",
+            "page_inputs": "/api/pages/inputs",
+            "page_guideline14": "/api/pages/guideline14",
+            "page_day": "/api/pages/day/{season}",
+            "page_day_start": "POST /api/pages/day/{season}",
+            "building_file": "/api/pages/building-file",
             "openapi": "/openapi.json" if openapi else "/docs",
             "io_map": "/api/model/io_map",
             "heat_transfer": "/api/model/heat-transfer",
@@ -156,13 +161,6 @@ def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: b
             "forecast_step": "/api/forecasts/{forecast_id}/steps/{k}",
             "forecast_graph": "/api/forecasts/{forecast_id}/graph",
             "forecast_resume": "POST /api/forecasts/{forecast_id}/resume",
-            "diagnosis_references": "/api/diagnosis/references",
-            "diagnosis_reference_add": "POST /api/diagnosis/references",
-            "diagnosis_reference": "/api/diagnosis/references/{reference_id}",
-            "forecast_events": "/api/forecasts/{forecast_id}/events?reference=&limit=&cursor=",
-            "forecast_diagnosis": "/api/forecasts/{forecast_id}/diagnosis?reference=",
-            "forecast_equipment": "/api/forecasts/{forecast_id}/equipment/{equipment_id}?k=",
-            "run_equipment": "/api/runs/{run_id}/equipment/{equipment_id}",
             "storage": "/api/storage",
             "storage_policy": "/api/storage/policy",
             "storage_export": "POST /api/storage/export",
@@ -172,14 +170,12 @@ def bundle(*, version: str, base_url: str = "", viewer: bool = False, openapi: b
             "storage_cleanup_plan": "POST /api/storage/cleanup/plan",
             "storage_cleanup_apply": "POST /api/storage/cleanup/apply",
             "runs_reset": "POST /api/runs/reset",
-            "config": "/api/config",
-            "sources": "/api/sources",
         },
         "workflow": steps(routes),
         "workflow_reading": "Replace {name} in call, query and body with a value that you bring (idf_text, changes) or that take names in an earlier answer. A path in take is a field of the answer; in a list, the row with that id.",
         "sensitivity": "GET /api/model/physics/answers gives ready bodies under experiments; send one to POST /api/experiments and read GET /api/experiments/{experiment_id}. Differences there are between simulations, not measurements.",
         "forecast": "Send a recording to POST /api/traces, look at bindings in GET /api/traces/{trace_id}, then POST /api/forecasts. Only claim causal is a forecast; retrospective used weather that was not known yet, conditional assumed weather. origin says whether the data is synthetic.",
-        "diagnosis": {"reading": api_diagnosis.READING, "steps": steps(routes, api_diagnosis.STEPS)},
+        "building_file": "GET /api/pages/building-file gives the building file for the edge device: 3D model, schematic, points, link header, Guideline 14 result. It holds no IDF and no weather file.",
         "calibration_workbench": "GET /api/calibration/start says whether a claimed calibration has to be verified first, and the next call. Then POST /api/calibration/bills, POST /api/calibration/plans with a holdout, POST /api/calibration/plans/{plan_id}/fit and, after reading improves_holdout and the warnings, POST /api/calibration/fits/{fit_id}/candidate. Bills support at most two numbers. A calibrated import can be repeated: show GET /api/calibration/imports/{import_id}/repeat to a person and start with its preview_sha256. A repetition is no holdout. A plan never changes, and a holdout that was looked at before is named in the next plan.",
         "storage": {"reading": api_storage.READING, "cli": "python -m twin_server.retention report|export|verify|read|copy|plan|apply", "live": "Live predictions have a budget and archives of their own under /api/live/storage. level paused means that they stopped for lack of room and go on by themselves"},
         "permissions": permissions(routes),

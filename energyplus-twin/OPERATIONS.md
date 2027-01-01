@@ -4,7 +4,7 @@
 
 ## Upgrade from the version before
 
-> **Breaking for pages that another host serves.** The server used to accept changes from any web page. It now accepts them only from its own pages, from pages on the same computer, and from origins in `TWIN_CORS`. If the viewer is served by a gateway or an edge platform, add that origin first, or its buttons answer 403:
+> **Breaking for pages that another host serves.** The server used to accept changes from any web page. It now accepts them only from its own pages, from pages on the same computer, and from origins in `TWIN_CORS`. If a page of yours is served by another host, add its origin first, or its changes answer 403:
 > `TWIN_CORS=http://edge-gateway.example:8080`
 
 In Docker, run the commands in the container, and write only to the volume `/data`:
@@ -18,30 +18,6 @@ In Docker, run the commands in the container, and write only to the volume `/dat
 
 - Restore the backup of step 1 with the old version. Everything since then is lost.
 - Keep the later models. With the new version: `model-downgrade /data/models-v2.db`. Then with the old version: `model-restore /data/models-v2.db --replace`. The copy leaves out imports, reports, weather files and manifests. It is refused while the active model has its own weather file. After another upgrade, the runs between can be read, and not repeated.
-
-## Upgrade from 0.2.0 together with the page on an edge device
-
-Version 0.2.0 has no backup command, and keeps model edits **inside its container**. The steps below were rehearsed with the installed image on copies; the rehearsal decides nothing and installs nothing.
-
-~~~bash
-# In the prepared nf-hvac-functional-test workspace
-cd demystifying-modelica-boptest-cdl/labs/tutorial10
-python rehearse_upgrade.py pair --old-image energyplus-twin:0.2 --new-image energyplus-twin:0.3 --old-package <kept package> --new-package <new package> --installed-manifest live.json --out <new folder>
-~~~
-
-It refuses when anything below is not proven: the kept package equals the installed one, the backup was restored once with the installed image, the new server read a copy with the same models and runs, the page works with both servers, and a broken install can be rolled back. A person reads the report and decides.
-
-| Step | Command, or what to do | Go on when |
-| --- | --- | --- |
-| 1. Keep the image | `docker image inspect energyplus-twin:0.2 --format '{{.Id}}'`, and write it down. The new one is `energyplus-twin:0.3`, so building it leaves the old image | both images are listed |
-| 2. Stop | `docker compose stop twin` in the old checkout. Do not use `down` or `up --build` | the container is stopped and still there |
-| 3. Back up | with `docker cp`: `/data`, `/app/energyplus-twin/data/model_workspace` and `/app/energyplus-twin/model/house.idf`. Copy the folder to another disk | the rehearsal accepted the same kind of backup |
-| 4. New server | set `TWIN_CORS` to the origin of the edge page, import the edits ([commands](README.md#upgrade-from-a-version-without-a-model-store)), start | `/health` says 0.3.0; model and runs are there |
-| 5. New page | [edge runbook](https://github.com/normalframework/nf-hvac-functional-test/blob/main/app/EDGE_RUNBOOK.md), with `--memory-command` | hashes agree. Outputs can not be armed until a person adds a reviewed `pin` |
-
-Between 4 and 5 the old page works with the new server. The other order works too: the new page closes what the old server lacks and says why.
-
-**Back.** First the page (`--from-package <kept> --replaces <new>`), then the server: stop it, keep `active.idf` as [described](README.md#upgrade-from-a-version-without-a-model-store), create a container of the old image on a **new** volume, copy the backup in with `docker cp`, give `/data` to the user `twin`, and start. The volume of the new server stays untouched. Runs and edits made since step 3 are not in the backup.
 
 ## Who may do what
 
@@ -58,9 +34,9 @@ Without a token the server is open, and the default port binding (127.0.0.1) kee
 python -m twin_server.cli make-token desk-agent --role engineer
 ~~~
 
-It prints the token once, and an entry with its hash for the tokens file. `X-Control-Owner` only keeps two honest clients apart. It is no protection. In the viewer, a token goes under ⚙ and stays in that browser tab.
+It prints the token once, and an entry with its hash for the tokens file. `X-Control-Owner` only keeps two honest clients apart. It is no protection. The page asks for a token when the server wants one, and keeps it in that browser tab.
 
-**Normal Framework.** The hook of Lesson 10 and its controls in the viewer do not send a token yet. With tokens on, that page can read and not start or steer a run. Keep such a server without tokens on a separate network, or leave the control to a client that sends one.
+**Normal Framework.** The edge service sends readings and asks for predictions. The edge page itself never calls this server.
 
 **Names.** Without a token, a page is trusted when it comes from this server by address, by a name without a dot, or by a `.local` or `.internal` name. A public name could be pointed at your computer by somebody else, so it needs an entry in `TWIN_CORS`. Reading has no such check: use `TWIN_PROTECT_READS` when models or data are confidential.
 
@@ -93,7 +69,7 @@ It prints the token once, and an entry with its hash for the tokens file. `X-Con
 - A sample stands for the end of its interval, `(start, end]`. The first sample is the initial state, so a day at one minute has 1,441.
 - Model time is the local standard time of the weather file, with no daylight saving. February 29 is refused.
 - `duration_s` must be a multiple of 60. The last step is shorter when a longer one does not fit.
-- Six clocks are not the same: zone timestep, HVAC step, communication interval, sensor sampling, controller interval, wall clock. The viewer lists them under HVAC solver.
+- Six clocks are not the same: zone timestep, HVAC step, communication interval, sensor sampling, controller interval, wall clock.
 
 ## Weather of a model
 
@@ -185,12 +161,12 @@ Stored predictions are evidence, so nothing removes them by itself. `GET /api/st
 To make room:
 
 1. **Allow it.** `PUT /api/storage/policy` with `{"expected_version": 0, "keep": "recent", "older_than_days": 90, "keep_newest": 10}`. The default keeps everything. A policy only says what a plan may list.
-2. **Export.** `POST /api/storage/export` with `{"forecast_ids": [...]}`. The archive holds each forecast with its recording, model, weather, minutes, attempts, idempotency keys and the diagnosis references that were learned from it. It is read again before it counts. A paired backup does not contain the archives.
+2. **Export.** `POST /api/storage/export` with `{"forecast_ids": [...]}`. The archive holds each forecast with its recording, model, weather, minutes, attempts, idempotency keys. It is read again before it counts. A paired backup does not contain the archives.
 3. **Second copy.** `POST /api/storage/archives/{id}/copy` with `where`, or `python -m twin_server.retention copy <id> --where "…"`. It works as for live predictions above, and without it a plan lists nothing.
 4. **Look.** `POST /api/storage/cleanup/plan` lists what would go, the bytes, and what stays and why.
 5. **Apply.** `POST /api/storage/cleanup/apply` with the `plan_hash` and the `confirm` text of the plan. It needs the permission `reset`.
 
-A forecast stays when it waits or runs, is a reference for diagnosis, has the model of an open candidate, is named by anything else in the databases, is newer than the policy allows, or is not in a checked archive exactly as it is now. A recording stays while a forecast uses it, and also when none does, because no archive holds it then. Apply is refused when anything differs from the plan. If it stops half way, each forecast is either there or has a tombstone.
+A forecast stays when it waits or runs, has the model of an open candidate, is named by anything else in the databases, is newer than the policy allows, or is not in a checked archive exactly as it is now. A recording stays while a forecast uses it, and also when none does, because no archive holds it then. Apply is refused when anything differs from the plan. If it stops half way, each forecast is either there or has a tombstone.
 
 After that, links to the forecast answer `410` with the name of the archive. The same `Idempotency-Key` would start a new forecast. The database file does not become smaller; SQLite uses the space again.
 

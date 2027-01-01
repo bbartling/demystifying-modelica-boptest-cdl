@@ -12,7 +12,7 @@ For a building that sends its readings while the server runs, see [Live predicti
 python energyplus-twin/examples/forecast/synthetic.py trace.jsonl
 ```
 
-Import and publish [`two_zone.idf`](examples/two_zone/two_zone.idf), open the **Forecast** tab of the viewer, choose the file and press Start. Programs use `POST /api/traces` and `POST /api/forecasts`; `/docs` has the bodies, and the command line has the same calls as `trace-add` and `forecast-start`.
+Import and publish [`two_zone.idf`](examples/two_zone/two_zone.idf), then use `POST /api/traces` and `POST /api/forecasts`; `/docs` has the bodies, and the command line has the same calls as `trace-add` and `forecast-start`.
 
 ## A recording
 
@@ -96,9 +96,7 @@ The days ran much faster than the clock. How the server behaves over weeks is no
 
 ## Side by side, zone by zone
 
-**Side by side** in the viewer draws a building four times with one camera and one clock: sensor, EnergyPlus alone, prediction, and sensor minus prediction. The first three share one scale. The fourth has zero in the middle, red for warmer than predicted and blue for colder. A difference of 1 K is 1.8 °F, without the 32. A click on a zone, in a view or in the table, shows its course. The page names its mode: replay, live or simulation only. A saved comparison opens without a server and can only be read.
-
-`GET /api/forecasts/{id}/zones` has the same numbers, `/api/live/zones` those of the live twin and `/api/runs/{id}/zones` those of a plain run, which has no sensors. Every reading has a state:
+`GET /api/forecasts/{id}/zones` compares sensor, EnergyPlus alone and prediction for every zone, `/api/live/zones` those of the live twin and `/api/runs/{id}/zones` those of a plain run, which has no sensors. Every reading has a state:
 
 | State | Meaning | Counts in the score |
 | --- | --- | --- |
@@ -115,38 +113,11 @@ Scores are given for each zone and mode with their coverage, the average differe
 
 To try it with many zones: `examples/buildings/make.py` makes a building and `examples/buildings/record.py` a recording with bad sensors on purpose.
 
-## Finding a deviation, and naming its cause
+## Finding a deviation
 
-[`detect.py`](twin_server/detect.py) keeps these apart. It is a library without a route of the server so far.
+A difference that lasts is a reason to look, and not a fault with a name. Check the sensor, its clock, the weather, the air flow and the sequence first. An earlier version of this repository had rules that named causes. In blind tests on made days they stayed silent or gave false alarms too often, so they were removed.
 
-- **Finding** compares a sensor with EnergyPlus alone, because the corrected forecast follows a faulty sensor. The limits come from at least two days that somebody checked and found healthy, better from five or more in each kind of weather. They are apart for what the model controls at that minute, because it errs by little where a setpoint is held and by much where a temperature floats. A limit is the range in which every healthy day stayed, and room beyond it for the next day. A sudden change of a temperature, the supply air against the air at the terminals, and the air flow for the opening of a damper have limits of their own. A mode of operation or an outdoor temperature that those days did not have is not judged, nor a case that fewer than five of them had (all of them, if there are fewer).
-- **Naming** needs a second witness. Warm supply air is a matter of the coil only if the sensors at the terminals see it as well. Without one, the answer lists what is possible and what to measure.
-- **An alarm needs 24 minutes without a gap**: ten for the first mean, then 15 in a row outside the limit. A minute without a reading, with a withheld forecast, in an unknown mode or after a jump in time ends the stretch, and counting starts again. A fault in data with many gaps is therefore found late or not at all.
-- `alarm_at` is the time at which all readings up to the alarm had arrived, so a late reading makes an alarm later. An event that was reported does not change when later minutes arrive; only its end does.
-- Naming (`retrospective_diagnosis`) reads the whole day. It is a review and no alarm. Its delay is counted to the end of the day.
-- `usable()` marks the minutes that may be used to fit a model: none from three hours before a deviation until the end of that day.
-
-[The test](examples/diagnosis/RESULTS.md) uses days with made faults. Faults of the plant change the simulated building, faults of a sensor change only the recording. The labels are in a separate file that is opened after the answers are written. The first rules were developed on other days. The days were judged again after two reviews. The first found that late readings had not made the alarms later. The second found that a mean could reach across a gap and that an alarm could be counted for a fault it had nothing to do with. What changed with the second:
-
-| Number | At first | After the reviews | Rewritten rules |
-| --- | --- | --- | --- |
-| Right cause and no other, large faults | 21 of 21 | 19 of 21 | 16 of 21, no cause for the other five |
-| Smaller faults noticed | 13 of 13 | 13 of 13 | 10 of 13 |
-| Judged share, large and smaller faults | not said | 75 % and 81 % | 55 % and 60 % |
-| Base days that are independent | not said | 3, and 1 for the smaller faults | the same |
-| Intervals of confidence | given | withdrawn, because days of one seed share weather and noise | the same |
-
-**With few healthy days the rewritten rules do worse.** These days have only five reference days, all in July, and a case needs five healthy days before it has a limit. The blind test below had 17. Give the detector many healthy days in several kinds of weather, or expect it to stay silent. Three base days are too few for a rate.
-
-**Blind tests.** A generator written apart from the rules, by an AI assistant that had not been given them, makes 112 days from 14 independent base days in winter, summer and the time between. On the [first set](examples/benchmark/RESULTS_FIRST.md) the rules of that time noticed 40 of 69 observable faults, named 7 causes rightly and gave 23 false alarms on 14 healthy days. They were rewritten, and a [second set](examples/benchmark/RESULTS.md) was drawn after they were frozen: 52 of 69 noticed (75 %, 95 % interval 61 to 88 %), 32 causes right and 1 wrong, 1 false alarm on 14 healthy days and 13 on 20 days with something unusual but no fault. Drifts, restrictions of the air flow and winter days are still weak. All of this is one made building; take it as a comparison of two sets of rules and not as a promise.
-
-These limits matter:
-
-- The made faults of the first table are large. With [smaller ones](examples/diagnosis/RESULTS_HARD.md) three of 13 went unnoticed and one got a wrong cause. A coil that had lost 15 % of its capacity can not be noticed, because the measured values stayed as they were.
-- A sensor fault there changes only what is recorded. In a real terminal the controller often uses the same sensor. Then it cools or heats the zone wrongly while the reading looks right. No rule names that.
-- On hot and cool days outside the weather of the reference days, only a part of the minutes is judged. Quiet does not mean healthy there.
-
-A new fit is always a candidate. It is checked, compared, published and taken back by a person, as in [PHYSICS.md](PHYSICS.md). Nothing in this server fits or publishes by itself.
+A new fit is always a candidate. It is checked, compared, published and taken back on purpose, as in [PHYSICS.md](PHYSICS.md). Nothing in this server fits or publishes by itself.
 
 ## Air side
 

@@ -31,8 +31,6 @@ TABLES = {
 # Engine names may appear in prose and adapter tables, never in the core DDL.
 ENGINE_WORDS = re.compile(r"energyplus|boptest|modelica|fmu|fmpy|pybog|idf|epw", re.I)
 ENDPOINTS = [
-    ("get", "/api/demo"),
-    ("get", "/api/controllers"),
     ("post", "/api/models"),
     ("post", "/api/runs"),
     ("post", "/api/runs/reset"),

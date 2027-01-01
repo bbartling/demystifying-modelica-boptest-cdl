@@ -19,7 +19,7 @@ import os
 
 from . import control_run, model
 from .engine_log import engine_log
-from .store import ACTIVE, Repository, utc_now
+from .store import Repository, utc_now
 
 sys.path.insert(0, str(model.LAB))
 from adapter_contract import EngineAdapter, RunConfig  # noqa: E402
