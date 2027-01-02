@@ -71,28 +71,6 @@ labs/tutorial03/results/
 # Lesson 4 Niagara / Normal Framework generated outputs
 labs/tutorial04/results/
 
-# Lesson 5 Unity / WebGL viewer generated data and build folders
-labs/tutorial05/build/
-labs/tutorial05/energyplus/
-labs/tutorial05/results/
-labs/tutorial05/csharp_probe/bin/
-labs/tutorial05/csharp_probe/obj/
-labs/tutorial05/UnityViewer/[Ll]ibrary/
-labs/tutorial05/UnityViewer/[Tt]emp/
-labs/tutorial05/UnityViewer/[Ll]ogs/
-labs/tutorial05/UnityViewer/[Oo]bj/
-labs/tutorial05/UnityViewer/[Uu]ser[Ss]ettings/
-labs/tutorial05/UnityViewer/[Bb]uild*/
-labs/tutorial05/UnityViewer/.vs/
-labs/tutorial05/UnityViewer/*.csproj
-labs/tutorial05/UnityViewer/*.sln
-labs/tutorial05/UnityViewer/*.slnx
-labs/tutorial05/UnityViewer/.vsconfig
-labs/tutorial05/UnityViewer/Assets/StreamingAssets/geometry.json*
-labs/tutorial05/UnityViewer/Assets/StreamingAssets/results_*
-!labs/tutorial05/UnityViewer/Assets/Materials/*.mat
-labs/tutorial05/dist/
-
 # Lessons 6-7 REST stub outputs
 labs/tutorial06/results/
 labs/tutorial07/results/
@@ -112,10 +90,8 @@ Thumbs.db
 .claude/
 .codex/
 .cursor/
-labs/tutorial09/results/
-!labs/tutorial05/webgl/StreamingAssets/*.bin
 
-# Lessons 9-10 BOPTEST / Normal Framework generated outputs
+# Normal Framework generated outputs
 labs/tutorial10/results/
 
 labs/tutorial08/results/

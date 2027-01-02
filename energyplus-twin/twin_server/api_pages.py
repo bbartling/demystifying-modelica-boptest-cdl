@@ -122,7 +122,7 @@ def add_routes(app: FastAPI, adapter: Any, revisions: Any, repo: Any, folder: Pa
             raise fail(422, "invalid", f"step_minutes must be one of {', '.join(map(str, forecast.STEPS))}")
         snap = active()
         page = shape(snap)
-        doc = made(lambda: pages.package(_read(snap.text, adapter.root), page, snap.weather_sha256, result(snap), step_minutes))
+        doc = made(lambda: pages.package(_read(snap.text, adapter.root), page, snap.weather_sha256, result(snap), step_minutes, pages.site_of(folder.parent) if folder else ""))
         return Response(json.dumps(doc, separators=(",", ":")), media_type="application/json", headers={"Content-Disposition": f'attachment; filename="{doc["id"]}.building.json"', "Cache-Control": "no-store"})
 
     return days

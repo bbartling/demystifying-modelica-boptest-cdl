@@ -54,7 +54,7 @@ Verified on EnergyPlus 26.1.0: **24 readable** and **12 writable** handles below
 | Large office: zone cooling setpoint | `Zone Temperature Control` | `Cooling Setpoint` | `CORE_BOTTOM` | C | 16 | `RefBldgLargeOfficeNew2004_Chicago` | - |
 | Large office: reheat coil on/off supervision | `Plant Component Coil:Heating:Water` | `On/Off Supervisory` | `CORE_BOTTOM VAV BOX REHEAT COIL` | fraction | 20 | `RefBldgLargeOfficeNew2004_Chicago` | - |
 
-**What cannot be written directly:** EnergyPlus exposes no VAV damper-position or reheat-valve actuator. Damper position is readable (`Zone Air Terminal VAV Damper Position`). To pin airflow or coil water flow, limit the flow at the inlet node with the `Mass Flow Rate Maximum Available Setpoint` actuator, as [`vav_reheat.py`](vav_reheat.py) does.
+**What cannot be written directly:** EnergyPlus exposes no VAV damper-position or reheat-valve actuator. Damper position is readable (`Zone Air Terminal VAV Damper Position`). To pin airflow or coil water flow, limit the flow at the inlet node with the `Mass Flow Rate Maximum Available Setpoint` actuator.
 
 ## Python API snippet
 
@@ -82,9 +82,3 @@ ex.reset_actuator(state, htg_sp)                    # give the thermostat back t
 ~~~
 
 See [get_actuator_value vs set_actuator_value](README.md#get_actuator_value-vs-set_actuator_value) for what each call does.
-
-## Driving one box from its boundaries
-
-[VAV_REHEAT.md](VAV_REHEAT.md) holds supply air temperature, airflow, reheat water flow and hot-water temperature around one box for an hour and compares EnergyPlus `5ZoneAirCooled` with two BOPTEST 0.9.0 cases. Use it to see how leaving air and zone temperature respond to each boundary.
-
-

@@ -21,24 +21,6 @@ sys.path.insert(0, str(COURSE))
 
 import run_all  # noqa: E402
 
-NF_LESSON = (LABS / "tutorial10" / "run_all.py").is_file()
-
-
-def installed_numbers(numbers):
-    return [n for n in numbers if n != 10 or NF_LESSON]
-
-
-class PlaceholderStatusTests(unittest.TestCase):
-    def test_placeholder_lessons_report_skip_on_success(self):
-        lessons = [x for x in run_all.discover_lessons(run_all.LABS) if x.number in (8, 9)]
-        self.assertEqual(len(lessons), 2)
-        # The marker file is what an earlier run left; without this the result depends on the order of the tests.
-        with redirect_stdout(io.StringIO()), patch.object(run_all, "lesson_reported_skip", return_value=True):
-            results = run_all.execute(
-                lessons, skip=None, only=None, dry_run=False, runner=lambda _: 0, continue_on_error=True
-            )
-        self.assertEqual([r.status for r in results], ["PASS", "SKIP"])
-
 
 class TokenTests(unittest.TestCase):
     def test_numeric_and_named_forms_match_the_same_lesson(self):
@@ -76,22 +58,18 @@ class DiscoverTests(unittest.TestCase):
         lessons = run_all.discover_lessons(LABS)
         self.assertEqual(
             [lesson.key for lesson in lessons],
-            [key for key in [
+            [
                 "tutorial00",
                 "tutorial01",
                 "tutorial02",
                 "tutorial03",
                 "tutorial04",
-                "tutorial05",
                 "tutorial06",
                 "tutorial07",
                 "tutorial08",
-                "tutorial09",
-                "tutorial10",
-                "tutorial12",
                 "tutorial14",
                 "tutorial15",
-            ] if key != "tutorial10" or NF_LESSON],
+            ],
         )
         for lesson in lessons:
             self.assertEqual(lesson.script.name, "run_all.py")
@@ -101,11 +79,6 @@ class DiscoverTests(unittest.TestCase):
         self.assertFalse(by_key["tutorial00"].optional)
         self.assertFalse(by_key["tutorial03"].optional)
         self.assertTrue(by_key["tutorial08"].optional)
-        self.assertTrue(by_key["tutorial09"].optional)
-        self.assertIn("build_viewer.py", by_key["tutorial05"].not_invoked)
-        self.assertIn("build_webgl.py", by_key["tutorial05"].not_invoked)
-        self.assertIn("flask_app.py", by_key["tutorial05"].not_invoked)
-        self.assertIn("csharp_probe", by_key["tutorial05"].not_invoked)
         self.assertIn("generate_bog.py", by_key["tutorial04"].not_invoked)
         self.assertIn("normal_hook.js", by_key["tutorial04"].not_invoked)
 
@@ -140,7 +113,7 @@ class SelectionTests(unittest.TestCase):
         for tokens in forms:
             with self.subTest(tokens=tokens):
                 chosen, skipped = run_all.select_lessons(self.lessons, skip=tokens, only=[])
-                self.assertEqual([lesson.number for lesson in chosen], installed_numbers([0, 1, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15]))
+                self.assertEqual([lesson.number for lesson in chosen], [0, 1, 4, 6, 7, 8, 14, 15])
                 self.assertEqual([lesson.number for lesson in skipped], [2, 3])
 
     def test_only_keeps_the_requested_lessons_in_course_order(self):
@@ -148,7 +121,7 @@ class SelectionTests(unittest.TestCase):
             self.lessons, skip=[], only=["lesson4", "0"]
         )
         self.assertEqual([lesson.number for lesson in chosen], [0, 4])
-        self.assertEqual([lesson.number for lesson in skipped], installed_numbers([1, 2, 3, 5, 6, 7, 8, 9, 10, 12, 14, 15]))
+        self.assertEqual([lesson.number for lesson in skipped], [1, 2, 3, 6, 7, 8, 14, 15])
 
     def test_skip_and_only_together_are_rejected(self):
         with self.assertRaises(ValueError):
@@ -303,19 +276,16 @@ class CliTests(unittest.TestCase):
             "tutorial02",
             "tutorial03",
             "tutorial04",
-            "tutorial05",
             "tutorial06",
             "tutorial07",
             "tutorial08",
-            "tutorial09",
         ):
             self.assertIn(key, completed.stdout)
             self.assertIn(str(LABS / key / "run_all.py"), completed.stdout)
         self.assertIn("optional", completed.stdout.lower())
-        self.assertIn("build_viewer.py", completed.stdout)
         self.assertIn("generate_bog.py", completed.stdout)
 
-    def test_smoke_dry_run_only_lessons_0_through_5(self):
+    def test_smoke_dry_run_only_lessons_0_through_4(self):
         completed = self.run_cli("--smoke", "--dry-run")
         self.assertEqual(completed.returncode, 0, completed.stderr)
         for key in (
@@ -324,7 +294,6 @@ class CliTests(unittest.TestCase):
             "tutorial02",
             "tutorial03",
             "tutorial04",
-            "tutorial05",
         ):
             self.assertIn(key, completed.stdout)
         self.assertNotIn(str(LABS / "tutorial06" / "run_all.py"), completed.stdout)

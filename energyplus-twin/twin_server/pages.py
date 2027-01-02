@@ -11,6 +11,7 @@ import json
 import re
 import threading
 import time
+import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
@@ -373,9 +374,21 @@ def commands(m: idf.Model, wanted: Mapping[str, Any]) -> dict[str, float]:
     return out
 
 
-def package(m: idf.Model, page: Mapping[str, Any], weather_sha256: str | None, result: Mapping[str, Any], step_minutes: int = EDGE_STEP_MIN) -> dict[str, Any]:
+def site_of(folder: Path) -> str:
+    """A name that only this server has, made once and kept beside its data. Two shops with the same model have two servers, and their readings must not mix."""
+    path = folder / "site_id.txt"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        with open(path, "x", encoding="utf-8") as file:
+            file.write(uuid.uuid4().hex[:8])
+    except FileExistsError:
+        pass
+    return path.read_text(encoding="utf-8").strip()
+
+
+def package(m: idf.Model, page: Mapping[str, Any], weather_sha256: str | None, result: Mapping[str, Any], step_minutes: int = EDGE_STEP_MIN, site: str = "") -> dict[str, Any]:
     """The building file: all that an edge device needs to draw this building and to talk about it, with or without this server."""
     rooms = "|".join(sorted(z["id"] for z in page["zones"]))  # with the rooms, because many models are called Building. Another calibration does not change it
-    header = {**link_header(m, step_minutes), "building": f"{graph.slug(str(page['name'])) or 'building'}-{hashlib.sha256(rooms.encode()).hexdigest()[:8]}"}
+    header = {**link_header(m, step_minutes), "building": f"{graph.slug(str(page['name'])) or 'building'}-{hashlib.sha256(rooms.encode()).hexdigest()[:8]}{site and '-' + site}"}
     return {"format": FORMAT, "id": graph.slug(str(page["name"])) or "building", "name": page["name"], "made": datetime.now(timezone.utc).isoformat(timespec="seconds"), "model_sha256": page["sha256"], "weather_sha256": weather_sha256,
             "calibration": {k: result.get(k) for k in ("state", "made_up", "fuel", "nmbe", "cvrmse")}, "points": sensors(header), "link": header, "model": dict(page)}

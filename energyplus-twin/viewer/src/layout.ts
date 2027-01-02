@@ -165,7 +165,7 @@ function waterLoop(net: Network): Drawing {
       run('supply', [[makers.length ? x0 : start, top], [last, top]], supply), run('return', [[last, low], [x0, low]], back),
       ...Array.from({ length: count }, (_, i) => [run(`use-in:${i}`, [[u0 + i * gap, top], [u0 + i * gap, 300]], supply, some[i] ? [`${slug(some[i].id)}.water_flow_kg_s`, ...flow] : flow), run(`use-out:${i}`, [[u0 + i * gap, 300], [u0 + i * gap, low]], back, flow)]).flat()],
     pieces: [...makers.map((p, i) => piece(p, x0 + i * gap, 300, { flow: p.also_in?.length ? [] : flow })), ...some.map((p, i) => piece(p, u0 + i * gap, 300, { to: p.also_in?.[0] })),
-      ...(rest ? [{ id: 'rest', kind: makesHot ? 'heat' : 'other', label: `${rest} rooms`, name: '', x: u0 + some.length * gap, y: 300, scale: 1, flow } as Piece] : []),
+      ...(rest ? [{ id: 'rest', kind: makesHot ? 'heat' : 'other', label: `${rest} ${users.every((p) => some.includes(p) || p.zones?.length === 1) ? 'rooms' : 'more'}`, name: '', x: u0 + some.length * gap, y: 300, scale: 1, flow } as Piece] : []),
       ...pumps.slice(0, 2).map((p, i) => piece(p, middle + 6, before.length ? (i ? top : low) : i ? low : top, { power: [`${slug(p.id)}.power_w`], flow, side: true }))],
     plates: [{ label: 'Supply water', names: supply, x: middle - 75, y: 12, at: [middle + 60, top] }, { label: 'Return water', names: back, x: middle - 150, y: low - 130, at: [middle - 75, low] }], notes: [],
   };
@@ -222,7 +222,7 @@ export function undrawn(model: Model): string[] {
   const list = families(model).filter((f) => !f.id.startsWith('box:')), got = new Set(list.flatMap((f) => f.items.flatMap((i) => drawingOf(model, f, i).pieces.map((p) => p.id))));
   const boxed = new Set(model.networks.flatMap((n) => n.parts.filter(isTerminal).map((p) => roomOf(model, p)))); // what stands in the duct of a room is in the drawing of its box
   const parts = [...model.networks.flatMap((n) => n.parts.map((p) => ({ p, water: n.medium !== 'air' }))), ...model.alone.filter((p) => p.whole !== false && kindOf(p) !== 'mix').map((p) => ({ p, water: false }))];
-  const lost = parts.filter(({ p, water }) => shown(p) && p.category !== 'zone' && !/plenum/.test(p.category) && !got.has(p.id) && !isTerminal(p) && !(water && kindOf(p) !== 'pump') && !(p.zones?.length === 1 && boxed.has(roomOf(model, p)) && kindOf(p) !== 'other'));
+  const lost = parts.filter(({ p, water }) => shown(p) && p.category !== 'zone' && !/plenum/.test(p.category) && !got.has(p.id) && !isTerminal(p) && !(water && (['heat', 'cool', 'backup'].includes(kindOf(p)) || p.zones?.length === 1)) && !(p.zones?.length === 1 && boxed.has(roomOf(model, p)) && kindOf(p) !== 'other'));
   return [...new Set([...lost.map(({ p }) => plain(p.name)), ...(model.not_drawn ?? []).map((p) => plain(p.name))])];
 }
 

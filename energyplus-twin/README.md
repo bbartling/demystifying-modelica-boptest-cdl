@@ -271,20 +271,6 @@ The import checks every file against its SHA-256 and changes nothing when one is
 
 [`examples/persistence_check.py`](examples/persistence_check.py) repeats all of this except the import on containers and volumes of its own. CI runs it.
 
-### This server or BOPTEST?
-
-| | This twin server | [BOPTEST](../demystifying-modelica-boptest-cdl/labs/tutorial09/README.md) |
-| --- | --- | --- |
-| Model | One readable IDF that you can edit and score again, locked by SHA-256 | Packaged test cases, each a compiled Modelica FMU; changing one means building a new case |
-| Match to a building | Guideline 14 score on the same file that runs live | The cases are reference buildings, not fitted to your bills |
-| Control access | EnergyPlus actuators that you choose, behind plain point names | The inputs and overwrite blocks each case offers |
-| Clock | Live minute, fast day, or step by step | Step by step |
-| Set-up | One container; the same HTTP API for any client, also beside Normal Framework | A web service with workers and storage, its own HTTP API |
-| Fast dynamics (valves, dampers, pressure, PID tuning) | Weak: one-minute steps, near steady-state equipment | **Better:** Modelica solves them in continuous time |
-| Comparing controllers between teams | Not made for it | **Better:** fixed scenarios, forecasts and standard KPIs |
-
-Use this server for a twin of one building that you calibrate. Use BOPTEST to compare controllers fairly, or when seconds matter. A Modelica FMU could sit behind the same `EngineAdapter` later; that adapter is not written.
-
 ### From here to the full design
 
 | Now | Full design | What stays the same |
@@ -459,7 +445,6 @@ The core schema and API treat every row below the same way. Only the worker's ad
 | Adapter | Model artifact | `advance` does | `write_points` does | Clock |
 | --- | --- | --- | --- | --- |
 | EnergyPlus Python API | Input file + weather file | Steps the simulation through callbacks | Sets actuator values | External or batch |
-| BOPTEST | Test case in its container | Calls the test case `advance` | Sends `_u` + `_activate` inputs | External |
 | Modelica / FMU | FMU | Steps the FMU (for example with FMPy) | Sets FMU inputs | External or batch |
 | CDL / pybog | CDL sequence translated to Python | Evaluates one controller step | Sets sequence inputs | External |
 | Offline CSV / Parquet replay | Recorded file | Returns the next recorded rows | Usually read-only; records requested inputs | Replay of recorded time |

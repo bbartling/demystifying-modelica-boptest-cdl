@@ -14,14 +14,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from repo_paths import APP as EPLUS_APP, COURSE, LABS
 
 LABS = LABS
-for folder in ("tutorial02", "tutorial03", "tutorial09"):
+for folder in ("tutorial02", "tutorial03"):
     sys.path.insert(0, str(LABS / folder))
 
 import thermostat_trace as reference  # noqa: E402
 from cdl_mo import hysteresis_params  # noqa: E402
 from cdl_thermostat import HeatingThermostat  # noqa: E402
 from cosim_fmu import PythonHysteresisController  # noqa: E402
-from heat_pump_case import Supervisor, c_to_k, k_to_c  # noqa: E402
 
 TRACE = json.loads(reference.TRACE.read_text(encoding="utf-8"))
 GENERATED = LABS / "tutorial04" / "normal_hook.js"
@@ -99,19 +98,9 @@ class ThermostatParityTests(unittest.TestCase):
 
         def kelvin():
             stat = HeatingThermostat()
-            return lambda heat, cool, room: stat.step(heat, cool, k_to_c(c_to_k(room)))
+            return lambda heat, cool, room: stat.step(heat, cool, (room + 273.15) - 273.15)
         self.assertEqual(replay(kelvin), self.expected)
         self.assertEqual(replay(lambda: PythonHysteresisController().advance), self.expected)
-
-    def test_supervisor_applies_the_same_calls_in_kelvin(self):
-        for name, rows in TRACE["cases"].items():
-            sup = Supervisor(21.0, 24.0)
-            for heat, cool, room, heating, cooling in rows:
-                sup.heat_sp_c, sup.cool_sp_c = heat, cool
-                signals = sup.command({"reaTZon_y": c_to_k(room)})
-                self.assertEqual((sup.heating, sup.cooling), (heating, cooling), name)
-                # the cooling call never reaches this heating-only plant
-                self.assertEqual(signals["oveTSet_u"], round(c_to_k(heat if heating else 16.0), 2))
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_javascript_routes(self):
@@ -125,7 +114,7 @@ class ThermostatParityTests(unittest.TestCase):
         self.assertEqual(out["bands"], [0.5])
 
     def test_every_route_is_labelled(self):
-        for path, label in ((GENERATED, r"Route: generated"), (LABS / "tutorial09" / "cdl_thermostat.py", r"Route: hand port")):
+        for path, label in ((GENERATED, r"Route: generated"), (LABS / "tutorial02" / "cdl_thermostat.py", r"Route: hand port")):
             self.assertTrue(re.search(label, path.read_text(encoding="utf-8")), path)
 
     def test_exact_edge_holds_the_last_call(self):

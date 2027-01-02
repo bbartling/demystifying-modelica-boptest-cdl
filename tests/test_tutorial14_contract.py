@@ -128,7 +128,7 @@ class Tutorial14ContractTests(unittest.TestCase):
             self.assertIn(f"`{method.upper()} {path}`", readme)
         for call in ADAPTER_CALLS:
             self.assertIn(f"`{call}", readme)
-        for adapter in ("EnergyPlus", "BOPTEST", "FMU", "pybog", "Parquet"):
+        for adapter in ("EnergyPlus", "FMU", "pybog", "Parquet"):
             self.assertIn(adapter, readme)
         self.assertIn("~~~mermaid", readme)
         for block in re.findall(r"~~~json\n(.*?)~~~", readme, flags=re.S):

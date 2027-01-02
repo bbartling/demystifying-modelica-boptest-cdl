@@ -15,24 +15,20 @@ EnergyPlus solves the building physics. Modelica is used only for the ASHRAE Sta
 | [labs/tutorial02](demystifying-modelica-boptest-cdl/labs/tutorial02/README.md) | CDL thermostat FMU export and bench test (no EnergyPlus) | `run_all.py` |
 | [labs/tutorial03](demystifying-modelica-boptest-cdl/labs/tutorial03/README.md) | CDL FMU co-sim with EnergyPlus heat-pump actuators | `run_all.py` |
 | [labs/tutorial04](demystifying-modelica-boptest-cdl/labs/tutorial04/README.md) | Graph JSONL, pybog/Niagara and NF hook (`graph_pipeline/`) | `run_all.py` / `verify_cxf.py` |
-| [labs/tutorial05](demystifying-modelica-boptest-cdl/labs/tutorial05/README.md) | Optional Unity viewer and UDP self-test | `run_all.py` |
 | [labs/tutorial06](demystifying-modelica-boptest-cdl/labs/tutorial06/README.md) | Walk through generated `.bog` and NF hook | `run_all.py` |
 | [labs/tutorial07](demystifying-modelica-boptest-cdl/labs/tutorial07/README.md) | Two-instance FMU memory check and scalability notes | `run_all.py` |
 | [labs/tutorial08](demystifying-modelica-boptest-cdl/labs/tutorial08/README.md) | Optional CDL functional performance testing (`blast.py`, EnergyPlus actuators, deployable NF hook `cdl-fpt-demo`) | `run_all.py` |
-| [labs/tutorial09](demystifying-modelica-boptest-cdl/labs/tutorial09/README.md) | BOPTEST 0.9 Docker + Flask + Unity digital twin (`simulate.py`, `flask_app.py`, overlay `twin_ui.js`); SKIP when BOPTEST is unreachable | `run_all.py` |
-| [labs/tutorial10](demystifying-modelica-boptest-cdl/labs/tutorial10/README.md) | Normal Framework operator app, hooks and functional tests | External repository |
+| [labs/tutorial10](demystifying-modelica-boptest-cdl/labs/tutorial10/README.md) | The edge app for Normal Framework | External repository |
 | [labs/tutorial11](demystifying-modelica-boptest-cdl/labs/tutorial11/README.md) | Standalone EnergyPlus BAS points list (`inventory.py` writes `POINTS_LIST.md`) plus six per-system matrices verified on EnergyPlus 26.1.0 (`vav_box.md`, `ahu.md`, `central_plant.md`, `chiller.md`, `cooling_tower.md`, `heat_pump.md`; 155 readable, 78 writable rows) | run separately |
-| [labs/tutorial12](demystifying-modelica-boptest-cdl/labs/tutorial12/README.md) | Offline field-comparison pilot (`replay.py`, synthetic log); `--publish` refreshes `REPORT.md` and the figure | `run_all.py` |
-| [labs/tutorial13](demystifying-modelica-boptest-cdl/labs/tutorial13/README.md) | Upstream Alfalfa: strengths and limits (reading) | none |
 | [demystifying-modelica-boptest-cdl/labs/tutorial15](demystifying-modelica-boptest-cdl/labs/tutorial15/README.md) | Staged Modelica `LittleHouse` vs EnergyPlus (Lesson 1 house); external CDL; Guideline 14 | `run_all.py` |
 | [energyplus-twin](energyplus-twin/README.md) | Lean FastAPI + EnergyPlus twin server (`twin_server/`, Docker, port 5010) that names no building platform and ships exactly one IDF in its image, `model/house.idf` (never add a second to `model/`; `examples/two_zone/two_zone.idf` is a synthetic test building outside the image; users import their own through the API; control and setpoints go through the API), plus the engine-agnostic Postgres design: `schema.sql`, `openapi.yaml`, `adapter_contract.py` | Docker, or EnergyPlus 26.1 |
 
 ## Toolchain (Windows)
 
-Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, OpenModelica 1.26.3 + Buildings 13.0.1 (Lesson 2), FMPy, Node.js (Lesson 4), Unity 6 (Lesson 5 optional).
+Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26.1, OpenStudio 3.11 with EnergyPlus 25.2, OpenModelica 1.26.3 + Buildings 13.0.1 (Lesson 2), FMPy, Node.js (Lesson 4).
 
 ~~~powershell
-.\.venv\Scripts\python.exe run_all.py --smoke   # Lessons 0-5
+.\.venv\Scripts\python.exe run_all.py --smoke   # Lessons 0-4
 .\.venv\Scripts\python.exe run_all.py --verify  # unittest + twin_viewer + tests/js (+ twin smoke if :5010 is up)
 .\.venv\Scripts\python.exe run_all.py --list
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
@@ -44,15 +40,15 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 - CDL: sensor/setpoint in, commands out — never heat-balance inputs.
 - Numbers from actual runs. One house file: `demystifying-modelica-boptest-cdl/labs/house.json`.
 - Standalone Lesson 2 requires the FMU. Keep any Python shim explicit and separate from CDL evidence.
-- Name the evidence: test double, Docker BOPTEST, offline replay or live. Never commit site data. Offline comparisons do not write to a BAS.
+- Name the evidence: test double, offline replay or live. Never commit site data. Offline comparisons do not write to a BAS.
 - Fail loudly. Generated outputs gitignored. Public repo: no secrets.
-- Unity (Lesson 5): do not edit `Viewer.unity` or `Assets/Materials/*.mat` unless required. Folder rename is lesson number only (`tutorial05`); project stays `UnityViewer/`.
 - Branches/PRs against `main`; owner merges. Do not merge cloud-agent PRs unless asked.
 
 ## Enhancement log
 
 | Date (CT) | Commit | What changed |
 | --- | --- | --- |
+| 2027-01-01 | this change | BOPTEST and Unity are gone: Lessons 5, 9, 12 and 13, the paper, the setup script and their tests; the numbers stay free. Lesson 3 has its own `energyplus_tools.py`. Two buildings with the same model stay apart: the name of a building has a mark of its server, a link for another building begins without the readings and the score of the one before, and readings have to name the building of the link. Weather forecasts among the points no longer make the whole inbox be read. The HVAC tab says when a system has no drawing, and counts heat exchangers and tanks on water loops. Server 0.4.6. |
 | 2027-01-01 | this change | Values that can be trusted: an answer of EnergyPlus carries the moment it is for (`simulated_age_s`), so an old one is not shown as fresh. A link knows its building and refuses the readings of another. A relay lease ends with its review at the latest. Equipment without a cooling relay only heats; pretended cooling has to be asked for. The newest readings are found from the end of the inbox. The schematic draws evaporative coolers, desiccant units, newer DX coils, equipment before the mixing box and room units in one piece, and names what it can not draw (`not_drawn`): 89 % of 753 official example buildings are drawn completely, 57 % before. Server 0.4.5. |
 | 2027-01-01 | this change | One CDL file, two translations: the simulated year with the CDL thermostat runs an FMU of `HeatingThermostat.mo` (`controller/build_fmu.py`, Windows and Linux, committed) instead of a Python copy, and can be started in the Guideline 14 tab. The edge service is split by job (`service.js`, `ownership.js`, `operator_orders.js`, `records.js`). README: a drawn picture of the four steps, and that any IoT framework fits. Agent guide: what to change for which wish, and rules for large systems. Server 0.4.4. |
 | 2027-01-01 | this change | The thermostat of the edge is translated from `HeatingThermostat.mo` with modelica-json and the translator of Normal Framework (`controller/translate_cdl.py`, [guide](energyplus-twin/controller/CDL.md)); it was written by hand before. A button simulates a year, hourly at first. EnergyPlus follows a building in steps of 10 minutes (`step_minutes`), and relays still follow at once. HVAC: electricity, fuel and delivered heat apart, valves in percent, totals. 3D: a deeper shade for the picked room and a window with its walls and IDF objects. Server 0.4.3. |
@@ -174,5 +170,4 @@ Python 3.10+ (`.venv`; full `unittest` suite verified on 3.14.11), EnergyPlus 26
 
 ## Planned
 
-- Rebuild the Lesson 5 Unity viewer with HTTP allowed and source-neutral panel labels, then drop the https-name step in `deploy_nf.py`.
 - Fuller Guideline 36 CDL slices beyond the zone thermostat.

@@ -1,6 +1,6 @@
 # Lesson 4 — CDL to pybog (Niagara) and Normal Framework
 
-[Course home](../../README.md) | [Previous: Lesson 3](../tutorial03/README.md) | [Next: Lesson 5](../tutorial05/README.md)
+[Course home](../../README.md) | [Previous: Lesson 3](../tutorial03/README.md) | [Next: Lesson 6](../tutorial06/README.md)
 
 **Open in GitHub:** CDL [`../tutorial02/models/HeatingThermostat.mo`](../tutorial02/models/HeatingThermostat.mo) · tracked Normal Framework hook [`normal_hook.js`](normal_hook.js) (run `node labs/tutorial04/normal_hook.js` for the deadband bench self-test).
 
@@ -152,4 +152,4 @@ Verify Niagara wiring and startup in Workbench, including a first reading inside
 
 ## Next
 
-[Lesson 5 — optional Unity viewer](../tutorial05/README.md)
+[Lesson 6 — walk the generated code](../tutorial06/README.md)

@@ -44,7 +44,7 @@ Open <http://127.0.0.1:5010/>. The image has EnergyPlus 26.1, a small house and 
 | [Calibration](energyplus-twin/CALIBRATION.md) · [Physics](energyplus-twin/PHYSICS.md) | Bills, Guideline 14, heat balance settings |
 | [Live predictions](energyplus-twin/LIVE.md) · [Edge service](energyplus-twin/edge/README.md) | What is sent, what is compared, what the thermostat guarantees |
 | [Viewer](energyplus-twin/viewer/README.md) | The two pages |
-| [Course](demystifying-modelica-boptest-cdl/README.md) | Lessons on Modelica, CDL, BOPTEST and BACnet |
+| [Course](demystifying-modelica-boptest-cdl/README.md) | Lessons on Modelica, CDL and BACnet |
 
 The simulation API is not a safety controller. Keep field writes behind their own authorization, limits and local interlocks.
 

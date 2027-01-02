@@ -204,9 +204,9 @@ class Book:
         return {(s, k, name): tuple(row) for s, k, name, *row in self.rows(f"SELECT segment, k, point, measured, event, receipt, revision, predicted, simulated, last_known, compared_at FROM truths WHERE target >= ?{more} ORDER BY +id", *args)}
 
 
-def setup_of(target: Mapping[str, Any], header: Mapping[str, Any], options: Mapping[str, Any], engine: Any) -> str:
-    """Predictions with the same setup may be added up. The points carry their units, limits and places in the model."""
-    doc = [RULE, forecast.FORMAT, target["sha256"], target["weather_sha256"], telemetry.Header(header).doc, dict(options), engine]
+def setup_of(target: Mapping[str, Any], header: Mapping[str, Any], options: Mapping[str, Any], engine: Any, building: str = "") -> str:
+    """Predictions with the same setup may be added up. The points carry their units, limits and places in the model. Two buildings never share one, also with the same model."""
+    doc = [RULE, forecast.FORMAT, target["sha256"], target["weather_sha256"], telemetry.Header(header).doc, dict(options), engine, *([building] if building else [])]
     return hashlib.sha256(json.dumps(doc, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
@@ -251,7 +251,7 @@ class Live:
     def shown(self) -> dict[str, str | None]:
         """The session and the setup of one and the same moment. None as the session when nothing runs."""
         s = self.settings
-        return {"session": s.get("session") if s and s["on"] else None, "setup": setup_of(s["model"], s["header"], s["options"], self._engine()) if s else None}
+        return {"session": s.get("session") if s and s["on"] else None, "setup": setup_of(s["model"], s["header"], s["options"], self._engine(), s.get("building") or "") if s else None}
 
     @property
     def setup(self) -> str | None:
@@ -286,7 +286,7 @@ class Live:
             raise ValueError("live predictions are kept on disk; set TWIN_DB or TWIN_LIVE_DIR")
         header = dict(header or HEADER)
         options = {**DEFAULTS, **{k: v for k, v in options.items() if v is not None}}
-        building = str(header.pop("building", None) or "")[:120]  # whose readings these are; no part of the points, so a link without it stays the same
+        building = str(header.pop("building", None) or "")[:120]  # whose readings these are
         named = header.pop("step_minutes", None)  # an option: with another step the points and the stored readings stay the same
         step = forecast.longest_step(text, options.pop("step_minutes", None) or named or 1)
         if step not in forecast.STEPS:
@@ -305,14 +305,14 @@ class Live:
             self.stop()
             self.folder.mkdir(parents=True, exist_ok=True)
             with self.gate:
-                old = telemetry.Header(self.settings["header"]).doc if self.settings else None
+                old = (telemetry.Header(self.settings["header"]).doc, self.settings.get("building") or "") if self.settings else None
                 before = self.setup
                 sha, weather_sha = model.sha256(text), hashlib.sha256(epw).hexdigest()
                 _keep(self.folder / f"model-{sha[:16]}.idf", text.encode(), self.base.now())
                 _keep(self.folder / f"weather-{weather_sha[:16]}.epw", epw, self.base.now())
                 self.settings = {"on": True, "session": uuid.uuid4().hex, "exclusive": exclusive, "building": building, "by": by, "at": iso(self.base.now()), "header": header, "units": units, "options": options, "model": {**identity, "sha256": sha, "weather_sha256": weather_sha}}
-                if old is not None and old != telemetry.Header(header).doc:
-                    self.box, self.senders = None, {}  # other points: nothing is carried over
+                if old is not None and old != (telemetry.Header(header).doc, building):
+                    self.box, self.senders = None, {}  # other points or another building: nothing is carried over
                 _write(self.folder / "live.json", json.dumps(self.settings, indent=1).encode())
                 self.book = self.book or Book(self.folder / "live.db")
                 if self.box is None:
@@ -329,9 +329,10 @@ class Live:
             raise OtherSession("a live prediction runs that somebody else started" if now else "this live prediction does not run any more")
 
     def _other(self, building: str | None) -> None:
-        mine = self.settings.get("building")
-        if building and mine and building != mine:
-            raise OtherSession(f"this live prediction is of the building {mine}, and the readings are of {building}")
+        """A link of a building takes only readings that name it, and a link without a name only readings without one."""
+        mine = self.settings.get("building") or ""
+        if (building or "") != mine:
+            raise OtherSession(f"this live prediction is of {f'the building {mine}' if mine else 'a building without a name'}, and the readings are of {building or 'one that they do not name'}")
 
     def switch_off(self, by: str = "", session: str | None = None) -> dict[str, Any]:
         with self.turn:
@@ -538,7 +539,7 @@ class Live:
             follower = _Follower(box, first, clock)
             run = inbox.LiveForecaster(self.adapter, text, epw, follower, {**options, "first_issue_at": iso(first), "lead_in_minutes": lead, "intervals": count})
             began = run.lead_in
-            self.book.add("segments", segment, iso(now), json.dumps({"first_issue_at": iso(first), "lead_in_minutes": run.lead_in, "intervals": count, "inbox": path.name, "model": target, "options": options, "engine": self.adapter.build() if hasattr(self.adapter, "build") else None, "setup": setup_of(target, cfg["header"], options, self._engine()), "header": cfg["header"], "targets": run.plan["targets"], "bindings": [{k: b[k] for k in ("point", "twin", "twin_unit", "status", "why", "zones", "equipment")} for b in run.plan["bindings"]]}))
+            self.book.add("segments", segment, iso(now), json.dumps({"first_issue_at": iso(first), "lead_in_minutes": run.lead_in, "intervals": count, "inbox": path.name, "model": target, "options": options, "engine": self.adapter.build() if hasattr(self.adapter, "build") else None, "setup": setup_of(target, cfg["header"], options, self._engine(), cfg.get("building") or ""), "header": cfg["header"], "targets": run.plan["targets"], "bindings": [{k: b[k] for k in ("point", "twin", "twin_unit", "status", "why", "zones", "equipment")} for b in run.plan["bindings"]]}))
 
             def keep(k: int, record: dict[str, Any], chain: str, ms: float) -> None:
                 wall = clock.now()

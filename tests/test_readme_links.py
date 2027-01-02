@@ -16,8 +16,6 @@ SKIP_DIR_PARTS = {
     "node_modules",
     "dist",
     "PackageCache",
-    "webgl/Build",
-    "Labs/tutorial05/webgl/Build",
 }
 SKIP_FILE_SUFFIXES = ()  # keep reports if tracked; runner outputs are usually gitignored
 

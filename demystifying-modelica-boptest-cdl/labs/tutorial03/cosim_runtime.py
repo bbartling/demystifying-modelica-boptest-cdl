@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 import cosim_config
-from cosim_config import AVAILABILITY_SCHEDULE, CSV_FIELDS, LESSON01, LESSON05, ROOT, ZONE_NAME
+from cosim_config import AVAILABILITY_SCHEDULE, CSV_FIELDS, LESSON01, ROOT, ZONE_NAME
 from cosim_parse import CosimCheckError
 from cosim_plots import write_plots
 from cosim_sql import merge_sql_hvac, read_zone_timestep_hvac, reconcile_sensible_energy
@@ -50,8 +50,7 @@ def ensure_house_idf() -> Path:
 
 
 def energyplus_dir() -> Path:
-    sys.path.insert(0, str(LESSON05))
-    from viewer_paths import bundled_energyplus_dir  # noqa: E402
+    from energyplus_tools import bundled_energyplus_dir  # noqa: E402
 
     return bundled_energyplus_dir()
 

@@ -11,12 +11,11 @@ from repo_paths import APP as EPLUS_APP, COURSE, LABS
 sys.path.insert(0, str(LABS))
 sys.path.insert(0, str(LABS / "tutorial02"))
 sys.path.insert(0, str(LABS / "tutorial03"))
-sys.path.insert(0, str(LABS / "tutorial05"))
 from heat_pump_idf import DESIGN_FLOW_KG_S, IDS, cdl_operating_setpoints, heat_pump_objects  # noqa: E402
 
 import export_fmu  # noqa: E402
 import cosim_lib as run_cosim  # noqa: E402
-from live_stream import timestep_end  # noqa: E402
+from energyplus_tools import timestep_end  # noqa: E402
 
 
 HOUSE_IDF = """

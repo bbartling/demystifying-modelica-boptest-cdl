@@ -9,7 +9,6 @@ from cosim_config import (
     DEADBAND_K,
     FMU_PATH,
     LESSON02,
-    LESSON05,
     LIVE_KEYS,
     TSET_COOL_C,
     TSET_HEAT_C,
@@ -69,8 +68,7 @@ def live_packet(
     cdl_heating="",
     cdl_cooling="",
 ):
-    sys.path.insert(0, str(LESSON05))
-    from live_stream import MONTHS  # noqa: E402
+    from energyplus_tools import MONTHS  # noqa: E402
 
     stamp = f"{MONTHS[month - 1]} {day:02d} {hour:02d}:{minute:02d}"
     packet = {
