@@ -62,7 +62,7 @@ class BoundaryTests(unittest.TestCase):
             if "/examples/" in path.as_posix() or "/scripts/" in path.as_posix():
                 continue
             for name in re.findall(r"(?:require\(|from |import\()\s*['\"]([^'\"]+)['\"]", path.read_text(encoding="utf-8")):
-                self.assertNotRegex(name, r"tutorial10|nf_app|boptest", f"{path.name} takes {name}")
+                self.assertNotRegex(name, r"tutorial10|nf_app", f"{path.name} takes {name}")
 
 
 if __name__ == "__main__":

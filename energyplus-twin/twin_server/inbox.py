@@ -31,6 +31,7 @@ UTC, STEP = dt.timezone.utc, dt.timedelta(seconds=60)
 LATE_S = 60.0  # a decision made more than this after its minute is missed
 CLOCK_S = 5.0  # a source clock this far from ours is reported
 MAX_BYTES, MAX_POLL_ROWS, MAX_POLL_BYTES, MAX_PAGES = 500_000_000, 1000, 5_000_000, 100
+FORECAST_REACH = dt.timedelta(days=16)  # no weather service looks further ahead
 RECEIPTS = ("observed", "assumed")
 
 
@@ -171,12 +172,12 @@ class Inbox:
 
     def readings_since(self, since: dt.datetime) -> list[dict[str, Any]]:
         """The stored readings whose event is not before `since`, in their order. It reads from the end and stops, so that it takes as long after a month as after an hour.
-        An event is never later than its arrival, except for a forecast of the weather: with such points everything is read."""
-        end, out = since - dt.timedelta(seconds=telemetry.SKEW_S), []
-        whole = any(p["kind"] == "forecast" for p in self._points.values())
+        An event is never later than its arrival, except for a forecast of the weather: with such points it reads back as far as a forecast reaches."""
+        ahead = FORECAST_REACH if any(p["kind"] == "forecast" for p in self._points.values()) else dt.timedelta()
+        end, out = since - ahead - dt.timedelta(seconds=telemetry.SKEW_S), []
         for (text,) in self.db.execute("SELECT doc FROM log WHERE kind = 'reading' ORDER BY seq DESC"):
             doc = json.loads(text)
-            if not whole and dt.datetime.fromisoformat(doc["ingested_at"]) < end:
+            if dt.datetime.fromisoformat(doc["ingested_at"]) < end:
                 break
             if dt.datetime.fromisoformat(doc["event"]) >= since:
                 out.append(doc)

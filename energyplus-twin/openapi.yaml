@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Generic digital-twin API (Lesson 14)
-  version: 0.4.5
+  version: 0.4.6
   description: >-
     Engine-agnostic control and data plane for digital-twin runs backed by
     Postgres. engine and engine_version are opaque labels that route jobs to a
@@ -1648,7 +1648,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [readings], properties: {readings: {type: array, maxItems: 1000, items: {type: object}}, sent_at: {type: string}, session: {type: string, description: 'Only for this session'}, building: {type: string, maxLength: 120, description: 'Of which building the readings are; the link of another building answers 409'}, sender: {type: string, maxLength: 80, description: 'A name that the sender gives itself; GET /api/live lists it by point as sent_by'}}}
+            schema: {type: object, required: [readings], properties: {readings: {type: array, maxItems: 1000, items: {type: object}}, sent_at: {type: string}, session: {type: string, description: 'Only for this session'}, building: {type: string, maxLength: 120, description: 'Of which building the readings are; a link that names its building answers 409 to readings that do not name the same one'}, sender: {type: string, maxLength: 80, description: 'A name that the sender gives itself; GET /api/live lists it by point as sent_by'}}}
       responses:
         '202': {description: 'new, duplicates, refused, marked, unknown, and usable: how many of them the model takes by value, unit, range and quality, also those that were here before', content: {application/json: {schema: {type: object, additionalProperties: true}}}}
         '409': {$ref: '#/components/responses/Conflict'}

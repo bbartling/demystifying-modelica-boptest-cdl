@@ -108,5 +108,8 @@ describe('nothing is left out in silence', () => {
     const f = families(m).find((x) => x.label === 'Room unit')!;
     expect(drawingOf(m, f, f.items[0]).pieces.map((p) => p.label)).toEqual(['Room unit']);
     expect(undrawn({ ...m, not_drawn: [{ name: 'TANK', object: 'WaterHeater:Mixed' }] })).toEqual(['Tank']);
+    const more = Array.from({ length: 12 }, (_, i): Part => ({ id: `heat_recovery:hx_${i}`, name: `HX ${i}`, category: 'heat exchanger', object: 'HeatExchanger:FluidToFluid' }));
+    m.networks[1].parts.push(...more); // more users of the water than the drawing has room for
+    expect(undrawn(m)).toHaveLength(5);
   });
 });

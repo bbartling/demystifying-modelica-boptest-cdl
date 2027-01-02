@@ -56,7 +56,7 @@ A prediction with a longer step is stored at least one minute before its time. I
 
 The answers of EnergyPlus are for `simulated_for`, and `simulated_age_s` says how long ago that was. A page takes the age from there and never from the moment of its question: a server can answer while its simulation stands still.
 
-A link that was started with the header of a building file knows its `building`. Readings that name another one are refused with 409, because two houses have the same names of points. Another calibration of the same building keeps the name.
+A link that was started with the header of a building file knows its `building`. Readings that do not name the same one are refused with 409, because two houses have the same names of points. A link for another building begins with no readings of the one before, and has a `setup` and a score of its own. The name is made of the building, its rooms and a mark of this server (`site_id.txt` beside its data), so two shops with the same model differ. Another calibration keeps the name. Other rooms, or a server with a new data folder, give a new one: download the building file again.
 
 A sender may name itself with `sender`. `GET /api/live` then lists by point, as `sent_by`, who sent a usable reading of it in the last 15 minutes (`""` for somebody without a name). The name is not checked; it tells sources apart, and who may send at all is a matter of the tokens. The answer to readings has `usable`: how many of them count. A refused or marked reading that comes again is refused or marked again, and never a duplicate.
 

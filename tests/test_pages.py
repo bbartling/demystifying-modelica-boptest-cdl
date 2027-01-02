@@ -4,11 +4,13 @@ from __future__ import annotations
 import functools
 import gzip
 import json
+import os
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import isolated_twin  # noqa: E402,F401
@@ -22,6 +24,7 @@ from physics_fixtures import TWO_ZONE  # noqa: E402
 from twin_server import idf, model, model_workspace, pages  # noqa: E402
 from twin_server.api import create_app  # noqa: E402
 from twin_server.eplus_adapter import EnergyPlusAdapter  # noqa: E402
+from twin_server.store import SqliteRepository  # noqa: E402
 
 HOUSE = model.calibrated_idf()
 LIMITS = {"nmbe_pct": 5.0, "cvrmse_pct": 15.0}
@@ -186,6 +189,18 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.file()["link"]["building"], house)
         self.publish(TWO_ZONE)
         self.assertNotEqual(self.file()["link"]["building"], house)
+
+    def test_two_shops_with_the_same_model_have_two_names(self):
+        """Each has a server of its own. The mark lies with its data, so it outlives a restart and another calibration."""
+        def name(folder):
+            db = str(Path(folder) / "twin.db")
+            with mock.patch.dict(os.environ, {"TWIN_DB": db}), TestClient(create_app(EnergyPlusAdapter(ROOT), repo=SqliteRepository(db))) as c:
+                return c.get("/api/pages/building-file").json()["link"]["building"]
+        with tempfile.TemporaryDirectory() as one, tempfile.TemporaryDirectory() as two:
+            first = name(one)
+            self.assertEqual(name(one), first)
+            self.assertNotEqual(name(two), first)
+            self.assertEqual(first.rsplit("-", 1)[0], name(two).rsplit("-", 1)[0])
 
     def test_one_room_with_its_walls_its_neighbours_and_its_objects(self):
         answer = self.c.get("/api/pages/zone/zone:zone_one")

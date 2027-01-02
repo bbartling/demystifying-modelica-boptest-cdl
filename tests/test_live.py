@@ -660,15 +660,56 @@ class RouteTests(unittest.TestCase):
             with self.assertRaisesRegex(live.OtherSession, "house_a-1.*house_b-2"):
                 s.push(rows, building="house_b-2")
             self.assertEqual((s.pushed["accepted"], s.latest()["building"], s.latest()["simulated_age_s"]), (0, "house_a-1", None))
-            self.assertEqual([s.push(rows, building="house_a-1")["new"], s.push(rows)["duplicates"]], [1, 1])  # a sender that names none is taken as before
+            self.assertEqual(s.push(rows, building="house_a-1")["new"], 1)
+            with self.assertRaisesRegex(live.OtherSession, "do not name"):
+                s.push(rows)
             again = live.Live(ADAPTER, Path(tmp), clock=clock)
             again.open()
             with self.assertRaises(live.OtherSession):
                 again.push(rows, building="house_b-2")
             again.close()
-            s.start(TEXT, ADAPTER.weather(), {"version_id": "test"}, None, {})  # a link without a name takes everybody, and keeps its readings
-            self.assertEqual(s.push(rows, building="house_b-2")["duplicates"], 1)
             s.close()
+
+    def test_another_building_begins_with_nothing_of_the_one_before(self):
+        clock = Building(dt.datetime(2026, 1, 12, 15, 0, 20, tzinfo=UTC), 60)
+        rows = [{"point": "zone_temp", "value": 26.7, "event": (clock.t - n * MINUTE).isoformat()} for n in range(180)]
+
+        def link(s, name, by=""):
+            clock.t += dt.timedelta(seconds=1)
+            s.start(TEXT, ADAPTER.weather(), {"version_id": "test"}, {**live.HEADER, **({"building": name} if name else {})}, {}, by)
+        seen = lambda s: (len(s._carried(clock.t - dt.timedelta(days=2))), next(p["value"] for p in s.latest()["points"] if p["point"] == "zone_temp"), s.status()["points"][0]["sent_by"])
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(live.Live, "_run", lambda self: None):
+            s = live.Live(ADAPTER, Path(tmp), clock=clock)
+            link(s, "shop-1-a")
+            s.push(rows, building="shop-1-a", sender="edge")
+            first = s.setup
+            self.assertEqual(seen(s)[:2], (180, 26.7))
+            link(s, "shop-1-a", "again")  # the same building goes on with its readings
+            self.assertEqual((seen(s)[0], s.setup), (180, first))
+            for name in ("shop-1-b", ""):  # the same model, weather and points, and another building
+                with self.subTest(name):
+                    link(s, "shop-1-a")
+                    s.push(rows, building="shop-1-a", sender="edge")
+                    link(s, name)
+                    self.assertEqual(seen(s), (0, None, []))
+                    self.assertNotEqual(s.setup, first)
+            with self.assertRaises(live.OtherSession):
+                s.push(rows, building="shop-1-a")  # and a link without a name takes none that have one
+            s.close()
+
+    def test_forecasts_of_the_weather_do_not_make_everything_be_read(self):
+        clock = Building(dt.datetime(2026, 1, 12, 15, 0, 20, tzinfo=UTC), 60)
+        header = {**live.HEADER, "points": [*live.HEADER["points"], {**next(p for p in live.HEADER["points"] if p["point"] == "outdoor_temp"), "point": "outdoor_forecast", "kind": "forecast"}]}
+        with tempfile.TemporaryDirectory() as tmp, live.inbox.Inbox(Path(tmp) / "box.db", header, clock=clock) as box:
+            for n in range(200):
+                clock.t += dt.timedelta(hours=6)
+                box.ingest({"readings": [{"point": "zone_temp", "value": 20 + n % 3, "event": clock.t.isoformat()}, {"point": "outdoor_forecast", "value": n % 7, "event": (clock.t + dt.timedelta(days=5)).isoformat()}]})
+            since = clock.t - 60 * MINUTE
+            with mock.patch.object(live.inbox.json, "loads", side_effect=json.loads) as reads:
+                got = box.readings_since(since)
+            self.assertEqual(got, [d for _, _, d in box.entries("reading") if dt.datetime.fromisoformat(d["event"]) >= since])
+            self.assertEqual(len(got), 22)
+            self.assertLess(reads.call_count, 150)  # of 400
 
     def test_the_newest_readings_are_found_from_the_end(self):
         clock = Building(dt.datetime(2026, 1, 12, 15, 0, 20, tzinfo=UTC), 60)

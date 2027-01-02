@@ -1,6 +1,6 @@
 # Lesson 6 — Walk the generated deployment code
 
-[Course home](../../README.md) | [Previous: Lesson 5](../tutorial05/README.md) | [Next: Lesson 7](../tutorial07/README.md)
+[Course home](../../README.md) | [Previous: Lesson 4](../tutorial04/README.md) | [Next: Lesson 7](../tutorial07/README.md)
 
 ## Purpose
 

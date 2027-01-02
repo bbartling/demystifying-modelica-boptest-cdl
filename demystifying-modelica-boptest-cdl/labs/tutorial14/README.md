@@ -1,6 +1,6 @@
 # Lesson 14 — EnergyPlus twin: from actuators to the container service
 
-[Course home](../../README.md) | [Previous: Lesson 13](../tutorial13/README.md) | [Next: Lesson 15](../tutorial15/README.md) | [Root twin app](../../../energyplus-twin/README.md)
+[Course home](../../README.md) | [Previous: Lesson 11](../tutorial11/README.md) | [Next: Lesson 15](../tutorial15/README.md) | [Root twin app](../../../energyplus-twin/README.md)
 
 **Goal:** Run the generic EnergyPlus twin in Docker, watch the 3D UI in near real time, send setpoints from a small external client, and tune the IDF the way an automation agent would — without putting control logic inside the container.
 
@@ -107,10 +107,9 @@ After edits, check `GET /api/calibration/guideline14` and `active_idf_sha256` in
 | CDL + FMU | 2–4 | Thermostat algorithm and deploy |
 | Co-sim in one process | 3 | FMU + EnergyPlus (not this server) |
 | Prove actuators | **8** | `set_actuator` / sensors |
-| BOPTEST bench twins | 9–10 | Different API |
 | **Production-shaped twin** | **14** | Docker + HTTP + external control |
 
-BOPTEST ([Lesson 9](../tutorial09/README.md)) is for fair controller comparison on reference cases. This twin is for **one building you calibrate**, with a readable IDF and Chicago weather in the container.
+This twin is for **one building you calibrate**, with a readable IDF and Chicago weather in the container.
 
 ## 6. `run_all.py` in this folder
 

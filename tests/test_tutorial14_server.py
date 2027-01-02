@@ -272,7 +272,7 @@ class ModelTests(unittest.TestCase):
                 text = path.read_text(encoding="utf-8")
                 for match in words.finditer(text):
                     window = text[max(0, match.start() - 40) : match.end() + 40]
-                    if match.group().lower() == "boptest" and course_dir in window:
+                    if match.group().lower() == "boptest" and course_dir in window:  # the name of the folder of the course
                         continue
                     self.fail(f"{path.name}: forbidden phrase {match.group()!r}")
 

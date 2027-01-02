@@ -184,6 +184,4 @@ On the second row both sensors read 21°C. Room A still calls for heat and B sta
 
 Check the [available EnergyPlus actuators](https://bigladdersoftware.com/epx/docs/25-2/ems-application-guide/ems-application-guide.html) and decide who owns each command. Some equipment loops may need native controls. The ten-minute zone step here is a teaching choice. For time-dependent logic, check the [callback timing](https://energyplus.readthedocs.io/en/v25.2.0/runtime.html) and align inputs and outputs with the simulated clock. Never advance a controller's timer for each solver iteration at the same physical time.
 
-Unity could eventually send setpoints to the Python runner and display readback. The current viewer receives the house data. The bench test demonstrates changing inputs without a Unity connection.
-
 [Back to Lesson 2](README.md) · [Lesson 3 co-simulation](../tutorial03/README.md) · [Lesson 4 deploy pipeline](../tutorial04/README.md)

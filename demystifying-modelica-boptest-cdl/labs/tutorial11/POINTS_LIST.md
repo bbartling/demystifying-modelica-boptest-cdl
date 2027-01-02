@@ -230,7 +230,7 @@ Other writable points: 22 schedule, 765 system node setpoint, 355 building/weath
 
 ### Representative read points
 
-Leaving air temperature of a VAV box is `System Node Temperature` at the zone inlet node, for example `SPACE1-1 IN NODE`. [`vav_reheat.py`](vav_reheat.py) drives this box; see [VAV_REHEAT.md](VAV_REHEAT.md).
+Leaving air temperature of a VAV box is `System Node Temperature` at the zone inlet node, for example `SPACE1-1 IN NODE`.
 
 | Point | Key | Units | Kind | R/W |
 |---|---|---|---|---|

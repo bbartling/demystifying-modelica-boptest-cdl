@@ -1,4 +1,4 @@
-"""Checks for the Lesson 13 and 14 notes: privacy wording, lesson links and the Lesson 14 queue SQL."""
+"""Checks for the Lesson 14 notes: privacy wording, lesson links and the Lesson 14 queue SQL."""
 from __future__ import annotations
 
 import re
@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from repo_paths import APP as EPLUS_APP, COURSE, LABS
 
-NOTES = [LABS / "tutorial13" / "README.md", EPLUS_APP / "README.md", EPLUS_APP / "AGENTS.md"]
+NOTES = [EPLUS_APP / "README.md", EPLUS_APP / "AGENTS.md"]
 # Private names, funding-program terms, local paths and placeholder markers, built from parts
 # so this test file does not itself contain them.
 FORBIDDEN_WORDS = ["ac" + "me", "slip" + "stream", "do" + "e", "sb" + "ir", "st" + "tr", "red" + "acted"]
@@ -44,7 +44,7 @@ class TwinNotesTests(unittest.TestCase):
     def test_lesson14_queue_sql_and_residuals(self):
         # Lesson 14 keeps its DDL in energyplus-twin/schema.sql (checked by
         # tests/test_tutorial14_contract.py); the README shows queue and residual SQL.
-        blocks = sql_blocks(NOTES[1].read_text(encoding="utf-8"))
+        blocks = sql_blocks(NOTES[0].read_text(encoding="utf-8"))
         self.assertEqual(len(blocks), 4)
         self.assertIn("FOR UPDATE SKIP LOCKED", blocks[0])
         self.assertIn("lease_token", blocks[1])  # a heartbeat only extends a lease the worker still holds

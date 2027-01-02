@@ -107,8 +107,7 @@ def run_case(out,fmu,name):
     refs={v.name:v.valueReference for v in md.modelVariables}
     idf=out/f"house_{name}.idf"
     info=base.prepare_idf(base.ensure_house_idf(),idf,periods=[(month,day,month,day)],steps_per_hour=6)
-    sys.path.insert(0,str(base.LESSON05))
-    from viewer_paths import epw_path
+    from energyplus_tools import epw_path
     sys.path.insert(0,str(base.energyplus_dir()))
     from pyenergyplus.api import EnergyPlusAPI
     api=EnergyPlusAPI()

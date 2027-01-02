@@ -1,6 +1,6 @@
 # Lesson 11 · EnergyPlus BAS points list: what can be read and written
 
-[Course home](../../README.md) | [Previous: Lesson 10](../tutorial10/README.md) | [Next: Lesson 12](../tutorial12/README.md)
+[Course home](../../README.md) | [Previous: Lesson 10](../tutorial10/README.md) | [Next: Lesson 14](../tutorial14/README.md)
 
 **Open on GitHub:** [POINTS_LIST.md](POINTS_LIST.md) is the generated points list. [`inventory.py`](inventory.py) builds it. Per system: [VAV box](vav_box.md), [AHU](ahu.md), [central plant](central_plant.md), [chiller](chiller.md), [cooling tower](cooling_tower.md), [heat pumps and RTUs](heat_pump.md).
 
@@ -47,7 +47,7 @@ Each system type has its own page with a **readable vs writable matrix**: the BA
 | Heat pumps and packaged rooftop units | [heat_pump.md](heat_pump.md) | 17 | 12 | Zone setpoints, compressor speed level, unitary load request, outdoor airflow | `HeatPump`, `MultiSpeedHeatPump`, `RefBldgSmallOfficeNew2004_Chicago` |
 | **All system pages** | | **155** | **78** | | |
 
-The counts are rows on each page, not every point in the model. [POINTS_LIST.md](POINTS_LIST.md) has the complete generated inventory for the six examples. The VAV box page links the existing [VAV_REHEAT.md](VAV_REHEAT.md) boundary study.
+The counts are rows on each page, not every point in the model. [POINTS_LIST.md](POINTS_LIST.md) has the complete generated inventory for the six examples.
 
 ## get_actuator_value vs set_actuator_value
 
@@ -89,25 +89,6 @@ discovered → handle resolved → command echoed → response observed → targ
 They are kept apart because each can be true without the next. A readback is not equipment feedback. A sensor that moved is a response, but the pump may still be far from the commanded flow. Each signal has its own unit and tolerance, and each probe its own settling and recovery time.
 
 If a run fails, intervals are missing or differ, a value is not finite, the write does not read back or the equipment is not in the right operating condition, the probe is **invalid**. It is never reported as "unchanged", and the script exits with an error.
-
-## One VAV reheat box as a twin
-
-[`vav_reheat.py`](vav_reheat.py) sets the four conditions around a VAV box (supply air temperature, airflow, reheat and hot-water temperature) and reads leaving air and zone temperature. It runs in EnergyPlus `5ZoneAirCooled` and in the two BOPTEST 0.9.0 cases with VAV reheat. [VAV_REHEAT.md](VAV_REHEAT.md) has the results.
-
-~~~bash
-python labs/tutorial11/vav_reheat.py --root /path/to/EnergyPlus-26-1-0 --boptest http://127.0.0.1:5000
-~~~
-
-It needs EnergyPlus 26.1 and the BOPTEST service of [Lesson 9](../tutorial09/README.md), and takes a few minutes.
-
-| Limit | Where |
-| --- | --- |
-| Water flow is set, not a valve position | EnergyPlus |
-| Airflow follows the damper and is not set directly | Both BOPTEST cases |
-| Hot-water temperature is fixed at 45 °C | `multizone_office_simple_air` |
-| Hot-water temperature is set for the whole plant | EnergyPlus, `multizone_office_complex_air` |
-
-On a real box, the difference between these outputs and the sensors is the residual. The [paper](../../paper/demystifying-modelica-boptest-cdl.pdf) has the bench plan and a table of what each residual pattern can mean. No real box has been compared yet.
 
 ## Things to notice
 

@@ -58,7 +58,7 @@ class Tutorial11MatrixTests(unittest.TestCase):
         readme = (L11 / "README.md").read_text(encoding="utf-8")
         overview = next(rows for header, rows in tables(readme) if header[:3] == ["System", "Page", "Readable"])
         linked = {m.group(1) for m in LINK.finditer(readme)}
-        for page in PAGES + ("VAV_REHEAT.md", "POINTS_LIST.md"):
+        for page in PAGES + ("POINTS_LIST.md",):
             self.assertIn(page, linked, page)
         by_page = {}
         for row in overview:
@@ -98,10 +98,6 @@ class Tutorial11MatrixTests(unittest.TestCase):
         self.assertIn("## get_actuator_value vs set_actuator_value", readme)
         self.assertIn("not** equipment feedback", readme)
         self.assertIn("get_sensor_value", readme)
-
-    def test_vav_box_keeps_vav_reheat_link(self):
-        self.assertIn("(VAV_REHEAT.md)", (L11 / "vav_box.md").read_text(encoding="utf-8"))
-        self.assertTrue((L11 / "VAV_REHEAT.md").is_file())
 
     def test_relative_links_and_anchors_resolve(self):
         broken = []

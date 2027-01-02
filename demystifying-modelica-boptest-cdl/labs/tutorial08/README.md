@@ -1,6 +1,6 @@
 # Lesson 8 — Functional performance testing: CDL, EnergyPlus actuators & Normal Framework hook (optional)
 
-[Course home](../../README.md) | [Previous: Lesson 7](../tutorial07/README.md) | [Next: Lesson 9](../tutorial09/README.md)
+[Course home](../../README.md) | [Previous: Lesson 7](../tutorial07/README.md) | [Next: Lesson 10](../tutorial10/README.md)
 
 **Sources to open in GitHub:** CDL schedule [`models/BlastTest.mo`](models/BlastTest.mo) · EnergyPlus co-simulation runner [`blast.py`](blast.py) · deployable Normal Framework hook + offline test [`normal_hook.js`](normal_hook.js) · NF app package [`nf_app/app.json`](nf_app/app.json) & [`nf_app/deploy_nf.py`](nf_app/deploy_nf.py).
 
@@ -119,7 +119,7 @@ Open [`normal_hook.js`](normal_hook.js) (identical to [`nf_app/hooks/fpt_blast.j
    Triggered on demand (`MODE_ON_REQUEST`, `minInstances: 0`, 64 MiB limit — zero idle RAM and no cron loop). Writes **only** to its 9 declared virtual `globalVariables` points in NF's `automation` layer (`fpt_active`, `fpt_heating`, `fpt_cooling`, `fpt_heat_setpoint_c`, `fpt_cool_setpoint_c`, `fpt_hp_avail`, `fpt_zone_temp_c`, `fpt_supply_temp_c`, `fpt_elapsed_s`) — never touching real BACnet field equipment.
 4. **Offline Self-Test Harness:** Running `node labs/tutorial08/normal_hook.js` verifies all 144 schedule steps, setpoint mutual exclusion, and executes the real NF hook entrypoint against an in-memory mock `{ sdk, globalVariables, args }` context.
 
-## Step 3 — Deploy to Normal Framework & Connect the Unity Viewer
+## Step 3 — Deploy to Normal Framework
 
 Deploy the self-contained `cdl-fpt-demo` package from your workstation (never run builds on a Pi) using environment variables (no hardcoded credentials):
 
@@ -137,14 +137,6 @@ $env:NF_URL = "http://127.0.0.1:18090"
 
 Once deployed, open the Normal Framework console (`http://<nf-host>:8090/apps/cdl-fpt-demo`) to inspect `/hooks/fpt_blast.js` and its live virtual points directly inside Normal Framework.
 
-To tie the [Lesson 5 Unity WebGL viewer](../tutorial05/README.md) to the live Normal Framework hook (read & write):
-
-```powershell
-$env:NF_URL = "http://127.0.0.1:18090"
-.\.venv\Scripts\python.exe labs\tutorial05\flask_app.py --live nf
-# Open http://127.0.0.1:5005/ and use the top NF Bridge bar (Heat Blast / Cool Blast / Off / Release / Write SP)
-```
-
 ## Digital-twin cadence note
 
 | Mode | Cadence | What runs |
@@ -156,4 +148,4 @@ Lesson 8's timed blast is a *commissioning* harness exercising the same coupling
 
 ## Next
 
-[Lesson 9 — BOPTEST Docker + Flask + Unity digital twin](../tutorial09/README.md) · [Lesson 14 — EnergyPlus twin container](../tutorial14/README.md) (same actuators over HTTP)
+[Lesson 14 — EnergyPlus twin container](../tutorial14/README.md) (same actuators over HTTP)

@@ -21,7 +21,6 @@ from cosim_lib import (  # noqa: E402
     AVAILABILITY_SCHEDULE,
     CosimCheckError,
     FMU_PATH,
-    LESSON05,
     SCHEDULE_COMPONENT,
     SUPPLY_FLOW_KG_S,
     THERMOSTAT_COMPONENT,
@@ -80,9 +79,7 @@ def run_cosim(
     periods = [(1, 1, 1, end_day)] if end_day is not None else (periods or default_periods())
     n_days = period_day_count(periods)
 
-    sys.path.insert(0, str(LESSON05))
-    from viewer_paths import epw_path  # noqa: E402
-    from live_stream import COOL_VAR, HEAT_VAR, names_from_idf, timestep_end  # noqa: E402
+    from energyplus_tools import COOL_VAR, HEAT_VAR, epw_path, names_from_idf, timestep_end  # noqa: E402
 
     schedules = prepare_idf(
         ensure_house_idf(),
